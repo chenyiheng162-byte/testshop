@@ -69,14 +69,14 @@ index 3a477e1..5f4c3e5 100644
  
  //-----------------------------------------------------------------------------
 diff --git a/src/core/network/sam_client.hpp b/src/core/network/sam_client.hpp
-index 6aa0a66..e4de096 100644
+index 6aa0a66..87decd8 100644
 --- a/src/core/network/sam_client.hpp
 +++ b/src/core/network/sam_client.hpp
 @@ -11,6 +11,8 @@ inline constexpr std::size_t SAM_DATAGRAM_BUFSIZE     = 65536; // Repliable data
  inline constexpr std::size_t SAM_MAX_REPLY_LINE       = 65536;
  inline constexpr std::size_t SAM_MAX_CACHED_NAMES     = 4096;
  inline constexpr int SAM_DEFAULT_LOOKUP_TIMEOUT       = 15000; // Measured in milliseconds. Routers need several seconds to fetch the lease set of a b32 address
-+inline constexpr int SAM_DEFAULT_RESOLVE_TIMEOUT      = 180000; // Measured in milliseconds. A peer that has just been started takes a while to become resolvable. Must outlast the 2 minutes below
++inline constexpr int SAM_DEFAULT_RESOLVE_TIMEOUT      = 200000; // Measured in milliseconds. A peer that has just been started takes a while to become resolvable. Must outlast 3 attempts plus the 2 minutes below
 +inline constexpr int SAM_LOOKUP_INTERVAL              = 20000; // Measured in milliseconds. After 3 failures Java I2P does not search for a key again for up to 2 minutes
  inline constexpr const char* SAM_DEFAULT_ADDRESS      = "127.0.0.1";
  inline constexpr std::uint16_t SAM_DEFAULT_PORT_TCP   = 7656;
@@ -118,7 +118,7 @@ index 8005058..2f0c28c 100644
              log_info("SENT datagram to {}", destination);
              return;
 diff --git a/tests/SAM_INTEROP.md b/tests/SAM_INTEROP.md
-index 772457a..222b84c 100644
+index 772457a..724d1db 100644
 --- a/tests/SAM_INTEROP.md
 +++ b/tests/SAM_INTEROP.md
 @@ -12,6 +12,13 @@ symptoms open.
@@ -126,11 +126,11 @@ index 772457a..222b84c 100644
  | i2pd: `SAM: Read error: End of file` on exit | Closing the control socket is how a client ends its SAM session. | None, this is harmless. |
  
 +If the router cannot find the peer yet, `datagram_send()` looks it up again
-+every 20 seconds and throws after about three minutes. The peers can be started
-+in any order. The time is that long because Java I2P stops searching for an
-+address for up to two minutes after three failures, even if the peer is online by
-+then. `neroshopd` tries once per query, because one offline peer must not
-+hold up the others.
++every 20 seconds and throws after 200 seconds. Peer B no longer has to be running
++first: starting it within a minute of A is enough. The time is that long because
++Java I2P stops searching for an address for up to two minutes after three
++failures, even if the peer is online by then. `neroshopd` tries once per query,
++because one offline peer must not hold up the others.
 +
  `neroshopd` built and parsed datagrams itself in `node.cpp`. It now goes
  through `SamClient`, so it gets the same fixes.

@@ -2,7 +2,7 @@
 real neroshopd next to them. Usage: sudo python3 lab/lab.py net | run BINARY NAME OUT_DIR"""
 import base64,datetime,hashlib,json,os,pathlib,re,signal,shutil,subprocess as sp,sys,threading,time
 IMG='purplei2p/i2pd@sha256:08846d92c2679a3cb0de761025ff34541f4181b1a0eb251a2e3375e359087e5b' # 3.0.0
-N=12; FF=5; ROOT=pathlib.Path('/tmp/net'); LIMIT=300
+N=12; FF=7; ROOT=pathlib.Path('/tmp/net'); LIMIT=300
 utc=lambda: datetime.datetime.now(datetime.timezone.utc).strftime('%H:%M:%S')
 def say(*a): print(utc(),*a,flush=True)
 def run(*c,**k): return sp.run([str(x) for x in c],capture_output=True,text=True,**k)
@@ -109,7 +109,7 @@ while time.time()-t<240:
     except socket.timeout: pass
 '''
     k1,_=newkey(6); k2,b=newkey(8); p2=sp.Popen(ns(8,'python3','-c',src,'b',k2),stdout=sp.PIPE,text=True); time.sleep(40); r=run(*ns(6,'python3','-c',src,'a',k1,b)); print(r.stdout,r.stderr[-800:]); p2.kill(); print(p2.stdout.read())
-    print((ROOT/'r6'/'i2pd.log').read_text(errors='replace')[-2500:]); return 'RESULT' in r.stdout
+    print((ROOT/'r6'/'i2pd.log').read_text(errors='replace')[-1500:]); return 'RESULT' in r.stdout
 def main():
     up()
     if sys.argv[1]=='net': time.sleep(30); sys.exit(0 if net() else 1)

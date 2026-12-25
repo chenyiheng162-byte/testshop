@@ -1,0 +1,20 @@
+name: p2-run
+on:
+  push:
+    branches: [nf/p2-cloud]
+    paths: [.github/workflows/p2-run.yml, 'lab/**']
+permissions:
+  contents: read
+  actions: read
+env:
+  MAIN: 9192c1302ae93b7efcb91ecfb3741208351eba90
+  RETRY: 9b1c5246550d24c0a26313c2cac449b90a46b9ff  # 370
+  P2: a951b071424b86455e1544577f1ecfc9785f4be5
+  BOTH: a7038124ea604ffdce003b868a7a6b345268dcde
+jobs:
+  net:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo python3 lab/lab.py net

@@ -77,7 +77,8 @@ jobs:
           strip neroshop.exe neroshopd.exe
           windeployqt-qt5 --release --no-translations --qmldir ../../qml neroshop.exe
           # windeployqt only knows the Qt files. Add every other library that they and the two programs need
-          find . -name '*.exe' -o -name '*.dll' | while read -r file; do ldd "$file"; done | awk '/\/ucrt64\/bin\// { print $3 }' | sort -u | xargs cp -n -t .
+          find . -name '*.exe' -o -name '*.dll' | while read -r file; do ldd "$file" || true; done | awk '/\/ucrt64\/bin\// { print $3 }' | sort -u |
+            while read -r lib; do test -e "${lib##*/}" || cp "$lib" .; done
           # Tor from the Tor Project, neroshopd looks for tor/tor.exe
           curl -fsSL -o ../tor.tar.gz https://archive.torproject.org/tor-package-archive/torbrowser/$TOR_VERSION/tor-expert-bundle-windows-x86_64-$TOR_VERSION.tar.gz
           echo "$TOR_SHA256  ../tor.tar.gz" | sha256sum -c

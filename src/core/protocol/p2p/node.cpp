@@ -1,6 +1,7 @@
 #include "node.hpp"
 
 //#include "../../network/reticulum.hpp"
+#include "../../network/socket_compat.hpp"
 #include "../../network/sam_client.hpp"
 #include "../../network/socks5_client.hpp"
 #include "../../network/tor_manager.hpp"
@@ -2885,7 +2886,7 @@ void Node::run_tor() {
     listen_addr.sin_addr.s_addr = inet_addr("127.0.0.1");//INADDR_ANY;
 
     if (::bind(listen_fd, (sockaddr*)&listen_addr, sizeof(listen_addr)) < 0) {
-        close(listen_fd);
+        close_socket(listen_fd);
         throw std::runtime_error(std::string("Failed to bind to port ") + std::to_string(get_port()));
     } else {
         log_info("Listening on 127.0.0.1:{} for incoming Tor connections...", get_port());
@@ -2893,7 +2894,7 @@ void Node::run_tor() {
 
     if (::listen(listen_fd, SOMAXCONN) < 0) {
         log_error("Failed to listen on 127.0.0.1:{}", static_cast<int>(get_port()));
-        close(listen_fd);
+        close_socket(listen_fd);
         return;
     }
 
@@ -2971,7 +2972,7 @@ void Node::run_tor() {
                     } else {
                         log_warn("Recv error from peer {}: {}", peer, strerror(errno));
                     }
-                    close(sockfd);
+                    close_socket(sockfd);
                     peers_to_remove.push_back(peer);
                     continue;
                 }
@@ -3019,7 +3020,7 @@ void Node::run_tor() {
         } // Mutex released here
     }
 
-    close(listen_fd);
+    close_socket(listen_fd);
     log_info("[run] Done listening for Tor TCP framed messages.");
 }
 

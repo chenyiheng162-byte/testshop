@@ -127,6 +127,7 @@ public:
     std::string get_cached(const std::string& key);
     KeyMapper * get_key_mapper() const;
     static const std::vector<BootstrapNode>& get_bootstrap_nodes(NetworkType type);
+    static void set_bootstrap_nodes(const std::vector<BootstrapNode>& nodes); // Replaces the hardcoded bootstrap nodes. Must be called before a node is created
     
     void set_bootstrap(bool bootstrap);
     
@@ -178,6 +179,7 @@ private:
     std::string reticulum_address;
     std::atomic<uint16_t> port_;
     static NetworkType network_type_;
+    static std::vector<BootstrapNode> custom_bootstrap_nodes; // Used instead of the hardcoded ones if not empty
     std::unordered_map<std::string, std::string> data; // internal hash table that stores key-value pairs 
     mutable std::shared_mutex data_mutex;
     std::unordered_map<std::string, std::deque<Peer>> providers; // maps a data's hash (key) to a vector of Peers who have the data

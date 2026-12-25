@@ -223,6 +223,8 @@ Node::~Node() {
 
 NetworkType Node::network_type_ (NetworkType::I2P);
 
+std::vector<BootstrapNode> Node::custom_bootstrap_nodes;
+
 //-----------------------------------------------------------------------------
 
 std::string Node::generate_node_id(const std::string& address, int port) {
@@ -3560,7 +3562,15 @@ KeyMapper * Node::get_key_mapper() const {
 
 //-----------------------------------------------------------------------------
 
+void Node::set_bootstrap_nodes(const std::vector<BootstrapNode>& nodes) {
+    custom_bootstrap_nodes = nodes;
+}
+
+//-----------------------------------------------------------------------------
+
 const std::vector<BootstrapNode>& Node::get_bootstrap_nodes(NetworkType type) {
+    if (!custom_bootstrap_nodes.empty()) return custom_bootstrap_nodes;
+
     static const std::vector<BootstrapNode> i2p_nodes(std::begin(BOOTSTRAP_I2P_NODES), std::end(BOOTSTRAP_I2P_NODES));
     static const std::vector<BootstrapNode> tor_nodes(std::begin(BOOTSTRAP_TOR_NODES), std::end(BOOTSTRAP_TOR_NODES));
     static const std::vector<BootstrapNode> reticulum_nodes(std::begin(BOOTSTRAP_RETICULUM_NODES), std::end(BOOTSTRAP_RETICULUM_NODES));

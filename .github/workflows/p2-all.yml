@@ -6,7 +6,7 @@ permissions:
   contents: read
   actions: read
 env:
-  P2: 355650c625750156b061a0121bcf84ea916c85f7
+  P2: f2d0f04fac30187122fa08fa9493bfc34145d1a3
   OLD: 572b2831b60faeee2e85930fbf4e465baffefd53    # previous version of the patch, control
   I2P: 39982ad177c8ac42b8b67c7a6ba71b12d6750f9e    # 369
   RETRY: 9b1c5246550d24c0a26313c2cac449b90a46b9ff  # 370

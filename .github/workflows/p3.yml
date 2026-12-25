@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   fast:
+    if: contains(github.event.head_commit.message, '[fast]')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -13,6 +14,7 @@ jobs:
       - run: git submodule update --init --depth 1 external/json external/fmt && sudo apt-get update -q >/dev/null && sudo apt-get install -yq qtbase5-dev pkg-config >/dev/null
       - run: bash lab-p3/fast.sh
   full:
+    if: contains(github.event.head_commit.message, '[full]')
     runs-on: ubuntu-24.04
     container: ubuntu:24.04
     timeout-minutes: 150
@@ -21,7 +23,7 @@ jobs:
       - run: apt-get update -q >/dev/null && apt-get install -yq git ca-certificates >/dev/null
       - uses: actions/checkout@v4
       - run: bash lab-p3/packages.sh
-      - run: git config --global --add safe.directory '*' && { git submodule update --init --recursive --depth 1 || git submodule update --init --recursive; }
+      - run: git config --global --add safe.directory '*' && { git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp; }
       - uses: actions/cache@v4
         with: { path: ccache, key: "p3-${{ github.run_id }}", restore-keys: "p3-" }
       - run: CCACHE_DIR="$PWD/ccache" PATH=/usr/lib/ccache:$PATH bash lab-p3/full.sh

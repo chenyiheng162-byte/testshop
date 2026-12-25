@@ -2,7 +2,7 @@
 real neroshopd next to them. Usage: sudo python3 lab/lab.py net | run BINARY NAME OUT_DIR"""
 import base64,datetime,hashlib,json,os,pathlib,pty,re,signal,shutil,subprocess as sp,sys,threading,time
 IMG='purplei2p/i2pd@sha256:08846d92c2679a3cb0de761025ff34541f4181b1a0eb251a2e3375e359087e5b' # 3.0.0
-N=12; FF=7; ROOT=pathlib.Path('/tmp/net'); LIMIT=300
+N=12; FF=7; ROOT=pathlib.Path('/tmp/net'); LIMIT=150
 utc=lambda: datetime.datetime.now(datetime.timezone.utc).strftime('%H:%M:%S')
 def say(*a): print(utc(),*a,flush=True)
 def run(*c,**k): return sp.run([str(x) for x in c],capture_output=True,text=True,**k)

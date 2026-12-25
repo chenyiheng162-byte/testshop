@@ -1,0 +1,32 @@
+name: s1
+on:
+  push:
+    branches: [nf/s1-ci]
+permissions: { contents: read }
+jobs:
+  fast:
+    if: contains(github.event.head_commit.message, '[f')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q >/dev/null && sudo apt-get install -yq qtbase5-dev pkg-config nlohmann-json3-dev libssl-dev >/dev/null
+      - run: bash lab-s1/lab-fast.sh
+  full:
+    if: contains(github.event.head_commit.message, '[full]')
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    timeout-minutes: 150
+    defaults: { run: { shell: bash } }
+    steps:
+      - run: apt-get update -q >/dev/null && apt-get install -yq git ca-certificates >/dev/null
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 5 }
+      - run: bash lab-s1/lab-packages.sh
+      - run: git config --global --add safe.directory '*' && { git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp; }
+      - uses: actions/cache@v4
+        with: { path: ccache, key: "s1-${{ github.run_id }}", restore-keys: "s1-" }
+      - run: CCACHE_DIR="$PWD/ccache" PATH=/usr/lib/ccache:$PATH TIP=$(git rev-parse HEAD~1) BASE=$(git rev-parse HEAD~2) bash lab-s1/lab-full.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: full-logs, path: logs/*.log }

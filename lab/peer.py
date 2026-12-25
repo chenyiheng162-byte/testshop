@@ -178,5 +178,7 @@ if __name__ == "__main__":
     exe = os.path.abspath(sys.argv[1]); VERSION = os.environ["DHT_VERSION"]
     for i in range(int(os.environ.get("ROUNDS", "1"))):
         print("== round", i + 1)
-        scenario(exe, False, False); scenario(exe, True, False); scenario(exe, False, True); rpc(exe)
+        scenario(exe, False, False); scenario(exe, True, False); scenario(exe, False, True); 
+        if os.name != "nt": time.sleep(65)  # the RPC port does not use SO_REUSEADDR on Linux, wait out TIME_WAIT
+        rpc(exe)
     print("passed %d of %d" % (sum(results), len(results))); sys.exit(not all(results))

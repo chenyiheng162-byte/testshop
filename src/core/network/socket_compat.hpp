@@ -10,6 +10,8 @@
 #if defined(_WIN32)
 #include <winsock2.h> // core header for Winsock2
 #include <ws2tcpip.h> // header for TCP/IP protocols
+#include <iphlpapi.h> // header for IP helper functions
+#undef interface // a COM macro that iphlpapi.h brings in. monero has a struct of that name
 #include <sys/types.h> // ssize_t
 #include <cerrno>
 #include <type_traits>

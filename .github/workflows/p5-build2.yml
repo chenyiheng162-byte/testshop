@@ -12,11 +12,11 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     timeout-minutes: 150
-    strategy: { fail-fast: false, matrix: { x: [1, 2, 3, 4, 5, 6] } }
+    strategy: { fail-fast: false, matrix: { x: [1, 2, 3, 4, 5, 6, 7, 8] } }
     steps:
-      # monero is built with -march=native. Programs from the most common (and oldest) runner CPU also run on the others
+      # monero is built with -march=native. Programs from the two oldest runner CPUs run on most of the others
       - id: cpu
-        run: lscpu | grep "Model name"; if lscpu | grep -q "EPYC 7763"; then echo ok=1 >> $GITHUB_OUTPUT; fi
+        run: lscpu | grep "Model name"; if lscpu | grep -q "EPYC 7763"; then echo ok=zen3 >> $GITHUB_OUTPUT; elif lscpu | grep -q "8370C"; then echo ok=cc >> $GITHUB_OUTPUT; fi
       - name: packages
         if: steps.cpu.outputs.ok
         run: |
@@ -34,7 +34,7 @@ jobs:
         run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
       - uses: actions/cache@v4
         if: steps.cpu.outputs.ok
-        with: { path: ~/.cache/ccache, key: "zen3-${{ github.run_id }}-${{ matrix.x }}", restore-keys: zen3- }
+        with: { path: ~/.cache/ccache, key: "${{ steps.cpu.outputs.ok }}-${{ github.run_id }}-${{ matrix.x }}", restore-keys: "${{ steps.cpu.outputs.ok }}-" }
       - name: expat and unbound (README step 3)
         if: steps.cpu.outputs.ok
         run: |
@@ -71,4 +71,4 @@ jobs:
           ls -l ../bin; sha256sum ../bin/*
       - uses: actions/upload-artifact@v4
         if: steps.cpu.outputs.ok
-        with: { name: "p5-bin2-${{ matrix.x }}", path: bin }
+        with: { name: "p5-bin2-${{ steps.cpu.outputs.ok }}-${{ matrix.x }}", path: bin }

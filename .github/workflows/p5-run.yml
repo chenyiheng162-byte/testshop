@@ -32,9 +32,9 @@ jobs:
           sudo sysctl -qw vm.mmap_rnd_bits=28 # AddressSanitizer of 22.04
           chmod +x bin/*; sha256sum bin/*; ldd bin/neroshopd-main | grep 'not found' || true
           sudo mkdir -p /opt/lab; sudo cp bin/* /opt/lab # the nodes get their own /home
-      - run: sudo OFF=${{ matrix.j.off || 1200 }} python3 lab/lab.py /opt/lab ${{ matrix.j.b }} ${{ matrix.j.s }} ${{ matrix.j.sc }} ${{ matrix.j.limit }} /tmp/out
+      - run: sudo SEED_BUILD=${{ matrix.j.seed || 'main' }} OFF=${{ matrix.j.off || 1200 }} python3 lab/lab.py /opt/lab ${{ matrix.j.b }} ${{ matrix.j.s }} ${{ matrix.j.sc }} ${{ matrix.j.limit }} /tmp/out
       - if: always()
         run: sudo chmod -R a+rX /tmp/out || true
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "p5-${{ matrix.j.b }}-${{ matrix.j.s }}-${{ matrix.j.n }}-${{ github.run_attempt }}", path: /tmp/out }
+        with: { name: "p5-${{ matrix.j.b }}-${{ matrix.j.s }}-${{ matrix.j.n }}-${{ matrix.j.d }}", path: /tmp/out }

@@ -1,3 +1,82 @@
-[{"b":"main","s":"main","sc":"ABBBAA","limit":900,"n":1,"run":51738336773,"art":"neroshopd-bin"},
-{"b":"main","s":"main","sc":"CCCDDD","limit":900,"n":2,"run":51738336773,"art":"neroshopd-bin"},
-{"b":"main","s":"main","sc":"ABBBAA","limit":900,"n":3,"run":51738336773,"art":"neroshopd-bin"}]
+[
+{
+"b": "main",
+"s": "main",
+"sc": "AAABBBCCCD",
+"limit": 900,
+"n": 1,
+"d": "a"
+},
+{
+"b": "new",
+"s": "new",
+"sc": "AAABBBCCC",
+"limit": 900,
+"n": 1,
+"d": "a"
+},
+{
+"b": "main",
+"s": "new",
+"sc": "AAABBBCCC",
+"limit": 900,
+"n": 1,
+"d": "a"
+},
+{
+"b": "new",
+"s": "main",
+"sc": "AAABBBCCC",
+"limit": 900,
+"n": 1,
+"d": "a"
+},
+{
+"b": "main",
+"s": "main",
+"sc": "AAABBBCCCD",
+"limit": 900,
+"n": 1,
+"d": "b"
+},
+{
+"b": "new",
+"s": "new",
+"sc": "AAABBBCCC",
+"limit": 900,
+"n": 1,
+"d": "b"
+},
+{
+"b": "main",
+"s": "new",
+"sc": "AAABBBCCC",
+"limit": 900,
+"n": 1,
+"d": "b"
+},
+{
+"b": "new",
+"s": "main",
+"sc": "AAABBBCCC",
+"limit": 900,
+"n": 1,
+"d": "b"
+},
+{
+"b": "main",
+"s": "main",
+"sc": "AAABBBCCCD",
+"limit": 900,
+"n": 1,
+"d": "c"
+},
+{
+"b": "new",
+"s": "new",
+"sc": "AAABBBCCC",
+"limit": 900,
+"n": 1,
+"d": "c"
+}
+]

@@ -185,7 +185,11 @@ uint16_t Socks5Client::reserve_available_port(uint16_t start_port) {
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_port = htons(port);
-        addr.sin_addr.s_addr = INADDR_ANY;//inet_addr("127.0.0.1");
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1"); // Same address and option as in Node::run_tor()
+        
+        // Without this, connections that were still open when the last neroshopd exited block the port for about a minute
+        int opt = 1;
+        setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
         
         if (::bind(sockfd, (sockaddr*)&addr, sizeof(addr)) == 0) {
             socklen_t addrlen = sizeof(addr);

@@ -72,10 +72,10 @@ jobs:
           key: windows-ccache-${{ github.run_id }}
       - name: Package
         run: |
-          mkdir -p dist/neroshop && cd dist/neroshop
+          set -x; mkdir -p dist/neroshop && cd dist/neroshop
           cp ../../build/neroshop.exe ../../build/neroshopd.exe ../../LICENSE .
           strip neroshop.exe neroshopd.exe
-          windeployqt-qt5 --release --no-translations --qmldir ../../qml neroshop.exe
+          windeployqt-qt5 --release --no-translations --no-angle --qmldir ../../qml neroshop.exe
           # windeployqt only knows the Qt files. Add every other library that they and the two programs need
           find . -name '*.exe' -o -name '*.dll' | while read -r file; do ldd "$file" || true; done | awk '/\/ucrt64\/bin\// { print $3 }' | sort -u |
             while read -r lib; do test -e "${lib##*/}" || cp "$lib" .; done

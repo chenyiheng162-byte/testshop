@@ -76,7 +76,7 @@ jobs:
           for r in "all 10" "p2 3" "both 3" "old 3"; do set -- $r
             for i in $(seq $2); do echo "== $1 run $i"; (cd /tmp; sudo -E timeout 600 unshare -mn sh -c "ip link set lo up; mount -t tmpfs tmpfs /home; python3 /tmp/known_peers_test.py /tmp/neroshopd-$1") > /tmp/out/$1-$i.txt 2>&1 || true; grep -E '^(ok|FAIL)|passed|Error' /tmp/out/$1-$i.txt | tail -14; done
           done
-          test $(grep -l '8 of 8\|9 of 9' /tmp/out/all-*.txt | wc -l) = 10
+          test $(grep -l '10 of 10 passed' /tmp/out/all-*.txt | wc -l) = 10
       - name: private I2P network, restart with the seed node offline
         if: matrix.part == 'net'
         timeout-minutes: 40

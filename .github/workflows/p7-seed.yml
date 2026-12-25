@@ -3,18 +3,18 @@ on: { push: { branches: [nf/p7-seed] } }
 permissions: { contents: read }
 jobs:
   seed:
-    name: "seed ${{ matrix.v }} ${{ matrix.r }}"
+    name: "seed ${{ matrix.v }} listings ${{ matrix.bk }} run ${{ matrix.r }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    strategy: { fail-fast: false, matrix: { v: [fin370, base], r: [1, 2, 3] } }
+    strategy: { fail-fast: false, matrix: { v: [fin370, base], bk: [0, 3], r: [1, 2, 3] } }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - run: sudo apt-get update -q && sudo apt-get install -yq libprotobuf-dev protobuf-compiler libssl-dev >/dev/null
-      - run: p7lab/build.sh origin/nf/p7-${{ matrix.v }} out-x; p7lab/build.sh origin/nf/p7-base out-base
-      - run: p7lab/one.sh seed seed x old=out-base/labd hb=40 n=18 k=50 seed=${{ matrix.r }}; grep -aE '^ *[0-9.]+s (node|gone)' run/seed.log
+      - run: p7lab/build.sh origin/nf/p7-${{ matrix.v }} out-x
+      - run: p7lab/one.sh seed seed x bk=${{ matrix.bk }} hb=40 n=18 k=50 seed=${{ matrix.r }}; grep -aE '^ *[0-9.]+s (node|gone)' run/seed.log
       - if: always()
         run: sudo chmod -R a+rX run; sudo rm -rf run/*/*/~; tar czf logs.tgz run
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "p7-seed-${{ matrix.v }}-${{ matrix.r }}", path: logs.tgz }
+        with: { name: "p7-seed-${{ matrix.v }}-${{ matrix.bk }}-${{ matrix.r }}", path: logs.tgz }

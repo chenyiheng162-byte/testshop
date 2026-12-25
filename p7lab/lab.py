@@ -92,7 +92,7 @@ async def main():
         if which=='seed':     # nodes keep arriving at one seed node, some go away without saying goodbye
             alive=[]; res=[]
             async def arrive(i):
-                t=now(); d=D(f'b{i}',OLD,k=3); alive.append(d); ok=await until(lambda:d.joined,120); tj=now()-t
+                t=now(); d=D(f'b{i}',OLD,k=int(o.get('bk',3))); alive.append(d); ok=await until(lambda:d.joined,120); tj=now()-t
                 got=await until(lambda:d.peers>=1,max(0,60-tj)) if i else True
                 failed='failed to ping bootstrap' in d.text(); res.append((i,ok,round(tj,1),got,failed)); say(f'node {i}: join returned {ok} after {tj:.1f}s, has peers {got}, seed ping failed {failed}')
             tasks=[]; i=0
@@ -101,7 +101,7 @@ async def main():
                 if i%4==3:
                     z=random.choice(alive[:-1]); alive.remove(z); DEAD.add(z.addr); z.p.kill(); say('gone',z.nm)
                 if i==N//2:
-                    for j in range(6): tasks.append(asyncio.create_task(arrive(N+j)))
+                    for j in range(6): tasks.append(asyncio.create_task(arrive(N+j))); await asyncio.sleep(.4)
             await asyncio.gather(*tasks); js=sorted(r[2] for r in res)
             say(f'RESULT {len(res)} arrivals, {len(DEAD)} left: join returned {sum(r[1] for r in res)}/{len(res)}, has peers {sum(r[3] for r in res)}/{len(res)}, seed ping failed {sum(r[4] for r in res)}, join seconds median {js[len(js)//2]} max {js[-1]}')
             for wait in (10,120):

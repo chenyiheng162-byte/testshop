@@ -1,5 +1,5 @@
 """Restart a node after its seed node was shut down. Real i2pd routers in a private Docker network (own network id, --internal, no reseed),
-real neroshopd next to them. Usage: sudo python3 lab/lab.py net | run BINARY NAME OUT_DIR"""
+real neroshopd next to them. Usage: sudo python3 lab/lab.py net | run|merge BINARY NAME OUT_DIR"""
 import base64,datetime,hashlib,json,os,pathlib,pty,re,signal,shutil,subprocess as sp,sys,threading,time
 IMG='purplei2p/i2pd@sha256:08846d92c2679a3cb0de761025ff34541f4181b1a0eb251a2e3375e359087e5b' # 3.0.0
 N=12; FF=7; ROOT=pathlib.Path('/tmp/net'); LIMIT=150
@@ -98,6 +98,62 @@ def rep(name,k,binary,out,res):
     finally:
         for x in ('seed','bob','alice'):
             if x in locals() and hasattr(locals()[x],'p'): locals()[x].stop()
+def data_files(n): return list(n.d.rglob('data.sqlite3*'))
+def learned(node,peers,t0,limit):
+    """seconds after t0 until node has logged each peer in its routing table"""
+    got={}
+    while len(got)<len(peers) and time.time()-t0<limit:
+        for p in peers:
+            if p.name not in got and f'{p.addr} added to routing table' in node.text(): got[p.name]=round(time.time()-t0,1)
+        time.sleep(.5)
+    return got
+def newcomer(name,i,binary,out,seed,others,res,k,what):
+    n=Node(name,i,binary,out,seed.addr)
+    for x in (1,2,3):
+        n.start(); got=learned(n,others,n.t,150)
+        if len(got)==len(others): break
+        if x<3: n.stop(); time.sleep(15)
+    res.append((k,what,f'newcomer finds {got or "nobody else"} (start {x})')); say(k,what,'newcomer finds',got,'start',x); n.stop()
+def merge(name,k,binary,out,res):
+    """seed goes first, alice and bob find each other from memory, then the seed comes back: with its database, and with an empty one"""
+    nodes=[]
+    try:
+        seed=Node(f'seed{k}',4*k,binary,out); bob=Node(f'bob{k}',4*k+1,binary,out,seed.addr); alice=Node(f'alice{k}',4*k+2,binary,out,seed.addr); nodes=[seed,bob,alice]
+        seed.start(); assert seed.wait('Listening for I2P',200),'seed has no session'; time.sleep(20)
+        for x in range(1,6):
+            bob.start(); bob.wait('Listening for I2P',200)
+            if learned(seed,[bob],bob.t,60): break
+            bob.stop(); time.sleep(15)
+        else: raise RuntimeError('bob never reached the seed node')
+        for x in range(1,6):
+            alice.start()
+            if alice.finds(bob,90): break
+            alice.stop(); time.sleep(15)
+        else: raise RuntimeError('alice never found bob while the seed node was online')
+        time.sleep(330) # one heartbeat, so that bob has saved alice too
+        seed.stop(); say(k,'seed is down'); bob.stop(); alice.stop(); time.sleep(20)
+        bob.start(); time.sleep(30)
+        for x in (1,2,3):
+            alice.start(); t=alice.finds(bob,150)
+            if t: break
+            alice.stop(); time.sleep(20)
+        res.append((k,'1 seed offline, both restarted',f'alice finds bob after {t} s (start {x})')); say(k,'memory',t,x)
+        assert t,'no connection from memory'
+        time.sleep(30)
+        seed.start(); got=learned(seed,[bob,alice],seed.t,420); res.append((k,'2 seed back WITH its database, 420 s',f'seed has {got or "nobody"}')); say(k,'seed with db has',got)
+        newcomer(f'dave{k}',4*k+3,binary,out,seed,[bob,alice],res,k,'3 then a newcomer')
+        seed.stop()
+        files=data_files(seed); assert files,'no database of the seed found'
+        for f in files: f.unlink()
+        time.sleep(20); seed.start(); got=learned(seed,[bob,alice],seed.t,420); res.append((k,'4 seed back EMPTY, 420 s, nobody restarted',f'seed has {got or "nobody"}')); say(k,'empty seed has',got)
+        newcomer(f'erin{k}',4*k+3,binary,out,seed,[bob,alice],res,k,'5 then a newcomer')
+        alice.stop(); time.sleep(20); alice.start(); t0=alice.t
+        a=learned(alice,[bob],t0,200); s=learned(seed,[alice],t0,200); res.append((k,'6 empty seed, alice restarted once',f'alice finds {a or "not bob"}; seed has {s or "not alice"}')); say(k,'after restart',a,s)
+        newcomer(f'frank{k}',4*k+3,binary,out,seed,[bob,alice],res,k,'7 then a newcomer')
+    except Exception as e: res.append((k,'INCOMPLETE',repr(e)[:1700])); say(name,k,'INCOMPLETE',e)
+    finally:
+        for n in nodes:
+            if hasattr(n,'p'): n.stop()
 def net():
     """can two SAM datagram sessions on different routers reach each other at all?"""
     src='''import socket,sys,time
@@ -119,7 +175,7 @@ def main():
     up()
     if sys.argv[1]=='net': time.sleep(30); sys.exit(0 if net() else 1)
     binary,name,out=pathlib.Path(sys.argv[2]).resolve(),sys.argv[3],pathlib.Path(sys.argv[4]).resolve(); out.mkdir(parents=True,exist_ok=True)
-    time.sleep(60); res=[]; ts=[threading.Thread(target=rep,args=(name,k,binary,out,res)) for k in range(3)]
+    time.sleep(60); res=[]; ts=[threading.Thread(target=merge if sys.argv[1]=='merge' else rep,args=(name,k,binary,out,res)) for k in range(3)]
     for t in ts: t.start(); time.sleep(1)
     for t in ts: t.join()
     print(f'\n==== {name}, limit {LIMIT} s'); bad=False

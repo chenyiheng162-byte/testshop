@@ -6,14 +6,17 @@ permissions:
   contents: read
   actions: read
 env:
-  MAIN: 9192c1302ae93b7efcb91ecfb3741208351eba90
+  P2: 355650c625750156b061a0121bcf84ea916c85f7
+  OLD: 572b2831b60faeee2e85930fbf4e465baffefd53    # previous version of the patch, control
+  I2P: 39982ad177c8ac42b8b67c7a6ba71b12d6750f9e    # 369
   RETRY: 9b1c5246550d24c0a26313c2cac449b90a46b9ff  # 370
-  P2: 572b2831b60faeee2e85930fbf4e465baffefd53
-  I2P: 39982ad177c8ac42b8b67c7a6ba71b12d6750f9e    # 369, without it a node with an i2p.key does not start on i2pd 3.0.0
+  TELL: bc9416dff34b80f6708ed7c2e8b07194c2d78302   # 371
 jobs:
-  build:
+  test:
+    name: ${{ matrix.part }}
+    strategy: { fail-fast: false, matrix: { part: [loop, net] } }
     runs-on: ubuntu-22.04
-    timeout-minutes: 150
+    timeout-minutes: 180
     steps:
       - name: packages
         run: |
@@ -44,13 +47,14 @@ jobs:
           export PATH=/usr/lib/ccache:$PATH
           cd ns/external/monero-cpp/external/monero-project
           make release-static -j4 > /tmp/monero.log 2>&1 || { grep -n 'error\|Error' /tmp/monero.log | head -40; tail -40 /tmp/monero.log; exit 1; }
-      - name: neroshopd (README step 5), six versions
+      - name: neroshopd (README step 5)
         run: |
           export PATH=/usr/lib/ccache:$PATH; mkdir -p bin ns/build; cd ns; git config user.name ci; git config user.email ci@localhost
-          git fetch -q origin fix/330-sam-keepalive-i2pd fix/363-tor-join-and-replies
+          git fetch -q origin fix/330-sam-keepalive-i2pd fix/363-tor-join-and-replies tell-known-peers
           (cd external && cmake . >/dev/null && (make -j4 || make) 2>&1 | grep -v warning | tail -15)
-          for v in "p2 $P2" "both $P2 $RETRY" "i2p $I2P" "i2p-retry $I2P $RETRY" "i2p-p2 $I2P $P2" "i2p-both $I2P $RETRY $P2"; do set -- $v; n=$1; shift
-            git checkout -qf $1; shift; for m in "$@"; do git merge -q --no-edit $m; done; echo "== $n: $(git log --format=%s -4 | tr '\n' '|')"
+          if [ ${{ matrix.part }} = loop ]; then list=("p2 $P2" "both $P2 $RETRY" "all $P2 $I2P $RETRY $TELL" "old $OLD"); else list=("all $P2 $I2P $RETRY $TELL"); fi
+          for v in "${list[@]}"; do set -- $v; n=$1; shift
+            git checkout -qf $1; shift; for m in "$@"; do git merge -q --no-edit $m; done; echo "== $n: $(git log --format=%s -5 | tr '\n' '|')"
             # LAB ONLY: the address of the seed node comes from the environment
             sed -i 's|{ "pbdcncqgmgnan67ej72o7obbuvpy3wd3vhyyh4xty2luxbgmmyaq.b32.i2p",|{ getenv("LAB_SEED") ? getenv("LAB_SEED") : "pbdcncqgmgnan67ej72o7obbuvpy3wd3vhyyh4xty2luxbgmmyaq.b32.i2p",|; s|#include <cstdint>|#include <cstdint>\n#include <cstdlib>|' src/neroshop_config.hpp
             grep -c LAB_SEED src/neroshop_config.hpp
@@ -59,41 +63,29 @@ jobs:
             cp "$(find build -name neroshopd -type f | head -1)" ../bin/neroshopd-$n
           done
           ls -l ../bin; git checkout -qf $P2
-      - uses: actions/upload-artifact@v4
-        with: { name: p2-bin, path: bin }
       - uses: actions/checkout@v4
         with: { path: ci }
-      - name: loopback test with the real neroshopd
+      - name: loopback test with the real neroshopd, repeated
+        if: matrix.part == 'loop'
         run: |
-          cp bin/* ns/tests/known_peers_test.py /tmp/; sudo sysctl -qw vm.mmap_rnd_bits=28; export ASAN_OPTIONS=detect_leaks=0
-          for v in p2 both i2p-both; do echo "== $v"; (cd /tmp; sudo -E unshare -mn sh -c "ip link set lo up; mount -t tmpfs tmpfs /home; python3 /tmp/known_peers_test.py /tmp/neroshopd-$v") 2>&1 | tail -30 | tee /tmp/loop-$v.txt || true; done
-          grep '7 of 7' /tmp/loop-p2.txt && grep '8 of 8' /tmp/loop-both.txt && grep '8 of 8' /tmp/loop-i2p-both.txt
-      - name: private I2P network, i2p-both
-        if: always()
-        timeout-minutes: 30
+          cp bin/* ns/tests/known_peers_test.py /tmp/; sudo sysctl -qw vm.mmap_rnd_bits=28; export ASAN_OPTIONS=detect_leaks=0; mkdir -p /tmp/out
+          for r in "all 10" "p2 3" "both 3" "old 3"; do set -- $r
+            for i in $(seq $2); do echo "== $1 run $i"; (cd /tmp; sudo -E timeout 600 unshare -mn sh -c "ip link set lo up; mount -t tmpfs tmpfs /home; python3 /tmp/known_peers_test.py /tmp/neroshopd-$1") > /tmp/out/$1-$i.txt 2>&1 || true; grep -E '^(ok|FAIL)|passed|Error' /tmp/out/$1-$i.txt | tail -14; done
+          done
+      - name: private I2P network, restart with the seed node offline
+        if: matrix.part == 'net'
+        timeout-minutes: 40
         run: |
-          sudo docker ps -aq | xargs -r sudo docker rm -f >/dev/null; sudo docker network rm i2plab 2>/dev/null || true; sudo rm -rf /tmp/net /tmp/nodes; sudo mkdir -p /opt/lab; sudo cp bin/* /opt/lab
-          sudo python3 ci/lab/lab.py run /opt/lab/neroshopd-i2p-both i2p-both /tmp/out/i2p-both
-      - name: private I2P network, i2p
-        if: always()
-        timeout-minutes: 30
+          sudo mkdir -p /opt/lab; sudo cp bin/* /opt/lab; sudo sysctl -qw vm.mmap_rnd_bits=28
+          sudo python3 ci/lab/lab.py run /opt/lab/neroshopd-all all /tmp/out/restart
+      - name: private I2P network, the seed node comes back
+        if: matrix.part == 'net' && always()
+        timeout-minutes: 75
         run: |
-          sudo docker ps -aq | xargs -r sudo docker rm -f >/dev/null; sudo docker network rm i2plab 2>/dev/null || true; sudo rm -rf /tmp/net /tmp/nodes; sudo mkdir -p /opt/lab; sudo cp bin/* /opt/lab
-          sudo python3 ci/lab/lab.py run /opt/lab/neroshopd-i2p i2p /tmp/out/i2p
-      - name: private I2P network, i2p-p2
-        if: always()
-        timeout-minutes: 30
-        run: |
-          sudo docker ps -aq | xargs -r sudo docker rm -f >/dev/null; sudo docker network rm i2plab 2>/dev/null || true; sudo rm -rf /tmp/net /tmp/nodes; sudo mkdir -p /opt/lab; sudo cp bin/* /opt/lab
-          sudo python3 ci/lab/lab.py run /opt/lab/neroshopd-i2p-p2 i2p-p2 /tmp/out/i2p-p2
-      - name: private I2P network, i2p-retry
-        if: always()
-        timeout-minutes: 30
-        run: |
-          sudo docker ps -aq | xargs -r sudo docker rm -f >/dev/null; sudo docker network rm i2plab 2>/dev/null || true; sudo rm -rf /tmp/net /tmp/nodes; sudo mkdir -p /opt/lab; sudo cp bin/* /opt/lab
-          sudo python3 ci/lab/lab.py run /opt/lab/neroshopd-i2p-retry i2p-retry /tmp/out/i2p-retry
+          sudo docker ps -aq | xargs -r sudo docker rm -f >/dev/null; sudo docker network rm i2plab 2>/dev/null || true; sudo rm -rf /tmp/net /tmp/nodes
+          sudo python3 ci/lab/lab.py merge /opt/lab/neroshopd-all all /tmp/out/merge
       - if: always()
         run: sudo chmod -R a+rX /tmp/out
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: p2-run, path: /tmp/out }
+        with: { name: "p2-${{ matrix.part }}", path: /tmp/out }

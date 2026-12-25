@@ -1,0 +1,65 @@
+name: build-matrix
+# PR #369 plus the commits in lab-build/pr.patch, on the systems the releases are built for and on Arch.
+on:
+  push:
+    branches: [ci/java-i2p]
+    paths: [.github/workflows/build-matrix.yml, 'lab-build/**']
+permissions:
+  contents: read
+env:
+  FIX: 6960eb31ec2421c3c6a95712e028714ebdc1493d
+  MAIN: 9192c1302ae93b7efcb91ecfb3741208351eba90
+jobs:
+  client:
+    name: client ${{ matrix.image }} ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04]
+        image: ['ubuntu:22.04', 'ubuntu:24.04', 'ubuntu:26.04', 'debian:13', 'archlinux:latest', 'fedora:latest']
+        include:
+          - { runner: ubuntu-24.04-arm, image: 'ubuntu:24.04' }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.FIX }}", path: src-new }
+      - name: patch and examples from the issue
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          git -C src-new apply --index ../lab-build/pr.patch
+          mkdir issue && gh api repos/layters/testshop/issues/330 | python3 lab/issue.py issue
+      - name: build and test
+        run: docker run --rm -v "$PWD:/w:ro" "${{ matrix.image }}" bash /w/lab-build/client.sh
+  full:
+    name: full ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ubuntu-24.04-amd64, runner: ubuntu-24.04, image: 'ubuntu:24.04' }
+          - { name: ubuntu-24.04-aarch64, runner: ubuntu-24.04-arm, image: 'ubuntu:24.04' }
+          - { name: ubuntu-26.04-amd64, runner: ubuntu-24.04, image: 'ubuntu:26.04' }
+          - { name: arch-amd64, runner: ubuntu-24.04, image: 'archlinux:latest' }
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    timeout-minutes: 200
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ci }
+      - name: packages (README step 2)
+        run: bash ci/lab-build/packages.sh
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.FIX }}", path: ns, fetch-depth: 0 }
+      - name: submodules
+        run: cd ns && { git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp; }
+      - uses: actions/cache@v4
+        with: { path: ccache, key: "bm-${{ matrix.name }}-${{ github.run_id }}", restore-keys: "bm-${{ matrix.name }}-" }
+      - name: build
+        run: CCACHE_DIR="$PWD/ccache" bash ci/lab-build/full.sh "$PWD/ns" "$PWD/ci/lab-build/pr.patch" "$PWD/logs"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "logs-${{ matrix.name }}", path: logs }

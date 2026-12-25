@@ -251,9 +251,8 @@ void Node::join() {
         }
     }
 
-    // The peers we just found have no reason to ping us (we are now in their routing tables), so tell them what we have
+    // We are already in the routing tables of the nodes we just pinged, so they will not ask us again. Tell them what we have
     for (const auto& weak_node : routing_table->get_nodes()) {
-        if (!running) return;
         if (auto node = weak_node.lock()) announce(*node);
     }
 
@@ -1640,13 +1639,13 @@ void Node::send_map(const std::string& destination, uint16_t port) {
 
 //-----------------------------------------------------------------------------
 
-bool Node::send_map_v2(const std::string& destination, uint16_t port) {
-    if(is_hardcoded()) return true; // Hardcoded nodes cannot run this function
+void Node::send_map_v2(const std::string& destination, uint16_t port, std::unordered_map<std::string, size_t>* announced) {
+    if(is_hardcoded()) return; // Hardcoded nodes cannot run this function
 
     db::Sqlite3 * database = neroshop::get_database();
     if(!database) throw std::runtime_error("database is not opened");
     if(!database->table_exists("hash_table")) {
-        return true; // Table does not exist, exit function
+        return; // Table does not exist, exit function
     }
     // Lock only for raw handle usage
     std::unordered_map<std::string, std::string> hash_table;
@@ -1657,11 +1656,7 @@ bool Node::send_map_v2(const std::string& destination, uint16_t port) {
         sqlite3_stmt * stmt = nullptr;
         if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
             log_error("sqlite3_prepare_v2: {}", std::string(sqlite3_errmsg(database->get_handle())));
-            return false;
-        }
-        // Check if there is any data returned by the statement
-        if(sqlite3_column_count(stmt) > 0) {
-            log_info("{}Sending MAP of hash table from cache ...{}", "\033[35;1m", color_reset);
+            return;
         }
         // Get all table values row by row
         while(sqlite3_step(stmt) == SQLITE_ROW) {
@@ -1683,6 +1678,17 @@ bool Node::send_map_v2(const std::string& destination, uint16_t port) {
         sqlite3_finalize(stmt);
     } // Mutex released here
 
+    // Skip everything that this node has already confirmed
+    if(announced) {
+        for (const auto& [key, value_hash] : *announced) {
+            auto it = hash_table.find(key);
+            if(it != hash_table.end() && std::hash<std::string>{}(it->second) == value_hash) hash_table.erase(it);
+        }
+    }
+    if(hash_table.empty()) return;
+    log_info("{}Sending MAP of hash table from cache ...{}", "\033[35;1m", color_reset);
+    int timeouts = 0;
+
     //-----------------------------------------------------------
     // Transition from nlohmann-json to Protobuf
     //-----------------------------------------------------------
@@ -1698,9 +1704,9 @@ bool Node::send_map_v2(const std::string& destination, uint16_t port) {
     //-----------------------------------------------------------
     // Transition from nlohmann-json to Protobuf
     //-----------------------------------------------------------
-    bool all_received = true;
     #if defined(NEROSHOP_USE_PROTOBUF)
     for (const auto& [key, value] : hash_table) {
+        if(!running || timeouts >= NEROSHOP_DHT_MAX_HEALTH_CHECKS) return; // The rest is sent on a later heartbeat
         (*args_map)["key"] = key;
         (*args_map)["value"] = value;
         std::string transaction_id = generate_transaction_id();
@@ -1727,38 +1733,35 @@ bool Node::send_map_v2(const std::string& destination, uint16_t port) {
             log_error("send_query: {}", e.what());
             std::scoped_lock lock(pending_mutex);
             pending_requests.erase(transaction_id);
-            all_received = false;
             continue;
         }
 
         if (future.wait_for(std::chrono::milliseconds(NEROSHOP_DHT_RECV_TIMEOUT)) != std::future_status::ready) {
             log_warn("send_map_v2: Timeout occurred. No response received for transaction ID: {}", transaction_id);
+            timeouts++;
             std::scoped_lock lock(pending_mutex);
             pending_requests.erase(transaction_id);
-            all_received = false;
             continue;
         }
 
         std::vector<uint8_t> map_response;
         try {
             map_response = future.get();
+            if(announced) (*announced)[key] = std::hash<std::string>{}(value);
         } catch (const std::exception& e) {
             log_error("send_map_v2: Failed to parse future result for node: {}", destination);
         }
     }
     #endif
-    return all_received;
 }
 
 //-----------------------------------------------------------------------------
 
 void Node::announce(Node& peer) {
-    unsigned int revision = data_revision.load();
-    if(peer.announced_revision.load() == revision) return; // This peer already has everything
+    std::unique_lock<std::mutex> lock(peer.announced_mutex, std::try_to_lock);
+    if(!lock.owns_lock()) return; // Another thread is already sending to this peer
 
-    if(send_map_v2(peer.get_address(), peer.get_port())) {
-        peer.announced_revision.store(revision);
-    }
+    send_map_v2(peer.get_address(), peer.get_port(), &peer.announced);
 }
 
 //-----------------------------------------------------------------------------
@@ -2202,7 +2205,6 @@ int Node::cache(const std::string& key, const std::string& value) {
     // If the key already exists, just update the value to the one we tried to insert (excluded.value): https://sqlite.org/lang_upsert.html#examples
     rescode = database->execute_params("INSERT INTO hash_table (key, value) VALUES (?1, ?2) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value;", { key, value });
-    data_revision.fetch_add(1); // Peers will be told about it on the next heartbeat
     return (rescode == SQLITE_OK);
 }
 
@@ -2273,7 +2275,7 @@ void Node::heartbeat() {
                 if (pinged) {
                     node->check_counter.store(0);
                     total_successes += 1; // Count this success
-                    announce(*node); // Only sends something if our data changed
+                    announce(*node); // Only sends what is new since the last time
                 } else {
                     node->check_counter.fetch_add(1);
                     total_failures += 1; // Count this failure

@@ -57,6 +57,10 @@ class Net:
         if os.name != "nt": self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.srv.bind(("127.0.0.1", SOCKS)); self.srv.listen(50)
         threading.Thread(target=self.loop, daemon=True).start()
+    def close(self):
+        try: self.srv.shutdown(socket.SHUT_RDWR)  # on Linux close() alone leaves accept() listening
+        except OSError: pass
+        self.srv.close()
     def loop(self):
         while True:
             try: c, _ = self.srv.accept()
@@ -155,7 +159,7 @@ def scenario(exe, rst, taken):
         ok = wait(lambda: d.p.poll() is not None, 60)
         check("daemon exits when the client " + ("is killed" if rst else "closes"), bool(ok), "exit %s after %.1f s" % (d.p.poll(), time.time() - t))
     finally:
-        d.stop(); net.srv.close()
+        d.stop(); net.close()
         for x in net.inbound.values(): x.close()
         if hold: hold.close()
         if not all(results): print("--- daemon log\n" + d.text()[-6000:])
@@ -167,7 +171,7 @@ def rpc(exe):
             c = connect(50882); body = b'{"jsonrpc":"2.0","method":"nope","params":[],"id":1}'
             c.settimeout(10); c.sendall(b"POST / HTTP/1.1\r\nContent-Length: %d\r\n\r\n" % len(body) + body); return c.recv(4096)
         r = wait(go, 40); check("--rpc answers", bool(r) and r.startswith(b"HTTP/1.1"), r)
-    finally: d.stop(); net.srv.close()
+    finally: d.stop(); net.close()
 
 if __name__ == "__main__":
     exe = os.path.abspath(sys.argv[1]); VERSION = os.environ["DHT_VERSION"]

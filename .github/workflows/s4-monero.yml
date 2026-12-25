@@ -16,9 +16,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
-          install: git make mingw-w64-x86_64-toolchain mingw-w64-x86_64-cmake mingw-w64-x86_64-ccache mingw-w64-x86_64-boost mingw-w64-x86_64-openssl mingw-w64-x86_64-zeromq mingw-w64-x86_64-libsodium mingw-w64-x86_64-hidapi mingw-w64-x86_64-protobuf mingw-w64-x86_64-libusb mingw-w64-x86_64-unbound
+          install: git make mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ccache mingw-w64-ucrt-x86_64-boost mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-zeromq mingw-w64-ucrt-x86_64-libsodium mingw-w64-ucrt-x86_64-hidapi mingw-w64-ucrt-x86_64-protobuf mingw-w64-ucrt-x86_64-libusb mingw-w64-ucrt-x86_64-unbound
       - run: |
           pacman -Q | grep -E 'boost|openssl|gcc |protobuf|unbound|headers' ; nproc
           git submodule update --init external/monero-cpp && cd external/monero-cpp && git submodule update --init external/monero-project && cd external/monero-project && git submodule update --init --recursive --depth 1 || git submodule update --init --recursive
@@ -29,7 +29,7 @@ jobs:
       - run: |
           ccache --max-size=600M
           cd external/monero-cpp/external/monero-project && mkdir -p build/release && cd build/release
-          cmake -G "MSYS Makefiles" -D STATIC=ON -D ARCH="x86-64" -D BUILD_64=ON -D CMAKE_BUILD_TYPE=Release -D BUILD_TAG="win-x64" -D CMAKE_TOOLCHAIN_FILE=../../cmake/64-bit-toolchain.cmake -D MSYS2_FOLDER=$(cd ${MINGW_PREFIX}/.. && pwd -W) -D USE_CCACHE=ON ../.. > cmake.log 2>&1 || { tail -60 cmake.log; exit 1; }
+          cmake -G "MSYS Makefiles" -D STATIC=ON -D ARCH="x86-64" -D BUILD_64=ON -D CMAKE_BUILD_TYPE=Release -D BUILD_TAG="win-x64" -D USE_CCACHE=ON ../.. > cmake.log 2>&1 || { tail -60 cmake.log; exit 1; }
           grep -iE 'boost|trezor|protobuf|ccache' cmake.log
           cat src/wallet/CMakeFiles/wallet_merged.dir/link.txt 2>/dev/null; cat src/simplewallet/CMakeFiles/simplewallet.dir/link*.txt src/simplewallet/CMakeFiles/simplewallet.dir/*.rsp 2>/dev/null
           make -k -j4 wallet wallet_merged rpc_base net lmdb easylogging hardforks device_trezor multisig version randomx blocks checkpoints 2>&1 | tee make.log | grep -E 'Built target|error|Error' ; test ${PIPESTATUS[0]} = 0 || { grep -n -A6 'error' make.log | head -120; exit 1; }

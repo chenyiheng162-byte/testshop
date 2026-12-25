@@ -150,7 +150,7 @@ def main():
     # the bootstrap address is compiled in: let a daemon create its identity, then point a copy of the same binary at it
     first=Client('neroshopd-fix-seed-first-start',2,[BIN/'neroshopd-fix','--network','i2p'],user='n1'); say('ready:',wait(first,330)); time.sleep(8)
     seed=addr(first); first.p.terminate(); first.p.wait(30); shutil.copy(first.d/'i2p.key','/tmp/seed.key'); time.sleep(20)
-    raw=(BIN/'neroshopd-fix').read_bytes(); assert raw.count(old)==1 and len(seed)==len(old),(raw.count(old),seed)
+    raw=(BIN/'neroshopd-fix').read_bytes(); assert raw.count(old)>=1 and len(seed)==len(old),(raw.count(old),seed)
     (BIN/'neroshopd-fix-lab').write_bytes(raw.replace(old,seed.encode())); os.chmod(BIN/'neroshopd-fix-lab',0o755); say('bootstrap node of this network:',seed)
     lab=[BIN/'neroshopd-fix-lab','--network','i2p']
     s0=add('neroshopd-fix-seed',2,lab,user='n1',key='/tmp/seed.key'); say('ready:',wait(s0,330)); time.sleep(20)

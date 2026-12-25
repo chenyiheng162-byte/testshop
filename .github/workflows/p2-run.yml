@@ -12,6 +12,19 @@ env:
   P2: a951b071424b86455e1544577f1ecfc9785f4be5
   BOTH: a7038124ea604ffdce003b868a7a6b345268dcde
 jobs:
+  loopback:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: 572b2831b60faeee2e85930fbf4e465baffefd53 }
+      - uses: actions/download-artifact@v4
+        with: { name: p2-bin, path: bin, run-id: 51818270241, github-token: "${{ github.token }}" }
+      - run: |
+          sudo apt-get update -q; sudo apt-get install -yq tor libzmq5 libunbound8 libsodium23 libunwind8 libhidapi-libusb0 libusb-1.0-0 libprotobuf-dev libpgm-5.3-0 libboost-all-dev libnorm-dev >/dev/null
+          sudo sysctl -qw vm.mmap_rnd_bits=28; chmod +x bin/*; cp bin/* tests/known_peers_test.py /tmp/; export ASAN_OPTIONS=detect_leaks=0
+          for v in main p2 both; do echo "== $v"; (cd /tmp; sudo -E unshare -mn sh -c "ip link set lo up; mount -t tmpfs tmpfs /home; python3 /tmp/known_peers_test.py /tmp/neroshopd-$v") 2>&1 | tail -40 | tee /tmp/loop-$v.txt || true; done
+          grep '7 of 7' /tmp/loop-p2.txt && grep '8 of 8' /tmp/loop-both.txt
   run:
     runs-on: ubuntu-22.04
     timeout-minutes: 45

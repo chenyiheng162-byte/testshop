@@ -1,6 +1,6 @@
 """Restart a node after its seed node was shut down. Real i2pd routers in a private Docker network (own network id, --internal, no reseed),
 real neroshopd next to them. Usage: sudo python3 lab/lab.py net | run BINARY NAME OUT_DIR"""
-import base64,datetime,hashlib,json,os,pathlib,re,signal,shutil,subprocess as sp,sys,threading,time
+import base64,datetime,hashlib,json,os,pathlib,pty,re,signal,shutil,subprocess as sp,sys,threading,time
 IMG='purplei2p/i2pd@sha256:08846d92c2679a3cb0de761025ff34541f4181b1a0eb251a2e3375e359087e5b' # 3.0.0
 N=12; FF=7; ROOT=pathlib.Path('/tmp/net'); LIMIT=300
 utc=lambda: datetime.datetime.now(datetime.timezone.utc).strftime('%H:%M:%S')
@@ -52,9 +52,14 @@ class Node:
         s.name,s.i,s.bin,s.out,s.n=name,i,binary,out,0; s.d=pathlib.Path('/tmp/nodes')/name; (s.d/'root').mkdir(parents=True)
         s.key,s.addr=newkey(i); (s.d/'i2p.key').write_text(s.key); s.seed=seed or s.addr
     def start(s):
-        s.n+=1; s.log=s.out/f'{s.name}-{s.n}.log'; f=open(s.log,'wb'); s.t=time.time()
-        s.p=sp.Popen(ns(s.i,'unshare','-m','sh','-c',f'mount --bind {s.d} /home && cd /home && exec {s.bin} --network=i2p'),stdout=f,stderr=sp.STDOUT,env=dict(os.environ,LAB_SEED=s.seed,ASAN_OPTIONS='detect_leaks=0'))
-        say('start',s.name,f'({s.n})'); return s
+        s.n+=1; s.log=s.out/f'{s.name}-{s.n}.log'; f=open(s.log,'wb',0); m,t=pty.openpty(); s.t=time.time() # a file would make neroshopd buffer its output
+        s.p=sp.Popen(ns(s.i,'unshare','-m','sh','-c',f'mount --bind {s.d} /home && cd /home && exec {s.bin} --network=i2p'),stdout=t,stderr=t,env=dict(os.environ,LAB_SEED=s.seed,ASAN_OPTIONS='detect_leaks=0'))
+        os.close(t); threading.Thread(target=s.copy,args=(m,f),daemon=True).start(); say('start',s.name,f'({s.n})'); return s
+    def copy(s,m,f):
+        try:
+            while b:=os.read(m,65536): f.write(b)
+        except OSError: pass
+        os.close(m)
     def text(s): return ANSI.sub('',s.log.read_text(errors='replace'))
     def wait(s,what,limit):
         while time.time()-s.t<limit:

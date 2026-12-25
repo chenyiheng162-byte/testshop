@@ -41,11 +41,29 @@ def public():
     th=threading.Thread(target=lambda:res.update(online=probe(SEED.decode(),600)),daemon=True); th.start()
     p=start('node-public',exe); got=wait(lambda:f'RECEIVED from {SEED.decode()}' in log(p),600); th.join(200)
     say('RESULT public seed node reachable for a separate Tor:',res.get('online')); say('RESULT public seed node answered a fresh node:',got,f'after {time.time()-t:.0f}s'); interesting(p)
+def seed():
+    """two fresh nodes and the project's own seed node, unmodified binary"""
+    s=SEED.decode(); say('system:',run('docker','exec','probe','sh','-c','. /etc/os-release; echo $PRETTY_NAME $(uname -m); tor --version|head -1').stdout.replace('\n',' | '))
+    b=start('node-b',exe); c=start('node-c',exe); t=time.time(); first={}; peer={}
+    def done():
+        for n in (b,c):
+            l=log(n)
+            if f'RECEIVED from {s}' in l: first.setdefault(n,round(time.time()-t))
+            if 'added to routing table' in l: peer.setdefault(n,round(time.time()-t))
+        return len(first)==2 and len(peer)==2
+    threading.Thread(target=lambda:say('RESULT seed node reachable for a separate Tor:',probe(s,60)),daemon=True).start()
+    wait(done,480); time.sleep(30); done()
+    for n in (b,c):
+        l=log(n); j=l.count('Joining neroshop network'); f=l.count(f'failed to ping bootstrap node {s}')
+        say('RESULT',n,onion(n),'| packet from the seed node after:',first.get(n),'s | joins:',j,'| joins without an answer from the seed node in time:',f,'| first peer after:',peer.get(n),'s | peers added:',l.count('added to routing table'),'|',alive(n))
+    say('RESULT b and c found each other:',added(b,onion(c)) or added(c,onion(b)))
+    for n in (b,c): print(f'---- raw log of {n}'); print('\n'.join(repr(x)[1:-1][:300] for x in log(n)[max(log(n).find('Node ID'),0):].splitlines()[:150]),flush=True)
 def main():
     r=run('docker','run','--rm','-v',f'{exe}:/neroshopd:ro','lab','ldd','/neroshopd'); assert r.returncode==0 and 'not found' not in r.stdout,r.stdout+r.stderr
     r=run('docker','run','-d','--init','--user','n','--name','probe','lab','tor','--SocksPort','9060 ExtendedErrors','--DataDirectory','/tmp/t','--Log','notice stdout'); assert r.returncode==0,r.stderr
     assert wait(lambda:'Bootstrapped 100%' in log('probe'),300),log('probe'); say('Tor works on this machine')
     if sys.argv[3:] and sys.argv[3].startswith('public'): return public()
+    if sys.argv[3:] and sys.argv[3].startswith('seed'): return seed()
     s=start('node-seed',exe); assert wait(lambda:onion(s),120),(alive(s),log(s)[-3000:])
     addr=onion(s); raw=exe.read_bytes(); assert raw.count(SEED)>=1
     lab=out.parent/'neroshopd-lab'; lab.write_bytes(raw.replace(SEED,addr.encode())); os.chmod(lab,0o755)

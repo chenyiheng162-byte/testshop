@@ -84,12 +84,12 @@ void TorManager::create_torrc(const std::string& torrc_path, const std::string& 
     if (!file_empty) {
         torrc_file << "\n";
     } else {
-        torrc_file << "DataDirectory " << torrc_dir_path(data_dir) << "\n"; // ~/.config/neroshop/tor/data
+        torrc_file << "DataDirectory " << torrc_dir_path(data_dir.string()) << "\n"; // ~/.config/neroshop/tor/data
         torrc_file << "SocksPort 127.0.0.1:" << socks_port << "\n"; // For outgoing connections
         torrc_file << "ControlPort 127.0.0.1:" << control_port << "\n"; // Optional: for control (GETINFO queries, etc.)
         torrc_file << "CookieAuthentication 1\n"; // ~/.config/neroshop/tor/control_auth_cookie ("locks" the control port)
         torrc_file << "Log notice stdout\n";
-        torrc_file << "Log notice file " << torrc_dir_path(data_dir / "tor.log") << "\n";
+        torrc_file << "Log notice file " << torrc_dir_path((data_dir / "tor.log").string()) << "\n";
         torrc_file << "\n"; // For readability and separating each local user's hidden service
     }
     torrc_file << "HiddenServiceDir " << torrc_dir_path(hidden_service_dir) << "\n";
@@ -259,12 +259,12 @@ void TorManager::add_hidden_service(const std::string& hidden_service_dir, uint1
     if (!file_empty) {
         torrc_file << "\n";
     } else {
-        torrc_file << "DataDirectory " << torrc_dir_path(data_dir) << "\n"; // ~/.config/neroshop/tor/data
+        torrc_file << "DataDirectory " << torrc_dir_path(data_dir.string()) << "\n"; // ~/.config/neroshop/tor/data
         torrc_file << "SocksPort 127.0.0.1:" << socks_port << "\n"; // For outgoing connections
         torrc_file << "ControlPort 127.0.0.1:" << control_port << "\n"; // Optional: for control (GETINFO queries, etc.)
         torrc_file << "CookieAuthentication 1\n"; // ~/.config/neroshop/tor/control_auth_cookie ("locks" the control port)
         torrc_file << "Log notice stdout\n";
-        torrc_file << "Log notice file " << torrc_dir_path(data_dir / "tor.log") << "\n";
+        torrc_file << "Log notice file " << torrc_dir_path((data_dir / "tor.log").string()) << "\n";
         torrc_file << "\n"; // For readability and separating each local peer's hidden service
     }
     torrc_file << "HiddenServiceDir " << torrc_dir_path(hidden_service_dir) << "\n";

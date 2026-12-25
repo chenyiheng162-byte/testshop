@@ -33,10 +33,10 @@ index 867bcd1..9f3e2e2 100644
      mutable std::shared_mutex listing_mutex;
      mutable std::shared_mutex order_mutex;
 diff --git a/src/core/protocol/p2p/node.cpp b/src/core/protocol/p2p/node.cpp
-index 6fb1670..9f4364f 100644
+index 2f0c28c..eea211a 100644
 --- a/src/core/protocol/p2p/node.cpp
 +++ b/src/core/protocol/p2p/node.cpp
-@@ -1634,110 +1634,117 @@ void Node::send_map(const std::string& destination, uint16_t port) {
+@@ -1623,110 +1623,118 @@ void Node::send_map(const std::string& destination, uint16_t port) {
  
  //-----------------------------------------------------------------------------
  
@@ -141,13 +141,14 @@ index 6fb1670..9f4364f 100644
 +                    reply.get();
 +                    node->announce_misses = 0;
 +                    continue;
-+                } catch (const std::future_error& e) {} // Another query took over the tid
++                } catch (const std::future_error& e) {} // Another query took over the tid, so it is not ours to erase
++            } else {
++                std::scoped_lock lock(pending_mutex);
++                pending_requests.erase(tid);
 +            }
 +            log_warn("announce: No reply from {}", node->get_address());
 +            node->announce_misses++;
 +            node->unconfirmed.push_back(key);
-+            std::scoped_lock lock(pending_mutex);
-+            pending_requests.erase(tid);
 +        }
  
 -    //-----------------------------------------------------------
@@ -238,7 +239,7 @@ index 6fb1670..9f4364f 100644
  }
  
  //-----------------------------------------------------------------------------
-@@ -2181,6 +2188,10 @@ int Node::cache(const std::string& key, const std::string& value) {
+@@ -2170,6 +2178,10 @@ int Node::cache(const std::string& key, const std::string& value) {
      // If the key already exists, just update the value to the one we tried to insert (excluded.value): https://sqlite.org/lang_upsert.html#examples
      rescode = database->execute_params("INSERT INTO hash_table (key, value) VALUES (?1, ?2) "
          "ON CONFLICT(key) DO UPDATE SET value = excluded.value;", { key, value });
@@ -249,7 +250,7 @@ index 6fb1670..9f4364f 100644
      return (rescode == SQLITE_OK);
  }
  
-@@ -2250,6 +2261,7 @@ void Node::heartbeat() {
+@@ -2239,6 +2251,7 @@ void Node::heartbeat() {
  
                  if (pinged) {
                      node->check_counter.store(0);
@@ -257,7 +258,7 @@ index 6fb1670..9f4364f 100644
                      total_successes += 1; // Count this success
                  } else {
                      node->check_counter.fetch_add(1);
-@@ -2342,11 +2354,20 @@ void Node::on_ping(const std::vector<uint8_t>& buffer, const std::string& sender
+@@ -2331,11 +2344,20 @@ void Node::on_ping(const std::vector<uint8_t>& buffer, const std::string& sender
          bool has_node = routing_table->has_node(sender_id);
          if (!has_node && !is_hardcoded(sender_addr, sender_port)) { // Exclude seed nodes from routing table
              auto node_that_pinged = std::make_unique<Node>(sender_addr, sender_port);
@@ -281,7 +282,7 @@ index 6fb1670..9f4364f 100644
          }
      }
      #endif
-@@ -2446,6 +2467,7 @@ void Node::run() {
+@@ -2435,6 +2457,7 @@ void Node::run() {
  
      std::thread heartbeat_thread(&Node::heartbeat, this);
      std::thread refresh_thread(&Node::refresh, this);
@@ -289,7 +290,7 @@ index 6fb1670..9f4364f 100644
  
      switch (Node::network_type_) {
          case NetworkType::I2P:
-@@ -2463,6 +2485,7 @@ void Node::run() {
+@@ -2452,6 +2475,7 @@ void Node::run() {
  
      heartbeat_thread.join();
      refresh_thread.join();

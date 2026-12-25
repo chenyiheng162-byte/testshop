@@ -16,7 +16,9 @@ sp.run(['docker','build','-t','lab',str(pathlib.Path(__file__).parent)],check=Tr
 def start(name,binary):
     os.chmod(binary,0o755)
     r=run('docker','run','-d','-t','--init','--user','n','--name',name,'-v',f'home-{name}:/home/n','-v',f'{binary}:/neroshopd:ro','lab','/neroshopd','--network','tor'); assert r.returncode==0,r.stderr
-    say('start',name); time.sleep(8); assert alive(name).startswith('running'),(name,alive(name),log(name)[-3000:])
+    say('start',name); time.sleep(8); st=alive(name)
+    if st=='exited 132': sys.exit('NO RESULT: the binary was built for another CPU (SIGILL)')
+    assert st.startswith('running'),(name,st,log(name)[-3000:])
     return name
 def log(n): r=run('docker','logs',n); return clean(r.stdout+r.stderr)
 def alive(n): return run('docker','inspect','-f','{{.State.Status}} {{.State.ExitCode}}',n).stdout.strip()
@@ -43,7 +45,7 @@ def main():
     r=run('docker','run','--rm','-v',f'{exe}:/neroshopd:ro','lab','ldd','/neroshopd'); assert r.returncode==0 and 'not found' not in r.stdout,r.stdout+r.stderr
     r=run('docker','run','-d','--init','--user','n','--name','probe','lab','tor','--SocksPort','9060 ExtendedErrors','--DataDirectory','/tmp/t','--Log','notice stdout'); assert r.returncode==0,r.stderr
     assert wait(lambda:'Bootstrapped 100%' in log('probe'),300),log('probe'); say('Tor works on this machine')
-    if 'public' in sys.argv[3:]: return public()
+    if sys.argv[3:] and sys.argv[3].startswith('public'): return public()
     s=start('node-seed',exe); assert wait(lambda:onion(s),120),(alive(s),log(s)[-3000:])
     addr=onion(s); raw=exe.read_bytes(); assert raw.count(SEED)>=1
     lab=out.parent/'neroshopd-lab'; lab.write_bytes(raw.replace(SEED,addr.encode())); os.chmod(lab,0o755)

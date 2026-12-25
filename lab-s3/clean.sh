@@ -29,7 +29,7 @@ docker run --rm -v /tmp/dl:/dl:ro img-full bash /dl/ldd.sh $F > $O/missing-libs.
 echo "== missing libraries:"; cat $O/missing-libs.txt
 app() { # image name
   docker rm -f app >/dev/null 2>&1
-  docker run -d --name app --network none --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor:unconfined \
+  docker run -d -t --name app --network none --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor:unconfined \
     -u u -w /home/u -e HOME=/home/u -e DISPLAY=:9 -v /tmp/.X11-unix:/tmp/.X11-unix -v /tmp/dl:/dl:ro $1 \
     bash -c "cp /dl/$F . && $run" >/dev/null
   sleep 45

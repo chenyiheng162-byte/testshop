@@ -8,7 +8,7 @@ o=dict(a.split('=') for a in sys.argv[5:]); N=int(o.get('n',19)); K=int(o.get('k
 MAXFRAME=int(o.get('maxframe',0)); random.seed(int(o.get('seed',1)))
 T0=time.time(); now=lambda:time.time()-T0
 def say(*a): print(f'{now():7.1f}s',*a,flush=True)
-name={SEED:'seed'}; ev=[] # (t, src, dst, kind, key, size, lost)
+name={SEED:'seed'}; DEAD=set(); HANG=float(o.get('hang',30)); ev=[] # (t, src, dst, kind, key, size, lost)
 KEY=re.compile(rb'\n\x03key\x12@([0-9a-f]{64})')
 async def pipe(r,w,dst):
     buf=b''; q=asyncio.Queue()
@@ -38,6 +38,7 @@ async def serve(r,w):
     try:
         await r.readexactly(3); w.write(b'\5\0'); h=await r.readexactly(5); host=(await r.readexactly(h[4])).decode(); port=int.from_bytes(await r.readexactly(2),'big')
         await asyncio.sleep(DELAY*2)
+        if host in DEAD: await asyncio.sleep(HANG); w.write(b'\5\4\0\1'+bytes(6)); await w.drain(); w.close(); return
         try: r2,w2=await asyncio.open_connection('127.0.0.1',port)
         except OSError: w.write(b'\5\4\0\1'+bytes(6)); await w.drain(); w.close(); return
         w.write(b'\5\0\0\1'+bytes(6)); await asyncio.gather(pipe(r,w2,name.get(host,'?')),pipe(r2,w,'back'))
@@ -82,12 +83,30 @@ async def main():
         except OSError: return False
         finally: k.close()
     assert await until(free,90),'port busy'
-    seed=D('seed',OLD); ok=await until(lambda:'seed=1' in seed.text(),10); say('seed',ok); assert ok,'seed port busy'
+    seed=D('seed',exe,k=K) if which=='seed' else D('seed',OLD); ok=await until(lambda:'seed=1' in seed.text(),10); say('seed',ok); assert ok,'seed port busy'
     async def buyers(n,x=exe,k=0,gap=.6):
         l=[]
         for i in range(n): l.append(D(f'b{i}',x,k)); await asyncio.sleep(gap)
         return l
     try:
+        if which=='seed':     # nodes keep arriving at one seed node, some go away without saying goodbye
+            alive=[]; res=[]
+            async def arrive(i):
+                t=now(); d=D(f'b{i}',OLD,k=3); alive.append(d); ok=await until(lambda:d.joined,120); tj=now()-t
+                got=await until(lambda:d.peers>=1,max(0,60-tj)) if i else True
+                failed='failed to ping bootstrap' in d.text(); res.append((i,ok,round(tj,1),got,failed)); say(f'node {i}: join returned {ok} after {tj:.1f}s, has peers {got}, seed ping failed {failed}')
+            tasks=[]; i=0
+            for i in range(N):
+                tasks.append(asyncio.create_task(arrive(i))); await asyncio.sleep(random.uniform(1,10))
+                if i%4==3:
+                    z=random.choice(alive[:-1]); alive.remove(z); DEAD.add(z.addr); z.p.kill(); say('gone',z.nm)
+                if i==N//2:
+                    for j in range(6): tasks.append(asyncio.create_task(arrive(N+j)))
+            await asyncio.gather(*tasks); js=sorted(r[2] for r in res)
+            say(f'RESULT {len(res)} arrivals, {len(DEAD)} left: join returned {sum(r[1] for r in res)}/{len(res)}, has peers {sum(r[3] for r in res)}/{len(res)}, seed ping failed {sum(r[4] for r in res)}, join seconds median {js[len(js)//2]} max {js[-1]}')
+            for wait in (10,120):
+                await asyncio.sleep(wait); i=N+6+(wait>10); await arrive(i); r=res[-1]
+                say(f'RESULT probe after {wait}s quiet: join {r[2]}s, has peers {r[3]}, seed ping failed {r[4]}, seed alive {seed.p.poll() is None}')
         if which=='add':      # N buyers online, a seller with K listings joins, later adds one
             bs=await buyers(N,OLD); await until(lambda:all(d.joined for d in bs),60); await asyncio.sleep(3); a=now(); s=D('s1',k=K); await until(lambda:s.joined or s.p.poll() is not None,600); say(f'RESULT join() returned after {now()-a:.1f}s, peers {s.peers}')
             ok=await until(lambda:all(b.listings>=K for b in bs),float(o.get('wait',600))); say(f'RESULT all {N} buyers have {K}:',ok,f'after {now()-a:.1f}s',sorted(b.listings for b in bs)); summary('first announcement',a)

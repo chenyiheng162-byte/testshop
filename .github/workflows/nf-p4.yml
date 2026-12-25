@@ -18,5 +18,6 @@ jobs:
           mkdir -p build/pb; protoc -Iproto --cpp_out=build/pb proto/message.proto
       # monero-cpp is replaced by the stub in ci/shim: this only checks that the changed files compile with g++
       - run: |
-          F="-std=c++17 -O1 -w -DNEROSHOP_USE_PROTOBUF -Ibuild/pb -Isrc -Iproto -Ici/shim -Iexternal/json/single_include -Iexternal/fmt/include -Iexternal/subprocess.h -Iexternal/sqlite -Iexternal/stduuid/include"
-          for f in src/core/protocol/p2p/node.cpp src/core/network/socks5_client.cpp; do g++ $F -c $f -o /dev/null && echo "$f compiles"; done
+          set -e
+          F="-include random -include csignal -std=c++17 -O1 -w -DNEROSHOP_USE_PROTOBUF -Ibuild/pb -Isrc -Iproto -Ici/shim -Iexternal/json/single_include -Iexternal/fmt/include -Iexternal/subprocess.h -Iexternal/sqlite -Iexternal/stduuid/include"
+          for f in src/core/protocol/p2p/node.cpp src/core/network/socks5_client.cpp; do g++ $F -c $f -o /dev/null; echo "$f compiles"; done

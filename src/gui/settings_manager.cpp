@@ -101,6 +101,9 @@ void SettingsManager::initializeDefaults() {
     if (!m_settings.contains("preferred_currency")) {
         m_settings.setValue("preferred_currency", "USD");
     }
+    if (!m_settings.contains("price_source")) {
+        m_settings.setValue("price_source", "Automatic");
+    }
     if (!m_settings.contains("dark_theme")) {
         m_settings.setValue("dark_theme", true);
     }

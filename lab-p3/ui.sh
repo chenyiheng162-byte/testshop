@@ -1,7 +1,7 @@
 # CI only: real GUI under Xvfb. No tor and no neroshopd here, so nothing joins the p2p network
 export DISPLAY=:9 HOME=$PWD/home LIBGL_ALWAYS_SOFTWARE=1 ASAN_OPTIONS=detect_leaks=0
 printf "#!/bin/sh\nexec sleep 600\n" > bin/neroshopd; chmod +x bin/neroshopd
-mkdir -p home shots; chmod +x bin/neroshop; Xvfb :9 -screen 0 1400x900x24 >/dev/null 2>&1 & sleep 2; openbox >/dev/null 2>&1 & sleep 1
+mkdir -p home/.config home/.local/share shots; chmod +x bin/neroshop; Xvfb :9 -screen 0 1400x900x24 >/dev/null 2>&1 & sleep 2; openbox >/dev/null 2>&1 & sleep 1
 C=$HOME/.config/neroshop/neroshop.conf
 shot() { import -window root shots/$1.png; }
 start() { (cd bin && exec ./neroshop) > shots/$1.log 2>&1 & P=$!; sleep 15; kill -0 $P && echo "running $1" || { echo "DIED $1"; tail -30 shots/$1.log; }; }

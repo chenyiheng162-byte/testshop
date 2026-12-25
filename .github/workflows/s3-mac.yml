@@ -23,7 +23,7 @@ jobs:
           echo "LIBRARY_PATH=$BP/opt/openssl@3/lib:$BP/lib" >> $GITHUB_ENV
           echo "BV=$(brew list --versions boost | tr ' ' -)" >> $GITHUB_ENV
       - run: git submodule update --init --recursive --depth 1 external/monero-cpp
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: m
         with:
           path: |
@@ -43,6 +43,13 @@ jobs:
           cmake -S . -B build/release -DSTATIC=ON -DARCH=armv8-a -DBUILD_64=ON -DCMAKE_BUILD_TYPE=Release -DUSE_DEVICE_TREZOR=OFF -DOPENSSL_ROOT_DIR=$OPENSSL_ROOT_DIR -DUNBOUND_ROOT=$HOME/unbound -DCMAKE_PREFIX_PATH=$HOME/unbound > /tmp/mc.log 2>&1 || { tail -40 /tmp/mc.log; exit 1; }
           grep -i 'unbound\|boost\|openssl' /tmp/mc.log
           cmake --build build/release -j3 --target wallet cryptonote_protocol > /tmp/m.log 2>&1 || { grep -n 'error' /tmp/m.log | head -40; tail -40 /tmp/m.log; exit 1; }
+      - uses: actions/cache/save@v4
+        if: steps.m.outputs.cache-hit != 'true'
+        with:
+          path: |
+            external/monero-cpp/external/monero-project/build
+            ~/unbound
+          key: ${{ steps.m.outputs.cache-primary-key }}
       - name: external
         run: |
           cd external; cmake . -DCMAKE_BUILD_TYPE=Release > /tmp/e.log 2>&1 || { tail -30 /tmp/e.log; exit 1; }

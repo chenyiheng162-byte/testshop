@@ -670,7 +670,7 @@ endif()
 if(Qt5_FOUND)
     if(NEROSHOP_BUILD_GUI AND NEROSHOP_USE_QT)
         # Some Linux distros require Qt::Widgets due to the lack of a native platform file dialog implementation
-        if(NEROSHOP_USE_QT_WIDGETS OR ${CMAKE_SYSTEM_NAME} MATCHES "Linux")
+        if(NEROSHOP_USE_QT_WIDGETS OR ${CMAKE_SYSTEM_NAME} MATCHES "Linux|Darwin")
             message(STATUS "Using Qt5::Widgets")
             target_compile_definitions(${neroshop_gui} PRIVATE NEROSHOP_USE_QT_WIDGETS)
             find_package(Qt5 COMPONENTS Widgets)

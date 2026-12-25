@@ -6,7 +6,7 @@ B  the buyer is online first, then a seller with a listing from an earlier sessi
 C  both are online and the buyer has listing 1, then the seller adds listing 2
 D  like C, but the seller restarts 20 s after adding listing 2
 R  like D, and the buyer asks for listing 1 as soon as the seller is back, then every 20 s until it gets it (720 s at most)
-S  like R, but the seller has been online for 180 s more when it is stopped
+S  like R, but the seller has been online for SLONG-20 s more when it is stopped (env, default 200). 200 puts the restart on the seed's 300 s heartbeat
 T  like R, but the buyer asks for the first time when the restarted seller has received a datagram
 E  like D, but the seller stays offline for OFF seconds (env, default 1200)
 A listing goes in through the daemon's IPC port, like from the GUI. "Seen" is the query of Backend::getListings() on the buyer's
@@ -16,7 +16,7 @@ import base64,datetime,hashlib,json,os,pathlib,pty,re,signal,sqlite3,subprocess 
 HERE=pathlib.Path(__file__).resolve().parent; sys.path.insert(0,str(HERE)); import moneysig
 IMG='purplei2p/i2pd@sha256:08846d92c2679a3cb0de761025ff34541f4181b1a0eb251a2e3375e359087e5b' # 3.0.0
 BIN,VB,VS,SC,LIMIT,OUT=pathlib.Path(sys.argv[1]).resolve(),sys.argv[2],sys.argv[3],sys.argv[4],int(sys.argv[5]),pathlib.Path(sys.argv[6]).resolve()
-SEED=os.environ.get('SEED_BUILD','main'); LEVEL=os.environ.get('I2PD_LOG','info'); OFF=int(os.environ.get('OFF','1200')); FF=7; N=max(12,3*len(SC)); ROOT=pathlib.Path('/tmp/net'); PIDS={}; LOCK=threading.Lock()
+SEED=os.environ.get('SEED_BUILD','main'); LEVEL=os.environ.get('I2PD_LOG','info'); OFF=int(os.environ.get('OFF','1200')); SLONG=int(os.environ.get('SLONG','200')); FF=7; N=max(12,3*len(SC)); ROOT=pathlib.Path('/tmp/net'); PIDS={}; LOCK=threading.Lock()
 utc=lambda: datetime.datetime.now(datetime.timezone.utc).strftime('%H:%M:%S')
 def say(*a):
     with LOCK: print(utc(),*a,flush=True)
@@ -146,7 +146,7 @@ def one(k,sc):
             if sc in 'DE':
                 time.sleep(20); r['seen_before_restart']=buyer.sees(K[0]); seller.stop(); time.sleep(OFF if sc=='E' else 20); seller.start(); t0=seller.t
             if sc in 'RST':
-                time.sleep(200 if sc=='S' else 20); r['seen_before_restart']=buyer.sees(K[0]); r['before']=stamps(seller); seller.stop(); time.sleep(20); seller.start(); t0=time.time(); r['same_address']=not seller.moved; tries=[]
+                time.sleep(SLONG if sc=='S' else 20); r['seen_before_restart']=buyer.sees(K[0]); r['before']=stamps(seller); seller.stop(); time.sleep(20); seller.start(); t0=time.time(); r['same_address']=not seller.moved; tries=[]
                 say(nm,'seller is back')
                 while time.time()-t0<720:
                     buyer.alive(); seller.alive()

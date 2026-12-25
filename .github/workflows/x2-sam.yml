@@ -1,0 +1,27 @@
+name: x2-sam
+# fork only: SAM clients without neroshop code on private i2pd 3.0.0 routers, one side is restarted
+on:
+  push:
+    branches: [nf/x2-i2p-restart]
+    paths: [lab/samlab.py, lab/peer.py, .github/workflows/x2-sam.yml]
+permissions: { contents: read }
+jobs:
+  sam:
+    name: "${{ matrix.c }}"
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        c:
+          - ping-60,ping-60,ping-60,ping-200,ping-200,ping-200,once-60,once-60,once-60,once-200,once-200,once-200
+          - f-silent-60,f-silent-60,f-silent-60,silent-200,silent-200,silent-200,ping-100,ping-100,ping-100,ping-150,ping-150,ping-150
+          - newkey-60,newkey-60,newkey-60,both-60,both-60,both-60,f-silent-200,f-silent-200,f-silent-200,ping-60,ping-60,ping-60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo python3 lab/samlab.py ${{ matrix.c }} 720 /tmp/out
+      - if: always()
+        run: sudo chmod -R a+rX /tmp/out; du -sh /tmp/out; echo "N=$(echo ${{ matrix.c }} | tr ',' '_' | cut -c1-40)" >> "$GITHUB_ENV"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "sam-${{ env.N }}", path: /tmp/out }

@@ -1,21 +1,25 @@
-name: p7-i2pd
-# fork only: main + #369, with and without announce.patch, built and run on the same machine (monero is built with -march=native)
+name: x2-restart
+# fork only: the seller is restarted. main, and main + #369 (base) with #371 (new), #370 (base370) or both (new370), built and run on the same machine (monero is built with -march=native)
 on:
   push:
-    branches: [nf/p7-i2pd]
+    branches: [nf/x2-i2p-restart]
+    paths: [lab/restart.py, 'lab/*.patch', .github/workflows/x2-restart.yml]
 permissions: { contents: read }
-env: { BASE: 39982ad177c8ac42b8b67c7a6ba71b12d6750f9e }
+env: { BASE: 39982ad177c8ac42b8b67c7a6ba71b12d6750f9e, MAIN: 9192c1302ae93b7efcb91ecfb3741208351eba90 }
 jobs:
   run:
-    name: "buyer ${{ matrix.j.b }}, seller ${{ matrix.j.s }}, ${{ matrix.j.sc }}, ${{ matrix.j.limit }} s"
+    name: "${{ matrix.j.b }}, RRRSSSTTT"
     runs-on: ubuntu-22.04
-    timeout-minutes: 170
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         j:
-          - { b: new, s: new, sc: BBBCCCDDD, limit: 900, off: 1200 }
-          - { b: base, s: new, sc: BBBCCC, limit: 900, off: 1200 }
+          - { b: base, seed: base }
+          - { b: new, seed: base }
+          - { b: base370, seed: base }
+          - { b: new370, seed: base }
+          - { b: main, seed: main }
     steps:
       - name: packages
         run: |
@@ -45,9 +49,9 @@ jobs:
         run: |
           export PATH=/usr/lib/ccache:$PATH; mkdir -p bin ns/build; cd ns
           (cd external && cmake . >/dev/null && (make -j4 || make) 2>&1 | grep -v warning | tail -8)
-          for v in $(printf '%s\n' base ${{ matrix.j.b }} ${{ matrix.j.s }} | sort -u); do
-            git reset -q --hard $BASE
-            case $v in new*) git apply --3way --verbose ../ci/lab/announce.patch;; esac
+          for v in $(printf '%s\n' ${{ matrix.j.seed }} ${{ matrix.j.b }} | sort -u); do
+            git reset -q --hard $([ $v = main ] && echo $MAIN || echo $BASE)
+            case $v in new*|base370) git apply --3way --verbose ../ci/lab/$v.patch;; esac
             # LAB ONLY: heartbeat 300 -> 25 s, bucket refresh 3600 -> 300 s, nothing else
             case $v in *-fast)
               sed -i 's/HEARTBEAT_INTERVAL{300}/HEARTBEAT_INTERVAL{25}/; s/REFRESH_INTERVAL{3600}/REFRESH_INTERVAL{300}/' src/neroshop_config.hpp
@@ -62,9 +66,9 @@ jobs:
       - name: run
         run: |
           sudo sysctl -qw vm.mmap_rnd_bits=28; sudo mkdir -p /opt/lab; sudo cp bin/* /opt/lab
-          sudo SEED_BUILD=base OFF=${{ matrix.j.off }} python3 ci/lab/lab.py /opt/lab ${{ matrix.j.b }} ${{ matrix.j.s }} ${{ matrix.j.sc }} ${{ matrix.j.limit }} /tmp/out
+          sudo SEED_BUILD=${{ matrix.j.seed }} python3 ci/lab/restart.py /opt/lab ${{ matrix.j.b }} ${{ matrix.j.b }} RRRSSSTTT 900 /tmp/out
       - if: always()
         run: sudo chmod -R a+rX /tmp/out || true
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "p7-i2pd-${{ matrix.j.b }}-${{ matrix.j.s }}-${{ matrix.j.sc }}", path: /tmp/out }
+        with: { name: "restart-${{ matrix.j.b }}", path: /tmp/out }

@@ -42,8 +42,9 @@ Socks5Client::Socks5Client(const char* host, uint16_t port, std::shared_ptr<nero
         // Save assigned port
         this->port_ = reserve_available_port(TOR_HIDDEN_SERVICE_PORT);
     }*/
-    // Save assigned port
-    this->port_ = reserve_available_port(TOR_HIDDEN_SERVICE_PORT);
+    // Save assigned port. Only the node itself listens, the clients for single connections do not need a port.
+    // Checking a port occupies it for a moment, and Node::run_tor() could not bind to it at the same time
+    if(tor_manager) this->port_ = reserve_available_port(TOR_HIDDEN_SERVICE_PORT);
 }
         
 //-----------------------------------------------------------------------------

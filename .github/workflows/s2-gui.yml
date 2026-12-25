@@ -1,0 +1,22 @@
+name: s2-gui
+# fork only: the README build of main, then the GUI with a test driver for main and for the search patches, against a stand-in daemon and without a network
+on:
+  push:
+    branches: [nf/s2-gui]
+permissions: { contents: read }
+jobs:
+  gui:
+    runs-on: ubuntu-24.04
+    container: { image: "ubuntu:24.04", options: --privileged }
+    timeout-minutes: 150
+    defaults: { run: { shell: bash } }
+    steps:
+      - run: apt-get update -q >/dev/null && apt-get install -yq git ca-certificates iproute2 python3-protobuf >/dev/null
+      - uses: actions/checkout@v4
+      - run: bash lab-s2/packages.sh
+      - run: git config --global --add safe.directory '*' && { git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp; }
+      - run: bash lab-s2/full.sh
+      - run: bash lab-s2/cloud.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: s2-logs, path: "logs/**/*.*" }

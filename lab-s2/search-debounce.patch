@@ -1,0 +1,55 @@
+From f98caf1b5b787b2cb9acd19f49a288275dfe7d71 Mon Sep 17 00:00:00 2001
+From: chenyiheng162-byte
+ <310524974+chenyiheng162-byte@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 10:11:54 -0800
+Subject: [PATCH] search when the user stops typing
+
+The search ran again for every key press. Wait 250 ms after the last one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ qml/components/SearchBar.qml | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/qml/components/SearchBar.qml b/qml/components/SearchBar.qml
+index 63bc722..250bd43 100644
+--- a/qml/components/SearchBar.qml
++++ b/qml/components/SearchBar.qml
+@@ -9,8 +9,16 @@ import "." as NeroshopComponents
+ Item {
+     id: searchBar
+     width: childrenRect.width; height: childrenRect.height
+-    property var model: Backend.getListingsBySearchTerm(searchField.text, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts)
++    property string searchTerm: "" // follows searchField.text when the user stops typing
++    property var model: Backend.getListingsBySearchTerm(searchBar.searchTerm, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts)
+     property alias searchButton: searchButton
++    
++    Timer {
++        id: searchTimer
++        interval: 250
++        onTriggered: searchBar.searchTerm = searchField.text
++    }
++    
+     TextField {
+         id: searchField
+         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"// textColor
+@@ -22,6 +30,7 @@ Item {
+             color: (NeroshopComponents.Style.darkTheme) ? "#101010" : "#efefef"
+             radius: 5
+         }
++        onTextChanged: searchTimer.restart()
+         Keys.onEnterPressed: searchButton.activate()
+         Keys.onReturnPressed: searchButton.activate()
+     }
+@@ -48,6 +57,8 @@ Item {
+         function activate() { 
+             ////if(searchField.length < 1) return;
+             searchButton.forceActiveFocus()
++            searchTimer.stop()
++            searchBar.searchTerm = searchField.text // Don't wait for the timer
+             console.log("Searching for " + searchField.text)
+             navBar.uncheckAllButtons()
+             suggestionsPopup.close()
+-- 
+2.50.1 (Apple Git-155)
+

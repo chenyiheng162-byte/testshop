@@ -1,0 +1,88 @@
+From a637c047f33aad07c031b77047a9f1d865d16e41 Mon Sep 17 00:00:00 2001
+From: chenyiheng162-byte
+ <310524974+chenyiheng162-byte@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 10:15:08 -0800
+Subject: [PATCH] update the network status without blocking the GUI
+
+The status bar asks the daemon every 5 seconds. While the daemon is busy with
+another request, the GUI waited up to 5 seconds for each of them.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ qml/main.qml        | 9 +++++++--
+ src/gui/backend.cpp | 8 ++++++++
+ src/gui/backend.hpp | 3 +++
+ 3 files changed, 18 insertions(+), 2 deletions(-)
+
+diff --git a/qml/main.qml b/qml/main.qml
+index 948505c..f66637c 100644
+--- a/qml/main.qml
++++ b/qml/main.qml
+@@ -355,8 +355,13 @@ ApplicationWindow {
+                             interval: 5000
+                             running: true
+                             repeat: true
+-                            onTriggered: {
+-                                networkMonitor.networkStatus = Backend.getNetworkStatus()
++                            onTriggered: Backend.updateNetworkStatus()
++                        }
++                        
++                        Connections {
++                            target: Backend
++                            function onNetworkStatusUpdated(status) {
++                                networkMonitor.networkStatus = status
+                                 if(networkMonitor.networkStatus === null) return;
+                                 if(networkMonitor.networkStatus.hasOwnProperty("connected_peers")) {
+                                     peerCounterText.text = networkMonitor.networkStatus.connected_peers
+diff --git a/src/gui/backend.cpp b/src/gui/backend.cpp
+index 115a879..7a28323 100644
+--- a/src/gui/backend.cpp
++++ b/src/gui/backend.cpp
+@@ -58,6 +58,9 @@ neroshop::Backend::Backend(QObject *parent) : QObject(parent) {
+     connect(&m_searchWatcher, &QFutureWatcher<QVariantList>::finished, this, [this]() {
+         emit searchFinished(m_searchWatcher.result());
+     });
++    connect(&m_statusWatcher, &QFutureWatcher<QVariantMap>::finished, this, [this]() {
++        emit networkStatusUpdated(m_statusWatcher.result());
++    });
+     m_daemonPool.setMaxThreadCount(1);
+ }
+ 
+@@ -2426,6 +2429,11 @@ QString neroshop::Backend::getShippingOptionAsString(int shippingOption) {
+ }
+ //----------------------------------------------------------------
+ //----------------------------------------------------------------
++void neroshop::Backend::updateNetworkStatus() {
++    if(m_statusWatcher.isRunning()) return; // the daemon is still busy
++    m_statusWatcher.setFuture(QtConcurrent::run(&m_daemonPool, [this]() { return getNetworkStatus(); }));
++}
++//----------------------------------------------------------------
+ QVariantMap neroshop::Backend::getNetworkStatus() const {
+     if(!DaemonManager::isDaemonServerBound()) { return {}; }
+     
+diff --git a/src/gui/backend.hpp b/src/gui/backend.hpp
+index 10079dd..3ae90a7 100644
+--- a/src/gui/backend.hpp
++++ b/src/gui/backend.hpp
+@@ -126,15 +126,18 @@ public:
+     Q_INVOKABLE QString getShippingOptionAsString(int shippingOption);
+     
+     Q_INVOKABLE QVariantMap getNetworkStatus() const;
++    Q_INVOKABLE void updateNetworkStatus(); // same as getNetworkStatus but does not block the GUI. The result comes with networkStatusUpdated()
+     Q_INVOKABLE void clearHashTable();
+ 
+ signals:
+     //void categoryProductCountChanged();//(int category_id);
+     //void searchResultsChanged();
+     void searchFinished(const QVariantList& listings);
++    void networkStatusUpdated(const QVariantMap& status);
+ private:
+     QFutureWatcher<QVariantList> m_searchWatcher;
+     std::atomic<int> m_searchCount{0};
++    QFutureWatcher<QVariantMap> m_statusWatcher;
+     QThreadPool m_daemonPool; // requests to the daemon, one at a time. Last member, so that it is destroyed first
+ };
+ }
+-- 
+2.50.1 (Apple Git-155)
+

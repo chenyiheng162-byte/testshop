@@ -1,0 +1,150 @@
+From 849a46d399a3a4330c6869c98cf12f02e06769ad Mon Sep 17 00:00:00 2001
+From: chenyiheng162-byte
+ <310524974+chenyiheng162-byte@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 10:11:07 -0800
+Subject: [PATCH] keep listings in the index when their seller is offline
+
+The GUI removes a key after every failed get, but the daemon cannot tell a
+missing value from a peer that did not answer. Keep the key, try again
+after 1, 2, 4 ... minutes and allow the removal after 10 failed attempts.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/core/protocol/p2p/node.cpp     | 31 ++++++++++++++++++++++++++++++
+ src/core/protocol/p2p/node.hpp     |  7 +++++++
+ src/core/protocol/rpc/protobuf.cpp |  4 ++++
+ src/neroshop_config.hpp            |  1 +
+ 4 files changed, 43 insertions(+)
+
+diff --git a/src/core/protocol/p2p/node.cpp b/src/core/protocol/p2p/node.cpp
+index 6fb1670..b94c73d 100644
+--- a/src/core/protocol/p2p/node.cpp
++++ b/src/core/protocol/p2p/node.cpp
+@@ -1312,6 +1312,13 @@ std::string Node::send_get(const std::string& key) {
+     if(has_key_cached(key)) {
+         return get_cached(key); // Validate is slow so don't validate our cached hash table (for now)
+     }
++
++    // It could not be found a moment ago, so don't make the client wait for the same timeouts again
++    {
++        std::scoped_lock lock(failed_gets_mutex);
++        auto it = failed_gets.find(key);
++        if(it != failed_gets.end() && std::chrono::steady_clock::now() < it->second.retry_at) return "";
++    }
+     //-----------------------------------------------
+     // Second option is to check our providers to see if any holds the key we are looking for
+     auto our_providers = get_providers(key);
+@@ -1385,6 +1392,8 @@ std::string Node::send_get(const std::string& key) {
+                     const std::string& value = it->second;
+                     if (validate(key, value)) {
+                         // TODO: download file from provider's hardware then only return the value afterwards
++                        std::scoped_lock lock(failed_gets_mutex);
++                        failed_gets.erase(key);
+                         return value;
+                     }
+                 } else {
+@@ -1464,6 +1473,8 @@ std::string Node::send_get(const std::string& key) {
+                     const std::string& value = it->second;
+                     if (validate(key, value)) {
+                         // TODO: download file from provider's hardware then only return the value afterwards
++                        std::scoped_lock lock(failed_gets_mutex);
++                        failed_gets.erase(key);
+                         return value;
+                     }
+                 } else {
+@@ -1473,6 +1484,14 @@ std::string Node::send_get(const std::string& key) {
+         }
+     }
+     //-----------------------------------------------
++    // Without any peers we could not ask anyone, so this says nothing about the key
++    if(our_providers.empty() && get_active_peer_count() == 0) return "";
++
++    // Wait 1 minute before the next attempt, then 2, 4, 8 ...
++    std::scoped_lock lock(failed_gets_mutex);
++    auto& failed = failed_gets[key];
++    failed.retry_at = std::chrono::steady_clock::now() + std::chrono::minutes(1 << std::min(failed.count, NEROSHOP_DHT_MAX_FAILED_GETS));
++    failed.count++;
+     return "";
+ }
+ 
+@@ -2419,6 +2438,9 @@ void Node::on_map(const std::vector<uint8_t>& buffer, const std::string& sender_
+     if (sender_id == calculated_node_id) {
+         // Save this peer as provider for the key
+         add_provider(key, Peer{sender_addr, sender_port});
++        // It is back, so don't wait until the next attempt
++        std::scoped_lock lock(failed_gets_mutex);
++        failed_gets.erase(key);
+     }
+     #endif
+ }
+@@ -3516,6 +3538,15 @@ bool Node::has_key_cached(const std::string& key) const {
+ 
+ //-----------------------------------------------------------------------------
+ 
++bool Node::is_lost(const std::string& key) const {
++    std::scoped_lock lock(failed_gets_mutex);
++
++    auto it = failed_gets.find(key);
++    return (it != failed_gets.end() && it->second.count >= NEROSHOP_DHT_MAX_FAILED_GETS);
++}
++
++//-----------------------------------------------------------------------------
++
+ bool Node::has_value(const std::string& value) const {
+     std::shared_lock<std::shared_mutex> lock(data_mutex); // read only (shared)
+ 
+diff --git a/src/core/protocol/p2p/node.hpp b/src/core/protocol/p2p/node.hpp
+index aa05cf9..e12bf4b 100644
+--- a/src/core/protocol/p2p/node.hpp
++++ b/src/core/protocol/p2p/node.hpp
+@@ -133,6 +133,7 @@ public:
+     static bool is_hardcoded(const std::string& address, uint16_t port);
+     
+     bool has_key_cached(const std::string& key) const;
++    bool is_lost(const std::string& key) const; // true if send_get() has failed too many times for this key
+     bool has_value(const std::string& value) const;
+     bool is_dead() const;
+     static bool is_value_publishable(const std::string& value);
+@@ -178,6 +179,12 @@ private:
+     mutable std::shared_mutex data_mutex;
+     std::unordered_map<std::string, std::deque<Peer>> providers; // maps a data's hash (key) to a vector of Peers who have the data
+     mutable std::shared_mutex providers_mutex;
++    struct FailedGet {
++        int count = 0;
++        std::chrono::steady_clock::time_point retry_at;
++    };
++    std::unordered_map<std::string, FailedGet> failed_gets; // keys that send_get() could not find
++    mutable std::mutex failed_gets_mutex;
+     std::unique_ptr<SamClient> sam_client;
+     std::unique_ptr<Socks5Client> socks5_client;
+     /*std::unique_ptr<Reticulum> reticulum_client;
+diff --git a/src/core/protocol/rpc/protobuf.cpp b/src/core/protocol/rpc/protobuf.cpp
+index 56550d1..f45c3f6 100644
+--- a/src/core/protocol/rpc/protobuf.cpp
++++ b/src/core/protocol/rpc/protobuf.cpp
+@@ -297,6 +297,10 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
+         auto it_key = args_map.find("key");
+         if (it_key == args_map.end()) {
+             code = static_cast<int>(DhtResultCode::ParseError);
++        } else if (!node.has_key(it_key->second) && !node.has_key_cached(it_key->second) && !node.is_lost(it_key->second)) {
++            // The client asks for this after every failed "get", but the peer that has the value may only be offline.
++            // It would not send us the key again, so keep it in our index
++            code = static_cast<int>(DhtResultCode::RemoveFailed);
+         } else {
+             std::string key = it_key->second;
+             if (node.has_key(key)) {
+diff --git a/src/neroshop_config.hpp b/src/neroshop_config.hpp
+index 7bc76e2..b1f777f 100644
+--- a/src/neroshop_config.hpp
++++ b/src/neroshop_config.hpp
+@@ -43,6 +43,7 @@ inline constexpr int NEROSHOP_DHT_NODES_PER_BUCKET        = 20;   // Each bucket
+ inline constexpr int NEROSHOP_DHT_MAX_ROUTING_TABLE_NODES = 
+     NEROSHOP_DHT_ROUTING_TABLE_BUCKETS * NEROSHOP_DHT_NODES_PER_BUCKET; // = 5120
+ inline constexpr int NEROSHOP_DHT_MAX_HEALTH_CHECKS       = 3;    // Maximum number of consecutive failed checks before marking the node as dead
++inline constexpr int NEROSHOP_DHT_MAX_FAILED_GETS         = 10;   // Maximum number of failed attempts to get a value (over about 9 hours) before its key can be removed from the index
+ 
+ // DHT intervals
+ inline constexpr std::chrono::seconds NEROSHOP_DHT_NODE_HEARTBEAT_INTERVAL{300};  // Number of seconds between each node health check
+-- 
+2.50.1 (Apple Git-155)
+

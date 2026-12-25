@@ -6,11 +6,18 @@ on:
 permissions: { contents: read }
 jobs:
   run:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    runs-on: ${{ matrix.j.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        j:
+          - { os: ubuntu-24.04, f: 24.04-amd64 }
+          - { os: ubuntu-26.04, f: 26.04-amd64 }
+          - { os: ubuntu-24.04-arm, f: 24.04-aarch64 }
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: bash lab-s3/appimage.sh
+      - run: bash lab-s3/appimage.sh ${{ matrix.j.f }}
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: appimage, path: /tmp/out }
+        with: { name: "app-${{ matrix.j.f }}", path: /tmp/out }

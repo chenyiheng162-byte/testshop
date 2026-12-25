@@ -7,6 +7,7 @@
 #include <QQmlContext> // QQmlContext *	QQmlApplicationEngine::rootContext()
 ////#include <QQuickView> // we're not using QQuickView for now//#include <QQmlComponent>
 #include <QStandardPaths>
+#include <QDir>
 #include <QFile>
 #endif
 
@@ -70,6 +71,10 @@ int main(int argc, char *argv[])
     #endif
     // Set application name
     app.setApplicationName("neroshop");
+    #if defined(Q_OS_MAC)
+    // An app opened from Finder starts in "/", but neroshopd and tor are looked up in the current directory
+    QDir::setCurrent(QCoreApplication::applicationDirPath());
+    #endif
 
     qmlRegisterSingletonType<CurrencyExchangeRatesProvider>(
         "neroshop", 1, 0, "CurrencyExchangeRatesProvider",

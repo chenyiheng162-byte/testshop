@@ -2416,7 +2416,7 @@ void Node::on_ping(const std::vector<uint8_t>& buffer, const std::string& sender
                     (*it)->announce_retry.store(true);
                 } else {
                     announce_extra.push_back(std::make_shared<Node>(sender_addr, sender_port));
-                    if (announce_extra.size() > NEROSHOP_DHT_NODES_PER_BUCKET) announce_extra.pop_front();
+                    if (announce_extra.size() > NEROSHOP_DHT_NODES_PER_BUCKET * 10) announce_extra.pop_front();
                 }
             }
         }

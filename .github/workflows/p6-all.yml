@@ -1,0 +1,72 @@
+name: p6-all
+on:
+  push:
+    branches: [nf/p6-ci]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    name: "${{ matrix.network }} ${{ matrix.n }}"
+    runs-on: ubuntu-22.04
+    timeout-minutes: 170
+    # monero is built with -march=native, so every job builds and tests on the same computer
+    strategy: { fail-fast: false, matrix: { network: [i2pd, java], n: [1, 2] } }
+    steps:
+      - name: packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libcurl4-openssl-dev tor pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev python3 ccache bison flex >/dev/null
+      - id: cpu
+        run: |
+          echo "model=$(lscpu | grep 'Model name' | cut -d: -f2 | tr -dc 'A-Za-z0-9')" | tee -a $GITHUB_OUTPUT
+      - uses: actions/checkout@v4
+        with: { path: ns, fetch-depth: 0 }
+      - name: submodules
+        working-directory: ns
+        run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - uses: actions/cache/restore@v4
+        with: { path: ~/.cache/ccache, key: "p6-${{ steps.cpu.outputs.model }}-${{ github.run_id }}-${{ matrix.network }}-${{ matrix.n }}", restore-keys: "p6-${{ steps.cpu.outputs.model }}-" }
+      - name: scripted SAM router tests of 364 and 369
+        working-directory: ns
+        run: |
+          grep -n 'g++\|python3' tests/SAM_REGRESSIONS.md | head
+          python3 tests/sam_client_regression.py; python3 tests/sam_control_regression.py
+      - name: expat and unbound (README step 3)
+        run: |
+          mkdir dl; cd dl
+          curl -fsSLO https://github.com/libexpat/libexpat/releases/download/R_2_4_8/expat-2.4.8.tar.bz2 && tar xf expat-2.4.8.tar.bz2
+          curl -fsSLO https://www.nlnetlabs.nl/downloads/unbound/unbound-1.22.0.tar.gz && tar xf unbound-1.22.0.tar.gz
+          (cd expat-2.4.8 && ./configure --enable-static --disable-shared >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          (cd unbound-1.22.0 && ./configure --with-libexpat=/usr --with-ssl=/usr --enable-static-exe >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          sudo ldconfig
+      - name: monero libraries (README step 4)
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          cd ns/external/monero-cpp/external/monero-project
+          make release-static -j4 > /tmp/monero.log 2>&1 || { grep -n 'error\|Error' /tmp/monero.log | head -40; tail -40 /tmp/monero.log; exit 1; }
+      - uses: actions/cache/save@v4
+        with: { path: ~/.cache/ccache, key: "p6-${{ steps.cpu.outputs.model }}-${{ github.run_id }}-${{ matrix.network }}-${{ matrix.n }}" }
+      - name: neroshopd (README step 5)
+        run: |
+          export PATH=/usr/lib/ccache:$PATH; mkdir -p bin ns/build; cd ns
+          (cd external && cmake . >/dev/null && (make -j4 || make) 2>&1 | grep -v warning | tail -15)
+          (cd build && cmake .. -DNEROSHOP_BUILD_GUI=OFF > cmake.log 2>&1 || { tail -30 cmake.log; exit 1; }
+           make -j4 neroshopd > make.log 2>&1 || { grep -n 'error' make.log | head -30; tail -30 make.log; exit 1; })
+          cp "$(find build -name neroshopd -type f | head -1)" ../bin/neroshopd-all
+          ../bin/neroshopd-all --help
+      - uses: actions/upload-artifact@v4
+        with: { name: "neroshopd-all-${{ matrix.network }}-${{ matrix.n }}", path: bin }
+      - name: known_peers_test with the real neroshopd
+        if: always()
+        run: |
+          cp bin/* ns/tests/known_peers_test.py /tmp/; sudo sysctl -qw vm.mmap_rnd_bits=28
+          cd /tmp; sudo ASAN_OPTIONS=detect_leaks=0 unshare -mn sh -c "ip link set lo up; mount -t tmpfs tmpfs /home; python3 /tmp/known_peers_test.py /tmp/neroshopd-all"
+      - name: netlab
+        if: ${{ !cancelled() }}
+        run: |
+          sudo apt-get install -yq libnorm-dev >/dev/null; lscpu | grep "Model name"; sudo sysctl -qw vm.mmap_rnd_bits=28
+          cp ns/tools/netlab/netlab.py . ; python3 netlab.py bin/neroshopd-all --network ${{ matrix.network }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "p6-netlab-${{ matrix.network }}-${{ matrix.n }}", path: netlab-out }

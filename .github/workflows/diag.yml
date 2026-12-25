@@ -1,0 +1,30 @@
+name: x2-diag
+on: { push: { branches: ['nf/x2-win-diag'] } }
+permissions: { contents: read, actions: read }
+jobs:
+  t:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with: { msystem: UCRT64, pacboy: 'gcc:p' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: neroshop-windows-x86_64
+          run-id: 51846224170
+          github-token: ${{ github.token }}
+      - shell: msys2 {0}
+        run: g++ -std=c++17 -O1 -static -I diag diag/h.cpp -o h.exe
+      - shell: pwsh
+        run: |
+          Expand-Archive neroshop-windows-x86_64.zip D:/clean
+          Copy-Item h.exe D:/clean/neroshop/
+          $env:PATH = "C:\Windows\system32;C:\Windows"
+          Set-Location D:/clean/neroshop
+          foreach ($c in @(@(1,0),@(1,1),@(0,1))) {
+            $d = "D:/td$($c[0])$($c[1])"; New-Item -ItemType Directory $d | Out-Null
+            Set-Content "$d/torrc" "DataDirectory $d`nSocksPort 127.0.0.1:9052`nLog notice stdout"
+            ./h.exe $c[0] $c[1] "$d/torrc"
+          }
+          exit 0

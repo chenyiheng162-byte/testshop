@@ -1,0 +1,50 @@
+name: tor-release
+# The test that issue #363 asks for: the unmodified v0.0.3 release, on a machine outside the maintainer's network
+on:
+  push:
+    branches: [ci/java-i2p]
+    paths: [.github/workflows/tor-release.yml]
+permissions:
+  contents: read
+jobs:
+  seednode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SEED: k33yv63yezwur5n2mbuqrb64iwdovnpw7lsuuursu35hvvj24myx2ryd.onion
+      URL: https://github.com/layters/testshop/releases/download/v0.0.3/neroshop-v0.0.3-ubuntu_24.04-amd64.tar.xz
+    steps:
+      - name: packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq tor libzmq5 libunbound8 libsodium23 libunwind8 libhidapi-libusb0 libusb-1.0-0 libprotobuf-dev libpgm-5.3-0t64 libboost-all-dev libnorm1t64 libcurl4t64 >/dev/null
+          sudo systemctl stop tor tor@default || true
+          tor --version | head -1; . /etc/os-release; echo "$PRETTY_NAME $(uname -m)"
+      - name: release
+        run: |
+          mkdir rel out; curl -fsSL "$URL" -o rel.tar.xz; sha256sum rel.tar.xz; tar xf rel.tar.xz -C rel
+          D=$(find "$PWD/rel" -name neroshopd -type f | head -1); [ -n "$D" ] || { find rel | head -50; exit 1; }
+          chmod +x "$D"; echo "D=$D" >> "$GITHUB_ENV"; sha256sum "$D"; ldd "$D" | grep 'not found' && exit 1; "$D" --version
+      - name: does the seed node answer?
+        run: |
+          # v0.0.3 joins only once, right after its start. Starts 1 and 2 are as shipped. If the seed node stays silent, starts 3 and 4
+          # find a Tor that is already running, so our onion address is published before the daemon joins. The daemon then uses
+          # hidden_service_1, which forwards port 50882, so 50881 has to be taken
+          ok=0
+          for i in 1 2 3 4; do
+            if [ $i = 3 ]; then
+              tor -f "$HOME/.config/neroshop/tor/torrc" > out/tor.txt 2>&1 &
+              python3 -m http.server 50881 --bind 0.0.0.0 -d "$(mktemp -d)" > /dev/null 2>&1 &
+              sleep 180
+            fi
+            (cd "$(dirname "$D")" && exec timeout -s INT -k 10 300 stdbuf -oL "$D" --network tor) > out/run$i.txt 2>&1 &
+            P=$!
+            for _ in $(seq 100); do sleep 3; grep -aq "RECEIVED from $SEED" out/run$i.txt && { ok=1; break; }; kill -0 $P 2>/dev/null || break; done
+            sleep 5; kill -INT $P 2>/dev/null || true; wait $P || true; [ $i -ge 3 ] || pkill -u "$USER" -x tor || true; sleep 3
+            echo "== start $i"; sed 's/\x1b\[[0-9;]*m//g' out/run$i.txt | grep -aE 'RECEIVED|SENT|join|Timeout|SOCKS5|Bootstrapped (0|50|100)' | tail -25
+            [ $ok = 1 ] && break
+          done
+          echo "RESULT v0.0.3 received a packet from the seed node: $ok (1 = yes), at start $i"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: tor-release, path: out }

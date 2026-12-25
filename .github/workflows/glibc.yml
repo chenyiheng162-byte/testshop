@@ -1,0 +1,19 @@
+name: glibc
+on:
+  push:
+    branches: [ci/java-i2p]
+    paths: [.github/workflows/glibc.yml, 'lab-glibc/**']
+permissions:
+  contents: read
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: 6960eb31ec2421c3c6a95712e028714ebdc1493d, path: src-fix }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir issue; gh api repos/layters/testshop/issues/330 | python3 lab/issue.py issue
+          for v in 20.04 22.04; do echo "== ubuntu $v"; docker run --rm -v "$PWD:/w:ro" ubuntu:$v bash /w/lab-glibc/t.sh; done

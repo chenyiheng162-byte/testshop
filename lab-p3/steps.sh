@@ -1,5 +1,3 @@
-start first; shot 1-start; conf start; kill $P; ls -R $HOME/.config | head -20
-# 2
-# 3
-# 4
-# 5
+start first; conf start
+xdotool mousemove 1132 797 click 1; sleep 2; shot 2-settings
+kill $P

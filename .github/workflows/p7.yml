@@ -1,0 +1,59 @@
+name: p7-announce
+on: { push: { branches: [nf/p7-ci] } }
+permissions: { contents: read }
+jobs:
+  lab:
+    name: "${{ matrix.v }} ${{ matrix.r }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy: { fail-fast: false, matrix: { v: [final, v2, base], r: [1, 2, 3] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libprotobuf-dev protobuf-compiler libssl-dev >/dev/null; nproc; git branch -r | head -30
+      - name: build
+        run: |
+          ref=origin/nf/p7-${{ matrix.v == 'final' && 'fin370' || matrix.v }}
+          p7lab/build.sh $ref out-x; p7lab/build.sh origin/nf/p7-base out-base; BUCKET=2 p7lab/build.sh $ref out-full
+      - name: lab
+        run: |
+          r=${{ matrix.r }}; B="old=out-base/labd hb=40"; o() { p7lab/one.sh "$@"; }
+          o pool pool x $B n=8 k=200 gap=0.15 wait=300
+          o pool2 pool x $B n=8 k=200 gap=0.3 wait=300
+          o pool16 pool x $B n=16 k=200 gap=0.15 wait=300
+          o full pool full $B n=8 k=50 gap=0.5 wait=300
+          o lostping add x $B n=2 k=5 dropping=1 wait=200 adds=1
+          o add add x $B n=19 k=200 wait=600
+          o frozen frozen x $B n=5 k=200 wait=120
+          o midfreeze midfreeze x $B n=5 k=200 wait=160 who=$r
+          o badbig bad x $B n=5 k=200 big=9000 maxframe=8191 rounds=6
+          o loss bad x $B n=5 k=200 loss=0.02 rounds=6 seed=$r
+          o restart restart x $B n=5 k=200
+          o both both x hb=40 n=6 k=100 wait=200
+      - if: always()
+        run: sudo chmod -R a+rX run; rm -rf run/*/*/~; tar czf logs.tgz run
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "p7-${{ matrix.v }}-${{ matrix.r }}", path: logs.tgz }
+  slow:
+    name: "heartbeat 300 s, unmodified main nodes, tsan"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libprotobuf-dev protobuf-compiler libssl-dev >/dev/null
+      - run: |
+          HB=300 p7lab/build.sh origin/nf/p7-fin370 out-x300; HB=300 p7lab/build.sh origin/nf/p7-final out-f300; HB=300 p7lab/build.sh 9192c13 out-old300; HB=40 p7lab/build.sh 9192c13 out-old; p7lab/build.sh origin/nf/p7-final out-f
+          X=-fsanitize=thread p7lab/build.sh origin/nf/p7-fin370 out-tsan
+      - run: |
+          o() { p7lab/one.sh "$@"; }
+          for i in 1 2 3; do o late-new-$i add x300 hb=300 n=1 k=1 wait=700 & o late-oldbuyer-$i add f300 old=out-old300/labd hb=300 n=1 k=1 wait=700 & done; wait
+          for i in 1 2 3; do o mix-newseller-$i add f old=out-old/labd hb=40 n=4 k=50 wait=300; o mix-oldseller-$i pool old old=out-f/labd hb=40 n=3 k=50 gap=2 wait=200; done
+          sudo sysctl -qw vm.mmap_rnd_bits=28
+          o tsan-both both tsan hb=40 n=4 k=30 gap=3 wait=120; o tsan-add add tsan hb=40 n=4 k=30 wait=200 adds=2; o tsan-frozen midfreeze tsan hb=40 n=4 k=30 wait=100
+      - if: always()
+        run: sudo chmod -R a+rX run; rm -rf run/*/*/~; tar czf logs.tgz run
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: p7-slow, path: logs.tgz }

@@ -68,6 +68,8 @@ endif()
 
 ######################################
 if(WIN32)
+    # windows.h must not pull in the old winsock.h or define min() and max(). fd_set holds only 64 sockets by default
+    add_definitions(-DWIN32_LEAN_AND_MEAN -DNOMINMAX -DFD_SETSIZE=1024)
 endif()
 
 if(${CMAKE_SYSTEM_NAME} MATCHES "Linux")
@@ -103,7 +105,7 @@ if (APPLE)
   endif()
 endif()
 if (WIN32)
-  list(APPEND EXTRA_LIBRARIES setupapi)
+  list(APPEND EXTRA_LIBRARIES setupapi iphlpapi crypt32 bcrypt)
 endif()
 
 message(STATUS EXTRA_LIBRARIES: ${EXTRA_LIBRARIES})
@@ -201,7 +203,7 @@ if ("${UNBOUND_LIBRARIES}" MATCHES "libunbound")
   message(STATUS "Using libunbound: ${UNBOUND_LIBRARIES}")
   add_library(unbound SHARED IMPORTED)
   set_target_properties(unbound PROPERTIES IMPORTED_LOCATION
-      ${UNBOUND_LIBRARIES})
+      ${UNBOUND_LIBRARIES} IMPORTED_IMPLIB ${UNBOUND_LIBRARIES})
 endif()
 
 ######################################

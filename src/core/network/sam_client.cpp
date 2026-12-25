@@ -1,4 +1,5 @@
 #include "sam_client.hpp"
+#include "socket_compat.hpp"
 
 #include <sstream> // std::istringstream
 #include <random> // std::random_device
@@ -357,7 +358,7 @@ void SamClient::session_create() {
 void SamClient::session_close() {
     if(session_socket >= 0) {
         ::shutdown(session_socket, SHUT_RDWR); // Tell the peer "we're done" // SHUT_RDWR means disallow sending and receiving
-        ::close(session_socket);               // Actually release the socket
+        close_socket(session_socket);               // Actually release the socket
         session_socket = -1;
         #ifdef NEROSHOP_DEBUG
         std::cout << "SAM session (" << get_nickname() << ") closed\n";//log_debug("SAM: Session {}{}{} closed", color_yellow, get_nickname(), color_reset);

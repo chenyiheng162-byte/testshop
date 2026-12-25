@@ -48,10 +48,12 @@ target_compile_definitions(${sqlite3} PUBLIC SQLITE_THREADSAFE=1) # 1=serialized
 # -----------------------------------------------------------------------------
 # linenoise
 # -----------------------------------------------------------------------------
+if(NOT WIN32) # needs termios.h. Only neroshop-console uses it
 set(linenoise_target "linenoise")
 set(linenoise_srcs linenoise/linenoise.c)
 add_library(${linenoise_target} STATIC ${linenoise_srcs})
 target_include_directories(${linenoise_target} PUBLIC linenoise/)
+endif()
 
 # -----------------------------------------------------------------------------
 # lua

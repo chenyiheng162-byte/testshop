@@ -8,6 +8,7 @@
 #include <ws2tcpip.h> // header for TCP/IP protocols
 #include <iphlpapi.h> // header for IP helper functions
 #endif
+#include "../../network/socket_compat.hpp"
 
 #if defined(__gnu_linux__)
 #include <sys/select.h>  // for select()

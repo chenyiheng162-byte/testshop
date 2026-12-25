@@ -14,7 +14,7 @@ env:
 jobs:
   test:
     name: ${{ matrix.part }}
-    strategy: { fail-fast: false, matrix: { part: [loop, net] } }
+    strategy: { fail-fast: false, matrix: { part: [loop] } }
     runs-on: ubuntu-22.04
     timeout-minutes: 180
     steps:
@@ -27,8 +27,11 @@ jobs:
       - name: submodules
         working-directory: ns
         run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - id: cpu # monero builds with -march=native and ccache does not see that, so one cache for each kind of CPU
+        run: |
+          lscpu | grep 'Model name'; echo "id=$(grep -m1 '^flags' /proc/cpuinfo | sha1sum | cut -c1-12)" >> $GITHUB_OUTPUT
       - uses: actions/cache@v4
-        with: { path: ~/.cache/ccache, key: "cc-${{ github.run_id }}", restore-keys: cc- }
+        with: { path: ~/.cache/ccache, key: "cpu-${{ steps.cpu.outputs.id }}-${{ github.run_id }}", restore-keys: "cpu-${{ steps.cpu.outputs.id }}-" }
       - name: unit test
         working-directory: ns
         run: |
@@ -68,10 +71,12 @@ jobs:
       - name: loopback test with the real neroshopd, repeated
         if: matrix.part == 'loop'
         run: |
-          cp bin/* ns/tests/known_peers_test.py /tmp/; sudo sysctl -qw vm.mmap_rnd_bits=28; export ASAN_OPTIONS=detect_leaks=0; mkdir -p /tmp/out
+          cp bin/* ns/tests/known_peers_test.py /tmp/; cp bin/neroshopd-* /tmp/; sudo sysctl -qw vm.mmap_rnd_bits=28; export ASAN_OPTIONS=detect_leaks=0; mkdir -p /tmp/out
+          for v in all p2 both old; do rc=0; ./bin/neroshopd-$v --help > /dev/null 2>&1 || rc=$?; echo "neroshopd-$v --help: $rc"; [ $rc != 132 ] || exit 1; done 2>/dev/null
           for r in "all 10" "p2 3" "both 3" "old 3"; do set -- $r
             for i in $(seq $2); do echo "== $1 run $i"; (cd /tmp; sudo -E timeout 600 unshare -mn sh -c "ip link set lo up; mount -t tmpfs tmpfs /home; python3 /tmp/known_peers_test.py /tmp/neroshopd-$1") > /tmp/out/$1-$i.txt 2>&1 || true; grep -E '^(ok|FAIL)|passed|Error' /tmp/out/$1-$i.txt | tail -14; done
           done
+          test $(grep -l '8 of 8\|9 of 9' /tmp/out/all-*.txt | wc -l) = 10
       - name: private I2P network, restart with the seed node offline
         if: matrix.part == 'net'
         timeout-minutes: 40

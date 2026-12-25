@@ -32,7 +32,7 @@ jobs:
           cd external/monero-cpp/external/monero-project && mkdir -p build/release && cd build/release
           cmake -G "MSYS Makefiles" -D STATIC=ON -D ARCH="x86-64" -D BUILD_64=ON -D CMAKE_BUILD_TYPE=Release -D BUILD_TAG="win-x64" -D USE_CCACHE=ON ../.. > cmake.log 2>&1 || { tail -60 cmake.log; exit 1; }
           grep -iE 'boost|trezor|protobuf|ccache' cmake.log
-          make -k -j4 wallet wallet_merged rpc_base net lmdb easylogging hardforks device_trezor multisig version randomx blocks checkpoints > make.log 2>&1 || { grep -nE 'error:|fatal error|\*\*\*|No rule' make.log | cut -c1-400 | head -80; echo ---; tail -30 make.log | cut -c1-300; exit 1; }
+          make -k -j4 wallet rpc_base net lmdb easylogging hardforks device_trezor multisig version randomx blocks checkpoints > make.log 2>&1 || { grep -nE 'error:|fatal error|\*\*\*|No rule' make.log | cut -c1-400 | head -80; echo ---; tail -30 make.log | cut -c1-300; exit 1; }
           grep 'Built target' make.log | sort -u
           ccache -s | head
           find . -name '*.a' | xargs ls -la

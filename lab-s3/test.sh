@@ -13,7 +13,7 @@ box() { sandbox-exec -f /tmp/lo.sb env -i HOME=$HOME USER=$USER TMPDIR=$TMPDIR P
 echo "== sandbox check (must fail)"; box curl -sm 5 https://example.com -o /dev/null; echo "curl exit $?"
 box $A/neroshopd --version
 echo "== daemon alone"; cd /tmp/apps/neroshop.app/Contents/MacOS; box ./neroshopd > $O/daemon.log 2>&1 & W=$!; sleep 40
-lsof -nP -iTCP -sTCP:LISTEN | grep -E 'nerosh|tor'; /usr/bin/python3 $GITHUB_WORKSPACE/lab-s3/ping.py; echo "ping exit $?"; sleep 5; pgrep -lf 'neroshopd|tor -f'; for p in $(pgrep -x neroshopd) $(pgrep -x tor); do kill $p; done; sleep 3
+lsof -nP -iTCP -sTCP:LISTEN | grep -E 'nerosh|tor'; /usr/bin/python3 $GITHUB_WORKSPACE/lab-s3/ping.py; ping=$?; echo "ping exit $ping"; sleep 5; pgrep -lf 'neroshopd|tor -f'; for p in $(pgrep -x neroshopd) $(pgrep -x tor); do kill $p; done; sleep 3
 head -c 3000 $O/daemon.log
 echo "== opened like Finder does: cwd /, short PATH"; rm -rf ~/Library/Preferences/neroshop; cd /
 for q in cocoa offscreen; do
@@ -25,3 +25,9 @@ head -c 4000 $O/gui-$q.log; done
 ls -la ~/Library/Preferences/neroshop ~/Library/Preferences/neroshop/tor; ls -d '/~' "$A/~" 2>&1
 ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | head; cp ~/Library/Logs/DiagnosticReports/*nero* $O/ 2>/dev/null
 for h in $H; do sudo mv $h.off $h; done
+# the job only counts as passed if the daemon answered a ping and nothing crashed
+bad=0
+grep -l 'Library not loaded' $O/*.log && bad=1
+[ $ping = 0 ] || bad=1
+ls $O/*.ips >/dev/null 2>&1 && bad=1
+exit $bad

@@ -35,3 +35,25 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "p7-${{ matrix.v }}-${{ matrix.r }}", path: logs.tgz }
+  slow:
+    name: "heartbeat 300 s, unmodified main nodes, tsan"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libprotobuf-dev protobuf-compiler libssl-dev >/dev/null
+      - run: |
+          HB=300 p7lab/build.sh origin/nf/p7-fin370 out-x300; HB=300 p7lab/build.sh origin/nf/p7-final out-f300; HB=300 p7lab/build.sh 9192c13 out-old300; HB=40 p7lab/build.sh 9192c13 out-old; p7lab/build.sh origin/nf/p7-final out-f
+          X=-fsanitize=thread p7lab/build.sh origin/nf/p7-fin370 out-tsan
+      - run: |
+          o() { p7lab/one.sh "$@"; }
+          for i in 1 2 3; do o late-new-$i add x300 hb=300 n=1 k=1 wait=700 & o late-oldbuyer-$i add f300 old=out-old300/labd hb=300 n=1 k=1 wait=700 & done; wait
+          for i in 1 2 3; do o mix-newseller-$i add f old=out-old/labd hb=40 n=4 k=50 wait=300; o mix-oldseller-$i pool old old=out-f/labd hb=40 n=3 k=50 gap=2 wait=200; done
+          sudo sysctl -qw vm.mmap_rnd_bits=28
+          o tsan-both both tsan hb=40 n=4 k=30 gap=3 wait=120; o tsan-add add tsan hb=40 n=4 k=30 wait=200 adds=2; o tsan-frozen midfreeze tsan hb=40 n=4 k=30 wait=100
+      - if: always()
+        run: sudo chmod -R a+rX run; sudo rm -rf run/*/*/~; tar czf logs.tgz run
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: p7-slow, path: logs.tgz }

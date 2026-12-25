@@ -72,7 +72,8 @@ public:
     std::string send_find_value(const std::string& key);
     void send_remove(const std::string& key);
     void send_map(const std::string& destination, uint16_t port); // Distributes indexing data to a single node
-    void send_map_v2(const std::string& destination, uint16_t port);
+    bool send_map_v2(const std::string& destination, uint16_t port); // Returns true if the node confirmed every key
+    void announce(Node& peer); // Sends our index to a known peer, unless it already has the latest
     std::deque<Peer> send_get_providers(const std::string& data_hash);
 
     // DHT Query Types
@@ -172,6 +173,8 @@ private:
     std::string i2p_address; // immutable and set only once in constructor so a mutex wouldn't make sense
     std::string tor_address;
     std::string reticulum_address;
+    std::atomic<unsigned int> data_revision{1}; // Changes each time we cache something
+    std::atomic<unsigned int> announced_revision{0}; // (remote node) the last data_revision this peer received from us
     std::atomic<uint16_t> port_;
     static NetworkType network_type_;
     std::unordered_map<std::string, std::string> data; // internal hash table that stores key-value pairs 

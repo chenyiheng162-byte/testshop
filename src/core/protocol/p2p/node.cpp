@@ -251,6 +251,12 @@ void Node::join() {
         }
     }
 
+    // The peers we just found have no reason to ping us (we are now in their routing tables), so tell them what we have
+    for (const auto& weak_node : routing_table->get_nodes()) {
+        if (!running) return;
+        if (auto node = weak_node.lock()) announce(*node);
+    }
+
     // Print the contents of the routing table
     ////routing_table->print_table();
 }
@@ -1634,13 +1640,13 @@ void Node::send_map(const std::string& destination, uint16_t port) {
 
 //-----------------------------------------------------------------------------
 
-void Node::send_map_v2(const std::string& destination, uint16_t port) {
-    if(is_hardcoded()) return; // Hardcoded nodes cannot run this function
+bool Node::send_map_v2(const std::string& destination, uint16_t port) {
+    if(is_hardcoded()) return true; // Hardcoded nodes cannot run this function
 
     db::Sqlite3 * database = neroshop::get_database();
     if(!database) throw std::runtime_error("database is not opened");
     if(!database->table_exists("hash_table")) {
-        return; // Table does not exist, exit function
+        return true; // Table does not exist, exit function
     }
     // Lock only for raw handle usage
     std::unordered_map<std::string, std::string> hash_table;
@@ -1651,7 +1657,7 @@ void Node::send_map_v2(const std::string& destination, uint16_t port) {
         sqlite3_stmt * stmt = nullptr;
         if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
             log_error("sqlite3_prepare_v2: {}", std::string(sqlite3_errmsg(database->get_handle())));
-            return;
+            return false;
         }
         // Check if there is any data returned by the statement
         if(sqlite3_column_count(stmt) > 0) {
@@ -1692,6 +1698,7 @@ void Node::send_map_v2(const std::string& destination, uint16_t port) {
     //-----------------------------------------------------------
     // Transition from nlohmann-json to Protobuf
     //-----------------------------------------------------------
+    bool all_received = true;
     #if defined(NEROSHOP_USE_PROTOBUF)
     for (const auto& [key, value] : hash_table) {
         (*args_map)["key"] = key;
@@ -1720,6 +1727,7 @@ void Node::send_map_v2(const std::string& destination, uint16_t port) {
             log_error("send_query: {}", e.what());
             std::scoped_lock lock(pending_mutex);
             pending_requests.erase(transaction_id);
+            all_received = false;
             continue;
         }
 
@@ -1727,6 +1735,7 @@ void Node::send_map_v2(const std::string& destination, uint16_t port) {
             log_warn("send_map_v2: Timeout occurred. No response received for transaction ID: {}", transaction_id);
             std::scoped_lock lock(pending_mutex);
             pending_requests.erase(transaction_id);
+            all_received = false;
             continue;
         }
 
@@ -1738,6 +1747,18 @@ void Node::send_map_v2(const std::string& destination, uint16_t port) {
         }
     }
     #endif
+    return all_received;
+}
+
+//-----------------------------------------------------------------------------
+
+void Node::announce(Node& peer) {
+    unsigned int revision = data_revision.load();
+    if(peer.announced_revision.load() == revision) return; // This peer already has everything
+
+    if(send_map_v2(peer.get_address(), peer.get_port())) {
+        peer.announced_revision.store(revision);
+    }
 }
 
 //-----------------------------------------------------------------------------
@@ -2181,6 +2202,7 @@ int Node::cache(const std::string& key, const std::string& value) {
     // If the key already exists, just update the value to the one we tried to insert (excluded.value): https://sqlite.org/lang_upsert.html#examples
     rescode = database->execute_params("INSERT INTO hash_table (key, value) VALUES (?1, ?2) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value;", { key, value });
+    data_revision.fetch_add(1); // Peers will be told about it on the next heartbeat
     return (rescode == SQLITE_OK);
 }
 
@@ -2251,6 +2273,7 @@ void Node::heartbeat() {
                 if (pinged) {
                     node->check_counter.store(0);
                     total_successes += 1; // Count this success
+                    announce(*node); // Only sends something if our data changed
                 } else {
                     node->check_counter.fetch_add(1);
                     total_failures += 1; // Count this failure
@@ -2346,7 +2369,8 @@ void Node::on_ping(const std::vector<uint8_t>& buffer, const std::string& sender
             persist_routing_table(sender_addr, sender_port);
 
             // Announce your node as a data provider to the new node
-            send_map_v2(sender_addr, sender_port);
+            if (auto node = routing_table->get_node(sender_id).lock()) announce(*node);
+            else send_map_v2(sender_addr, sender_port); // Its bucket is full
         }
     }
     #endif

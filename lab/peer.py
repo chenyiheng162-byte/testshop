@@ -53,7 +53,9 @@ def exactly(c, n):
 class Net:
     def __init__(self):
         self.asked, self.queries, self.responses, self.daemon_port, self.inbound = [], [], [], None, {}
-        self.srv = socket.socket(); self.srv.bind(("127.0.0.1", SOCKS)); self.srv.listen(50)
+        self.srv = socket.socket()
+        if os.name != "nt": self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.srv.bind(("127.0.0.1", SOCKS)); self.srv.listen(50)
         threading.Thread(target=self.loop, daemon=True).start()
     def loop(self):
         while True:
@@ -65,6 +67,7 @@ class Net:
             assert exactly(c, 3) == b"\x05\x01\x00"; c.sendall(b"\x05\x00")
             h = exactly(c, 5); host = exactly(c, h[4]).decode(); port = struct.unpack(">H", exactly(c, 2))[0]
             self.asked.append(host)
+            if not host.endswith(".onion"): c.sendall(b"\x05\x04\x00\x01\0\0\0\0\0\0"); c.close(); return  # no internet here
             c.sendall(b"\x05\x00\x00\x01\0\0\0\0\0\0")
             while True:
                 n = struct.unpack(">I", exactly(c, 4))[0]; b = exactly(c, n)
@@ -91,7 +94,7 @@ def status(c):
 
 class Daemon:
     def __init__(self, exe, home, *args):
-        env = dict(os.environ); env["LOCALAPPDATA"] = str(home)
+        env = dict(os.environ); env["LOCALAPPDATA"] = str(home); env["PYTHONUTF8"] = "1"
         base = home / "neroshop" if os.name == "nt" else pathlib.Path.home() / ".config/neroshop"
         hs = base / "tor/hidden_service_1"; hs.mkdir(parents=True, exist_ok=True); (hs / "hostname").write_text(ME + ".onion\n")
         self.logname = str(home / ("log%d.txt" % time.time_ns())); self.log = open(self.logname, "wb"); self.base = base
@@ -118,7 +121,7 @@ def connect(port): return socket.create_connection(("127.0.0.1", port), 3)
 def scenario(exe, rst, taken):
     net = Net(); home = pathlib.Path(tempfile.mkdtemp(prefix="nero ü ")) if "unicode" in sys.argv else pathlib.Path(tempfile.mkdtemp(prefix="nero"))
     hold = None
-    if taken: hold = socket.socket(); hold.bind(("127.0.0.1", P2P)); hold.listen(1)
+    if taken: hold = socket.socket(); os.name != "nt" and hold.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); hold.bind(("127.0.0.1", P2P)); hold.listen(1)
     d = Daemon(exe, home)
     try:
         t = time.time(); c = wait(lambda: connect(IPC), 60)
@@ -128,7 +131,8 @@ def scenario(exe, rst, taken):
         check("SOCKS5: seeds pinged, find_node answered, new peer pinged", bool(ok), net.queries[:8])
         st = wait(lambda: (lambda x: x if int(x.get("connected_peers", 0)) >= 1 else None)(status(c)), 30) or status(c)
         check("IPC status", st.get("host", "").startswith(ME) and int(st["connected_peers"]) >= 1, {k: v for k, v in st.items() if k != "id"})
-        check("P2P port", int(st["port"]) == (P2P + 1 if taken else P2P), st["port"])
+        port = int(st["port"])  # on Linux main skips a port that is still in TIME_WAIT from the run before
+        check("P2P port" + (" (first one taken)" if taken else ""), port == P2P + taken if os.name == "nt" else P2P + taken <= port < P2P + 8, port)
         m = ipc(c, "get", {"key": "f" * 64}); check("IPC get of a missing key answers", 2 in m or 3 in m)
         # the daemon must answer a query that comes in from outside
         n = len(net.responses); net.to_daemon(PEER, query("ping", {"id": "1" * 64, "port": str(P2P)}, "tid-from-peer"))

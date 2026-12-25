@@ -70,6 +70,8 @@ endif()
 if(WIN32)
     # windows.h must not pull in the old winsock.h or define min() and max(). fd_set holds only 64 sockets by default
     add_definitions(-DWIN32_LEAN_AND_MEAN -DNOMINMAX -DFD_SETSIZE=1024)
+    enable_language(RC)
+    set(windows_resources ${CMAKE_CURRENT_SOURCE_DIR}/assets/windows/neroshop.rc) # icon and manifest
 endif()
 
 if(${CMAKE_SYSTEM_NAME} MATCHES "Linux")
@@ -617,11 +619,13 @@ if(WIN32)
     if(NEROSHOP_BUILD_GUI)
         set_target_properties(${neroshop_gui} PROPERTIES WIN32_EXECUTABLE ON) # No console window next to the GUI
         target_link_libraries(${neroshop_gui} ${winsock2_src})
+        target_sources(${neroshop_gui} PRIVATE ${windows_resources})
     endif()
     if(NEROSHOP_BUILD_CLI)
         target_link_libraries(${neroshop_cli} ${winsock2_src})
     endif()    
     target_link_libraries(${neroshop_daemon} ${winsock2_src})
+    target_sources(${neroshop_daemon} PRIVATE ${windows_resources})
 endif()
 
 ######################################

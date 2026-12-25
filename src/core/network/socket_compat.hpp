@@ -29,6 +29,9 @@
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0 // Windows has no SIGPIPE
 #endif
+#ifndef MSG_DONTWAIT
+#define MSG_DONTWAIT 0x40000000 // see recv() below
+#endif
 #ifndef SO_REUSEPORT
 #define SO_REUSEPORT 0 // see setsockopt() below
 #endif
@@ -86,6 +89,14 @@ inline ssize_t send(int fd, const T* buf, Size len, int flags) {
 
 template <typename T, typename Size>
 inline ssize_t recv(int fd, T* buf, Size len, int flags) {
+    if (flags & MSG_DONTWAIT) {
+        WSAPOLLFD pfd = { static_cast<SOCKET>(fd), POLLIN, 0 };
+        if (::WSAPoll(&pfd, 1, 0) == 0) {
+            errno = EAGAIN;
+            return -1;
+        }
+        flags &= ~MSG_DONTWAIT;
+    }
     return neroshop::winsock_result<ssize_t>(::recv(static_cast<SOCKET>(fd), reinterpret_cast<char*>(buf), static_cast<int>(len), flags));
 }
 

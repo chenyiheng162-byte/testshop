@@ -1,0 +1,48 @@
+name: s4-linux
+# fork only: neroshopd on Linux, main and the Windows patch side by side, same machine
+on:
+  push:
+    branches: [nf/s4-linux]
+permissions: { contents: read }
+jobs:
+  run:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev python3 ccache bison flex qtdeclarative5-dev qtbase5-dev libqt5svg5-dev
+      - uses: actions/checkout@v4
+        with: { path: ns, fetch-depth: 0 }
+      - working-directory: ns
+        run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp; git submodule update --init external/fmt external/json external/cxxopts external/subprocess.h external/stduuid external/QR-Code-generator
+      - name: expat and unbound (README step 3)
+        run: |
+          mkdir dl; cd dl
+          curl -fsSLO https://github.com/libexpat/libexpat/releases/download/R_2_4_8/expat-2.4.8.tar.bz2 && tar xf expat-2.4.8.tar.bz2
+          curl -fsSLO https://www.nlnetlabs.nl/downloads/unbound/unbound-1.22.0.tar.gz && tar xf unbound-1.22.0.tar.gz
+          (cd expat-2.4.8 && ./configure --enable-static --disable-shared >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          (cd unbound-1.22.0 && ./configure --with-libexpat=/usr --with-ssl=/usr --enable-static-exe >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          sudo ldconfig
+      - uses: actions/cache/restore@v4
+        with: { path: ~/.cache/ccache, key: "s4l-ccache-${{ github.run_id }}", restore-keys: "s4l-ccache-" }
+      - run: |
+          export PATH=/usr/lib/ccache:$PATH; ccache --max-size=1G
+          cd ns/external/monero-cpp/external/monero-project
+          make release-static -j4 > /tmp/monero.log 2>&1 || { grep -n 'error\|Error' /tmp/monero.log | head -40; tail -40 /tmp/monero.log; exit 1; }
+      - run: |
+          export PATH=/usr/lib/ccache:$PATH; mkdir -p bin ns/build; cd ns; cp -r lab /tmp/lab
+          (cd external && cmake . >/dev/null && (make -j4 || make) 2>&1 | grep -v warning | tail -8)
+          for v in new base; do
+            test $v = base && git checkout -q 9192c13 -- src CMakeLists.txt external/CMakeLists.txt
+            git diff --stat 9192c13 -- src CMakeLists.txt external/CMakeLists.txt
+            rm -rf build/CMakeCache.txt build/CMakeFiles
+            (cd build && cmake .. > cmake.log 2>&1 || { tail -30 cmake.log; exit 1; }; make -j4 neroshopd neroshop > make.log 2>&1 || { grep -n 'error' make.log | head -30; tail -30 make.log; exit 1; }) || exit 1
+            cp build/neroshopd ../bin/neroshopd-$v; cp build/neroshop ../bin/neroshop-$v
+          done; ls -la ../bin
+      - if: always()
+        uses: actions/cache/save@v4
+        with: { path: ~/.cache/ccache, key: "s4l-ccache-${{ github.run_id }}" }
+      - run: |
+          export DHT_VERSION=1.0 ROUNDS=3
+          for v in base new; do echo "=== $v"; python3 /tmp/lab/peer.py bin/neroshopd-$v || r=1; done; exit $r

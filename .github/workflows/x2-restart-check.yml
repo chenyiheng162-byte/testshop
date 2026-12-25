@@ -16,8 +16,8 @@ jobs:
       matrix:
         j:
           - { b: new, seed: base, sc: SSSSSSSSS }
-          - { b: main, seed: main, sc: RRRSSSSSS }
-          - { b: new370, seed: base, sc: RRRSSSSSS }
+          - { b: main, seed: main, sc: SSSSSSSSS }
+          - { b: new370, seed: base, sc: SSSSSSSSS }
     steps:
       - name: packages
         run: |
@@ -64,7 +64,7 @@ jobs:
       - name: run
         run: |
           sudo sysctl -qw vm.mmap_rnd_bits=28; sudo mkdir -p /opt/lab; sudo cp bin/* /opt/lab
-          sudo SLONG=300 SEED_BUILD=${{ matrix.j.seed }} python3 ci/lab/restart.py /opt/lab ${{ matrix.j.b }} ${{ matrix.j.b }} ${{ matrix.j.sc }} 900 /tmp/out
+          sudo SLONG=330,360,390,430,490,540,600,630,690 SEED_BUILD=${{ matrix.j.seed }} python3 ci/lab/restart.py /opt/lab ${{ matrix.j.b }} ${{ matrix.j.b }} ${{ matrix.j.sc }} 900 /tmp/out
       - if: always()
         run: sudo chmod -R a+rX /tmp/out || true
       - if: always()

@@ -498,6 +498,15 @@ add_executable(${test_uuid} uuid_test.cpp)
 
 # Database test
 
+# Reservation test and demo
+set(neroshop_reservation_src ${NEROSHOP_CORE_SRC_DIR}/market/reservation.cpp ${NEROSHOP_CORE_SRC_DIR}/database/sqlite3/sqlite3.cpp)
+set(test_reservation "reservation_test")
+add_executable(${test_reservation} reservation_test.cpp ${neroshop_reservation_src})
+target_link_libraries(${test_reservation} ${sqlite_src} ${fmt_src})
+set(demo_reservation "reservation_demo")
+add_executable(${demo_reservation} reservation_demo.cpp ${neroshop_reservation_src})
+target_link_libraries(${demo_reservation} ${sqlite_src} ${fmt_src})
+
 # Encryption & Decryption test
 set(test_encrypt_decrypt "encrypt_decrypt_test")
 add_executable(${test_encrypt_decrypt} encrypt_decrypt_test.cpp)
@@ -572,6 +581,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         ${test_gui_qt}
         ${test_escrow}
         ${test_search_query}
+        ${test_reservation}
+        ${demo_reservation}
 
         ${test_sign_verify_yuriio147}
         ${test_routing_table}

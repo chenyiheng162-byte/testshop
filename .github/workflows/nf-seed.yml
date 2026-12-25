@@ -1,8 +1,8 @@
-name: nf-compare
+name: nf-seed
 on:
   push:
-    branches: [nf/p1-netlab]
-    paths: [.github/workflows/nf-compare.yml, tools/netlab/netlab.py]
+    branches: [nf/p1-seed]
+    paths: [.github/workflows/nf-seed.yml, tools/netlab/netlab.py]
 permissions:
   contents: read
 jobs:
@@ -13,14 +13,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { id: java, network: java, image: '' }
-          - { id: i2pd, network: i2pd, image: '' }
-          - { id: i2pd-2.56, network: i2pd, image: 'purplei2p/i2pd:release-2.56.0' }
           - { id: tor, network: tor, image: '' }
     env:
       NETWORK: ${{ matrix.network }}
       IMAGE: ${{ matrix.image }}
-      PR: '369'
+      PR: '370'
       REPO: https://github.com/layters/testshop
     steps:
       - uses: actions/checkout@v4

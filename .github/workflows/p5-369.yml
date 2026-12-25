@@ -1,42 +1,39 @@
-name: p5-build2
+name: p5-369
+# fork only: main + #369, with and without announce.patch, built and run on the same machine (monero is built with -march=native)
 on:
   push:
     branches: [nf/p5-late-seller]
-    paths: [.github/workflows/p5-build2.yml]
-permissions:
-  contents: read
-env:
-  MAIN: 9192c1302ae93b7efcb91ecfb3741208351eba90
-  PR369: 39982ad177c8ac42b8b67c7a6ba71b12d6750f9e
+    paths: [.github/workflows/p5-369.yml]
+permissions: { contents: read }
+env: { BASE: 39982ad177c8ac42b8b67c7a6ba71b12d6750f9e }
 jobs:
-  build:
+  run:
+    name: "buyer ${{ matrix.j.b }}, seller ${{ matrix.j.s }}, ${{ matrix.j.sc }}, ${{ matrix.j.limit }} s"
     runs-on: ubuntu-22.04
-    timeout-minutes: 150
-    strategy: { fail-fast: false, matrix: { x: [1, 2, 3, 4, 5, 6, 7, 8] } }
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        j:
+          - { b: base, s: base, sc: CCCDDDE, limit: 900, off: 1200 }
+          - { b: new, s: new, sc: CCCDDDE, limit: 900, off: 1200 }
+          - { b: base, s: new, sc: BBBCCCDDD, limit: 900, off: 1200 }
+          - { b: new, s: base, sc: BBBCCC, limit: 900, off: 1200 }
+          - { b: base, s: base, sc: BBCDA, limit: 4200, off: 1200 }
+          - { b: base-fast, s: base-fast, sc: BBCCDE, limit: 3000, off: 150 }
     steps:
-      # monero is built with -march=native. Programs from the two oldest runner CPUs run on most of the others
-      - id: cpu
-        run: lscpu | grep "Model name"; if lscpu | grep -q "EPYC 7763"; then echo ok=zen3 >> $GITHUB_OUTPUT; elif lscpu | grep -q "8370C"; then echo ok=cc >> $GITHUB_OUTPUT; fi
       - name: packages
-        if: steps.cpu.outputs.ok
         run: |
           lscpu | grep "Model name"; sudo apt-get update -q
           sudo apt-get install -yq libcurl4-openssl-dev tor pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev python3 ccache bison flex >/dev/null
       - uses: actions/checkout@v4
-        if: steps.cpu.outputs.ok
         with: { path: ci }
       - uses: actions/checkout@v4
-        if: steps.cpu.outputs.ok
-        with: { repository: chenyiheng162-byte/testshop, ref: "${{ env.MAIN }}", path: ns, fetch-depth: 0 }
+        with: { repository: chenyiheng162-byte/testshop, ref: "${{ env.BASE }}", path: ns, fetch-depth: 0 }
       - name: submodules
-        if: steps.cpu.outputs.ok
         working-directory: ns
         run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
-      - uses: actions/cache@v4
-        if: steps.cpu.outputs.ok
-        with: { path: ~/.cache/ccache, key: "${{ steps.cpu.outputs.ok }}-${{ github.run_id }}-${{ matrix.x }}", restore-keys: "${{ steps.cpu.outputs.ok }}-" }
       - name: expat and unbound (README step 3)
-        if: steps.cpu.outputs.ok
         run: |
           mkdir dl; cd dl
           curl -fsSLO https://github.com/libexpat/libexpat/releases/download/R_2_4_8/expat-2.4.8.tar.bz2 && tar xf expat-2.4.8.tar.bz2
@@ -45,30 +42,34 @@ jobs:
           (cd unbound-1.22.0 && ./configure --with-libexpat=/usr --with-ssl=/usr --enable-static-exe >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
           sudo ldconfig
       - name: monero libraries (README step 4)
-        if: steps.cpu.outputs.ok
         run: |
           export PATH=/usr/lib/ccache:$PATH
           cd ns/external/monero-cpp/external/monero-project
           make release-static -j4 > /tmp/monero.log 2>&1 || { grep -n 'error\|Error' /tmp/monero.log | head -40; tail -40 /tmp/monero.log; exit 1; }
       - name: neroshopd (README step 5)
-        if: steps.cpu.outputs.ok
         run: |
           export PATH=/usr/lib/ccache:$PATH; mkdir -p bin ns/build; cd ns
-          (cd external && cmake . >/dev/null && (make -j4 || make) 2>&1 | grep -v warning | tail -15)
-          # main: untouched. new: main + p4.patch. *-fast (LAB ONLY): heartbeat 300 -> 25 s, bucket refresh 3600 -> 300 s, nothing else
-          for v in main new pr369 pr369new main-fast pr369-fast pr369new-fast; do
-            git rm -rqf --cached src >/dev/null; rm -rf src; c=$MAIN; case $v in pr369*) c=$PR369;; esac; git checkout -q -f $c -- src proto CMakeLists.txt
-            case $v in new*|pr369new*) git apply --verbose ../ci/lab/p4.patch;; esac
+          (cd external && cmake . >/dev/null && (make -j4 || make) 2>&1 | grep -v warning | tail -8)
+          for v in $(printf '%s\n' base ${{ matrix.j.b }} ${{ matrix.j.s }} | sort -u); do
+            git reset -q --hard $BASE
+            case $v in new*) git apply --3way --verbose ../ci/lab/announce.patch;; esac
+            # LAB ONLY: heartbeat 300 -> 25 s, bucket refresh 3600 -> 300 s, nothing else
             case $v in *-fast)
               sed -i 's/HEARTBEAT_INTERVAL{300}/HEARTBEAT_INTERVAL{25}/; s/REFRESH_INTERVAL{3600}/REFRESH_INTERVAL{300}/' src/neroshop_config.hpp
               sed -i 's/auto one_hour = std::chrono::hours(1);/auto one_hour = std::chrono::minutes(5);/' src/core/protocol/p2p/node.cpp
               grep -c 'INTERVAL{25}\|REFRESH_INTERVAL{300}' src/neroshop_config.hpp | grep -x 2; grep -c 'chrono::minutes(5)' src/core/protocol/p2p/node.cpp | grep -x 1;; esac
-            git diff --stat $c -- src
+            echo "== $v"; git diff --stat HEAD -- src
             (cd build && cmake .. -DNEROSHOP_BUILD_GUI=OFF > cmake.log 2>&1 || { tail -30 cmake.log; exit 1; }
              make -j4 neroshopd > make.log 2>&1 || { grep -n 'error' make.log | head -30; tail -30 make.log; exit 1; })
             cp "$(find build -name neroshopd -type f | head -1)" ../bin/neroshopd-$v
           done
-          ls -l ../bin; sha256sum ../bin/*
-      - uses: actions/upload-artifact@v4
-        if: steps.cpu.outputs.ok
-        with: { name: "p5-bin2-${{ steps.cpu.outputs.ok }}-${{ matrix.x }}", path: bin }
+          sha256sum ../bin/*
+      - name: run
+        run: |
+          sudo sysctl -qw vm.mmap_rnd_bits=28; sudo mkdir -p /opt/lab; sudo cp bin/* /opt/lab
+          sudo SEED_BUILD=base OFF=${{ matrix.j.off }} python3 ci/lab/lab.py /opt/lab ${{ matrix.j.b }} ${{ matrix.j.s }} ${{ matrix.j.sc }} ${{ matrix.j.limit }} /tmp/out
+      - if: always()
+        run: sudo chmod -R a+rX /tmp/out || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "p5-369-${{ matrix.j.b }}-${{ matrix.j.s }}-${{ matrix.j.sc }}", path: /tmp/out }

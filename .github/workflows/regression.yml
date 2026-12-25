@@ -1,0 +1,17 @@
+name: regression
+on:
+  push:
+    branches: [ci/java-i2p]
+    paths: [.github/workflows/regression.yml]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: 6960eb31ec2421c3c6a95712e028714ebdc1493d }
+      - run: python3 tests/sam_control_regression.py
+      - if: always()
+        run: python3 tests/sam_client_regression.py

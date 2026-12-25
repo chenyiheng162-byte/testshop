@@ -17,15 +17,15 @@ docker commit base img-base >/dev/null
 docker run --name full img-base bash -c "apt-get update -q >/dev/null && $apt >/tmp/apt.log 2>&1 || { tail -20 /tmp/apt.log; exit 1; }" || exit 1
 docker commit full img-full >/dev/null
 app() { # image name
-  docker rm -f t >/dev/null 2>&1
-  docker run -d --name t --network none --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor:unconfined \
+  docker rm -f app >/dev/null 2>&1
+  docker run -d --name app --network none --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor:unconfined \
     -u u -w /home/u -e HOME=/home/u -e DISPLAY=:9 -v /tmp/.X11-unix:/tmp/.X11-unix -v /tmp/dl:/dl:ro $1 \
     bash -c "cp /dl/$F . && $run" >/dev/null
   sleep 45
   xwininfo -display :9 -root -tree | grep -ci 'neroshop' > $O/$2.win
   import -display :9 -window root $O/$2.png
-  docker top t -eo pid,args | grep -E 'neroshop|tor -f' | grep -v 'bash -c' | cut -c1-120 > $O/$2.ps
-  docker logs t > $O/$2.log 2>&1; docker rm -f t >/dev/null
+  docker top app -eo pid,args | grep -E 'neroshop|tor -f' | grep -v 'bash -c' | cut -c1-120 > $O/$2.ps
+  docker logs app > $O/$2.log 2>&1; docker rm -f app >/dev/null
 }
 result() { # name
   w=$(cat $O/$1.win); c=$(grep -c 'connected to neroshopd' $O/$1.log); e=$(grep -cE 'is not installed|Could not find the Qt platform plugin|error while loading shared|QQmlApplicationEngine failed' $O/$1.log)

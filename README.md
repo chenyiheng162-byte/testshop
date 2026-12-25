@@ -65,7 +65,7 @@ AppImages for Ubuntu 24.04 (x86_64, aarch64) and 26.04 (x86_64) are on the [rele
 
 Install Tor and the Qt modules, which the AppImage takes from your system:
 ```bash
-sudo apt install tor qml-module-qt-labs-platform qml-module-qtgraphicaleffects qml-module-qtquick-controls2 qml-module-qtquick-dialogs qml-module-qtquick-shapes
+sudo apt install tor qml-module-qt-labs-platform qml-module-qtgraphicaleffects qml-module-qtquick-controls2 qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtquick-shapes
 ```
 
 Unpack and run it from inside the folder (`neroshop` looks for `neroshopd` in the current directory). For example, on 24.04 x86_64:

@@ -3,7 +3,7 @@
 set -eo pipefail
 L=$(cd "$(dirname "$0")" && pwd); NS=$(dirname "$L"); E=$NS/external; O=$L/out-$1; PORT=$2; shift 2; mkdir -p "$O"; R=$O/tree; rm -rf "$R"; mkdir -p "$R"
 git -C "$NS" archive 9192c13 src proto qml | tar x -C "$R"; for p in "$@"; do (cd "$R" && patch -p1 -s < "$L/$p"); done
-P=$R/pb; mkdir -p "$P"; protoc -I"$R/proto" --cpp_out="$P" "$R/proto/message.proto"; C=$R/src/core; H=$R/src/neroshop_config.hpp
+P=$R/build/pb; mkdir -p "$P"; protoc -I"$R/proto" --cpp_out="$P" "$R/proto/message.proto"; C=$R/src/core; H=$R/src/neroshop_config.hpp
 sed -i 's/NEROSHOP_P2P_DEFAULT_PORT = 50881/NEROSHOP_P2P_DEFAULT_PORT = '$PORT/';s/IPC_DEFAULT_PORT = 50880/IPC_DEFAULT_PORT = '$((PORT-101))/';s#"/home/" + neroshop::device::get_user() + "/.config/neroshop"#"~/Library/Preferences/neroshop"#' "$H"; grep -q " $PORT" "$H"; grep -q "return \"~/Library/Preferences/neroshop\"; // or \"/etc" "$H"
 if [ -n "$FASTLOST" ]; then sed -i "s/std::chrono::minutes(1 << /std::chrono::seconds(1 << /" "$C/protocol/p2p/node.cpp"; sed -i "s/MAX_FAILED_GETS         = 10/MAX_FAILED_GETS         = 5/" "$H"; fi
 F="-std=c++17 -O1 -g -w -DNEROSHOP_USE_PROTOBUF -DNEROSHOP_USE_SYSTEM_SOCKETS -include csignal -include cerrno -include netinet/in.h -include arpa/inet.h -include unistd.h -include fcntl.h -include poll.h -include random -include netdb.h -include sys/socket.h -include sys/time.h -I$P -I$R/src -I$R/proto -I$L/shim -I$E/json/single_include -I$E/fmt/include -I$E/subprocess.h -I$E/sqlite -I$E/stduuid/include"

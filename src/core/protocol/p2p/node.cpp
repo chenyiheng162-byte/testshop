@@ -7,6 +7,7 @@
 #include "../../version.hpp"
 #include "routing_table.hpp"
 #include "key_mapper.hpp"
+#include "peer_store.hpp"
 #include "../../crypto/sha3.hpp"
 #include "../rpc/msgpack.hpp"
 #include "../rpc/protobuf.hpp"
@@ -169,6 +170,15 @@ Node::Node(NetworkType network_type, std::shared_ptr<neroshop::TorManager> tor_m
         key_mapper = std::make_unique<KeyMapper>();
     }
 
+    // Initialize the list of known peers. A seed node has its own list, see persist_routing_table()
+    if(!is_hardcoded()) {
+        try {
+            peer_store = std::make_unique<PeerStore>(*neroshop::get_database());
+        } catch (const std::exception& e) { // We can still join through the seed nodes
+            log_error("PeerStore: {}", e.what());
+        }
+    }
+
     log_debug("Node: {} with ID {} created", get_address(), get_id());
 }
 
@@ -250,6 +260,8 @@ void Node::join() {
             routing_table->add_node(std::move(node));
         }
     }
+    // No luck with the seed nodes, so try the nodes that we have been connected to before
+    if (get_peer_count() == 0) join_insert();
 
     // Print the contents of the routing table
     ////routing_table->print_table();
@@ -260,7 +272,13 @@ void Node::join() {
 //-----------------------------------------------------------------------------
 
 bool Node::ping(const std::string& destination, uint16_t port) {
-    return send_ping(destination, port);
+    if (!send_ping(destination, port)) return false;
+
+    // The node has answered, so it is worth remembering
+    if (peer_store && destination != get_address() && !is_hardcoded(destination, port)) {
+        peer_store->save(get_network_type_as_string(), destination, port);
+    }
+    return true;
 }
 
 //-----------------------------------------------------------------------------
@@ -582,6 +600,43 @@ void Node::rebuild_routing_table() {
             routing_table->add_node(std::move(node));
         }
     }
+}
+
+//-----------------------------------------------------------------------------
+
+void Node::join_insert() {
+    if (!peer_store) return;
+
+    const std::string network = get_network_type_as_string();
+    int answered = 0;
+    for (const auto& [address, port] : peer_store->load(network)) {
+        if (!running || answered >= NEROSHOP_DHT_REPLICATION_FACTOR) return; // A few are enough, they know the others
+        if (address == get_address()) continue;
+        if (!ping(address, port)) {
+            log_warn("join_insert: no answer from known peer {}", address); // Keep it, it may just be offline
+            continue;
+        }
+        answered++;
+        routing_table->add_node(std::make_unique<Node>(address, port));
+
+        // Ask it for more nodes, like join() does with the seed nodes
+        auto nodes = send_find_node(this->get_id(), address, port);
+        if (nodes.size() > NEROSHOP_DHT_MAX_CLOSEST_NODES) nodes.resize(NEROSHOP_DHT_MAX_CLOSEST_NODES);
+        for (auto& node : nodes) {
+            if (!running) return;
+            if (!PeerStore::is_valid(network, node->get_address(), node->get_port())) continue;
+            if (!ping(node->get_address(), node->get_port())) continue;
+            routing_table->add_node(std::move(node));
+        }
+    }
+}
+
+//-----------------------------------------------------------------------------
+
+void Node::disable_peer_store() {
+    if (!peer_store) return;
+    peer_store->clear();
+    peer_store.reset();
 }
 
 //-----------------------------------------------------------------------------

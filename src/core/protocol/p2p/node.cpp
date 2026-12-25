@@ -2353,6 +2353,7 @@ void Node::heartbeat() {
             for (auto& weak_node : snapshot) {
                 auto node = weak_node.lock(); // ref count +1 here // Lock so we can interact with the node (increases ref count by 1 but will decrease it at end of loop iteration or block)
 
+                if (!running) break; // Do not delay the exit
                 if (!node) continue; // skip null pointers
                 if (node->is_hardcoded()) continue; // Skip the hardcoded nodes
 

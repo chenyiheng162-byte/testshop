@@ -350,6 +350,7 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
         auto* error = response_msg.mutable_error();
         error->set_code(code);
         if (error->message().empty()) error->set_message(get_dht_result_code_as_string(static_cast<DhtResultCode>(code)));
+        error->set_data(tid); // An error has no tid field
     }
 
     // Set version in response or error if not set

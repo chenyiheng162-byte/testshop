@@ -8,6 +8,9 @@
 #include <cassert>
 
 #include <nlohmann/json.hpp>
+#if defined(NEROSHOP_USE_PROTOBUF)
+#include <google/protobuf/io/coded_stream.h>
+#endif
 
 namespace neroshop {
 
@@ -173,30 +176,14 @@ ssize_t Client::receive(std::vector<uint8_t>& message) {
 
     std::vector<uint8_t> buffer(BUFFER_SIZE);
     message.clear(); // clear the message vector before receiving new data
-    // keep reading from the socket until the entire message is received
-    size_t total_recv = 0;
-    while (true) {
-        ssize_t recv_bytes = ::recv(sockfd, buffer.data() + total_recv, BUFFER_SIZE - total_recv, 0);
-        if (recv_bytes == -1) {
-            perror("recv");
-            return recv_bytes;
-        }
-        if (recv_bytes == 0) {
-            break; // connection closed by server
-        }
-        total_recv += recv_bytes;
-        if (total_recv == BUFFER_SIZE) {
-            message.insert(message.end(), buffer.begin(), buffer.end());
-            total_recv = 0;
-        }
-        if (total_recv >= message.size()) {
-            break; // entire message received
-        }
+    // This may only be a part of the message
+    ssize_t recv_bytes = ::recv(sockfd, buffer.data(), BUFFER_SIZE, 0);
+    if (recv_bytes == -1) {
+        perror("recv");
+        return recv_bytes;
     }
-    if (total_recv > 0) {
-        message.insert(message.end(), buffer.begin(), buffer.begin() + total_recv);
-    }
-    return total_recv;
+    message.assign(buffer.begin(), buffer.begin() + recv_bytes);
+    return recv_bytes;
 }
 
 //-----------------------------------------------------------------------------
@@ -222,14 +209,12 @@ ssize_t Client::receive_from(std::vector<uint8_t>& message, const struct sockadd
 
 //-----------------------------------------------------------------------------
 
-void Client::put(const std::string& key, const std::string& value, std::vector<uint8_t>& reply) {
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::Query query;
-    query.set_version(NEROSHOP_DHT_VERSION);
-    query.set_query("put");
-    auto* args_map = query.mutable_args();
-    (*args_map)["key"] = key;
-    (*args_map)["value"] = value;
+#if defined(NEROSHOP_USE_PROTOBUF)
+void Client::request(neroshop::Query& query, std::vector<uint8_t>& reply) {
+    reply.clear();
+
+    std::string tid = std::to_string(++request_count);
+    query.set_tid(tid);
 
     neroshop::DhtMessage msg;
     *msg.mutable_query() = query;
@@ -242,17 +227,46 @@ void Client::put(const std::string& key, const std::string& value, std::vector<u
     send(packed_data);
 
     // Receive response
-    std::vector<uint8_t> response;
-    receive(response);
+    while (true) {
+        // A DhtMessage always has exactly one field: its tag, its length and then its content. Wait until all of it is here
+        google::protobuf::io::CodedInputStream stream(received.data(), static_cast<int>(received.size()));
+        uint32_t length = 0;
+        if (stream.ReadTag() == 0 || !stream.ReadVarint32(&length) || received.size() - stream.CurrentPosition() < length) {
+            std::vector<uint8_t> chunk;
+            if (receive(chunk) <= 0) return; // Timeout or connection closed
+            received.insert(received.end(), chunk.begin(), chunk.end());
+            continue;
+        }
+        auto end = received.begin() + stream.CurrentPosition() + length;
+        std::vector<uint8_t> response(received.begin(), end);
+        received.erase(received.begin(), end);
 
-    // Parse the response
-    neroshop::DhtMessage resp_msg;
-    if (resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        reply.resize(resp_msg.ByteSizeLong());
-        resp_msg.SerializeToArray(reply.data(), reply.size());
-    } else {
-        reply.clear();
+        // Parse the response
+        neroshop::DhtMessage resp_msg;
+        if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) return;
+
+        // Skip the late reply to an earlier request that we have already given up on
+        std::string resp_tid = resp_msg.has_error() ? resp_msg.error().data() : resp_msg.response().tid();
+        if (!resp_tid.empty() && resp_tid != tid) continue;
+
+        reply = std::move(response);
+        return;
     }
+}
+#endif
+
+//-----------------------------------------------------------------------------
+
+void Client::put(const std::string& key, const std::string& value, std::vector<uint8_t>& reply) {
+    #if defined(NEROSHOP_USE_PROTOBUF)
+    neroshop::Query query;
+    query.set_version(NEROSHOP_DHT_VERSION);
+    query.set_query("put");
+    auto* args_map = query.mutable_args();
+    (*args_map)["key"] = key;
+    (*args_map)["value"] = value;
+
+    request(query, reply);
     #endif
 }
 
@@ -266,28 +280,7 @@ void Client::get(const std::string& key, std::vector<uint8_t>& reply) {
     auto* args_map = query.mutable_args();
     (*args_map)["key"] = key;
 
-    neroshop::DhtMessage msg;
-    *msg.mutable_query() = query;
-
-    // Serialize to bytes
-    std::vector<uint8_t> packed_data(msg.ByteSizeLong());
-    msg.SerializeToArray(packed_data.data(), packed_data.size());
-
-    // Send the message
-    send(packed_data);
-
-    // Receive response
-    std::vector<uint8_t> response;
-    receive(response);
-
-    // Parse the response
-    neroshop::DhtMessage resp_msg;
-    if (resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        reply.resize(resp_msg.ByteSizeLong());
-        resp_msg.SerializeToArray(reply.data(), reply.size());
-    } else {
-        reply.clear();
-    }
+    request(query, reply);
     #endif
 }
 
@@ -302,28 +295,7 @@ void Client::set(const std::string& key, const std::string& value, std::vector<u
     (*args_map)["key"] = key;
     (*args_map)["value"] = value;
 
-    neroshop::DhtMessage msg;
-    *msg.mutable_query() = query;
-
-    // Serialize to bytes
-    std::vector<uint8_t> packed_data(msg.ByteSizeLong());
-    msg.SerializeToArray(packed_data.data(), packed_data.size());
-
-    // Send the message
-    send(packed_data);
-
-    // Receive response
-    std::vector<uint8_t> response;
-    receive(response);
-
-    // Parse the response
-    neroshop::DhtMessage resp_msg;
-    if (resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        reply.resize(resp_msg.ByteSizeLong());
-        resp_msg.SerializeToArray(reply.data(), reply.size());
-    } else {
-        reply.clear();
-    }
+    request(query, reply);
     #endif
 }
 
@@ -337,28 +309,7 @@ void Client::remove(const std::string& key, std::vector<uint8_t>& reply) {
     auto* args_map = query.mutable_args();
     (*args_map)["key"] = key;
 
-    neroshop::DhtMessage msg;
-    *msg.mutable_query() = query;
-
-    // Serialize to bytes
-    std::vector<uint8_t> packed_data(msg.ByteSizeLong());
-    msg.SerializeToArray(packed_data.data(), packed_data.size());
-
-    // Send the message
-    send(packed_data);
-
-    // Receive response
-    std::vector<uint8_t> response;
-    receive(response);
-
-    // Parse the response
-    neroshop::DhtMessage resp_msg;
-    if (resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        reply.resize(resp_msg.ByteSizeLong());
-        resp_msg.SerializeToArray(reply.data(), reply.size());
-    } else {
-        reply.clear();
-    }
+    request(query, reply);
     #endif
 }
 
@@ -371,28 +322,7 @@ void Client::clear(std::vector<uint8_t>& reply) {
     query.set_query("clear");
     // No args needed
 
-    neroshop::DhtMessage msg;
-    *msg.mutable_query() = query;
-
-    // Serialize to bytes
-    std::vector<uint8_t> packed_data(msg.ByteSizeLong());
-    msg.SerializeToArray(packed_data.data(), packed_data.size());
-
-    // Send the message
-    send(packed_data);
-
-    // Receive response
-    std::vector<uint8_t> response;
-    receive(response);
-
-    // Parse the response
-    neroshop::DhtMessage resp_msg;
-    if (resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        reply.resize(resp_msg.ByteSizeLong());
-        resp_msg.SerializeToArray(reply.data(), reply.size());
-    } else {
-        reply.clear();
-    }
+    request(query, reply);
     #endif
 }
 

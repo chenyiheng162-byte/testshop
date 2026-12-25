@@ -1,0 +1,116 @@
+From 3fc8226649307edb9f0a247c1020b4d5ebf02845 Mon Sep 17 00:00:00 2001
+From: chenyiheng162-byte
+ <310524974+chenyiheng162-byte@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 10:26:40 -0800
+Subject: [PATCH] load the recent listings without blocking the GUI
+
+The home page fetches every listing before it shows the newest 6. Do that in a
+worker thread.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ qml/pages/HomePage.qml |  8 +++++++-
+ src/gui/backend.cpp    | 13 ++++++++++++-
+ src/gui/backend.hpp    |  4 ++++
+ 3 files changed, 23 insertions(+), 2 deletions(-)
+
+diff --git a/qml/pages/HomePage.qml b/qml/pages/HomePage.qml
+index b1a99be..e5d421f 100644
+--- a/qml/pages/HomePage.qml
++++ b/qml/pages/HomePage.qml
+@@ -155,6 +155,12 @@ Page {
+                 Layout.preferredHeight: childrenRect.height
+                 Layout.maximumWidth: scrollView.width
+                 visible: itemsRepeater.count > 0
++                property var recentArguments: [6, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts]
++                onRecentArgumentsChanged: Backend.updateRecentListings(recentArguments[0], recentArguments[1], recentArguments[2])
++                Connections {
++                    target: Backend
++                    function onRecentListingsUpdated(listings) { itemsRepeater.model = listings }
++                }
+                 
+                 Column {
+                     spacing: 10
+@@ -170,7 +176,7 @@ Page {
+                         spacing: 5
+                         Repeater {
+                             id: itemsRepeater
+-                            model: Backend.getListingsByMostRecent(6, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts)
++                            model: []
+                             delegate: Rectangle {
+                                 implicitWidth: 200
+                                 implicitHeight: implicitWidth
+diff --git a/src/gui/backend.cpp b/src/gui/backend.cpp
+index 63bcf76..973d723 100644
+--- a/src/gui/backend.cpp
++++ b/src/gui/backend.cpp
+@@ -58,6 +58,9 @@ neroshop::Backend::Backend(QObject *parent) : QObject(parent) {
+     connect(&m_searchWatcher, &QFutureWatcher<QVariantList>::finished, this, [this]() {
+         emit searchFinished(m_searchWatcher.result());
+     });
++    connect(&m_recentWatcher, &QFutureWatcher<QVariantList>::finished, this, [this]() {
++        emit recentListingsUpdated(m_recentWatcher.result());
++    });
+     connect(&m_statusWatcher, &QFutureWatcher<QVariantMap>::finished, this, [this]() {
+         emit networkStatusUpdated(m_statusWatcher.result());
+     });
+@@ -65,6 +68,7 @@ neroshop::Backend::Backend(QObject *parent) : QObject(parent) {
+ 
+ neroshop::Backend::~Backend() {
+     m_searchCount++; // ends the running search. ~QThreadPool() waits for it
++    m_closing = true;
+     #ifdef NEROSHOP_DEBUG
+     std::cout << "backend deleted\n";
+     #endif
+@@ -1477,7 +1481,7 @@ QVariantList neroshop::Backend::getListings(bool hideNsfw, bool hideIllicit) {
+     
+     QVariantList catalog;
+     // Get all table values row by row
+-    while(sqlite3_step(stmt) == SQLITE_ROW) {
++    while(!m_closing && sqlite3_step(stmt) == SQLITE_ROW) {
+         QVariantMap listing; // Create an object for each row
+         QVariantList product_images;
+         QStringList product_categories;
+@@ -1877,6 +1881,13 @@ QVariantList neroshop::Backend::getListingsByMostRecent(int limit, bool hideNsfw
+     return catalogSorted;
+ }
+ //----------------------------------------------------------------
++void neroshop::Backend::updateRecentListings(int limit, bool hideNsfw, bool hideIllicit) {
++    CurrencyExchangeRatesProvider::instance(); // must be created in the GUI thread
++    m_recentWatcher.setFuture(QtConcurrent::run(&m_daemonPool, [=]() {
++        return getListingsByMostRecent(limit, hideNsfw, hideIllicit);
++    }));
++}
++//----------------------------------------------------------------
+ QVariantList neroshop::Backend::sortBy(const QVariantList& catalog, int sorting) {
+     // Make a copy of the catalog to work with
+     QVariantList sortedCatalog = catalog;
+diff --git a/src/gui/backend.hpp b/src/gui/backend.hpp
+index 328249e..87644be 100644
+--- a/src/gui/backend.hpp
++++ b/src/gui/backend.hpp
+@@ -73,6 +73,7 @@ public:
+     Q_INVOKABLE QVariantList getListings(bool hideNsfw = false, bool hideIllicit = true); // Products listed by sellers
+     Q_INVOKABLE QVariantList getListingsByCategory(int categoryId, bool hideNsfw = false, bool hideIllicit = true);
+     Q_INVOKABLE QVariantList getListingsByMostRecent(int limit, bool hideNsfw = false, bool hideIllicit = true);
++    Q_INVOKABLE void updateRecentListings(int limit, bool hideNsfw = false, bool hideIllicit = true); // same as getListingsByMostRecent but does not block the GUI. The result comes with recentListingsUpdated()
+     Q_INVOKABLE QVariantList getListingsBySearchTerm(const QString& searchTerm, bool hideNsfw = false, bool hideIllicit = true); // count is the maximum number of search results (total). The search results (per page) can be between 10-100 or 50-100
+     Q_INVOKABLE void startSearch(const QString& searchTerm, bool hideNsfw = false, bool hideIllicit = true); // same as getListingsBySearchTerm but does not block the GUI. The result comes with searchFinished()
+ 
+@@ -133,10 +134,13 @@ signals:
+     //void categoryProductCountChanged();//(int category_id);
+     //void searchResultsChanged();
+     void searchFinished(const QVariantList& listings);
++    void recentListingsUpdated(const QVariantList& listings);
+     void networkStatusUpdated(const QVariantMap& status);
+ private:
+     QFutureWatcher<QVariantList> m_searchWatcher;
+     std::atomic<int> m_searchCount{0};
++    QFutureWatcher<QVariantList> m_recentWatcher;
++    std::atomic<bool> m_closing{false};
+     QFutureWatcher<QVariantMap> m_statusWatcher;
+     QThreadPool m_daemonPool; // for requests to the daemon. Last member, so that it is destroyed first
+ };
+-- 
+2.50.1 (Apple Git-155)
+

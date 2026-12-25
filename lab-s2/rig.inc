@@ -31,6 +31,11 @@ static int run_rig(QCoreApplication& app, QObject* root) {
     begin("typing 'shoes' and Enter at once"); t.start(); type("shoes"); QMetaObject::invokeMethod(button, "activate");
     { QElapsedTimer u; u.start(); auto shown = [&] { return stack && stack->property("lastPushedSource").toString().contains("Catalog"); }; while (u.elapsed() < 30000 && !shown()) wait(20); std::cout << "RIG catalog page " << shown() << std::endl; }
     end("typing 'shoes' and Enter at once", t.elapsed());
+    wait(1000); field->setProperty("text", ""); wait(3000);
+    begin("home page, 1 of 8 sellers offline"); t.start(); int recent = -1;
+    if (stack) { std::cout << "RIG push " << QMetaObject::invokeMethod(stack, "pushPage", Q_ARG(QVariant, QString("qrc:/qml/pages/HomePage.qml")), Q_ARG(QVariant, 1)) << std::endl;
+        while (t.elapsed() < 40000 && recent <= 0) { wait(50); for (auto* i : root->findChildren<QQuickItem*>()) { QByteArray c = i->metaObject()->className(); if (c.startsWith("QQuickRepeater") && i->parentItem() && QByteArray(i->parentItem()->metaObject()->className()) == "QQuickFlow") recent = std::max(recent, i->property("count").toInt()); } } }
+    std::cout << "RIG recent listings shown " << recent << std::endl; end("home page, 1 of 8 sellers offline", t.elapsed());
     wait(1000); std::cout << "RIG exit" << std::endl;
     return 0;
 }

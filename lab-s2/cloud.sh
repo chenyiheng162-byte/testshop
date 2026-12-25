@@ -14,6 +14,6 @@ unit main
 unshare -n bash lab-s2/run.sh main
 unit debounce search-debounce.patch
 unshare -n bash lab-s2/run.sh debounce
-unit all keep-index.patch search-debounce.patch ipc-replies.patch search-async.patch network-status.patch
+unit all keep-index.patch search-debounce.patch ipc-replies.patch search-async.patch network-status.patch recent-listings.patch
 unshare -n bash lab-s2/run.sh all
 mkdir -p logs/runs; cp -r /tmp/gui-*/*.txt logs/runs/ 2>/dev/null || true; for n in main debounce all; do mkdir -p logs/runs/$n; cp /tmp/gui-$n/*.txt logs/runs/$n/; done

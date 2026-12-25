@@ -6,7 +6,7 @@ assert src.rstrip().endswith('\nmain()')
 base=pathlib.Path(__file__).resolve().parent.parent
 __file__=str(base/'lab-mixed'/'lab.py'); exec(compile(src.rstrip()[:-len('main()')],'lab-mixed/lab.py','exec'))
 hide=lambda s: re.sub(r'[A-Za-z0-9~-]{400,}={0,2}',lambda m:m.group(0)[:12]+'...',s)
-cs={}; rows=[]; bad=[]; WINDOW=720
+cs={}; rows=[]; bad=[]; WINDOW=720; GAP={} # seconds between stopping B and starting it again, 3 if not listed
 # what router A does with the lease set of B
 LOGGER+='logger.record.net.i2p.router.message.OutboundClientMessageOneShotJob=DEBUG\n'
 def add(name,i,cmd,**k): cs[name]=Client(name,i,cmd,**k); return cs[name]
@@ -32,7 +32,7 @@ def pair(name,a,b,va='new',vb='new',env={}):
     t=time.time(); r=recover(A,0,t,240); assert r is not None,'never worked'; time.sleep(45)
     row(name,'before the restart',f'first answer after {r} s, {len(answers(A))} of {len(asked(A))} answered'); return A,B,A_,B_,ka,kb
 def restart_b(name,b,B,kb,n,vb='new',env={},peer=None):
-    stop(B); time.sleep(3); B=add(f'{name}-B{n}',b,[BIN/vb/'node','echo',*([peer] if peer else [])],key=kb,env=env); assert wait(B,300),'B has no session again'; return B
+    stop(B); time.sleep(GAP.get(name,3)); B=add(f'{name}-B{n}',b,[BIN/vb/'node','echo',*([peer] if peer else [])],key=kb,env=env); assert wait(B,300),'B has no session again'; return B
 def only_b(name,a,b,va='new',vb='new',env={},limit=WINDOW):
     A,B,A_,B_,ka,kb=pair(name,a,b,va,vb,env); last=asked(A)[-1]; B=restart_b(name,b,B,kb,2,vb,env); t=time.time(); r=recover(A,last,t,limit)
     row(name,'B restarted, A keeps asking every 5 s',f'answers again after {r} s' if r is not None else f'no answer for {round(time.time()-t)} s, A: {"running" if A.p.poll() is None else "exited"}')
@@ -69,7 +69,9 @@ SETS={'java':[(only_b,'base1',0,1),(only_b,'base2',2,3),(then_a,'then-a',4,5)],
       'java-issue':[(issue_both,'issue-b-then-a',0,1),(issue_a_first,'issue-a-first',2,3),(only_b,'proper-close',4,5,'new','new',{'CLOSE':'1'})],
       'i2pd':[(only_b,'i2pd-i2pd',10,11),(only_b,'java-to-i2pd-2.56',0,12),(only_b,'i2pd-to-java',10,1),(then_a,'i2pd-then-a',11,10)],
       'i2pd-old':[(only_b,'java-to-i2pd-2.56',0,12),(then_a,'java-to-i2pd-2.56-then-a',1,12),(issue_both,'issue-i2pd-3.0.0',10,11)],
+      'i2pd-wait':[(then_a,'2.56-wait-3',0,12),(then_a,'2.56-wait-10',1,12),(then_a,'2.56-wait-10-again',2,12)],
       'java-old':[(only_b,'base1',0,1),(then_a,'then-a',2,3),(b_first,'b-first',4,5)]}
+GAP.update({'2.56-wait-10':10,'2.56-wait-10-again':10})
 def guard(f,name,*a):
     try: f(name,*a)
     except Exception as e: traceback.print_exc(); bad.append(f'{name}: {e!r}')

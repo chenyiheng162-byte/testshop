@@ -162,6 +162,10 @@ void TorManager::start_tor() {
 
     if (subprocess_create(command,
             subprocess_option_no_window | subprocess_option_enable_async |
+            #ifdef _WIN32
+            // Without it tor.exe gets an empty environment and aborts at start
+            subprocess_option_inherit_environment |
+            #endif
             subprocess_option_combined_stdout_stderr, &tor_proc) != 0) {
         throw std::runtime_error("Failed to start Tor process");
     }

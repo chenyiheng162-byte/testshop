@@ -68,6 +68,7 @@ SETS={'java':[(only_b,'base1',0,1),(only_b,'base2',2,3),(then_a,'then-a',4,5)],
       'java-first':[(b_first,'b-first',0,1),(only_b,'main-branch',2,3,'main','main',{},230),(only_b,'lookup-every-time',4,5,'relookup','new')],
       'java-issue':[(issue_both,'issue-b-then-a',0,1),(issue_a_first,'issue-a-first',2,3),(only_b,'proper-close',4,5,'new','new',{'CLOSE':'1'})],
       'i2pd':[(only_b,'i2pd-i2pd',10,11),(only_b,'java-to-i2pd-2.56',0,12),(only_b,'i2pd-to-java',10,1),(then_a,'i2pd-then-a',11,10)],
+      'i2pd-old':[(only_b,'java-to-i2pd-2.56',0,12),(then_a,'java-to-i2pd-2.56-then-a',1,12),(issue_both,'issue-i2pd-3.0.0',10,11)],
       'java-old':[(only_b,'base1',0,1),(then_a,'then-a',2,3),(b_first,'b-first',4,5)]}
 def guard(f,name,*a):
     try: f(name,*a)
@@ -91,5 +92,8 @@ def main():
         ls=[l for l in ls if re.search('leaseSet found locally|firing search|sending off leaseSet|Send failed|Added to cache|Expired from cache',l)]
         (OUT/f'r{i}-leasesets.txt').write_text('\n'.join(ls)); k=[re.search('leaseSet found locally|firing search|sending off leaseSet|Send failed|Added to cache|Expired from cache',l).group(0) for l in ls]
         if i%2==0: print(f'\n==== router r{i}: ',{x:k.count(x) for x in sorted(set(k))}); print('\n'.join(l[:260] for l,x in zip(ls,k) if x in ('firing search','sending off leaseSet'))[-3000:])
+    for i in I2PD:
+        f=ROOT/f'r{i}'/'i2pd.log'; ls=[l for l in f.read_text(errors='replace').splitlines() if re.search('Destination: |LeaseSet',l)] if f.exists() else []; (OUT/f'r{i}-destination.txt').write_text(hide('\n'.join(ls)))
+        print(f'\n==== i2pd r{i}'); print(hide('\n'.join(ls))[-2500:])
     print('\n==== summary',os.environ['SET'],IMAGE.split('@')[0]); print('\n'.join(sorted(rows,key=lambda r:r.split(' | ')[0]))); print('\n'.join('INCOMPLETE '+b for b in bad)); sys.stdout.flush(); os._exit(1 if bad else 0)
 main()

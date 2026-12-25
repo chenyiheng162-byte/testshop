@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        set: [java, java-first, java-issue, i2pd, java-old]
+        set: [i2pd-old] # java, java-first, java-issue, i2pd and java-old: run 51782998236
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

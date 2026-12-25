@@ -218,6 +218,7 @@ int main(int argc, char** argv)
         ("network,network-type", "Set anonymous overlay network [i2p | tor | reticulum]", cxxopts::value<std::string>())
         ("socks-port", "Set SocksPort in torrc file", cxxopts::value<unsigned int>())
         ("tor,enable-tor", "Starts Tor so the client can proxy clearnet traffic regardless of network type")
+        ("seed-node", "Use this address instead of the built-in seed nodes (can be repeated). A node that is given its own address acts as the seed node", cxxopts::value<std::vector<std::string>>())
     ;
     
     options.parse_positional({"seed-node"}); // allows for multiple args
@@ -274,6 +275,14 @@ int main(int argc, char** argv)
         }
         
         socks_port = result["socks-port"].as<unsigned int>();
+    }
+    
+    if(result.count("seed-node")) {
+        std::vector<BootstrapNode> seed_nodes;
+        for(const auto& address : result["seed-node"].as<std::vector<std::string>>()) {
+            seed_nodes.push_back(BootstrapNode{ address, NEROSHOP_P2P_DEFAULT_PORT });
+        }
+        Node::set_bootstrap_nodes(seed_nodes);
     }
     
     //-------------------------------------------------------

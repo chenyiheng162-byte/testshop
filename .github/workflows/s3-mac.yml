@@ -1,0 +1,67 @@
+name: s3-mac
+on:
+  push:
+    branches: [nf/s3-mac]
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: dependencies
+        run: |
+          uname -m; sw_vers; sysctl -n hw.ncpu
+          brew install -q cmake ccache boost openssl@3 expat zeromq libsodium hidapi libusb protobuf qt@5 tor 2>&1 | tail -20
+          brew list --versions cmake boost openssl@3 openssl openssl@4 zeromq libsodium hidapi libusb protobuf abseil qt@5 tor unbound || true
+          BP=$(brew --prefix)
+          echo "OPENSSL_ROOT_DIR=$BP/opt/openssl@3" >> $GITHUB_ENV
+          echo "CPATH=$BP/opt/openssl@3/include:$BP/include" >> $GITHUB_ENV
+          echo "LIBRARY_PATH=$BP/opt/openssl@3/lib:$BP/lib" >> $GITHUB_ENV
+          echo "BV=$(brew list --versions boost | tr ' ' -)" >> $GITHUB_ENV
+      - run: git submodule update --init --recursive --depth 1 external/monero-cpp
+      - uses: actions/cache@v4
+        id: m
+        with:
+          path: |
+            external/monero-cpp/external/monero-project/build
+            ~/unbound
+          key: s3-mac15-${{ runner.arch }}-${{ env.BV }}-v1
+      - name: unbound (static, against openssl 3)
+        if: steps.m.outputs.cache-hit != 'true'
+        run: |
+          cd $RUNNER_TEMP; curl -fsSLO https://www.nlnetlabs.nl/downloads/unbound/unbound-1.22.0.tar.gz && tar xf unbound-1.22.0.tar.gz; cd unbound-1.22.0
+          ./configure --prefix=$HOME/unbound --with-ssl=$OPENSSL_ROOT_DIR --with-libexpat=$(brew --prefix expat) --with-libunbound-only --with-libevent=no --enable-static --disable-shared --with-pic >/dev/null && make -j3 >/dev/null 2>&1 && make install >/dev/null
+          ls ~/unbound/lib
+      - name: monero libraries
+        if: steps.m.outputs.cache-hit != 'true'
+        run: |
+          cd external/monero-cpp/external/monero-project
+          cmake -S . -B build/release -DSTATIC=ON -DARCH=armv8-a -DBUILD_64=ON -DCMAKE_BUILD_TYPE=Release -DUSE_DEVICE_TREZOR=OFF -DOPENSSL_ROOT_DIR=$OPENSSL_ROOT_DIR -DUNBOUND_ROOT=$HOME/unbound -DCMAKE_PREFIX_PATH=$HOME/unbound > /tmp/mc.log 2>&1 || { tail -40 /tmp/mc.log; exit 1; }
+          grep -i 'unbound\|boost\|openssl' /tmp/mc.log
+          cmake --build build/release -j3 --target wallet cryptonote_protocol > /tmp/m.log 2>&1 || { grep -n 'error' /tmp/m.log | head -40; tail -40 /tmp/m.log; exit 1; }
+      - name: external
+        run: |
+          cd external; cmake . -DCMAKE_BUILD_TYPE=Release > /tmp/e.log 2>&1 || { tail -30 /tmp/e.log; exit 1; }
+          (make -k -j3 || make -k) > /tmp/e2.log 2>&1 || { grep -n 'error' /tmp/e2.log | head -60; tail -5 /tmp/e2.log; }
+          ls -l ../build ../build/pb
+      - name: neroshop
+        run: |
+          mkdir -p build; cd build
+          cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qt@5);$HOME/unbound" -DUNBOUND_ROOT=$HOME/unbound > cmake.log 2>&1 || { tail -40 cmake.log; exit 1; }
+          grep -E '^--' cmake.log | tail -40
+          make -k -j3 > make.log 2>&1 || { grep -nE 'error|Undefined|"_|ld:|referenced' make.log | cut -c1-300 | head -120; exit 1; }
+          ls -l neroshopd neroshop.app/Contents/MacOS; otool -L neroshopd neroshop.app/Contents/MacOS/neroshop
+      - name: package
+        run: bash lab-s3/package.sh
+      - name: test
+        run: bash lab-s3/test.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: mac, path: /tmp/out, if-no-files-found: ignore }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: logs, path: build/*.log, if-no-files-found: ignore }

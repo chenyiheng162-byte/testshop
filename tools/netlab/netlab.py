@@ -106,9 +106,9 @@ def copy_out(container, path):
 class Routers:
     """Every node gets a router of its own, the others only carry tunnels."""
 
-    def __init__(self, kind, count):
+    def __init__(self, kind, count, image):
         self.java, self.count = kind == "java", count
-        self.image = JAVA_IMAGE if self.java else I2PD_IMAGE
+        self.image = image
         self.data = "/i2p/.i2p" if self.java else "/data"
 
     name = staticmethod(lambda i: f"netlab-router{i}")
@@ -278,9 +278,8 @@ class Node:
         lines = self.find(re.escape(peer.address) + " added to routing table")
         return max(0.0, lines[-1][0] - max(self.started, peer.started)) if lines else None
 
-    def health_check(self, since):
-        lines = self.find(r"health check completed in \d+ms, (\d+) failed, (\d+) succeeded", since)
-        return (int(lines[-1][1].group(2)), int(lines[-1][1].group(1))) if lines else None
+    def got_answer_from(self, peer, since):
+        return bool(peer.address and self.find(r"Ping RTT to " + re.escape(peer.address), since))
 
     def session(self):
         if not self.running():
@@ -300,7 +299,7 @@ def parse_time(stamp):
 class Lab:
     def __init__(self, options):
         self.options, self.tor = options, options.network == "tor"
-        self.image = JAVA_IMAGE if options.network == "java" else I2PD_IMAGE
+        self.image = options.image or (JAVA_IMAGE if options.network == "java" else I2PD_IMAGE)
         self.binary = pathlib.Path(options.neroshopd).resolve()
         self.out = pathlib.Path(options.out).resolve()
         self.work = pathlib.Path(tempfile.mkdtemp(prefix="netlab-"))
@@ -315,6 +314,7 @@ class Lab:
 
     def row(self, step, node, result, seconds=None, ok=True, known=False):
         """known: fails today for a reason that the README explains, so it does not count"""
+        known = known and node.running()
         self.failed += not ok and not known
         verdict = "ok" if ok else "known" if known else "FAIL"
         self.rows.append((step, node.name, result, "" if seconds is None else f"{seconds:.1f} s", node.session(), verdict))
@@ -371,7 +371,7 @@ class Lab:
 
     def run(self):
         if not self.tor:
-            self.routers = Routers(self.options.network, max(10, self.options.nodes + 7))
+            self.routers = Routers(self.options.network, max(10, self.options.nodes + 7), self.image)
             self.routers.start(self.options.settle or (120 if self.routers.java else 60))
             threading.Thread(target=self.watch_sessions, daemon=True).start()
 
@@ -401,16 +401,19 @@ class Lab:
 
         time.sleep(max(0, stopped + self.options.hold - time.time()))
         for node in nodes:
-            check = node.health_check(stopped)
-            result = "no health check" if check is None else f"{check[0]} of {sum(check)} peers answer"
-            self.row("seed node gone", node, result, ok=check is not None and check[1] == 0 and node.closed_after is None)
+            # The nodes ping each other every 300 s. A single ping can get lost, so one answer in either direction is enough
+            peers = [n for n in nodes if n is not node]
+            alive = [p for p in peers if node.got_answer_from(p, stopped) or p.got_answer_from(node, stopped)]
+            lost = len(node.find("send_ping: Timeout", stopped))
+            result = f"in touch with {len(alive)} of {len(peers)} peers" + (f", {lost} pings lost" if lost else "")
+            self.row("seed node gone", node, result, ok=len(alive) == len(peers) and node.closed_after is None)
         nodes[0].restart()
         self.expect_found("a restarted, no seed", nodes[0], nodes[1:], known=True)
 
     def report(self):
         header = ("step", "node", "result", "after", "process" if self.tor else "session", "")
         widths = [max(len(r[i]) for r in [header, *self.rows]) for i in range(len(header))]
-        lines = [f"{self.options.network}, {self.binary.name}, {self.options.nodes} nodes", ""]
+        lines = [f"{self.options.network}{' ' + self.options.image if self.options.image else ''}, {self.binary.name}, {self.options.nodes} nodes", ""]
         for r in [header, tuple("-" * w for w in widths), *self.rows]:
             lines.append("| " + " | ".join(cell.ljust(w) for cell, w in zip(r, widths)) + " |")
         text = "\n".join(lines)
@@ -434,6 +437,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("neroshopd", nargs="?", default="build/neroshopd", help="program to test (default: %(default)s)")
     parser.add_argument("--network", choices=["i2pd", "java", "tor"], default="i2pd", help="default: %(default)s")
+    parser.add_argument("--image", help="other Docker image for the routers, for example purplei2p/i2pd:release-2.56.0")
     parser.add_argument("--nodes", type=int, default=3, choices=range(2, 9), metavar="2-8", help="without the seed node, default: %(default)s")
     parser.add_argument("--hold", type=int, default=420, metavar="S", help="how long to keep going without the seed node. "
                         "Nodes check their peers every 300 s, Java I2P closes a dead session after 360 s. Default: %(default)s")

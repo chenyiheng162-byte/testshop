@@ -1744,13 +1744,14 @@ void Node::announce() {
                     reply.get();
                     node->announce_misses = 0;
                     continue;
-                } catch (const std::future_error& e) {} // Another query took over the tid
+                } catch (const std::future_error& e) {} // Another query took over the tid, so it is not ours to erase
+            } else {
+                std::scoped_lock lock(pending_mutex);
+                pending_requests.erase(tid);
             }
             log_warn("announce: No reply from {}", node->get_address());
             node->announce_misses++;
             node->unconfirmed.push_back(key);
-            std::scoped_lock lock(pending_mutex);
-            pending_requests.erase(tid);
         }
 
         if (sent.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(500));

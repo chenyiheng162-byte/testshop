@@ -1,4 +1,5 @@
 #include "sam_client.hpp"
+#include "socket_compat.hpp"
 
 #include <sstream> // std::istringstream
 #include <random> // std::random_device
@@ -83,7 +84,7 @@ void SamClient::connect_session_socket() {
     inet_pton(AF_INET, SAM_DEFAULT_ADDRESS, &addr.sin_addr);
     if (::connect(session_socket, (sockaddr*)&addr, sizeof(addr)) < 0) {
         const std::string reason = strerror(errno);
-        ::close(session_socket);
+        close_socket(session_socket);
         session_socket = -1;
         throw std::runtime_error("Error connecting to SAM bridge at " + std::string(SAM_DEFAULT_ADDRESS) + ":" + std::to_string(SAM_DEFAULT_PORT_TCP) +
             " (" + reason + "). Is the I2P router running? Java I2P: SAM has to be started at http://127.0.0.1:7657/configclients");
@@ -385,7 +386,7 @@ void SamClient::session_create() {
     for (int retry = 0; retry < SAM_CREATE_RETRIES && is_duplicate(); ++retry) {
         std::cerr << "\033[1;33mThe router still has a session with this key or ID, trying again\033[0m\n";
         std::this_thread::sleep_for(std::chrono::milliseconds(SAM_CREATE_INTERVAL));
-        ::close(session_socket);
+        close_socket(session_socket);
         connect_session_socket();
         hello(session_socket);
         reply = send_sam_command(command, session_socket);
@@ -414,7 +415,7 @@ void SamClient::session_close() {
         if(control_thread.joinable()) {
             control_thread.join(); // shutdown() has woken it up. Must be gone before the descriptor is released
         }
-        ::close(session_socket);               // Actually release the socket
+        close_socket(session_socket);               // Actually release the socket
         session_socket = -1;
         #ifdef NEROSHOP_DEBUG
         std::cout << "SAM session (" << get_nickname() << ") closed\n";//log_debug("SAM: Session {}{}{} closed", color_yellow, get_nickname(), color_reset);
@@ -533,7 +534,7 @@ std::string SamClient::naming_lookup(const std::string& name, std::chrono::milli
     // arrive while it is busy with a previous lookup, and one offline peer would delay all others
     struct Socket {
         int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-        ~Socket() { if (fd >= 0) ::close(fd); }
+        ~Socket() { if (fd >= 0) close_socket(fd); }
     } sock;
     sockaddr_in addr = {};
     addr.sin_family = AF_INET;

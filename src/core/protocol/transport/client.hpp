@@ -36,6 +36,8 @@
 
 namespace neroshop {
 
+class Query;
+
 enum class SocketType {
     Socket_TCP = 1,//SOCK_STREAM,
     Socket_UDP = 2,//SOCK_DGRAM,
@@ -72,10 +74,13 @@ public:
     int get_max_buffer_recv_size() const;
 
 private:
+	void request(neroshop::Query& query, std::vector<uint8_t>& reply); // sends a query and waits for its reply
 	int sockfd;
 	struct sockaddr_in addr;
 	struct sockaddr_in6 addr6;
 	SocketType socket_type;
+	uint64_t request_count = 0;
+	std::vector<uint8_t> received; // bytes that do not belong to a finished reply yet
 	friend class Server;
 };
 }

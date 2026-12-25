@@ -615,6 +615,7 @@ endif()
 if(WIN32)
     set(winsock2_src ws2_32.lib) # -lglfw3 -lgdi32 -lopengl32 -limm32
     if(NEROSHOP_BUILD_GUI)
+        set_target_properties(${neroshop_gui} PROPERTIES WIN32_EXECUTABLE ON) # No console window next to the GUI
         target_link_libraries(${neroshop_gui} ${winsock2_src})
     endif()
     if(NEROSHOP_BUILD_CLI)

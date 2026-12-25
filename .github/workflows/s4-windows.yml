@@ -34,12 +34,12 @@ jobs:
           gh run download ${MONERO_RUN:-$(gh run list -R $GITHUB_REPOSITORY -b nf/s4-monero -s success -L 1 --json databaseId -q .[0].databaseId)} -R $GITHUB_REPOSITORY -n monero-libs -D /d/mlibs && mkdir -p external/monero-cpp/external/monero-project/build/release && tar xzf /d/mlibs/monero-libs.tgz -C external/monero-cpp/external/monero-project/build/release || echo "not there yet"
       - name: external
         run: |
-          mkdir -p build; cd external; cmake -G "MSYS Makefiles" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache . > cmake.log 2>&1 || { tail -40 cmake.log; exit 1; }
+          set +e; mkdir -p build; cd external; cmake -G "MSYS Makefiles" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache . > cmake.log 2>&1 || { tail -40 cmake.log; exit 1; }
           make -k -j4 > make.log 2>&1 || make -k -j4 > make.log 2>&1 || { grep -n -A8 'error' make.log | head -150; echo EXTERNAL FAILED; }
           grep 'Built target' make.log; ls -la ../build ../build/pb
       - name: neroshop
         run: |
-          cd build; cmake -G "MSYS Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. > cmake.log 2>&1; r=$?; cat cmake.log; test $r = 0
+          set +e; cd build; cmake -G "MSYS Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. > cmake.log 2>&1; r=$?; cat cmake.log; test $r = 0
           make -k -j4 > make.log 2>&1; r=$?; grep -n -B2 -A10 -E 'error|undefined reference|No rule' make.log | cut -c1-400 | head -400; tail -5 make.log; ls -la *.exe; exit $r
       - if: always()
         uses: actions/cache/save@v4

@@ -1,0 +1,22 @@
+name: nf-p4-linux-check
+on:
+  push:
+    branches: [nf/p4-linux-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-22.04, ubuntu-24.04] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 ci/timewait.py
+      - run: |
+          sudo apt-get update -q; sudo apt-get install -yq g++ libprotobuf-dev protobuf-compiler libssl-dev libsqlite3-dev >/dev/null
+          for m in $(git config -f .gitmodules --get-regexp path | awk '{print $2}' | grep -E 'json|fmt|subprocess|stduuid|sqlite'); do git submodule update --init --depth 1 $m; done
+          mkdir -p build/pb; protoc -Iproto --cpp_out=build/pb proto/message.proto
+      # monero-cpp is replaced by the stub in ci/shim: this only checks that the changed files compile with g++
+      - run: |
+          F="-std=c++17 -O1 -w -DNEROSHOP_USE_PROTOBUF -Ibuild/pb -Isrc -Iproto -Ici/shim -Iexternal/json/single_include -Iexternal/fmt/include -Iexternal/subprocess.h -Iexternal/sqlite -Iexternal/stduuid/include"
+          for f in src/core/protocol/p2p/node.cpp src/core/network/socks5_client.cpp; do g++ $F -c $f -o /dev/null && echo "$f compiles"; done

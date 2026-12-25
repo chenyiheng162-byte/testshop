@@ -8,21 +8,9 @@
 
 #include "../core/price_api/currency_map.hpp"
 #include "../core/price_api/currency_converter.hpp"
+#include "settings_manager.hpp"
 
 namespace {
-const std::vector<neroshop::PriceSource> SOURCES_TO_USE{
-    neroshop::PriceSource::CoinMarketCap,
-    neroshop::PriceSource::CoinGecko,
-    neroshop::PriceSource::CryptoWatch,
-    neroshop::PriceSource::CoinTelegraph,
-    neroshop::PriceSource::CryptoRank,
-    neroshop::PriceSource::CoinCodex,
-    neroshop::PriceSource::Fawazahmed0,
-    // Exchanges
-    neroshop::PriceSource::Kraken,
-    neroshop::PriceSource::Haveno,
-};
-
 QHash<QPair<int, int>, double> updateRates(const QList<QPair<int, int>> keys)
 {
     QHash<QPair<int, int>, double> newRates;
@@ -30,7 +18,7 @@ QHash<QPair<int, int>, double> updateRates(const QList<QPair<int, int>> keys)
         const auto currencyFrom = static_cast<neroshop::Currency>(key.first);
         const auto currencyTo = static_cast<neroshop::Currency>(key.second);
 
-        for (const auto &source : SOURCES_TO_USE) {
+        for (const auto &source : neroshop::Converter::get_price_sources()) {
             auto price_source = neroshop::Converter::make_price_source(source);
             auto price_opt = price_source->price(currencyFrom, currencyTo);
             if (price_opt.has_value()) {
@@ -134,7 +122,11 @@ void CurrencyExchangeRatesProvider::startUpdate()
 {
     if (mUpdateFutureWatcher.isRunning())
         return; // avoid overlapping updates
-        
+
+    // QSettings is read here and not in updateRates, which runs in another thread
+    neroshop::Converter::set_preferred_source(
+        neroshop::SettingsManager::instance().getString("price_source").toStdString());
+
     // Very important: copy keys under lock, but pass copies to QtConcurrent
     QList<QPair<int, int>> keys;
     {

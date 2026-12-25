@@ -11,6 +11,7 @@
 
 #include <vector>
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <random>
 #include <thread>
@@ -28,6 +29,8 @@ public:
     static double lb_to_kg(double lb); //static double pound_to_kilogram(double pound); // The correct way of abbreviation in expressing singular or plural pounds is “lb.” though “lbs.”, which stands for libra, is the common abbreviation used in expressing pounds
     
     static std::unique_ptr<PriceApi> make_price_source(PriceSource source);
+    static void set_preferred_source(const std::string& source_name); // "Automatic" or "Haveno"
+    static std::vector<PriceSource> get_price_sources(); // in the order they should be tried
     // getters
     static double convert_to_xmr(double amount, const std::string& currency);
     static std::vector<std::string> get_currency_list();
@@ -48,6 +51,7 @@ private:
     static std::string get_json();// const; // returns whole json as a string
     static std::size_t write_callback(char* in, std::size_t size, std::size_t num, std::string* out);
     static std::string json_string;
+    static std::atomic<bool> prefer_haveno;
 };
 }
 #endif

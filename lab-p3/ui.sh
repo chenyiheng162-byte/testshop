@@ -6,4 +6,5 @@ C=$HOME/.config/neroshop/neroshop.conf
 shot() { import -window root shots/$1.png; }
 start() { (cd bin && exec stdbuf -oL ./neroshop) > shots/$1.log 2>&1 & P=$!; sleep 15; kill -0 $P && echo "running $1" || { echo "DIED $1"; tail -30 shots/$1.log; }; }
 conf() { echo "conf[$1]: $(grep -h price_source $C)"; }
+python3 lab-p3/db.py $HOME/.config/neroshop/datastore/data.sqlite3
 source lab-p3/steps.sh

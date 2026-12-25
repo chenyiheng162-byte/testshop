@@ -146,8 +146,8 @@ bool Server::accept() {
 }
 ////////////////////
 void Server::write(const std::string& message) {
-    #if defined(__gnu_linux__) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
-	ssize_t write_result = ::write(clients.back()->sockfd, message.c_str(), message.length()/*buffer, strlen(buffer)*/);
+    #if (defined(__gnu_linux__) || defined(_WIN32)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
+	ssize_t write_result = ::send(clients.back()->sockfd, message.c_str(), message.length()/*buffer, strlen(buffer)*/, 0);
     if(write_result < 0) { // -1 = error
         perror("write");
         std::cout << "Server unable to write to client" << std::endl;
@@ -157,9 +157,9 @@ void Server::write(const std::string& message) {
 ////////////////////
 std::string Server::read() // receive data
 {
-#if defined(__gnu_linux__) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
+#if (defined(__gnu_linux__) || defined(_WIN32)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
     std::array<char, 1024> buffer{0}; // zero-initialize the buffer
-    ssize_t read_result = ::read(clients.back()->sockfd, buffer.data(), buffer.size()-1);
+    ssize_t read_result = ::recv(clients.back()->sockfd, buffer.data(), buffer.size()-1, 0);
     if (read_result < 0) {
         perror("socket read error:");
         shutdown();
@@ -269,7 +269,7 @@ ssize_t Server::receive_from(std::vector<uint8_t>& message, const struct sockadd
 ////////////////////
 void Server::close() {
     if (sockfd >= 0) {
-        ::close(sockfd);
+        close_socket(sockfd);
         sockfd = -1;
     
         // Close all connected clients
@@ -285,7 +285,7 @@ void Server::shutdown() {
 }
 ////////////////////
 void Server::init_socket(const std::string& address, uint16_t port) {
-	#if defined(__gnu_linux__) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
+	#if (defined(__gnu_linux__) || defined(_WIN32)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
 	sockfd = ::socket(AF_INET, (socket_type == SocketType::Socket_UDP) ? SOCK_DGRAM : SOCK_STREAM, 0);
     if (sockfd < 0) {
 		throw std::runtime_error("Failed to create socket.");

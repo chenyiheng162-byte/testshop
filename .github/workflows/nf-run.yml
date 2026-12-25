@@ -1,0 +1,28 @@
+name: nf-run
+on:
+  push:
+    branches: [nf/p1-netlab]
+    paths: [.github/workflows/nf-run.yml, tools/netlab/netlab.py]
+permissions:
+  contents: read
+  actions: read
+env:
+  # main = 9192c13, fix = 6960eb3 (first commit of #369), built in this run of ci/java-i2p
+  RUN: 51738336773
+jobs:
+  run:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    strategy: { fail-fast: false, matrix: { v: [main, fix], network: [i2pd, java] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: neroshopd-bin, path: bin, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
+      - run: |
+          lscpu | grep "Model name"; sudo apt-get update -q; sudo apt-get install -yq tor libzmq5 libunbound8 libsodium23 libunwind8 libhidapi-libusb0 libusb-1.0-0 libprotobuf-dev libpgm-5.3-0 libboost-all-dev libnorm-dev >/dev/null
+          sudo sysctl -w vm.mmap_rnd_bits=28 # AddressSanitizer of 22.04
+          chmod +x bin/*; sha256sum bin/*
+          python3 tools/netlab/netlab.py bin/neroshopd-${{ matrix.v }} --network ${{ matrix.network }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "netlab-${{ matrix.v }}-${{ matrix.network }}", path: netlab-out }

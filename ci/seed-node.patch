@@ -1,0 +1,96 @@
+From 8b34bba4e13af92b5db84328a7d1112df9bff796 Mon Sep 17 00:00:00 2001
+From: chenyiheng162-byte
+ <310524974+chenyiheng162-byte@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 08:47:22 -0800
+Subject: [PATCH] add --seed-node to use other seed nodes than the built-in
+ ones
+
+For test networks and for running your own seed node without a rebuild.
+Without the option nothing changes.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/core/protocol/p2p/node.cpp | 10 ++++++++++
+ src/core/protocol/p2p/node.hpp |  2 ++
+ src/daemon/main.cpp            |  9 +++++++++
+ 3 files changed, 21 insertions(+)
+
+diff --git a/src/core/protocol/p2p/node.cpp b/src/core/protocol/p2p/node.cpp
+index 6fb1670..c78ff2d 100644
+--- a/src/core/protocol/p2p/node.cpp
++++ b/src/core/protocol/p2p/node.cpp
+@@ -210,6 +210,8 @@ Node::~Node() {
+ 
+ NetworkType Node::network_type_ (NetworkType::I2P);
+ 
++std::vector<BootstrapNode> Node::custom_bootstrap_nodes;
++
+ //-----------------------------------------------------------------------------
+ 
+ std::string Node::generate_node_id(const std::string& address, int port) {
+@@ -3479,7 +3481,15 @@ KeyMapper * Node::get_key_mapper() const {
+ 
+ //-----------------------------------------------------------------------------
+ 
++void Node::set_bootstrap_nodes(const std::vector<BootstrapNode>& nodes) {
++    custom_bootstrap_nodes = nodes;
++}
++
++//-----------------------------------------------------------------------------
++
+ const std::vector<BootstrapNode>& Node::get_bootstrap_nodes(NetworkType type) {
++    if (!custom_bootstrap_nodes.empty()) return custom_bootstrap_nodes;
++
+     static const std::vector<BootstrapNode> i2p_nodes(std::begin(BOOTSTRAP_I2P_NODES), std::end(BOOTSTRAP_I2P_NODES));
+     static const std::vector<BootstrapNode> tor_nodes(std::begin(BOOTSTRAP_TOR_NODES), std::end(BOOTSTRAP_TOR_NODES));
+     static const std::vector<BootstrapNode> reticulum_nodes(std::begin(BOOTSTRAP_RETICULUM_NODES), std::end(BOOTSTRAP_RETICULUM_NODES));
+diff --git a/src/core/protocol/p2p/node.hpp b/src/core/protocol/p2p/node.hpp
+index aa05cf9..36f407f 100644
+--- a/src/core/protocol/p2p/node.hpp
++++ b/src/core/protocol/p2p/node.hpp
+@@ -123,6 +123,7 @@ public:
+     std::string get_cached(const std::string& key);
+     KeyMapper * get_key_mapper() const;
+     static const std::vector<BootstrapNode>& get_bootstrap_nodes(NetworkType type);
++    static void set_bootstrap_nodes(const std::vector<BootstrapNode>& nodes); // Replaces the hardcoded bootstrap nodes. Must be called before a node is created
+     
+     void set_bootstrap(bool bootstrap);
+     
+@@ -174,6 +175,7 @@ private:
+     std::string reticulum_address;
+     std::atomic<uint16_t> port_;
+     static NetworkType network_type_;
++    static std::vector<BootstrapNode> custom_bootstrap_nodes; // Used instead of the hardcoded ones if not empty
+     std::unordered_map<std::string, std::string> data; // internal hash table that stores key-value pairs 
+     mutable std::shared_mutex data_mutex;
+     std::unordered_map<std::string, std::deque<Peer>> providers; // maps a data's hash (key) to a vector of Peers who have the data
+diff --git a/src/daemon/main.cpp b/src/daemon/main.cpp
+index 17bd2fc..32f2187 100644
+--- a/src/daemon/main.cpp
++++ b/src/daemon/main.cpp
+@@ -218,6 +218,7 @@ int main(int argc, char** argv)
+         ("network,network-type", "Set anonymous overlay network [i2p | tor | reticulum]", cxxopts::value<std::string>())
+         ("socks-port", "Set SocksPort in torrc file", cxxopts::value<unsigned int>())
+         ("tor,enable-tor", "Starts Tor so the client can proxy clearnet traffic regardless of network type")
++        ("seed-node", "Use this address instead of the built-in seed nodes (can be repeated). A node that is given its own address acts as the seed node", cxxopts::value<std::vector<std::string>>())
+     ;
+     
+     options.parse_positional({"seed-node"}); // allows for multiple args
+@@ -276,6 +277,14 @@ int main(int argc, char** argv)
+         socks_port = result["socks-port"].as<unsigned int>();
+     }
+     
++    if(result.count("seed-node")) {
++        std::vector<BootstrapNode> seed_nodes;
++        for(const auto& address : result["seed-node"].as<std::vector<std::string>>()) {
++            seed_nodes.push_back(BootstrapNode{ address, NEROSHOP_P2P_DEFAULT_PORT });
++        }
++        Node::set_bootstrap_nodes(seed_nodes);
++    }
++    
+     //-------------------------------------------------------
+     // create "datastore" folder within "~/.config/neroshop/" path (to prevent sqlite3_open: out of memory error)
+     std::string data_dir = neroshop::get_default_database_path();
+-- 
+2.50.1 (Apple Git-155)
+

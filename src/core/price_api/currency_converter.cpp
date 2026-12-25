@@ -7,6 +7,7 @@
 #include "cryptorank/cryptorank.hpp"
 #include "cryptowatch/cryptowatch.hpp"
 #include "fawazahmed0/fawazahmed0.hpp"
+#include "haveno/haveno.hpp"
 #include "kraken/kraken.hpp"
 
 #include "../tools/logger.hpp"
@@ -51,6 +52,8 @@ std::unique_ptr<neroshop::PriceApi> Converter::make_price_source(PriceSource sou
         // Exchanges    
         case PriceSource::Kraken:
             return std::make_unique<KrakenApi>();
+        case PriceSource::Haveno:
+            return std::make_unique<HavenoApi>();
     }
     return nullptr;
 }
@@ -66,6 +69,7 @@ double Converter::get_price(neroshop::Currency from, neroshop::Currency to) {
         neroshop::PriceSource::Fawazahmed0,
         // Exchanges
         neroshop::PriceSource::Kraken,
+        neroshop::PriceSource::Haveno,
     };
     
     double price = 0.0;

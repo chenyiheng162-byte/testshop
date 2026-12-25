@@ -25,9 +25,7 @@ jobs:
           Get-Process neroshopd, tor -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep 1
           Get-Content d.out, d.err | Select-Object -First 30
-          "=== standalone bundled tor"
-          Copy-Item tor D:/toralone -Recurse
-          $t = Start-Process D:/toralone/tor.exe -ArgumentList "--SocksPort 9150 --DataDirectory D:/tordata" -PassThru -RedirectStandardOutput t.out
-          foreach ($i in 1..30) { Start-Sleep 2; if (Select-String -Quiet "Bootstrapped 100%" t.out) { break } }
-          Select-String "Bootstrapped|warn|err" t.out | ForEach-Object Line | Select-Object -Last 8
-          Stop-Process -Id $t.Id -Force -ErrorAction SilentlyContinue
+          "=== torrc made by neroshopd"
+          $rc = Get-ChildItem $env:USERPROFILE,$env:APPDATA,$env:LOCALAPPDATA,D:/clean -Recurse -Filter torrc -ErrorAction SilentlyContinue | Select-Object -First 1
+          $rc.FullName
+          if ($rc) { Get-Content $rc.FullName; "=== verify"; & ./tor/tor.exe -f $rc.FullName --verify-config 2>&1 | Select-Object -Last 10; "exit $LASTEXITCODE" }

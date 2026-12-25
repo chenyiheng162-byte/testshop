@@ -12,9 +12,20 @@ env:
   P2: a951b071424b86455e1544577f1ecfc9785f4be5
   BOTH: a7038124ea604ffdce003b868a7a6b345268dcde
 jobs:
-  net:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+  run:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    strategy: { fail-fast: false, matrix: { v: [main, retry, p2, both] } }
     steps:
       - uses: actions/checkout@v4
-      - run: sudo python3 lab/lab.py net
+      - uses: actions/download-artifact@v4
+        with: { name: p2-bin, path: bin, run-id: 51818270241, github-token: "${{ github.token }}" }
+      - run: |
+          sudo apt-get update -q; sudo apt-get install -yq tor libzmq5 libunbound8 libsodium23 libunwind8 libhidapi-libusb0 libusb-1.0-0 libprotobuf-dev libpgm-5.3-0 libboost-all-dev libnorm-dev >/dev/null
+          sudo sysctl -qw vm.mmap_rnd_bits=28; chmod +x bin/*; sudo mkdir -p /opt/lab; sudo cp bin/* /opt/lab; lscpu | grep 'Model name'; ldd bin/neroshopd-main | grep 'not found' || true
+          sudo python3 lab/lab.py run /opt/lab/neroshopd-${{ matrix.v }} ${{ matrix.v }} /tmp/out
+      - if: always()
+        run: sudo chmod -R a+rX /tmp/out
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "p2-run-${{ matrix.v }}", path: /tmp/out }

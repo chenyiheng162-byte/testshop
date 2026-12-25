@@ -238,6 +238,7 @@ void Node::join() {
     log_info("{}Joining neroshop network ...{}", color_magenta, color_reset);
 
     std::vector<BootstrapNode> bootstrap_nodes = get_bootstrap_nodes(get_network_type());
+    bool found_nodes = false;
 
     for (const auto& bootstrap_node : bootstrap_nodes) {
         if (!running) return; // Do not delay the exit
@@ -254,6 +255,8 @@ void Node::join() {
             continue;
         }
 
+        found_nodes = true;
+
         // Then add nodes to the routing table
         for (auto& node : nodes) {
             // Ping the received nodes first
@@ -267,8 +270,9 @@ void Node::join() {
         }
     }
 
-    // No luck with the seed nodes, so try the nodes that we have been connected to before
-    if (get_peer_count() == 0) {
+    // No luck with the seed nodes, so try the nodes that we have been connected to before. The routing table may
+    // not be empty at this point: a peer can ping us while we wait for the seed nodes, but that one peer is not enough
+    if (!found_nodes) {
         join_insert();
     }
 

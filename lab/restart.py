@@ -140,7 +140,7 @@ def one(k,sc):
         time.sleep(20); first,second=(buyer,seller) if sc=='B' else (seller,buyer); enter(first,seed); 
         if sc!='B': K=seller.list(key,1)
         time.sleep(20); r['starts']=enter(second,seed,first); t0=second.t
-        if sc in 'CDE':
+        if sc in 'CDERST':
             if not until(lambda: buyer.sees(K[0]),LIMIT): raise RuntimeError('the buyer never got listing 1')
             r['item1']=round(time.time()-t0); time.sleep(10); K1=K; K=seller.list(key,2); t0=time.time()
             if sc in 'DE':

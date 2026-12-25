@@ -7,13 +7,12 @@ permissions:
   contents: read
   actions: read
 env:
-  # main = 9192c13, fix = 6960eb3 (first commit of #369), built in this run of ci/java-i2p
-  RUN: 51738336773
+  RUN: 51817074223 # nf-build
 jobs:
   run:
     runs-on: ubuntu-22.04
     timeout-minutes: 75
-    strategy: { fail-fast: false, matrix: { v: [main, fix], network: [i2pd, java] } }
+    strategy: { fail-fast: false, matrix: { v: [main, pr369, main-seed, pr369-seed], network: [i2pd, java] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

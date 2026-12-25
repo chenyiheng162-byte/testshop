@@ -153,13 +153,7 @@ def scenario(exe, rst, taken):
                 x = socket.socket(); x.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 try: x.bind((addr, port)); r = "bound"
                 except OSError as e: r = e.winerror
-                if r == "bound" and addr == "0.0.0.0":  # Windows allows this. Who gets the loopback connections?
-                    x.listen(5); x.settimeout(2); y = connect(port)
-                    try: x.accept()[0].close(); got_it = True
-                    except socket.timeout: got_it = False
-                    y.close(); check("second bind on 0.0.0.0:%d gets no loopback connection" % port, not got_it, "it got it" if got_it else "neroshopd kept it")
-                else: check("port %d cannot be taken via %s" % (port, addr), r != "bound", r)
-                x.close()
+                x.close(); check("port %d cannot be taken via %s" % (port, addr), r != "bound", r)
         if rst: c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if os.name == "nt" else "ii", 1, 0))
         t = time.time(); c.close()
         ok = wait(lambda: d.p.poll() is not None, 60)

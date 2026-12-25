@@ -16,6 +16,17 @@ docker run --name base ubuntu:$V bash -c "apt-get update -q >/dev/null && apt-ge
 docker commit base img-base >/dev/null
 docker run --name full img-base bash -c "apt-get update -q >/dev/null && $apt >/tmp/apt.log 2>&1 || { tail -20 /tmp/apt.log; exit 1; }" || exit 1
 docker commit full img-full >/dev/null
+# the aarch64 archive unpacks to a folder without the -AppImage suffix
+[ $A = aarch64 ] && run=$(echo "$run" | sed '/^cd /s/-AppImage$//')
+# every shared library the three programs want but the README packages do not bring
+cat > /tmp/dl/ldd.sh <<'L'
+cd /tmp && tar -xf /dl/$1 && cd neroshop-*/ || exit 1
+for a in *.AppImage; do mkdir /tmp/x-$a; (cd /tmp/x-$a && $OLDPWD/$a --appimage-extract >/dev/null); done
+P=$(find /tmp/x-* -name '*.so*' -printf '%h\n' | sort -u | tr '\n' ':')
+find /tmp/x-* -type f \( -name '*.so*' -o -perm -100 \) | while read f; do LD_LIBRARY_PATH=$P ldd $f 2>/dev/null; done | grep 'not found' | awk '{print $1}' | sort -u
+L
+docker run --rm -v /tmp/dl:/dl:ro img-full bash /dl/ldd.sh $F > $O/missing-libs.txt || fail_ldd=1
+echo "== missing libraries:"; cat $O/missing-libs.txt
 app() { # image name
   docker rm -f app >/dev/null 2>&1
   docker run -d --name app --network none --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor:unconfined \
@@ -30,7 +41,7 @@ app() { # image name
 result() { # name
   w=$(cat $O/$1.win); c=$(grep -c 'connected to neroshopd' $O/$1.log); e=$(grep -cE 'is not installed|Could not find the Qt platform plugin|error while loading shared|QQmlApplicationEngine failed' $O/$1.log)
   echo "RESULT $V-$A $1: windows=$w connected=$c errors=$e"; [ $w -gt 0 ] && [ $c -gt 0 ] && [ $e -eq 0 ]; }
-fail=0
+fail=0; [ -n "$fail_ldd" -o -s $O/missing-libs.txt ] && fail=1
 app img-base without-apt-line; result without-apt-line; head -5 $O/without-apt-line.log
 for i in $(seq $N); do app img-full run$i; result run$i || fail=1; done
 cat $O/run1.ps; head -c 2500 $O/run1.log

@@ -1,0 +1,16 @@
+name: s3-appimage
+# fork only: unpack and start the released v0.0.3 AppImages the way the README will describe it
+on:
+  push:
+    branches: [nf/s3-appimage]
+permissions: { contents: read }
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash lab-s3/appimage.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: appimage, path: /tmp/out }

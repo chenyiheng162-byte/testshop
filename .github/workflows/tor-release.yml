@@ -14,6 +14,7 @@ jobs:
       SEED: k33yv63yezwur5n2mbuqrb64iwdovnpw7lsuuursu35hvvj24myx2ryd.onion
       URL: https://github.com/layters/testshop/releases/download/v0.0.3/neroshop-v0.0.3-ubuntu_24.04-amd64.tar.xz
     steps:
+      - uses: actions/checkout@v4
       - name: packages
         run: |
           sudo apt-get update -q
@@ -30,6 +31,10 @@ jobs:
           # v0.0.3 joins only once, right after its start. Starts 1 and 2 are as shipped. If the seed node stays silent, starts 3 and 4
           # find a Tor that is already running, so our onion address is published before the daemon joins. The daemon then uses
           # hidden_service_1, which forwards port 50882, so 50881 has to be taken
+          # v0.0.3 is built with AddressSanitizer and does not start under stdbuf (LD_PRELOAD), so it gets a terminal with script instead
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          printf 'SocksPort 9060 ExtendedErrors\nDataDirectory %s\nLog notice stdout\n' "$(mktemp -d)" > probe.torrc; tor -f probe.torrc > out/probe-tor.txt 2>&1 &
+          python3 lab-tor/probe.py "$SEED" 50881 1500 > out/probe.txt 2>&1 &
           ok=0
           for i in 1 2 3 4; do
             if [ $i = 3 ]; then
@@ -37,13 +42,14 @@ jobs:
               python3 -m http.server 50881 --bind 0.0.0.0 -d "$(mktemp -d)" > /dev/null 2>&1 &
               sleep 180
             fi
-            (cd "$(dirname "$D")" && exec timeout -s INT -k 10 300 stdbuf -oL "$D" --network tor) > out/run$i.txt 2>&1 &
+            (cd "$(dirname "$D")" && exec script -qefc "timeout --foreground -s INT -k 10 300 '$D' --network tor" /dev/null) < /dev/null > out/run$i.txt 2>&1 &
             P=$!
             for _ in $(seq 100); do sleep 3; grep -aq "RECEIVED from $SEED" out/run$i.txt && { ok=1; break; }; kill -0 $P 2>/dev/null || break; done
-            sleep 5; kill -INT $P 2>/dev/null || true; wait $P || true; [ $i -ge 3 ] || pkill -u "$USER" -x tor || true; sleep 3
-            echo "== start $i"; sed 's/\x1b\[[0-9;]*m//g' out/run$i.txt | grep -aE 'RECEIVED|SENT|join|Timeout|SOCKS5|Bootstrapped (0|50|100)' | tail -25
+            sleep 5; pkill -INT -x neroshopd || true; wait $P || true; [ $i -ge 3 ] || pkill -f 'neroshop/tor/torrc' || true; sleep 3
+            echo "== start $i"; sed 's/\x1b\[[0-9;]*m//g' out/run$i.txt | tr -d '\r' | grep -aE 'RECEIVED|SENT|join|Join|Timeout|SOCKS5|Sanitizer|ERROR|Bootstrapped (0|50|100)' | cut -c1-200 | tail -25
             [ $ok = 1 ] && break
           done
+          echo "== separate Tor"; cat out/probe.txt
           echo "RESULT v0.0.3 received a packet from the seed node: $ok (1 = yes), at start $i"
       - if: always()
         uses: actions/upload-artifact@v4

@@ -1,5 +1,5 @@
 name: s3-appimage
-# fork only: unpack and start the released v0.0.3 AppImages the way the README will describe it
+# fork only: run the README Download section, as written, against the released v0.0.3 AppImages
 on:
   push:
     branches: [nf/s3-appimage]
@@ -11,13 +11,13 @@ jobs:
       fail-fast: false
       matrix:
         j:
-          - { os: ubuntu-24.04, f: 24.04-amd64 }
-          - { os: ubuntu-26.04, f: 26.04-amd64 }
-          - { os: ubuntu-24.04-arm, f: 24.04-aarch64 }
-    timeout-minutes: 30
+          - { os: ubuntu-24.04, v: "24.04", a: amd64 }
+          - { os: ubuntu-24.04, v: "26.04", a: amd64 }
+          - { os: ubuntu-24.04-arm, v: "24.04", a: aarch64 }
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - run: bash lab-s3/appimage.sh ${{ matrix.j.f }}
+      - run: bash lab-s3/clean.sh ${{ matrix.j.v }} ${{ matrix.j.a }} 5
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "app-${{ matrix.j.f }}", path: /tmp/out }
+        with: { name: "app-${{ matrix.j.v }}-${{ matrix.j.a }}", path: /tmp/out }

@@ -3,6 +3,8 @@
 #ifndef CLIENT_HPP_NEROSHOP
 #define CLIENT_HPP_NEROSHOP
 
+#include <cstdint>
+
 #if defined(_WIN32)
 #include <winsock2.h> // core header for Winsock2
 #include <ws2tcpip.h> // header for TCP/IP protocols

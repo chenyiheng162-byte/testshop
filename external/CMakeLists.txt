@@ -6,6 +6,10 @@ endif()
 
 project(neroshop_external)
 
+if(WIN32) # monero headers include windows.h, which must not pull in the old winsock.h
+    add_definitions(-DWIN32_LEAN_AND_MEAN -DNOMINMAX)
+endif()
+
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ../build)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ../build)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ../build)

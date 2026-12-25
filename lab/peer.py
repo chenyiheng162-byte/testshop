@@ -171,6 +171,7 @@ def rpc(exe):
             c = connect(50882); body = b'{"jsonrpc":"2.0","method":"nope","params":[],"id":1}'
             c.settimeout(10); c.sendall(b"POST / HTTP/1.1\r\nContent-Length: %d\r\n\r\n" % len(body) + body); return c.recv(4096)
         r = wait(go, 40); check("--rpc answers", bool(r) and r.startswith(b"HTTP/1.1"), r)
+        if not results[-1]: print("--- daemon log\n" + d.text()[-2500:])
     finally: d.stop(); net.close()
 
 if __name__ == "__main__":

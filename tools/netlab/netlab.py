@@ -106,9 +106,10 @@ def copy_out(container, path):
 class Routers:
     """Every node gets a router of its own, the others only carry tunnels."""
 
-    def __init__(self, kind, count, image):
-        self.java, self.count = kind == "java", count
-        self.image = image
+    def __init__(self, kind, nodes, image):
+        self.java, self.nodes = kind == "java", nodes
+        self.count = max(10, nodes + 6)
+        self.image, self.default_image = image, JAVA_IMAGE if self.java else I2PD_IMAGE
         self.data = "/i2p/.i2p" if self.java else "/data"
 
     name = staticmethod(lambda i: f"netlab-router{i}")
@@ -116,14 +117,15 @@ class Routers:
 
     def create(self, i):
         floodfill = i >= self.count - 4
+        image = self.image if i < self.nodes else self.default_image
         options = ["create", "--name", self.name(i), "--label", LABEL, "--network", "netlab", "--ip", self.ip(i)]
         if self.java:
-            docker(*options, "-e", "JVM_XMX=384m", "-e", "IP_ADDR=127.0.0.1", "-e", "EXT_PORT=12345", self.image)
+            docker(*options, "-e", "JVM_XMX=384m", "-e", "IP_ADDR=127.0.0.1", "-e", "EXT_PORT=12345", image)
             copy_in(self.name(i), self.data, {
                 "router.config": JAVA_ROUTER_CONFIG.format(floodfill=str(floodfill).lower()).encode(),
                 "clients.config.d/01-net.i2p.sam.SAMBridge-clients.config": JAVA_SAM_CONFIG.encode()})
         else:
-            docker(*options, "--user", "0", "--entrypoint", "/usr/local/bin/i2pd", self.image,
+            docker(*options, "--user", "0", "--entrypoint", "/usr/local/bin/i2pd", image,
                    "--datadir=/data", "--conf=/data/i2pd.conf", "--tunconf=/data/none", "--log=file",
                    "--logfile=/data/i2pd.log", "--loglevel=warn", "--netid=99", f"--host={self.ip(i)}", "--ipv4",
                    "--bandwidth=X", "--reseed.threshold=0", "--reseed.urls=https://127.0.0.1:1/",
@@ -305,6 +307,7 @@ class Lab:
         self.work = pathlib.Path(tempfile.mkdtemp(prefix="netlab-"))
         self.routers, self.nodes, self.rows, self.failed = None, [], [], 0
         self.done = threading.Event()
+        self.hold = options.hold or (660 if options.network == "i2pd" else 420)
         self.wait = options.wait or (600 if self.tor else 120)
         text = subprocess.run([self.binary, "--help"], capture_output=True, text=True)
         if text.returncode != 0:
@@ -371,7 +374,7 @@ class Lab:
 
     def run(self):
         if not self.tor:
-            self.routers = Routers(self.options.network, max(10, self.options.nodes + 7), self.image)
+            self.routers = Routers(self.options.network, self.options.nodes + 4, self.image)
             self.routers.start(self.options.settle or (120 if self.routers.java else 60))
             threading.Thread(target=self.watch_sessions, daemon=True).start()
 
@@ -388,7 +391,7 @@ class Lab:
 
         seed.stop()
         stopped = time.time()
-        say(f"seed node stopped, checking the other nodes in {self.options.hold} s")
+        say(f"seed node stopped, checking the other nodes in {self.hold} s")
 
         # In the meantime: a second group with its own seed node, so that the restart does not disturb the first one
         seed2 = self.add_seed("seed2")
@@ -399,7 +402,7 @@ class Lab:
         y.restart()
         self.expect_found("y restarted", y, [x], known=self.options.network == "i2pd")
 
-        time.sleep(max(0, stopped + self.options.hold - time.time()))
+        time.sleep(max(0, stopped + self.hold - time.time()))
         for node in nodes:
             # The nodes ping each other every 300 s. A single ping can get lost, so one answer in either direction is enough
             peers = [n for n in nodes if n is not node]
@@ -437,10 +440,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("neroshopd", nargs="?", default="build/neroshopd", help="program to test (default: %(default)s)")
     parser.add_argument("--network", choices=["i2pd", "java", "tor"], default="i2pd", help="default: %(default)s")
-    parser.add_argument("--image", help="other Docker image for the routers, for example purplei2p/i2pd:release-2.56.0")
+    parser.add_argument("--image", help="other Docker image for the routers of the nodes, for example purplei2p/i2pd:release-2.56.0")
     parser.add_argument("--nodes", type=int, default=3, choices=range(2, 9), metavar="2-8", help="without the seed node, default: %(default)s")
-    parser.add_argument("--hold", type=int, default=420, metavar="S", help="how long to keep going without the seed node. "
-                        "Nodes check their peers every 300 s, Java I2P closes a dead session after 360 s. Default: %(default)s")
+    parser.add_argument("--hold", type=int, metavar="S", help="how long to keep going without the seed node. "
+                        "Nodes ping their peers every 300 s, Java I2P closes a dead session after 360 s (default: 420, i2pd 660)")
     parser.add_argument("--wait", type=int, metavar="S", help="how long a node may take to find a peer (default: 120, Tor 600)")
     parser.add_argument("--settle", type=int, metavar="S", help="pause after the routers have started (default: 60, Java I2P 120)")
     parser.add_argument("--out", default="netlab-out", help="folder for the table and the logs (default: %(default)s)")

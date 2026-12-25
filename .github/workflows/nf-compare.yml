@@ -2,7 +2,7 @@ name: nf-compare
 on:
   push:
     branches: [nf/p1-netlab]
-    paths: [.github/workflows/nf-compare.yml, tools/netlab/netlab.py]
+    paths: [.github/workflows/nf-compare.yml]
 permissions:
   contents: read
 jobs:

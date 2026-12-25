@@ -1,0 +1,24 @@
+name: nf-quick
+on:
+  push:
+    branches: [nf/p1-netlab]
+    paths: [.github/workflows/nf-quick.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  run:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    strategy: { fail-fast: false, matrix: { v: [main, pr369], image: ['', 'purplei2p/i2pd:release-2.56.0'], n: [1, 2] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: neroshopd-bin, path: bin, run-id: 51817074223, github-token: "${{ github.token }}" }
+      - run: |
+          lscpu | grep "Model name"; sudo apt-get update -q; sudo apt-get install -yq tor libzmq5 libunbound8 libsodium23 libunwind8 libhidapi-libusb0 libusb-1.0-0 libprotobuf-dev libpgm-5.3-0 libboost-all-dev libnorm-dev >/dev/null
+          sudo sysctl -w vm.mmap_rnd_bits=28; chmod +x bin/*
+          python3 tools/netlab/netlab.py bin/neroshopd-${{ matrix.v }} --network i2pd ${{ matrix.image && format('--image {0}', matrix.image) }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "netlab-${{ matrix.v }}-${{ matrix.image && 'old' || 'new' }}-${{ matrix.n }}", path: netlab-out }

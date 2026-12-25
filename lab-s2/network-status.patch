@@ -1,7 +1,7 @@
-From a637c047f33aad07c031b77047a9f1d865d16e41 Mon Sep 17 00:00:00 2001
+From a86f2a57bbbf71dd72791817ca0e27d88d279482 Mon Sep 17 00:00:00 2001
 From: chenyiheng162-byte
  <310524974+chenyiheng162-byte@users.noreply.github.com>
-Date: Fri, 25 Dec 2026 10:15:08 -0800
+Date: Fri, 25 Dec 2026 10:20:26 -0800
 Subject: [PATCH] update the network status without blocking the GUI
 
 The status bar asks the daemon every 5 seconds. While the daemon is busy with
@@ -35,7 +35,7 @@ index 948505c..f66637c 100644
                                  if(networkMonitor.networkStatus.hasOwnProperty("connected_peers")) {
                                      peerCounterText.text = networkMonitor.networkStatus.connected_peers
 diff --git a/src/gui/backend.cpp b/src/gui/backend.cpp
-index 115a879..7a28323 100644
+index 8b7eea9..63bcf76 100644
 --- a/src/gui/backend.cpp
 +++ b/src/gui/backend.cpp
 @@ -58,6 +58,9 @@ neroshop::Backend::Backend(QObject *parent) : QObject(parent) {
@@ -45,10 +45,10 @@ index 115a879..7a28323 100644
 +    connect(&m_statusWatcher, &QFutureWatcher<QVariantMap>::finished, this, [this]() {
 +        emit networkStatusUpdated(m_statusWatcher.result());
 +    });
-     m_daemonPool.setMaxThreadCount(1);
  }
  
-@@ -2426,6 +2429,11 @@ QString neroshop::Backend::getShippingOptionAsString(int shippingOption) {
+ neroshop::Backend::~Backend() {
+@@ -2425,6 +2428,11 @@ QString neroshop::Backend::getShippingOptionAsString(int shippingOption) {
  }
  //----------------------------------------------------------------
  //----------------------------------------------------------------
@@ -61,7 +61,7 @@ index 115a879..7a28323 100644
      if(!DaemonManager::isDaemonServerBound()) { return {}; }
      
 diff --git a/src/gui/backend.hpp b/src/gui/backend.hpp
-index 10079dd..3ae90a7 100644
+index d3fd21b..328249e 100644
 --- a/src/gui/backend.hpp
 +++ b/src/gui/backend.hpp
 @@ -126,15 +126,18 @@ public:
@@ -80,7 +80,7 @@ index 10079dd..3ae90a7 100644
      QFutureWatcher<QVariantList> m_searchWatcher;
      std::atomic<int> m_searchCount{0};
 +    QFutureWatcher<QVariantMap> m_statusWatcher;
-     QThreadPool m_daemonPool; // requests to the daemon, one at a time. Last member, so that it is destroyed first
+     QThreadPool m_daemonPool; // for requests to the daemon. Last member, so that it is destroyed first
  };
  }
 -- 

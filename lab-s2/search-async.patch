@@ -1,18 +1,21 @@
-From 509ccc6dd1318f5f309ddfe608232c4873c15628 Mon Sep 17 00:00:00 2001
+From 16c49be33ad17389f9ad187e317ed041296fd152 Mon Sep 17 00:00:00 2001
 From: chenyiheng162-byte
  <310524974+chenyiheng162-byte@users.noreply.github.com>
-Date: Fri, 25 Dec 2026 10:15:08 -0800
+Date: Fri, 25 Dec 2026 10:20:18 -0800
 Subject: [PATCH] search without blocking the GUI
 
 Fetch the search results in a worker thread and show them when they are
-complete. A new search ends the previous one.
+complete. A new search ends the previous one. Requests from several threads
+take turns on the connection to the daemon.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- qml/components/SearchBar.qml | 36 +++++++++++++++++++++++++++++++++---
- src/gui/backend.cpp          | 22 ++++++++++++++++++++--
- src/gui/backend.hpp          |  8 ++++++++
- 3 files changed, 61 insertions(+), 5 deletions(-)
+ qml/components/SearchBar.qml           | 36 +++++++++++++++++++++++---
+ src/core/protocol/transport/client.cpp | 15 +++++++++++
+ src/core/protocol/transport/client.hpp |  6 +++++
+ src/gui/backend.cpp                    | 21 +++++++++++++--
+ src/gui/backend.hpp                    |  8 ++++++
+ 5 files changed, 81 insertions(+), 5 deletions(-)
 
 diff --git a/qml/components/SearchBar.qml b/qml/components/SearchBar.qml
 index 250bd43..74dfb73 100644
@@ -82,8 +85,61 @@ index 250bd43..74dfb73 100644
              //console.log("page Loader Item (CatalogPage):", pageLoader.item)
              //console.log("page Loader Item (CatalogPage.catalog):", pageLoader.catalog)//.item)
          
+diff --git a/src/core/protocol/transport/client.cpp b/src/core/protocol/transport/client.cpp
+index f90e85d..3763859 100644
+--- a/src/core/protocol/transport/client.cpp
++++ b/src/core/protocol/transport/client.cpp
+@@ -211,6 +211,21 @@ ssize_t Client::receive_from(std::vector<uint8_t>& message, const struct sockadd
+ 
+ #if defined(NEROSHOP_USE_PROTOBUF)
+ void Client::request(neroshop::Query& query, std::vector<uint8_t>& reply) {
++    // One request at a time and first come, first served. With only a mutex, a thread that sends many requests could keep the others waiting
++    struct Turn {
++        Client& client;
++        Turn(Client& client) : client(client) {
++            std::unique_lock<std::mutex> lock(client.turn_mutex);
++            const uint64_t turn = client.last_turn++;
++            client.turn_changed.wait(lock, [&] { return turn == client.current_turn; });
++        }
++        ~Turn() {
++            std::scoped_lock lock(client.turn_mutex);
++            client.current_turn++;
++            client.turn_changed.notify_all();
++        }
++    } turn(*this);
++
+     reply.clear();
+ 
+     std::string tid = std::to_string(++request_count);
+diff --git a/src/core/protocol/transport/client.hpp b/src/core/protocol/transport/client.hpp
+index 4b92745..189f72b 100644
+--- a/src/core/protocol/transport/client.hpp
++++ b/src/core/protocol/transport/client.hpp
+@@ -29,9 +29,11 @@
+ #include <uv.h>
+ #endif
+ 
++#include <condition_variable>
+ #include <iostream>
+ #include <string>
+ #include <memory> // std::unique_ptr
++#include <mutex>
+ #include <vector>
+ 
+ namespace neroshop {
+@@ -79,6 +81,10 @@ private:
+ 	struct sockaddr_in addr;
+ 	struct sockaddr_in6 addr6;
+ 	SocketType socket_type;
++	std::mutex turn_mutex;
++	std::condition_variable turn_changed;
++	uint64_t last_turn = 0;
++	uint64_t current_turn = 0;
+ 	uint64_t request_count = 0;
+ 	std::vector<uint8_t> received; // bytes that do not belong to a finished reply yet
+ 	friend class Server;
 diff --git a/src/gui/backend.cpp b/src/gui/backend.cpp
-index af0d383..115a879 100644
+index af0d383..8b7eea9 100644
 --- a/src/gui/backend.cpp
 +++ b/src/gui/backend.cpp
 @@ -20,6 +20,7 @@
@@ -94,7 +150,7 @@ index af0d383..115a879 100644
  #include <QImageWriter>
  
  #include "../neroshop_config.hpp"
-@@ -53,9 +54,15 @@
+@@ -53,9 +54,14 @@
  
  namespace neroshop_filesystem = neroshop::filesystem;
  
@@ -103,7 +159,6 @@ index af0d383..115a879 100644
 +    connect(&m_searchWatcher, &QFutureWatcher<QVariantList>::finished, this, [this]() {
 +        emit searchFinished(m_searchWatcher.result());
 +    });
-+    m_daemonPool.setMaxThreadCount(1);
 +}
  
  neroshop::Backend::~Backend() {
@@ -111,7 +166,7 @@ index af0d383..115a879 100644
      #ifdef NEROSHOP_DEBUG
      std::cout << "backend deleted\n";
      #endif
-@@ -1218,6 +1225,7 @@ QVariantList neroshop::Backend::getInventory(const QString& userId, bool hideNsf
+@@ -1218,6 +1224,7 @@ QVariantList neroshop::Backend::getInventory(const QString& userId, bool hideNsf
  //----------------------------------------------------------------
  //----------------------------------------------------------------
  QVariantList neroshop::Backend::getListingsBySearchTerm(const QString& searchTerm, bool hideNsfw, bool hideIllicit) {
@@ -119,7 +174,7 @@ index af0d383..115a879 100644
      CurrencyExchangeRatesProvider *rateProvider = CurrencyExchangeRatesProvider::instance();
      // Transition from Sqlite to DHT:
      Client * client = Client::get_main_client();
-@@ -1256,7 +1264,7 @@ QVariantList neroshop::Backend::getListingsBySearchTerm(const QString& searchTer
+@@ -1256,7 +1263,7 @@ QVariantList neroshop::Backend::getListingsBySearchTerm(const QString& searchTer
      
      QVariantList catalog;
      // Get all table values row by row
@@ -128,7 +183,7 @@ index af0d383..115a879 100644
          for(int i = 0; i < sqlite3_column_count(stmt); i++) {
              QVariantMap listing; // Create an object for each row
              QVariantList product_images;
-@@ -1435,6 +1443,16 @@ QVariantList neroshop::Backend::getListingsBySearchTerm(const QString& searchTer
+@@ -1435,6 +1442,16 @@ QVariantList neroshop::Backend::getListingsBySearchTerm(const QString& searchTer
      return catalog;
  }
  //----------------------------------------------------------------
@@ -146,7 +201,7 @@ index af0d383..115a879 100644
      CurrencyExchangeRatesProvider *rateProvider = CurrencyExchangeRatesProvider::instance();
      // Transition from Sqlite to DHT:
 diff --git a/src/gui/backend.hpp b/src/gui/backend.hpp
-index e9288e2..10079dd 100644
+index e9288e2..d3fd21b 100644
 --- a/src/gui/backend.hpp
 +++ b/src/gui/backend.hpp
 @@ -3,14 +3,17 @@
@@ -183,7 +238,7 @@ index e9288e2..10079dd 100644
  private:
 +    QFutureWatcher<QVariantList> m_searchWatcher;
 +    std::atomic<int> m_searchCount{0};
-+    QThreadPool m_daemonPool; // requests to the daemon, one at a time. Last member, so that it is destroyed first
++    QThreadPool m_daemonPool; // for requests to the daemon. Last member, so that it is destroyed first
  };
  }
  #endif

@@ -1,7 +1,7 @@
-From 41450a6ca69e6d24e53531db2574bc07edeb097e Mon Sep 17 00:00:00 2001
+From 06ff0394db0892c5f60056d5392742e4a5660d44 Mon Sep 17 00:00:00 2001
 From: chenyiheng162-byte
  <310524974+chenyiheng162-byte@users.noreply.github.com>
-Date: Fri, 25 Dec 2026 10:11:54 -0800
+Date: Fri, 25 Dec 2026 10:20:18 -0800
 Subject: [PATCH] match replies from the daemon to their requests
 
 After a get that takes longer than 5 seconds the GUI read the late reply as
@@ -12,9 +12,9 @@ replies that are larger than 4096 bytes completely.
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
  src/core/protocol/rpc/protobuf.cpp     |   1 +
- src/core/protocol/transport/client.cpp | 189 ++++++++-----------------
- src/core/protocol/transport/client.hpp |   7 +
- 3 files changed, 68 insertions(+), 129 deletions(-)
+ src/core/protocol/transport/client.cpp | 188 ++++++++-----------------
+ src/core/protocol/transport/client.hpp |   5 +
+ 3 files changed, 65 insertions(+), 129 deletions(-)
 
 diff --git a/src/core/protocol/rpc/protobuf.cpp b/src/core/protocol/rpc/protobuf.cpp
 index 56550d1..5eeef0b 100644
@@ -29,7 +29,7 @@ index 56550d1..5eeef0b 100644
  
      // Set version in response or error if not set
 diff --git a/src/core/protocol/transport/client.cpp b/src/core/protocol/transport/client.cpp
-index 4ea35f4..0bc6d80 100644
+index 4ea35f4..f90e85d 100644
 --- a/src/core/protocol/transport/client.cpp
 +++ b/src/core/protocol/transport/client.cpp
 @@ -8,6 +8,9 @@
@@ -80,7 +80,7 @@ index 4ea35f4..0bc6d80 100644
  }
  
  //-----------------------------------------------------------------------------
-@@ -222,14 +209,13 @@ ssize_t Client::receive_from(std::vector<uint8_t>& message, const struct sockadd
+@@ -222,14 +209,12 @@ ssize_t Client::receive_from(std::vector<uint8_t>& message, const struct sockadd
  
  //-----------------------------------------------------------------------------
  
@@ -94,7 +94,6 @@ index 4ea35f4..0bc6d80 100644
 -    (*args_map)["value"] = value;
 +#if defined(NEROSHOP_USE_PROTOBUF)
 +void Client::request(neroshop::Query& query, std::vector<uint8_t>& reply) {
-+    std::scoped_lock lock(request_mutex); // one request at a time
 +    reply.clear();
 +
 +    std::string tid = std::to_string(++request_count);
@@ -102,7 +101,7 @@ index 4ea35f4..0bc6d80 100644
  
      neroshop::DhtMessage msg;
      *msg.mutable_query() = query;
-@@ -242,52 +228,60 @@ void Client::put(const std::string& key, const std::string& value, std::vector<u
+@@ -242,52 +227,60 @@ void Client::put(const std::string& key, const std::string& value, std::vector<u
      send(packed_data);
  
      // Receive response
@@ -195,7 +194,7 @@ index 4ea35f4..0bc6d80 100644
      #endif
  }
  
-@@ -302,28 +296,7 @@ void Client::set(const std::string& key, const std::string& value, std::vector<u
+@@ -302,28 +295,7 @@ void Client::set(const std::string& key, const std::string& value, std::vector<u
      (*args_map)["key"] = key;
      (*args_map)["value"] = value;
  
@@ -225,7 +224,7 @@ index 4ea35f4..0bc6d80 100644
      #endif
  }
  
-@@ -337,28 +310,7 @@ void Client::remove(const std::string& key, std::vector<uint8_t>& reply) {
+@@ -337,28 +309,7 @@ void Client::remove(const std::string& key, std::vector<uint8_t>& reply) {
      auto* args_map = query.mutable_args();
      (*args_map)["key"] = key;
  
@@ -255,7 +254,7 @@ index 4ea35f4..0bc6d80 100644
      #endif
  }
  
-@@ -371,28 +323,7 @@ void Client::clear(std::vector<uint8_t>& reply) {
+@@ -371,28 +322,7 @@ void Client::clear(std::vector<uint8_t>& reply) {
      query.set_query("clear");
      // No args needed
  
@@ -286,15 +285,10 @@ index 4ea35f4..0bc6d80 100644
  }
  
 diff --git a/src/core/protocol/transport/client.hpp b/src/core/protocol/transport/client.hpp
-index 0c20456..536b749 100644
+index 0c20456..4b92745 100644
 --- a/src/core/protocol/transport/client.hpp
 +++ b/src/core/protocol/transport/client.hpp
-@@ -32,10 +32,13 @@
- #include <iostream>
- #include <string>
- #include <memory> // std::unique_ptr
-+#include <mutex>
- #include <vector>
+@@ -36,6 +36,8 @@
  
  namespace neroshop {
  
@@ -303,7 +297,7 @@ index 0c20456..536b749 100644
  enum class SocketType {
      Socket_TCP = 1,//SOCK_STREAM,
      Socket_UDP = 2,//SOCK_DGRAM,
-@@ -72,10 +75,14 @@ public:
+@@ -72,10 +74,13 @@ public:
      int get_max_buffer_recv_size() const;
  
  private:
@@ -312,7 +306,6 @@ index 0c20456..536b749 100644
  	struct sockaddr_in addr;
  	struct sockaddr_in6 addr6;
  	SocketType socket_type;
-+	std::mutex request_mutex;
 +	uint64_t request_count = 0;
 +	std::vector<uint8_t> received; // bytes that do not belong to a finished reply yet
  	friend class Server;

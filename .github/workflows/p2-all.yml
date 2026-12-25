@@ -10,7 +10,7 @@ env:
   OLD: 572b2831b60faeee2e85930fbf4e465baffefd53    # previous version of the patch, control
   I2P: 39982ad177c8ac42b8b67c7a6ba71b12d6750f9e    # 369
   RETRY: 9b1c5246550d24c0a26313c2cac449b90a46b9ff  # 370
-  TELL: bc9416dff34b80f6708ed7c2e8b07194c2d78302   # 371
+  TELL: 8c75209208aa830807d108bc05dfb192e9ca9ea5   # 371, moved
 jobs:
   test:
     name: ${{ matrix.part }}
@@ -55,7 +55,7 @@ jobs:
           export PATH=/usr/lib/ccache:$PATH; mkdir -p bin ns/build; cd ns; git config user.name ci; git config user.email ci@localhost
           git fetch -q origin fix/330-sam-keepalive-i2pd fix/363-tor-join-and-replies tell-known-peers
           (cd external && cmake . >/dev/null && (make -j4 || make) 2>&1 | grep -v warning | tail -15)
-          if [ ${{ matrix.part }} = loop ]; then list=("p2 $P2" "both $P2 $RETRY" "all $P2 $I2P $RETRY $TELL" "old $OLD"); else list=("all $P2 $I2P $RETRY $TELL"); fi
+          if [ ${{ matrix.part }} = loop ]; then list=("all $P2 $I2P $RETRY $TELL"); else list=("all $P2 $I2P $RETRY $TELL"); fi
           for v in "${list[@]}"; do set -- $v; n=$1; shift
             git checkout -qf $1; shift; for m in "$@"; do git merge -q --no-edit $m; done; echo "== $n: $(git log --format=%s -5 | tr '\n' '|')"
             # LAB ONLY: the address of the seed node comes from the environment
@@ -71,12 +71,14 @@ jobs:
       - name: loopback test with the real neroshopd, repeated
         if: matrix.part == 'loop'
         run: |
-          cp bin/* ns/tests/known_peers_test.py /tmp/; cp bin/neroshopd-* /tmp/; sudo sysctl -qw vm.mmap_rnd_bits=28; export ASAN_OPTIONS=detect_leaks=0; mkdir -p /tmp/out
-          for v in all p2 both old; do rc=0; ./bin/neroshopd-$v --help > /dev/null 2>&1 || rc=$?; echo "neroshopd-$v --help: $rc"; [ $rc != 132 ] || exit 1; done 2>/dev/null
-          for r in "all 10" "p2 3" "both 3" "old 3"; do set -- $r
+          cp bin/* ns/tests/known_peers_test.py ci/lab/late.py /tmp/; cp bin/neroshopd-* /tmp/; sudo sysctl -qw vm.mmap_rnd_bits=28; export ASAN_OPTIONS=detect_leaks=0; mkdir -p /tmp/out
+          for v in all; do rc=0; ./bin/neroshopd-$v --help > /dev/null 2>&1 || rc=$?; echo "neroshopd-$v --help: $rc"; [ $rc != 132 ] || exit 1; done 2>/dev/null
+          for r in "all 10"; do set -- $r
             for i in $(seq $2); do echo "== $1 run $i"; (cd /tmp; sudo -E timeout 600 unshare -mn sh -c "ip link set lo up; mount -t tmpfs tmpfs /home; python3 /tmp/known_peers_test.py /tmp/neroshopd-$1") > /tmp/out/$1-$i.txt 2>&1 || true; grep -E '^(ok|FAIL)|passed|Error' /tmp/out/$1-$i.txt | tail -14; done
           done
+          for i in 1 2 3; do echo "== late run $i"; (cd /tmp; sudo -E timeout 600 unshare -mn sh -c "ip link set lo up; mount -t tmpfs tmpfs /home; python3 /tmp/late.py /tmp/known_peers_test.py /tmp/neroshopd-all") > /tmp/out/late-$i.txt 2>&1 || true; grep -E '^(ok|FAIL)|passed|Error' /tmp/out/late-$i.txt | tail -8; done
           test $(grep -l '10 of 10 passed' /tmp/out/all-*.txt | wc -l) = 10
+          test $(grep -l '4 of 4 passed' /tmp/out/late-*.txt | wc -l) = 3
       - name: private I2P network, restart with the seed node offline
         if: matrix.part == 'net'
         timeout-minutes: 40

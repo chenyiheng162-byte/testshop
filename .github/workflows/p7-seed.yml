@@ -14,7 +14,7 @@ jobs:
       - run: p7lab/build.sh origin/nf/p7-${{ matrix.v }} out-x; p7lab/build.sh origin/nf/p7-base out-base
       - run: p7lab/one.sh seed seed x old=out-base/labd hb=40 n=18 k=50 seed=${{ matrix.r }}; grep -aE '^ *[0-9.]+s (node|gone)' run/seed.log
       - if: always()
-        run: sudo chmod -R a+rX run; rm -rf run/*/*/~; tar czf logs.tgz run
+        run: sudo chmod -R a+rX run; sudo rm -rf run/*/*/~; tar czf logs.tgz run
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "p7-seed-${{ matrix.v }}-${{ matrix.r }}", path: logs.tgz }

@@ -20,6 +20,7 @@ const std::vector<neroshop::PriceSource> SOURCES_TO_USE{
     neroshop::PriceSource::Fawazahmed0,
     // Exchanges
     neroshop::PriceSource::Kraken,
+    neroshop::PriceSource::Haveno,
 };
 
 QHash<QPair<int, int>, double> updateRates(const QList<QPair<int, int>> keys)

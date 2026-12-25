@@ -16,7 +16,8 @@ sp.run(['docker','build','-t','lab',str(pathlib.Path(__file__).parent)],check=Tr
 def start(name,binary):
     os.chmod(binary,0o755)
     r=run('docker','run','-d','-t','--init','--user','n','--name',name,'-v',f'home-{name}:/home/n','-v',f'{binary}:/neroshopd:ro','lab','/neroshopd','--network','tor'); assert r.returncode==0,r.stderr
-    say('start',name); return name
+    say('start',name); time.sleep(8); assert alive(name).startswith('running'),(name,alive(name),log(name)[-3000:])
+    return name
 def log(n): r=run('docker','logs',n); return clean(r.stdout+r.stderr)
 def alive(n): return run('docker','inspect','-f','{{.State.Status}} {{.State.ExitCode}}',n).stdout.strip()
 def wait(f,sec):
@@ -34,31 +35,32 @@ def probe(addr,sec):
 def interesting(n,k=25): print(f'---- {n}: {alive(n)}'); print('\n'.join([l[:200] for l in log(n).splitlines() if re.search(r'RECEIVED|SENT|join|Join|Timeout|SOCKS5|added to|Bootstrapped (0|50|100)|ERROR|Sanitizer|terminate|what\(\)',l)][-k:]),flush=True)
 def public():
     t=time.time(); res={}
+    other='testkdb44e3v5bh2svemcwnghh4ns372yzyzmqke65kahryoqb565pid.onion'; say('RESULT first address in BOOTSTRAP_TOR_NODES reachable for a separate Tor:',probe(other,120))
     th=threading.Thread(target=lambda:res.update(online=probe(SEED.decode(),600)),daemon=True); th.start()
-    p=start('public',exe); got=wait(lambda:f'RECEIVED from {SEED.decode()}' in log(p),600); th.join(200)
+    p=start('node-public',exe); got=wait(lambda:f'RECEIVED from {SEED.decode()}' in log(p),600); th.join(200)
     say('RESULT public seed node reachable for a separate Tor:',res.get('online')); say('RESULT public seed node answered a fresh node:',got,f'after {time.time()-t:.0f}s'); interesting(p)
 def main():
     r=run('docker','run','--rm','-v',f'{exe}:/neroshopd:ro','lab','ldd','/neroshopd'); assert r.returncode==0 and 'not found' not in r.stdout,r.stdout+r.stderr
     r=run('docker','run','-d','--init','--user','n','--name','probe','lab','tor','--SocksPort','9060 ExtendedErrors','--DataDirectory','/tmp/t','--Log','notice stdout'); assert r.returncode==0,r.stderr
     assert wait(lambda:'Bootstrapped 100%' in log('probe'),300),log('probe'); say('Tor works on this machine')
     if 'public' in sys.argv[3:]: return public()
-    s=start('seed',exe); assert wait(lambda:onion(s),120),(alive(s),log(s)[-3000:])
+    s=start('node-seed',exe); assert wait(lambda:onion(s),120),(alive(s),log(s)[-3000:])
     addr=onion(s); raw=exe.read_bytes(); assert raw.count(SEED)>=1
     lab=out.parent/'neroshopd-lab'; lab.write_bytes(raw.replace(SEED,addr.encode())); os.chmod(lab,0o755)
     run('docker','stop','-t','20',s); run('docker','rm',s); start(s,lab); say('seed of this test:',addr)  # same home volume, so same onion
     assert wait(lambda:'Listening on 127.0.0.1:50881' in log(s),120),(alive(s),log(s)[-3000:])
     ok=probe(addr,900); say('our seed is reachable:',ok); assert ok
-    a=start('a',lab); time.sleep(5); b=start('b',lab); t=time.time()
+    a=start('node-a',lab); b=start('node-b',lab); t=time.time()
     ok=wait(lambda:onion(a) and onion(b) and (added(b,onion(a)) or added(a,onion(b))),900); d=time.time()-t; time.sleep(30)
     say('RESULT fresh nodes a and b found each other:',ok,f'after {d:.0f}s | a has b: {added(a,onion(b))}, b has a: {added(b,onion(a))}')
     up=probe(onion(a),600) and probe(onion(b),600); say('a and b are reachable for a separate Tor:',up)
-    c=start('c',lab); t=time.time(); ok=wait(lambda:added(c,onion(a)) or added(c,onion(b)),600)
+    c=start('node-c',lab); t=time.time(); ok=wait(lambda:added(c,onion(a)) or added(c,onion(b)),600)
     say('RESULT later node c found a or b:',ok,f'after {time.time()-t:.0f}s')
     for n in (s,a,b,c): say(n,'container:',alive(n),'| ping timeouts:',log(n).count('send_ping: Timeout'),'| peers added:',log(n).count('added to routing table'))
     for n in (s,a,b,c): interesting(n)
 try: main()
 finally:
-    for n in ('probe','public','seed','a','b','c'):
+    for n in ('probe','node-public','node-seed','node-a','node-b','node-c'):
         t=log(n) if alive(n) else ''
         if t: (out/f'{n}.txt').write_text(t)
         run('docker','rm','-f',n); run('docker','volume','rm',f'home-{n}')

@@ -1,0 +1,247 @@
+From 16c49be33ad17389f9ad187e317ed041296fd152 Mon Sep 17 00:00:00 2001
+From: chenyiheng162-byte
+ <310524974+chenyiheng162-byte@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 10:20:18 -0800
+Subject: [PATCH] search without blocking the GUI
+
+Fetch the search results in a worker thread and show them when they are
+complete. A new search ends the previous one. Requests from several threads
+take turns on the connection to the daemon.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ qml/components/SearchBar.qml           | 36 +++++++++++++++++++++++---
+ src/core/protocol/transport/client.cpp | 15 +++++++++++
+ src/core/protocol/transport/client.hpp |  6 +++++
+ src/gui/backend.cpp                    | 21 +++++++++++++--
+ src/gui/backend.hpp                    |  8 ++++++
+ 5 files changed, 81 insertions(+), 5 deletions(-)
+
+diff --git a/qml/components/SearchBar.qml b/qml/components/SearchBar.qml
+index 250bd43..74dfb73 100644
+--- a/qml/components/SearchBar.qml
++++ b/qml/components/SearchBar.qml
+@@ -10,7 +10,26 @@ Item {
+     id: searchBar
+     width: childrenRect.width; height: childrenRect.height
+     property string searchTerm: "" // follows searchField.text when the user stops typing
+-    property var model: Backend.getListingsBySearchTerm(searchBar.searchTerm, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts)
++    property var model: [] // result of the last search
++    property var searchArguments: [searchBar.searchTerm, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts]
++    property bool searching: false
++    property bool showWhenFinished: false // the user has already pressed the search button
++    onSearchArgumentsChanged: {
++        searchBar.searching = true
++        Backend.startSearch(searchArguments[0], searchArguments[1], searchArguments[2])
++    }
++    Connections {
++        target: Backend
++        function onSearchFinished(listings) {
++            searchBar.searching = false
++            searchBar.model = listings
++            if(searchBar.showWhenFinished) searchBar.showResults()
++        }
++    }
++    function showResults() {
++        searchBar.showWhenFinished = false
++        pageStack.pushPageWithProperties("qrc:/qml/pages/CatalogPage.qml", {"model": searchBar.model }, StackView.Immediate)
++    }
+     property alias searchButton: searchButton
+     
+     Timer {
+@@ -30,7 +49,10 @@ Item {
+             color: (NeroshopComponents.Style.darkTheme) ? "#101010" : "#efefef"
+             radius: 5
+         }
+-        onTextChanged: searchTimer.restart()
++        onTextChanged: {
++            searchBar.showWhenFinished = false
++            searchTimer.restart()
++        }
+         Keys.onEnterPressed: searchButton.activate()
+         Keys.onReturnPressed: searchButton.activate()
+     }
+@@ -51,6 +73,7 @@ Item {
+                         
+         background: Rectangle {
+             color: parent.hovered ? "#66578e" : "#8071a8"//"#40404f"
++            opacity: searchBar.showWhenFinished ? 0.5 : 1.0
+             radius: searchField.background.radius
+         }     
+         
+@@ -62,7 +85,14 @@ Item {
+             console.log("Searching for " + searchField.text)
+             navBar.uncheckAllButtons()
+             suggestionsPopup.close()
+-            pageStack.pushPageWithProperties("qrc:/qml/pages/CatalogPage.qml", {"model": (searchField.text.length < 1) ? Backend.getListings(Enum.Sorting.SortNone, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts) : searchBar.model }, StackView.Immediate)//, {"model": [""]})
++            searchBar.showWhenFinished = false
++            if(searchField.text.length < 1) {
++                pageStack.pushPageWithProperties("qrc:/qml/pages/CatalogPage.qml", {"model": Backend.getListings(Enum.Sorting.SortNone, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts) }, StackView.Immediate)//, {"model": [""]})
++            } else if(searchBar.searching) {
++                searchBar.showWhenFinished = true
++            } else {
++                searchBar.showResults()
++            }
+             //console.log("page Loader Item (CatalogPage):", pageLoader.item)
+             //console.log("page Loader Item (CatalogPage.catalog):", pageLoader.catalog)//.item)
+         
+diff --git a/src/core/protocol/transport/client.cpp b/src/core/protocol/transport/client.cpp
+index f90e85d..3763859 100644
+--- a/src/core/protocol/transport/client.cpp
++++ b/src/core/protocol/transport/client.cpp
+@@ -211,6 +211,21 @@ ssize_t Client::receive_from(std::vector<uint8_t>& message, const struct sockadd
+ 
+ #if defined(NEROSHOP_USE_PROTOBUF)
+ void Client::request(neroshop::Query& query, std::vector<uint8_t>& reply) {
++    // One request at a time and first come, first served. With only a mutex, a thread that sends many requests could keep the others waiting
++    struct Turn {
++        Client& client;
++        Turn(Client& client) : client(client) {
++            std::unique_lock<std::mutex> lock(client.turn_mutex);
++            const uint64_t turn = client.last_turn++;
++            client.turn_changed.wait(lock, [&] { return turn == client.current_turn; });
++        }
++        ~Turn() {
++            std::scoped_lock lock(client.turn_mutex);
++            client.current_turn++;
++            client.turn_changed.notify_all();
++        }
++    } turn(*this);
++
+     reply.clear();
+ 
+     std::string tid = std::to_string(++request_count);
+diff --git a/src/core/protocol/transport/client.hpp b/src/core/protocol/transport/client.hpp
+index 4b92745..189f72b 100644
+--- a/src/core/protocol/transport/client.hpp
++++ b/src/core/protocol/transport/client.hpp
+@@ -29,9 +29,11 @@
+ #include <uv.h>
+ #endif
+ 
++#include <condition_variable>
+ #include <iostream>
+ #include <string>
+ #include <memory> // std::unique_ptr
++#include <mutex>
+ #include <vector>
+ 
+ namespace neroshop {
+@@ -79,6 +81,10 @@ private:
+ 	struct sockaddr_in addr;
+ 	struct sockaddr_in6 addr6;
+ 	SocketType socket_type;
++	std::mutex turn_mutex;
++	std::condition_variable turn_changed;
++	uint64_t last_turn = 0;
++	uint64_t current_turn = 0;
+ 	uint64_t request_count = 0;
+ 	std::vector<uint8_t> received; // bytes that do not belong to a finished reply yet
+ 	friend class Server;
+diff --git a/src/gui/backend.cpp b/src/gui/backend.cpp
+index af0d383..8b7eea9 100644
+--- a/src/gui/backend.cpp
++++ b/src/gui/backend.cpp
+@@ -20,6 +20,7 @@
+ #include <QBuffer>
+ #include <QPainter>
+ #include <QImageReader>
++#include <QtConcurrent>
+ #include <QImageWriter>
+ 
+ #include "../neroshop_config.hpp"
+@@ -53,9 +54,14 @@
+ 
+ namespace neroshop_filesystem = neroshop::filesystem;
+ 
+-neroshop::Backend::Backend(QObject *parent) : QObject(parent) {}
++neroshop::Backend::Backend(QObject *parent) : QObject(parent) {
++    connect(&m_searchWatcher, &QFutureWatcher<QVariantList>::finished, this, [this]() {
++        emit searchFinished(m_searchWatcher.result());
++    });
++}
+ 
+ neroshop::Backend::~Backend() {
++    m_searchCount++; // ends the running search. ~QThreadPool() waits for it
+     #ifdef NEROSHOP_DEBUG
+     std::cout << "backend deleted\n";
+     #endif
+@@ -1218,6 +1224,7 @@ QVariantList neroshop::Backend::getInventory(const QString& userId, bool hideNsf
+ //----------------------------------------------------------------
+ //----------------------------------------------------------------
+ QVariantList neroshop::Backend::getListingsBySearchTerm(const QString& searchTerm, bool hideNsfw, bool hideIllicit) {
++    const int search = m_searchCount;
+     CurrencyExchangeRatesProvider *rateProvider = CurrencyExchangeRatesProvider::instance();
+     // Transition from Sqlite to DHT:
+     Client * client = Client::get_main_client();
+@@ -1256,7 +1263,7 @@ QVariantList neroshop::Backend::getListingsBySearchTerm(const QString& searchTer
+     
+     QVariantList catalog;
+     // Get all table values row by row
+-    while(sqlite3_step(stmt) == SQLITE_ROW) {
++    while(search == m_searchCount && sqlite3_step(stmt) == SQLITE_ROW) { // stop as soon as there is a newer search
+         for(int i = 0; i < sqlite3_column_count(stmt); i++) {
+             QVariantMap listing; // Create an object for each row
+             QVariantList product_images;
+@@ -1435,6 +1442,16 @@ QVariantList neroshop::Backend::getListingsBySearchTerm(const QString& searchTer
+     return catalog;
+ }
+ //----------------------------------------------------------------
++void neroshop::Backend::startSearch(const QString& searchTerm, bool hideNsfw, bool hideIllicit) {
++    CurrencyExchangeRatesProvider::instance(); // must be created in the GUI thread
++    const int search = ++m_searchCount;
++    // The watcher forgets the previous search, so its result is never shown
++    m_searchWatcher.setFuture(QtConcurrent::run(&m_daemonPool, [=]() {
++        if(search != m_searchCount) return QVariantList();
++        return getListingsBySearchTerm(searchTerm, hideNsfw, hideIllicit);
++    }));
++}
++//----------------------------------------------------------------
+ QVariantList neroshop::Backend::getListings(bool hideNsfw, bool hideIllicit) {
+     CurrencyExchangeRatesProvider *rateProvider = CurrencyExchangeRatesProvider::instance();
+     // Transition from Sqlite to DHT:
+diff --git a/src/gui/backend.hpp b/src/gui/backend.hpp
+index e9288e2..d3fd21b 100644
+--- a/src/gui/backend.hpp
++++ b/src/gui/backend.hpp
+@@ -3,14 +3,17 @@
+ #ifndef BACKEND_HPP_NEROSHOP
+ #define BACKEND_HPP_NEROSHOP
+ 
++#include <QFutureWatcher>
+ #include <QObject>
+ #include <QUrl>
+ #include <QString>
+ #include <QStringList>
++#include <QThreadPool>
+ 
+ #include "wallet_manager.hpp"
+ #include "user_manager.hpp"
+ 
++#include <atomic>
+ #include <iostream>
+ 
+ namespace neroshop {
+@@ -71,6 +74,7 @@ public:
+     Q_INVOKABLE QVariantList getListingsByCategory(int categoryId, bool hideNsfw = false, bool hideIllicit = true);
+     Q_INVOKABLE QVariantList getListingsByMostRecent(int limit, bool hideNsfw = false, bool hideIllicit = true);
+     Q_INVOKABLE QVariantList getListingsBySearchTerm(const QString& searchTerm, bool hideNsfw = false, bool hideIllicit = true); // count is the maximum number of search results (total). The search results (per page) can be between 10-100 or 50-100
++    Q_INVOKABLE void startSearch(const QString& searchTerm, bool hideNsfw = false, bool hideIllicit = true); // same as getListingsBySearchTerm but does not block the GUI. The result comes with searchFinished()
+ 
+     Q_INVOKABLE QVariantList sortBy(const QVariantList& catalog, int sorting = 0);
+ 
+@@ -127,7 +131,11 @@ public:
+ signals:
+     //void categoryProductCountChanged();//(int category_id);
+     //void searchResultsChanged();
++    void searchFinished(const QVariantList& listings);
+ private:
++    QFutureWatcher<QVariantList> m_searchWatcher;
++    std::atomic<int> m_searchCount{0};
++    QThreadPool m_daemonPool; // for requests to the daemon. Last member, so that it is destroyed first
+ };
+ }
+ #endif
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,0 +1,19 @@
+name: s2-index
+# fork only: real node.cpp daemons on 127.0.0.1 with a simulated Tor, main against the search index patches, three rounds each
+on:
+  push:
+    branches: [nf/s2-index]
+permissions: { contents: read }
+jobs:
+  lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: git submodule update --init --depth 1 external/fmt external/json external/subprocess.h external/stduuid
+      - run: sudo apt-get update -q >/dev/null && sudo apt-get install -yq protobuf-compiler libprotobuf-dev libssl-dev >/dev/null
+      - run: bash lab-s2i/all.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: s2-index, path: "lab-s2i/run/**/*.*" }

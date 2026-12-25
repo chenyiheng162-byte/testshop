@@ -1,5 +1,5 @@
 """One SAM datagram client, nothing of neroshop in it. Same SESSION CREATE line as SamClient.
-argv: name keyfile mode peerfile   mode: echo | probe (echo + send every 5 s) | once (echo + one send at the start) | idle5 (= echo, starts to probe when the file <keyfile>.go exists)
+argv: name keyfile mode peerfile   mode: hb (one send every 300 s, like Node::heartbeat()) | echo | probe (echo + send every 5 s) | once (echo + one send at the start) | idle5 (= echo, starts to probe when the file <keyfile>.go exists)
 Prints JSON lines: ready, sent, got (first of every kind and all probes)."""
 import json,os,select,socket,sys,time
 PORT=int(os.environ.get('PEERPORT','50881')); name,kf,mode,pf=sys.argv[1:5]; t=lambda: round(time.time(),2)
@@ -19,9 +19,9 @@ else: sys.exit('no session')
 out(ev='ready'); n=0; nxt=time.time(); peer=None
 def send(dst,txt): u.sendto(f'3.0 {sid} {dst}\n{txt}'.encode(),('127.0.0.1',7655))
 while True:
-    on=mode=='probe' or (mode=='once' and n==0) or (mode=='idle5' and os.path.exists(kf+'.go'))
+    on=mode in('probe','hb') or (mode=='once' and n==0) or (mode=='idle5' and os.path.exists(kf+'.go'))
     if on and time.time()>=nxt and os.path.exists(pf):
-        peer=peer or open(pf).read(); n+=1; nxt=time.time()+5; send(peer,f'PING {name} {n}'); out(ev='sent',n=n)
+        peer=peer or open(pf).read(); n+=1; nxt=time.time()+(300 if mode=='hb' else 5); send(peer,f'PING {name} {n}'); out(ev='sent',n=n)
     if select.select([u],[],[],.2)[0]:
         h,_,b=u.recvfrom(65536)[0].decode().partition('\n'); out(ev='got',m=b)
         if b.startswith('PING'): send(h.split()[0],'PONG'+b[4:]+' by '+name)

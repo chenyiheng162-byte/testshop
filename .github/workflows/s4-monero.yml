@@ -1,0 +1,44 @@
+name: s4-monero
+# fork only: build the monero static libraries once and keep them in the cache
+on:
+  push:
+    branches: [nf/s4-monero]
+permissions: { contents: read }
+jobs:
+  monero:
+    runs-on: windows-2022
+    timeout-minutes: 200
+    defaults: { run: { shell: "msys2 {0}" } }
+    env: { CCACHE_DIR: 'D:\ccache' }
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: cmd
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: git make mingw-w64-x86_64-toolchain mingw-w64-x86_64-cmake mingw-w64-x86_64-ccache mingw-w64-x86_64-boost mingw-w64-x86_64-openssl mingw-w64-x86_64-zeromq mingw-w64-x86_64-libsodium mingw-w64-x86_64-hidapi mingw-w64-x86_64-protobuf mingw-w64-x86_64-libusb mingw-w64-x86_64-unbound
+      - run: |
+          pacman -Q | grep -E 'boost|openssl|gcc |protobuf|unbound|headers' ; nproc
+          git submodule update --init external/monero-cpp && cd external/monero-cpp && git submodule update --init external/monero-project && cd external/monero-project && git submodule update --init --recursive --depth 1 || git submodule update --init --recursive
+          git log -1 --format=%H
+      - id: cc
+        uses: actions/cache/restore@v4
+        with: { path: 'D:\ccache', key: "s4-ccache-${{ github.run_id }}", restore-keys: "s4-ccache-" }
+      - run: |
+          ccache --max-size=600M
+          cd external/monero-cpp/external/monero-project && mkdir -p build/release && cd build/release
+          cmake -G "MSYS Makefiles" -D STATIC=ON -D ARCH="x86-64" -D BUILD_64=ON -D CMAKE_BUILD_TYPE=Release -D BUILD_TAG="win-x64" -D CMAKE_TOOLCHAIN_FILE=../../cmake/64-bit-toolchain.cmake -D MSYS2_FOLDER=$(cd ${MINGW_PREFIX}/.. && pwd -W) -D USE_CCACHE=ON ../.. > cmake.log 2>&1 || { tail -60 cmake.log; exit 1; }
+          grep -iE 'boost|trezor|protobuf|ccache' cmake.log
+          cat src/wallet/CMakeFiles/wallet_merged.dir/link.txt 2>/dev/null; cat src/simplewallet/CMakeFiles/simplewallet.dir/link*.txt src/simplewallet/CMakeFiles/simplewallet.dir/*.rsp 2>/dev/null
+          make -k -j4 wallet wallet_merged rpc_base net lmdb easylogging hardforks device_trezor multisig version randomx blocks checkpoints 2>&1 | tee make.log | grep -E 'Built target|error|Error' ; test ${PIPESTATUS[0]} = 0 || { grep -n -A6 'error' make.log | head -120; exit 1; }
+          ccache -s | head
+          find . -name '*.a' | xargs ls -la
+          tar czf /d/monero-libs.tgz $(find . -name '*.a') $(find . -name 'version*.cpp') src/cryptonote_config.h 2>/dev/null || tar czf /d/monero-libs.tgz $(find . -name '*.a')
+          ls -la /d/monero-libs.tgz
+      - if: always()
+        uses: actions/cache/save@v4
+        with: { path: 'D:\ccache', key: "s4-ccache-${{ github.run_id }}" }
+      - uses: actions/upload-artifact@v4
+        with: { name: monero-libs, path: 'D:\monero-libs.tgz' }

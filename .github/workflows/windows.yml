@@ -102,8 +102,6 @@ jobs:
         with: { python-version: '3.12' }
       - uses: actions/download-artifact@v4
         with: { name: neroshop-windows-x86_64, path: new }
-      - uses: actions/download-artifact@v4
-        with: { name: neroshop-windows-x86_64, path: old, run-id: 51854243851, github-token: '${{ github.token }}' }
       - name: new zip
         run: python lab/verify2.py new/neroshop-windows-x86_64.zip
       - name: new zip, GUI
@@ -116,7 +114,3 @@ jobs:
           Expand-Archive new/neroshop-windows-x86_64.zip D:/peer
           $env:DHT_VERSION='1.0'; $env:ROUNDS='3'; $env:PATH="$env:SystemRoot\system32;$env:SystemRoot"
           & "$env:pythonLocation\python.exe" lab/peer.py D:/peer/neroshop/neroshopd.exe
-      - name: previous zip (3118972), for comparison
-        if: always()
-        continue-on-error: true
-        run: python lab/verify2.py old/neroshop-windows-x86_64.zip

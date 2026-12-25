@@ -4,26 +4,41 @@ permissions: { contents: read, actions: read }
 jobs:
   gui:
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        run: [51846224170, 51854243851]
+        mode: [bootstrap, otherprofile]
     steps:
       - uses: actions/download-artifact@v4
-        with: { name: neroshop-windows-x86_64, run-id: '${{ matrix.run }}', github-token: '${{ github.token }}' }
+        with: { name: neroshop-windows-x86_64, run-id: 51854243851, github-token: '${{ github.token }}' }
       - shell: pwsh
         run: |
           Expand-Archive neroshop-windows-x86_64.zip D:/clean
           $env:PATH = "C:\Windows\system32;C:\Windows"
           New-NetFirewallRule -DisplayName b -Direction Outbound -Program D:\clean\neroshop\tor\tor.exe -Action Block | Out-Null
+          if ("${{ matrix.mode }}" -eq "otherprofile") { $env:LOCALAPPDATA = "D:/gp"; New-Item -ItemType Directory D:/gp | Out-Null }
+          else {
+            $d = Start-Process D:/clean/neroshop/neroshopd.exe -ArgumentList "--tor" -WorkingDirectory D:/clean/neroshop -PassThru
+            Start-Sleep 8; Stop-Process -Id $d.Id -Force; Get-Process tor -ErrorAction SilentlyContinue | Stop-Process -Force
+            $rc = "$env:LOCALAPPDATA/neroshop/tor/torrc"
+            Add-Content $rc "`nMapAddress testkdb44e3v5bh2svemcwnghh4ns372yzyzmqke65kahryoqb565pid.onion 127.0.0.1`nMapAddress k33yv63yezwur5n2mbuqrb64iwdovnpw7lsuuursu35hvvj24myx2ryd.onion 127.0.0.1"
+            "TRY 0 torrc lines: $((Get-Content $rc | Select-String MapAddress).Count)"
+            Remove-NetFirewallRule -DisplayName b
+            Remove-Item "$env:LOCALAPPDATA/neroshop/tor/data/tor.log" -ErrorAction SilentlyContinue
+          }
           foreach ($i in 1,2,3) {
             $gui = Start-Process D:/clean/neroshop/neroshop.exe -WorkingDirectory D:/clean/neroshop -PassThru -RedirectStandardError "gui$i.err" -RedirectStandardOutput "gui$i.out"
             $null = $gui.Handle
-            Start-Sleep 40
+            Start-Sleep 45
             "TRY $i GUI running: $(-not $gui.HasExited) exit: $($gui.ExitCode)"
             Get-Process neroshop*, tor -ErrorAction SilentlyContinue | ForEach-Object { "TRY $i proc $($_.Name)" }
-            Get-Content "gui$i.err","gui$i.out" -ErrorAction SilentlyContinue | Select-Object -Last 25 | ForEach-Object { "TRY $i out $_" }
+            "TRY $i boot100: $((Get-Content "gui$i.out","gui$i.err" | Select-String 'Bootstrapped 100').Count)"
+            if (-not $gui.HasExited) {
+              "TRY $i close window: $($gui.CloseMainWindow())"
+              Start-Sleep 20
+              "TRY $i after close: gui exited $($gui.HasExited), left: $((Get-Process neroshop*, tor -ErrorAction SilentlyContinue).Name -join ',')"
+            } else { Get-Content "gui$i.err" | Select-Object -Last 8 | ForEach-Object { "TRY $i out $_" } }
             Get-Process neroshop*, tor -ErrorAction SilentlyContinue | Stop-Process -Force
             Start-Sleep 3
           }

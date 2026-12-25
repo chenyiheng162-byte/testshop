@@ -1,0 +1,36 @@
+name: s5-ci
+# fork only, not part of the patch
+on: { push: { branches: [nf/s5-ci] } }
+permissions: { contents: read }
+jobs:
+  cmake:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev libprotobuf-dev protobuf-compiler libudev-dev libboost-all-dev
+      - uses: actions/checkout@v4
+      - run: git submodule update --init --depth 1 external/monero-cpp || git submodule update --init external/monero-cpp
+      - name: external sqlite3 and fmt
+        run: cd external && cmake . > /tmp/ext.log 2>&1 || { tail -30 /tmp/ext.log; exit 1; }; make sqlite3 fmt 2>&1 | tail -4
+      - name: configure with tests on
+        run: mkdir -p build && cd build && cmake .. -DNEROSHOP_BUILD_GUI=OFF -DNEROSHOP_BUILD_TESTS=ON > cmake.log 2>&1 || { tail -40 cmake.log; exit 1; }
+      - name: build and run
+        run: |
+          cd build && make reservation_test reservation_demo 2>&1 | grep -v "^/usr" | tail -30
+          cd "$(dirname "$(find . -name reservation_test -type f -perm -u+x | head -1)")"
+          for i in 1 2 3; do timeout 500 ./reservation_test 20 || exit 1; done
+          ./reservation_demo; echo; ./reservation_demo late
+  sanitizers:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { s: [thread, "address,undefined"] } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo sysctl -qw vm.mmap_rnd_bits=28
+          I="-Isrc -Iexternal/sqlite -Iexternal/json/single_include -Iexternal/fmt/include"; F="-g -O1 -fsanitize=${{ matrix.s }}"
+          mkdir -p o && gcc $F -DSQLITE_THREADSAFE=1 -w -c external/sqlite/sqlite3.c -o o/lib.o && g++ -std=c++17 $F $I -w -c external/fmt/src/format.cc -o o/fmt.o && g++ -std=c++17 $F $I -w -c src/core/database/sqlite3/sqlite3.cpp -o o/wrap.o
+          g++ -std=c++17 $F $I -Wall src/core/market/reservation.cpp tests/reservation_test.cpp o/*.o -ldl -lpthread -o t
+          for i in 1 2 3; do timeout 600 ./t 5 || exit 1; done

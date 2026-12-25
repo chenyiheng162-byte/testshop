@@ -1,0 +1,33 @@
+name: torcheck
+on: { push: { branches: ['nf/s4-torcheck'] } }
+permissions: { contents: read, actions: read }
+jobs:
+  t:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: neroshop-windows-x86_64
+          run-id: 51846224170
+          github-token: ${{ github.token }}
+      - shell: pwsh
+        run: |
+          Expand-Archive neroshop-windows-x86_64.zip D:/clean
+          $env:PATH = "C:\Windows\system32;C:\Windows"
+          Set-Location D:/clean/neroshop
+          # outbound blocked for this tor.exe: neroshopd can start it but cannot reach any peer or seed
+          New-NetFirewallRule -DisplayName b -Direction Outbound -Program D:\clean\neroshop\tor\tor.exe -Action Block | Out-Null
+          $d = Start-Process ./neroshopd.exe -ArgumentList "--tor" -WorkingDirectory D:/clean/neroshop -PassThru -RedirectStandardOutput d.out -RedirectStandardError d.err
+          Start-Sleep 12
+          "neroshopd exited: $($d.HasExited)"
+          Get-Process neroshopd, tor -ErrorAction SilentlyContinue | Format-Table Name, Id, Path
+          Get-Process neroshopd, tor -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 1
+          Get-Content d.out, d.err | Select-Object -First 30
+          "=== standalone bundled tor"
+          Copy-Item tor D:/toralone -Recurse
+          $t = Start-Process D:/toralone/tor.exe -ArgumentList "--SocksPort 9150 --DataDirectory D:/tordata" -PassThru -RedirectStandardOutput t.out
+          foreach ($i in 1..30) { Start-Sleep 2; if (Select-String -Quiet "Bootstrapped 100%" t.out) { break } }
+          Select-String "Bootstrapped|warn|err" t.out | ForEach-Object Line | Select-Object -Last 8
+          Stop-Process -Id $t.Id -Force -ErrorAction SilentlyContinue

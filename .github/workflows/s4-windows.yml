@@ -16,11 +16,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            git make mingw-w64-x86_64-toolchain mingw-w64-x86_64-cmake mingw-w64-x86_64-ccache mingw-w64-x86_64-boost mingw-w64-x86_64-openssl mingw-w64-x86_64-zeromq mingw-w64-x86_64-libsodium mingw-w64-x86_64-hidapi mingw-w64-x86_64-protobuf mingw-w64-x86_64-libusb mingw-w64-x86_64-unbound mingw-w64-x86_64-curl
-            mingw-w64-x86_64-qt5-base mingw-w64-x86_64-qt5-declarative mingw-w64-x86_64-qt5-quickcontrols mingw-w64-x86_64-qt5-quickcontrols2 mingw-w64-x86_64-qt5-graphicaleffects mingw-w64-x86_64-qt5-svg mingw-w64-x86_64-qt5-tools
+            git make mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ccache mingw-w64-ucrt-x86_64-boost mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-zeromq mingw-w64-ucrt-x86_64-libsodium mingw-w64-ucrt-x86_64-hidapi mingw-w64-ucrt-x86_64-protobuf mingw-w64-ucrt-x86_64-libusb mingw-w64-ucrt-x86_64-unbound mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-qt5-base mingw-w64-ucrt-x86_64-qt5-declarative mingw-w64-ucrt-x86_64-qt5-quickcontrols mingw-w64-ucrt-x86_64-qt5-quickcontrols2 mingw-w64-ucrt-x86_64-qt5-graphicaleffects mingw-w64-ucrt-x86_64-qt5-svg mingw-w64-ucrt-x86_64-qt5-tools
       - name: submodules
         run: |
           git submodule update --init --depth 1 external/fmt external/json external/cxxopts external/subprocess.h external/stduuid external/QR-Code-generator || git submodule update --init external/fmt external/json external/cxxopts external/subprocess.h external/stduuid external/QR-Code-generator
@@ -31,7 +31,7 @@ jobs:
       - name: monero libraries from the other workflow
         shell: bash
         run: |
-          gh run download ${MONERO_RUN:-51825730490} -R $GITHUB_REPOSITORY -n monero-libs -D /d/mlibs && mkdir -p external/monero-cpp/external/monero-project/build/release && tar xzf /d/mlibs/monero-libs.tgz -C external/monero-cpp/external/monero-project/build/release || echo "not there yet"
+          gh run download ${MONERO_RUN:-$(gh run list -R $GITHUB_REPOSITORY -b nf/s4-monero -s success -L 1 --json databaseId -q .[0].databaseId)} -R $GITHUB_REPOSITORY -n monero-libs -D /d/mlibs && mkdir -p external/monero-cpp/external/monero-project/build/release && tar xzf /d/mlibs/monero-libs.tgz -C external/monero-cpp/external/monero-project/build/release || echo "not there yet"
       - name: external
         run: |
           mkdir -p build; cd external; cmake -G "MSYS Makefiles" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache . > cmake.log 2>&1 || { tail -40 cmake.log; exit 1; }

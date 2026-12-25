@@ -28,6 +28,7 @@ jobs:
         with: { path: 'D:\ccache', key: "s4-ccache-${{ github.run_id }}", restore-keys: "s4-ccache-" }
       - run: |
           ccache --max-size=600M
+          sed -i 's/X509_NAME \*name = X509_get_subject_name/const &/' external/monero-cpp/external/monero-project/contrib/epee/src/net_ssl.cpp; git -C external/monero-cpp/external/monero-project diff
           cd external/monero-cpp/external/monero-project && mkdir -p build/release && cd build/release
           cmake -G "MSYS Makefiles" -D STATIC=ON -D ARCH="x86-64" -D BUILD_64=ON -D CMAKE_BUILD_TYPE=Release -D BUILD_TAG="win-x64" -D USE_CCACHE=ON ../.. > cmake.log 2>&1 || { tail -60 cmake.log; exit 1; }
           grep -iE 'boost|trezor|protobuf|ccache' cmake.log

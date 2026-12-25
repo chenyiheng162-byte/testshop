@@ -1,4 +1,5 @@
 #include "tor_manager.hpp"
+#include "socket_compat.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -395,7 +396,7 @@ bool TorManager::is_external_tor_running() const {
     socklen_t len = sizeof(so_error);
     getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &len);
     
-    close(fd);
+    close_socket(fd);
     
     // FIXED: Only return true for actual TCP success
     return writable && so_error == 0;

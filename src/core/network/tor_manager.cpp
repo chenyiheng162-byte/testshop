@@ -18,6 +18,7 @@
 #include <thread>
 #include <chrono>
 #include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <regex>
 #include <cassert> // assert
@@ -174,9 +175,10 @@ void TorManager::start_tor() {
     
     // Start Tor
     #ifdef _WIN32
+    // torrc is sent to stdin: tor.exe cannot open a file given with -f in a non-ASCII folder
     // tor.exe exits by itself if neroshopd is killed or its console window is closed
     const std::string owner_pid = std::to_string(GetCurrentProcessId());
-    const char* command[] = {tor_binary.c_str(), "-f", "torrc", "__OwningControllerProcess", owner_pid.c_str(), nullptr};
+    const char* command[] = {tor_binary.c_str(), "-f", "-", "__OwningControllerProcess", owner_pid.c_str(), nullptr};
     // The child starts in our current folder, so switch to the tor folder for a moment
     const std::filesystem::path current_dir = std::filesystem::current_path();
     std::filesystem::current_path(neroshop::get_default_tor_path());
@@ -200,6 +202,14 @@ void TorManager::start_tor() {
     }
     
     is_running = true;
+    
+    #ifdef _WIN32
+    std::ifstream torrc_input(torrc_path);
+    const std::string torrc((std::istreambuf_iterator<char>(torrc_input)), std::istreambuf_iterator<char>());
+    fputs(torrc.c_str(), subprocess_stdin(&tor_proc));
+    fclose(subprocess_stdin(&tor_proc));
+    tor_proc.stdin_file = nullptr; // So that subprocess_join() does not close it again
+    #endif
     
     // Track the bootstrap progress so we can store it
     // Read stdout in background thread

@@ -5,7 +5,13 @@ on:
 permissions: { contents: read }
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ matrix.j.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        j:
+          - { os: macos-15, march: armv8-a }
+          - { os: macos-15-intel, march: x86-64 }
     timeout-minutes: 120
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
@@ -29,7 +35,7 @@ jobs:
           path: |
             external/monero-cpp/external/monero-project/build
             ~/unbound
-          key: s3-mac26-${{ runner.arch }}-${{ env.BV }}-v1
+          key: s3-${{ matrix.j.os }}-${{ runner.arch }}-${{ env.BV }}-v1
       - name: unbound (static, against openssl 3)
         if: steps.m.outputs.cache-hit != 'true'
         run: |
@@ -40,7 +46,7 @@ jobs:
         if: steps.m.outputs.cache-hit != 'true'
         run: |
           cd external/monero-cpp/external/monero-project
-          cmake -S . -B build/release -DSTATIC=ON -DARCH=armv8-a -DBUILD_64=ON -DCMAKE_BUILD_TYPE=Release -DUSE_DEVICE_TREZOR=OFF -DOPENSSL_ROOT_DIR=$OPENSSL_ROOT_DIR -DUNBOUND_ROOT=$HOME/unbound -DCMAKE_PREFIX_PATH=$HOME/unbound > /tmp/mc.log 2>&1 || { tail -40 /tmp/mc.log; exit 1; }
+          cmake -S . -B build/release -DSTATIC=ON -DARCH=${{ matrix.j.march }} -DBUILD_64=ON -DCMAKE_BUILD_TYPE=Release -DUSE_DEVICE_TREZOR=OFF -DOPENSSL_ROOT_DIR=$OPENSSL_ROOT_DIR -DUNBOUND_ROOT=$HOME/unbound -DCMAKE_PREFIX_PATH=$HOME/unbound > /tmp/mc.log 2>&1 || { tail -40 /tmp/mc.log; exit 1; }
           grep -i 'unbound\|boost\|openssl' /tmp/mc.log
           cmake --build build/release -j3 --target wallet cryptonote_protocol > /tmp/m.log 2>&1 || { grep -n 'error' /tmp/m.log | head -40; tail -40 /tmp/m.log; exit 1; }
       - uses: actions/cache/save@v4
@@ -68,7 +74,7 @@ jobs:
         run: bash lab-s3/test.sh
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: mac, path: /tmp/out, if-no-files-found: ignore }
+        with: { name: "mac-${{ matrix.j.os }}", path: /tmp/out, if-no-files-found: ignore }
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: logs, path: build/*.log, if-no-files-found: ignore }
+        with: { name: "logs-${{ matrix.j.os }}", path: build/*.log, if-no-files-found: ignore }

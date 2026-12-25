@@ -2,7 +2,7 @@
 # The app from the dmg, Homebrew moved out of the way, and only loopback allowed so nothing reaches the public nodes.
 O=/tmp/out; cd /; hdiutil attach -nobrowse -readonly $O/*.dmg | tail -1; mkdir -p /tmp/apps; cp -R /Volumes/neroshop/neroshop.app /tmp/apps/; A=/tmp/apps/neroshop.app/Contents/MacOS
 spctl --assess --type execute -vv /tmp/apps/neroshop.app
-PY=$(which python3); sudo mv /opt/homebrew /opt/homebrew.off
+H="/opt/homebrew"; [ -d $H ] || H="/usr/local/opt /usr/local/Cellar"; for h in $H; do sudo mv $h $h.off; done
 cat > /tmp/lo.sb <<'S'
 (version 1)
 (allow default)
@@ -24,4 +24,4 @@ for p in $(pgrep -x neroshop); do kill $p; done; sleep 8; echo "after quit:"; pg
 head -c 4000 $O/gui-$q.log; done
 ls -la ~/Library/Preferences/neroshop ~/Library/Preferences/neroshop/tor; ls -d '/~' "$A/~" 2>&1
 ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | head; cp ~/Library/Logs/DiagnosticReports/*nero* $O/ 2>/dev/null
-sudo mv /opt/homebrew.off /opt/homebrew
+for h in $H; do sudo mv $h.off $h; done

@@ -4,6 +4,9 @@ set -eo pipefail; NS=$PWD; export LAB=$NS/lab-s2; J=$(nproc); mkdir -p /tmp/pb l
 unit() { # NAME patches...
   n=$1; shift; git checkout -q -- src qml; for p in "$@"; do git apply --verbose lab-s2/$p; done; git diff --stat -- src qml
   python3 - <<'P'
+u=open('src/gui/user_manager.cpp').read(); o='neroshop::UserManager::hasFavorited(const QString& listing_key) {\n    if (!_user) throw std::runtime_error("neroshop::User is not initialized");'; assert u.count(o)==1
+# LAB ONLY: the rig is not logged in, and the catalog page asks for favorites
+open('src/gui/user_manager.cpp','w').write(u.replace(o,o.split('\n')[0]+'\n    if (!_user) return false;'))
 s=open('src/gui/main.cpp').read(); a='int main(int argc'; assert s.count('return app.exec();')==1
 s=s.replace(a,'#include "../../lab-s2/rig.inc"\n'+a,1).replace('return app.exec();','return run_rig(app, rootObject);'); open('src/gui/main.cpp','w').write(s)
 P

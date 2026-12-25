@@ -15,8 +15,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: bash lab-s2/packages.sh
       - run: git config --global --add safe.directory '*' && { git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp; }
-      - run: bash lab-s2/full.sh
-      - run: bash lab-s2/cloud.sh
+      - uses: actions/cache@v4
+        with: { path: .ccache, key: "s2-ccache-${{ github.run_id }}", restore-keys: s2-ccache- }
+      - run: CCACHE_DIR=$PWD/.ccache CCACHE_MAXSIZE=400M bash lab-s2/full.sh
+      - run: CCACHE_DIR=$PWD/.ccache bash lab-s2/cloud.sh
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: s2-logs, path: "logs/**/*.*" }

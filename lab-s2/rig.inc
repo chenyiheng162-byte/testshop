@@ -18,7 +18,7 @@ static int run_rig(QCoreApplication& app, QObject* root) {
     auto wait = [&](int ms) { QElapsedTimer t; t.start(); while (t.elapsed() < ms) app.processEvents(QEventLoop::WaitForMoreEvents, 20); };
     auto count = [&] { return bar->property("model").toList().size(); };
     auto begin = [&](const char* name) { std::cout << "RIG BEGIN " << name << std::endl; last = clock.elapsed(); worst = total = 0; };
-    auto end = [&](const char* name, qint64 t) { std::cout << "RIG RESULT " << name << ": longest freeze " << worst << " ms, frozen for " << total << " ms in all, results " << count() << " after " << t << " ms" << std::endl; };
+    auto end = [&](const char* name, qint64 t) { wait(60); std::cout << "RIG RESULT " << name << ": longest freeze " << worst << " ms, frozen for " << total << " ms in all, results " << count() << " after " << t << " ms" << std::endl; };
     auto type = [&](const QString& text) { for (int i = 1; i <= text.size(); i++) { field->setProperty("text", text.left(i)); wait(120); } };
     auto settle = [&](int want, int limit) { QElapsedTimer t; t.start(); while (t.elapsed() < limit && count() != want) wait(20); return t.elapsed(); };
     wait(7000); std::cout << "RIG started, stack " << (stack != nullptr) << std::endl;

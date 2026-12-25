@@ -1,0 +1,24 @@
+name: p3-ui
+on:
+  push:
+    branches: [nf/p3-haveno-ci]
+    paths: ['lab-p3/steps.sh']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q >/dev/null
+          sudo apt-get install -yq xvfb xdotool openbox imagemagick libhidapi-libusb0 libqt5concurrent5t64 libqt5quick5 libqt5widgets5t64 libzmq5 libunbound8 libsodium23 libunwind8 libpgm-5.3-0t64 libprotobuf32t64 libboost-all-dev qml-module-qt-labs-platform qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs >/dev/null
+      - run: mkdir bin && gh run download "$(cat lab-p3/full-run)" -n full -D dl && mv dl/neroshop bin/
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - run: ldd bin/neroshop | grep 'not found' || true
+      - run: bash lab-p3/ui.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: shots, path: shots }

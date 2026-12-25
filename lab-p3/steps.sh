@@ -1,0 +1,1 @@
+start first; shot 1-start; conf start; kill $P; ls -R $HOME/.config | head -20

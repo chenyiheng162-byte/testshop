@@ -1,0 +1,8 @@
+# CI only: real GUI under Xvfb. No tor and no neroshopd here, so nothing joins the p2p network
+export DISPLAY=:9 HOME=$PWD/home LIBGL_ALWAYS_SOFTWARE=1 ASAN_OPTIONS=detect_leaks=0
+mkdir -p home shots; chmod +x bin/neroshop; Xvfb :9 -screen 0 1400x900x24 >/dev/null 2>&1 & sleep 2; openbox >/dev/null 2>&1 & sleep 1
+C=$HOME/.config/neroshop/neroshop.conf
+shot() { import -window root shots/$1.png; }
+start() { (cd bin && exec ./neroshop) > shots/$1.log 2>&1 & P=$!; sleep 15; kill -0 $P && echo "running $1" || { echo "DIED $1"; tail -30 shots/$1.log; }; }
+conf() { echo "conf[$1]: $(grep -h price_source $C)"; }
+source lab-p3/steps.sh

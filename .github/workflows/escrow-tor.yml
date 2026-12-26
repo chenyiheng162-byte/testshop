@@ -62,7 +62,6 @@ jobs:
       matrix:
         r: [2, 3]
         s: [release_2of3, dispute_2of3, refund_2of2, freeze_seller, restart_seller, cut_buyer, long_cut_buyer, node_down]
-        exclude: [{ r: 3, s: long_cut_buyer }]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

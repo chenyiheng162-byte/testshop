@@ -180,7 +180,7 @@ def play(node, bank, who):
     T['order'] = time.time(); r = b.app.ask('order', order=ORDER, seller=terms['seller'], amount=AMOUNT, two_of_three=THREE)
     need(not r.get('error') and r.get('amount') == AMOUNT, f'order: {r}'); say('order record published:', r)
     R['order_put'] = [r['ok'], r['tries']]
-    paid = trouble = False; limit = time.time() + 1500 + OUTAGE
+    paid = trouble = False; limit = time.time() + (1500 if OUTAGE < 600 else 2100) + OUTAGE
     thread = None
     while time.time() < limit:
         need('error' not in R, R.get('error'))

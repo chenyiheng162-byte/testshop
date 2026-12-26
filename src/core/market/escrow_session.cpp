@@ -1164,7 +1164,7 @@ EscrowStatus EscrowSession::status() const {
         s.text = "The arbiter ruled for the other side";
         can_stall = false;
     } else if(state.funded && gone) {
-        s.phase = EscrowPhase::AwaitingDeposit;
+        s.phase = EscrowPhase::DepositMissing;
         s.text = "The money has left the escrow, but nobody told us how it ended. Do not ship.";
     } else if(dispute_known()) {
         s.phase = EscrowPhase::Disputed;
@@ -1174,7 +1174,7 @@ EscrowStatus EscrowSession::status() const {
         s.phase = EscrowPhase::SignedAway;
         s.text = "Paid into escrow";
     } else if(state.funded && state.balance < terms.amount) {
-        s.phase = EscrowPhase::AwaitingDeposit;
+        s.phase = EscrowPhase::DepositMissing;
         s.text = "The deposit is no longer visible. Do not ship.";
     } else if(state.funded) {
         s.phase = EscrowPhase::Funded;

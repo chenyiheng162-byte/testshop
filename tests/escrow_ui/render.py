@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Renders the orders page and the checkout page offscreen with a fake backend,
+saves screenshots and a report of the buttons offered in every state. Exits
+with 1 if a check in check() fails.
+
+    python3 tests/escrow_ui/render.py --out shots
+"""
+
+import argparse
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_QUICK_BACKEND", "software")
+
+from PyQt5.QtCore import QEvent, QPoint, QPointF, Qt, QTimer, QEventLoop, QUrl, qInstallMessageHandler
+from PyQt5.QtGui import QFont, QFontDatabase, QGuiApplication
+from PyQt5.QtQml import QQmlApplicationEngine
+from PyQt5.QtQuick import QQuickItem
+from PyQt5.QtTest import QTest
+
+sys.path.insert(0, str(Path(__file__).parent))
+from fake_backend import Settings, User
+from scenarios import ENABLED, MONEY_BUTTONS, SCENARIOS
+
+ROOT = Path(__file__).resolve().parents[2]
+ORDERS = ROOT / "qml/pages/subpages/OrdersPage.qml"
+CHECKOUT = ROOT / "qml/pages/OrderCheckoutPage.qml"
+HOST = """
+import QtQuick 2.12
+import QtQuick.Controls 2.12
+import "%s" as NeroshopComponents
+
+ApplicationWindow {
+    id: host
+    visible: true
+    width: %d
+    height: %d
+    color: NeroshopComponents.Style.getColorsFromTheme()[0]
+    Rectangle { anchors.fill: parent; color: host.color; z: -1 }
+    Loader { anchors.fill: parent; source: "%s" }
+}
+"""
+
+warnings = []
+
+
+def wait(ms=80):
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec_()
+
+
+class Page:
+    def __init__(self, page, size, dark=True, **backend):
+        self.user, self.settings = User(**backend), Settings(dark)
+        self.engine = QQmlApplicationEngine()
+        context = self.engine.rootContext()
+        context.setContextProperty("User", self.user)
+        context.setContextProperty("Settings", self.settings)
+        host = HOST % (QUrl.fromLocalFile(str(ROOT / "qml/components")).toString(),
+                       size[0], size[1], QUrl.fromLocalFile(str(page)).toString())
+        self.engine.loadData(host.encode(), QUrl.fromLocalFile(tempfile.gettempdir() + "/Host.qml"))
+        if not self.engine.rootObjects():
+            raise RuntimeError("cannot load " + str(page))
+        self.window = self.engine.rootObjects()[0]
+        wait(200)
+
+    def items(self, root=None):
+        """Visible items, including popups (they live in the window overlay)."""
+        root = root or self.window.contentItem()
+        for child in root.childItems():
+            if child.isVisible():
+                yield child
+                yield from self.items(child)
+
+    def buttons(self):
+        found = []
+        for item in self.items():
+            name = item.metaObject().className()
+            if ("Button" in name or "CheckBox" in name) and item.property("text"):
+                found.append(item)
+        return found
+
+    def button(self, text):
+        for item in self.buttons():
+            if item.property("text") == text:
+                return item
+        return None
+
+    def click(self, text):
+        item = self.button(text)
+        if item is None:
+            raise AssertionError("no button " + repr(text))
+        centre = item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, centre)
+        wait(250)
+
+    def overflowing(self):
+        """Texts that do not fit into the window."""
+        cut = []
+        for item in self.items():
+            text = item.property("text")
+            if not isinstance(text, str) or not text or item.childItems():
+                continue
+            right = item.mapToScene(QPointF(item.width(), 0)).x()
+            if right > self.window.width() + 1 or item.property("truncated"):
+                cut.append(text[:80])
+        return cut
+
+    def shot(self, path):
+        wait()
+        # QQuickWindow.grabWindow() returns nothing with the software renderer offscreen
+        grab = self.window.contentItem().grabToImage()
+        loop = QEventLoop()
+        grab.ready.connect(loop.quit)
+        QTimer.singleShot(5000, loop.quit)
+        loop.exec_()
+        if not grab.image().save(str(path)):
+            raise RuntimeError("cannot save " + str(path))
+
+    def close(self):
+        self.window.close()
+        self.engine.deleteLater()
+        wait(20)
+
+
+def check(report):
+    """What the pages must guarantee, on top of being readable in the screenshots."""
+    failed = []
+
+    def expect(condition, message):
+        if not condition:
+            failed.append(message)
+
+    for name, result in report.items():
+        expect(not result["overflowing"], "%s: text does not fit: %s" % (name, result["overflowing"]))
+        if name.startswith("orders_") and name[7:9] in ENABLED:
+            enabled = sorted(text for text, on in result["buttons"] if on and text in MONEY_BUTTONS)
+            expect(enabled == sorted(ENABLED[name[7:9]]), "%s: enabled %s" % (name, enabled))
+        if name.startswith("click_"):
+            if name.endswith("_confirmed"):
+                expect(len(result["calls"]) == 1, "%s: calls %s" % (name, result["calls"]))
+            else:
+                expect(not result["calls_after_one_click"], name + ": acted without confirmation")
+        if name.startswith("checkout_2of2_after_click"):
+            expect(not result["calls_after_one_click"], name + ": 2-of-2 order without accepting the warning")
+        if name.startswith("checkout_2of2_accepted"):
+            expect(result["calls_after_one_click"] == [["createOrder", 1]], name + ": order not placed")
+    return failed
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", default="shots")
+    out = Path(parser.parse_args().out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    qInstallMessageHandler(lambda mode, context, message: warnings.append(message))
+    app = QGuiApplication(sys.argv[:1])
+    report = {}
+
+    def record(name, page):
+        page.shot(out / (name + ".png"))
+        report[name] = {
+            "buttons": [[b.property("text"), b.isEnabled()] for b in page.buttons()],
+            "overflowing": page.overflowing(),
+        }
+
+    sizes = {"": (1024, 600), "_narrow": (560, 640)}
+    for name, scenario in SCENARIOS.items():
+        for suffix, size in sizes.items():
+            page = Page(ORDERS, size, **scenario)
+            record("orders_" + name + suffix, page)
+            page.close()
+
+    page = Page(ORDERS, (1024, 600), dark=False, **SCENARIOS["08_paid_buyer_can_release"])
+    record("orders_light_theme", page)
+    page.close()
+
+    # What a click on each dangerous action does (first click only)
+    clicks = {
+        "release": ("08_paid_buyer_can_release", "Approve release"),
+        "refund": ("09_paid_seller", "Request refund"),
+        "dispute": ("08_paid_buyer_can_release", "Open dispute"),
+        "rule_buyer": ("13_dispute_arbiter", "Rule for buyer"),
+        "confirm_ruling": ("14_ruling_needs_confirm", "Confirm ruling"),
+        "decline": ("03_seller_has_offer", "Decline"),
+        "failed_action": ("18_errors", "Approve release"),
+    }
+    for name, (scenario, button) in clicks.items():
+        for suffix, size in sizes.items():
+            page = Page(ORDERS, size, **SCENARIOS[scenario])
+            page.click(button)
+            record("click_" + name + suffix, page)
+            report["click_" + name + suffix]["calls_after_one_click"] = list(page.user.calls)
+            if page.button("Yes, do it") is not None:
+                page.click("Yes, do it")
+                record("click_" + name + suffix + "_confirmed", page)
+                report["click_" + name + suffix + "_confirmed"]["calls"] = list(page.user.calls)
+            page.close()
+
+    for suffix, size in sizes.items():
+        page = Page(CHECKOUT, size)
+        record("checkout_2of3" + suffix, page)
+        combo = next(i for i in page.items() if "ComboBox" in i.metaObject().className())
+        combo.setProperty("currentIndex", 1)
+        record("checkout_2of2" + suffix, page)
+        page.click("Place order")
+        record("checkout_2of2_after_click" + suffix, page)
+        report["checkout_2of2_after_click" + suffix]["calls_after_one_click"] = list(page.user.calls)
+        page.click("I accept that the money can be locked forever")
+        page.click("Place order")
+        record("checkout_2of2_accepted" + suffix, page)
+        report["checkout_2of2_accepted" + suffix]["calls_after_one_click"] = list(page.user.calls)
+        page.close()
+        page = Page(CHECKOUT, size, enabled=False)
+        record("checkout_escrow_off" + suffix, page)
+        page.close()
+
+    for suffix, size in sizes.items():
+        page = Page(ORDERS, size, **SCENARIOS["08_paid_buyer_can_release"])
+        page.click("Approve release")
+        page.click("Go back")
+        expect_nothing = list(page.user.calls)
+        record("cancelled_release" + suffix, page)
+        report["cancelled_release" + suffix]["calls"] = expect_nothing
+        page.close()
+
+    failures = check(report)
+    failures += [name + ": Go back still acted" for name, result in report.items()
+                 if name.startswith("cancelled_") and result["calls"]]
+    report["failed_checks"] = failures
+    report["qml_warnings"] = sorted(set(warnings))
+    (out / "report.json").write_text(json.dumps(report, indent=1))
+    print("%d screenshots in %s" % (len(list(out.glob("*.png"))), out))
+    failed = failures + [w for w in warnings if "Error" in w or "is not installed" in w or "Unable to assign" in w]
+    for message in failed:
+        print(message, file=sys.stderr)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

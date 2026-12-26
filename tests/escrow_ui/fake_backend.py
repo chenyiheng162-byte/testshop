@@ -1,0 +1,86 @@
+"""Fake `User` and `Settings` context objects, mirroring the maps built by
+UserManager::getOrders() / getEscrows(). No wallet, DHT or daemon involved."""
+
+from PyQt5.QtCore import QObject, pyqtProperty, pyqtSlot
+
+
+class Settings(QObject):
+    def __init__(self, dark=True):
+        super().__init__()
+        self.dark = dark
+
+    @pyqtSlot(str, result=bool)
+    def getBool(self, key):
+        return self.dark if key == "dark_theme" else False
+
+    @pyqtSlot(str, result=str)
+    def getString(self, key):
+        return "PurpleDust" if key == "theme" else ""
+
+
+class User(QObject):
+    def __init__(self, orders=(), escrows=(), enabled=True, failure=""):
+        super().__init__()
+        self.orders, self.escrows = list(orders), list(escrows)
+        self.enabled, self.failure = enabled, failure
+        self.calls = []  # every state-changing call made by the page
+
+    @pyqtProperty(bool, constant=True)
+    def logged(self):
+        return True
+
+    @pyqtSlot(result=bool)
+    def isEscrowEnabled(self):
+        return self.enabled
+
+    @pyqtSlot(result="QVariantList")
+    def getOrders(self):
+        return self.orders
+
+    @pyqtSlot(result="QVariantList")
+    def getEscrows(self):
+        return self.escrows
+
+    def _call(self, *call):
+        self.calls.append(list(call))
+        return self.failure
+
+    @pyqtSlot(str, int)
+    def createOrder(self, shipping, option):
+        self._call("createOrder", option)
+
+    @pyqtSlot(str, result=str)
+    def escrowOpen(self, order_id):
+        return self._call("escrowOpen", order_id)
+
+    @pyqtSlot(str, result=str)
+    def escrowAccept(self, order_id):
+        return self._call("escrowAccept", order_id)
+
+    @pyqtSlot(str, result=str)
+    def escrowDecline(self, order_id):
+        return self._call("escrowDecline", order_id)
+
+    @pyqtSlot(str, result=str)
+    def escrowApproveRelease(self, order_id):
+        return self._call("escrowApproveRelease", order_id)
+
+    @pyqtSlot(str, result=str)
+    def escrowRequestRefund(self, order_id):
+        return self._call("escrowRequestRefund", order_id)
+
+    @pyqtSlot(str, result=str)
+    def escrowOpenDispute(self, order_id):
+        return self._call("escrowOpenDispute", order_id)
+
+    @pyqtSlot(str, bool, result=str)
+    def escrowRuleDispute(self, order_id, buyer_wins):
+        return self._call("escrowRuleDispute", order_id, buyer_wins)
+
+    @pyqtSlot(str, result=str)
+    def escrowConfirmRuling(self, order_id):
+        return self._call("escrowConfirmRuling", order_id)
+
+    @pyqtSlot(str, result=str)
+    def escrowCancelAttempt(self, order_id):
+        return self._call("escrowCancelAttempt", order_id)

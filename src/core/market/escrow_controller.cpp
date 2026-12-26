@@ -28,7 +28,7 @@ struct EscrowController::Row {
     nlohmann::json keys = nlohmann::json::object(); // user id -> RSA public key from a signed message
     std::string offer;   // the buyer's signed offer envelope
     std::string blob;    // session state, base64
-    std::string state, address, alarm, error, notice;
+    std::string state, address, alarm, error, notice, phase;
     bool confirm = false, done = false;
     bool finished() const { return done || !alarm.empty() || stage == "declined"; }
 };
@@ -45,7 +45,7 @@ EscrowController::EscrowController(sqlite3 * database, EscrowIdentity& identity,
     execute("CREATE TABLE IF NOT EXISTS escrow_session(order_id TEXT NOT NULL, user_id TEXT NOT NULL, role INTEGER NOT NULL, "
         "stage TEXT NOT NULL, terms TEXT NOT NULL, keys TEXT NOT NULL, offer TEXT NOT NULL, session TEXT NOT NULL, "
         "state TEXT NOT NULL, address TEXT NOT NULL, alarm TEXT NOT NULL, error TEXT NOT NULL, notice TEXT NOT NULL, confirm INTEGER NOT NULL, "
-        "done INTEGER NOT NULL, PRIMARY KEY(order_id, user_id));");
+        "done INTEGER NOT NULL, phase TEXT NOT NULL, PRIMARY KEY(order_id, user_id));");
     // One row per chunk. `slot` names the message so that a repeat is not queued twice.
     // delay 0: sent once (acknowledgements). Otherwise repeated until acknowledged or expired.
     execute("CREATE TABLE IF NOT EXISTS escrow_outbox(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, slot TEXT NOT NULL, "
@@ -99,7 +99,7 @@ bool EscrowController::transaction(const std::function<void()>& work, std::strin
 }
 
 std::optional<EscrowController::Row> EscrowController::load(const std::string& order_id) {
-    auto rows = query("SELECT role, stage, terms, keys, offer, session, state, address, alarm, error, notice, confirm, done FROM escrow_session "
+    auto rows = query("SELECT role, stage, terms, keys, offer, session, state, address, alarm, error, notice, confirm, done, phase FROM escrow_session "
         "WHERE order_id = ?1 AND user_id = ?2;", { order_id, identity.id() });
     if(rows.empty()) return std::nullopt;
     const auto& c = rows[0];
@@ -109,15 +109,16 @@ std::optional<EscrowController::Row> EscrowController::load(const std::string& o
     row.terms = escrow_terms_from_json(nlohmann::json::parse(c[2]));
     row.keys = nlohmann::json::parse(c[3]);
     row.offer = c[4]; row.blob = c[5]; row.state = c[6]; row.address = c[7]; row.alarm = c[8]; row.error = c[9];
-    row.notice = c[10]; row.confirm = (c[11] == "1"); row.done = (c[12] == "1");
+    row.notice = c[10]; row.confirm = (c[11] == "1"); row.done = (c[12] == "1"); row.phase = c[13];
     return row;
 }
 
 void EscrowController::save(const Row& row) {
-    execute("INSERT OR REPLACE INTO escrow_session(order_id, user_id, role, stage, terms, keys, offer, session, state, address, alarm, error, notice, confirm, done) "
-        "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15);",
+    execute("INSERT OR REPLACE INTO escrow_session(order_id, user_id, role, stage, terms, keys, offer, session, state, address, alarm, error, notice, confirm, done, phase) "
+        "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16);",
         { row.terms.order_id, identity.id(), std::to_string(static_cast<int>(row.role)), row.stage,
-          escrow_terms_to_json(row.terms).dump(), row.keys.dump(), row.offer, row.blob, row.state, row.address, row.alarm, row.error, row.notice, row.confirm ? "1" : "0", row.done ? "1" : "0" });
+          escrow_terms_to_json(row.terms).dump(), row.keys.dump(), row.offer, row.blob, row.state, row.address, row.alarm, row.error, row.notice,
+          row.confirm ? "1" : "0", row.done ? "1" : "0", row.phase });
 }
 
 static std::vector<std::string> participants(const EscrowTerms& terms) {
@@ -254,7 +255,7 @@ void EscrowController::drive(const std::string& order_id, const std::function<st
         current.state = status.state; current.address = status.address;
         if(!status.alarm.empty()) current.alarm = status.alarm; // an alarm never goes away
         current.notice = status.notice; current.confirm = status.needs_confirmation;
-        current.done = status.finished;
+        current.done = status.finished; current.phase = status.phase;
         current.error.clear();
         save(current);
         finish(seen);
@@ -413,7 +414,7 @@ std::string EscrowController::backup_seed(const std::string& order_id, std::stri
     if(!available()) return "escrow is switched off or not available in this build";
     try {
         const auto row = load(order_id);
-        if(!row || row->stage != "active" || row->finished() || row->address.empty()) return "there is no escrow wallet to back up";
+        if(!row || row->stage != "active" || row->finished() || row->blob.empty()) return "there is no escrow wallet to back up";
         seed = session(*row).backup_seed();
         return seed.empty() ? "this escrow wallet has no backup" : "";
     } catch(const std::exception& e) {
@@ -672,7 +673,7 @@ std::vector<std::string> EscrowController::order_ids() {
 std::optional<EscrowRecord> EscrowController::find(const std::string& order_id) {
     auto row = load(order_id);
     if(!row) return std::nullopt;
-    return EscrowRecord{ row->terms, row->role, row->stage, { row->state, row->address, row->alarm, row->notice, row->confirm, row->done },
+    return EscrowRecord{ row->terms, row->role, row->stage, { row->state, row->address, row->alarm, row->notice, row->confirm, row->done, row->phase },
         row->error, row->finished() };
 }
 

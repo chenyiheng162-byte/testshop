@@ -71,27 +71,18 @@ Page {
         }
         onClosed: backupText.text = ""
     }
-    // Decisions that move money or cannot be taken back
-    Dialog {
-        id: confirmDialog
-        property var action: null
-        property alias question: questionLabel.text
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 40, 500)
-        modal: true
-        title: qsTr("Are you sure?")
-        standardButtons: Dialog.Yes | Dialog.Cancel
-        Label {
-            id: questionLabel
-            width: parent.width
-            wrapMode: Text.WordWrap
-        }
-        onAccepted: ordersPage.run(action())
-    }
-    function ask(question, action) {
-        confirmDialog.question = question
-        confirmDialog.action = action
-        confirmDialog.open()
+
+    // Default control colors are unreadable on the dark themes
+    property color textColor: NeroshopComponents.Style.darkTheme ? "#ffffff" : "#000000"
+
+    function statusText(escrow) {
+        if (escrow.state) return escrow.state
+        if (escrow.stage === "offered") return escrow.role === "buyer"
+            ? qsTr("Offer sent, waiting for the seller. Do not pay yet.")
+            : qsTr("You have an escrow offer. Accept or decline it.")
+        if (escrow.stage === "waiting") return qsTr("Accepted, waiting for the other participants. Do not pay yet.")
+        if (escrow.stage === "declined") return qsTr("The offer was declined. Do not pay.")
+        return escrow.stage
     }
 
     function refresh() {
@@ -101,6 +92,57 @@ Page {
     function run(reason) {
         escrowMessage = reason
         refresh()
+    }
+
+    // Buttons are enabled only where EscrowSession can act (see EscrowPhase). The address is no
+    // help here: it is hidden again as soon as nothing more may be paid
+    function allowed(escrow, phases) {
+        return phases.indexOf(escrow.phase) >= 0
+    }
+    // Paying is offered only after the wallet was backed up
+    function addressShown(escrow) {
+        return escrow.address.length > 0 && !escrow.alarm && backedUp[escrow.order_id] === true
+    }
+
+    // Actions that move money or cannot be undone ask first
+    property var pendingAction: null
+    function confirm(question, action) {
+        pendingAction = action
+        confirmText.text = question
+        confirmDialog.open()
+    }
+    function describe(escrow) {
+        return "\n\n" + qsTr("Order %1, %2 XMR, %3").arg(escrow.order_id).arg(escrow.amount.toFixed(12)).arg(escrow.mode)
+    }
+
+    Dialog {
+        id: confirmDialog
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(480, ordersPage.width - 40)
+        title: qsTr("Please confirm")
+        onClosed: ordersPage.pendingAction = null
+        Label {
+            id: confirmText
+            width: parent.width
+            wrapMode: Text.Wrap
+        }
+        footer: DialogButtonBox {
+            Button {
+                text: qsTr("Go back")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                text: qsTr("Yes, do it")
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+            onAccepted: {
+                const action = ordersPage.pendingAction
+                confirmDialog.close()
+                if (action) action()
+            }
+            onRejected: confirmDialog.close()
+        }
     }
 
     ColumnLayout {
@@ -114,22 +156,31 @@ Page {
         }
         Label {
             visible: ordersPage.escrowMessage.length > 0
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
             text: ordersPage.escrowMessage
             color: "#e05050"
         }
         ListView {
             Layout.fillWidth: true
-            Layout.fillHeight: true
+            Layout.fillHeight: !ordersPage.escrowEnabled
+            Layout.preferredHeight: Math.min(contentHeight, ordersPage.height * 0.3)
             clip: true
             spacing: 8
             model: ordersPage.orders
             delegate: Column {
                 width: ListView.view.width
                 Label {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    color: ordersPage.textColor
                     text: (modelData.role === "seller" ? qsTr("Sale") : qsTr("Purchase")) + "  " + modelData.id
                     font.bold: true
                 }
                 Label {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    color: ordersPage.textColor
                     text: modelData.total.toFixed(12) + " XMR  |  " + modelData.status + "  |  " + modelData.created_at
                 }
                 Label {
@@ -143,7 +194,13 @@ Page {
                     visible: ordersPage.escrowEnabled && modelData.role === "buyer"
                         && !ordersPage.escrows.some(function(e) { return e.order_id === modelData.id })
                     text: busy ? qsTr("Processing...") : qsTr("Open escrow (experimental)")
-                    onClicked: ordersPage.run(User.escrowOpen(modelData.id))
+                    onClicked: {
+                        const id = modelData.id
+                        const open = function() { ordersPage.run(User.escrowOpen(id)) }
+                        if (modelData.payment_option === "Multisig")
+                            ordersPage.confirm(qsTr("2-of-2 has no arbiter. If either side disappears or refuses to sign, the money stays locked forever. Open this escrow?"), open)
+                        else open()
+                    }
                 }
             }
         }
@@ -152,6 +209,7 @@ Page {
             visible: ordersPage.escrowEnabled
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
+            color: ordersPage.textColor
             font.bold: true
             text: qsTr("Escrow is experimental, do not use it with real funds. With 2-of-2, if either side disappears the funds stay locked forever.")
         }
@@ -165,82 +223,129 @@ Page {
             delegate: Column {
                 width: ListView.view.width
                 Label {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    color: ordersPage.textColor
                     text: modelData.order_id + "  |  " + modelData.mode + "  |  " + modelData.role + "  |  " + modelData.amount.toFixed(12) + " XMR"
                         + (modelData.arbiter_id ? qsTr("  |  dispute fee %1 XMR, arbiter %2").arg(modelData.arbiter_fee.toFixed(12)).arg(modelData.arbiter_id.substring(0, 8)) : "")
                 }
                 Label {
                     width: parent.width
-                    wrapMode: Text.WordWrap
-                    text: modelData.stage + (modelData.state ? ": " + modelData.state : "")
-                        + (modelData.pending ? "  |  " + qsTr("Processing...") : "")
+                    wrapMode: Text.Wrap
+                    color: ordersPage.textColor
+                    text: ordersPage.statusText(modelData) + (modelData.pending ? "  |  " + qsTr("Processing...") : "")
+                }
+                Label {
+                    visible: ordersPage.addressShown(modelData)
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    color: ordersPage.textColor
+                    text: {
+                        if (modelData.role !== "buyer") return qsTr("Escrow address:")
+                        if (modelData.phase === "awaiting_deposit")
+                            return qsTr("Send exactly %1 XMR to this escrow address:").arg(modelData.amount.toFixed(12))
+                        if (modelData.phase === "partly_funded")
+                            return qsTr("Less than %1 XMR has arrived. Send only the missing part to this escrow address:").arg(modelData.amount.toFixed(12))
+                        return qsTr("Escrow address. Do not send more money to it.")
+                    }
                 }
                 TextEdit {
-                    visible: modelData.address.length > 0 && modelData.alarm.length === 0 && ordersPage.backedUp[modelData.order_id] === true
+                    width: parent.width
+                    wrapMode: TextEdit.WrapAnywhere
+                    visible: ordersPage.addressShown(modelData)
                     readOnly: true
                     selectByMouse: true
-                    color: "#808080"
+                    color: ordersPage.textColor
                     text: modelData.address
                 }
                 Label {
                     visible: text.length > 0
+                    width: parent.width
+                    wrapMode: Text.Wrap
                     color: "#e05050"
                     text: modelData.alarm ? qsTr("ALARM, do not pay or sign: ") + modelData.alarm
                         : [modelData.notice, modelData.error].filter(Boolean).join("; ")
                 }
-                Row {
+                Flow {
+                    width: parent.width
                     spacing: 6
                     enabled: !modelData.pending
                     visible: !modelData.finished
                     Button {
-                        visible: modelData.address.length > 0 && !modelData.alarm
-                        text: ordersPage.backedUp[modelData.order_id] ? qsTr("Back up again") : qsTr("Back up to see the address")
+                        visible: modelData.stage === "active" && !modelData.alarm
+                            && ["", "new", "key_exchange", "address_check"].indexOf(modelData.phase) < 0
+                        text: modelData.address.length > 0 && !ordersPage.addressShown(modelData)
+                            ? qsTr("Back up to see the address") : qsTr("Back up escrow wallet")
                         onClicked: ordersPage.run(User.escrowBackup(modelData.order_id))
                     }
                     Button {
                         visible: modelData.stage === "offered" && modelData.role !== "buyer"
                         text: qsTr("Accept")
-                        onClicked: ordersPage.run(User.escrowAccept(modelData.order_id))
+                        onClicked: {
+                            const id = modelData.order_id
+                            const accept = function() { ordersPage.run(User.escrowAccept(id)) }
+                            if (modelData.mode === "2-of-2")
+                                ordersPage.confirm(qsTr("2-of-2 has no arbiter. If either side disappears or refuses to sign, the money stays locked forever. Accept?") + ordersPage.describe(modelData), accept)
+                            else accept()
+                        }
                     }
                     Button {
                         visible: modelData.stage === "offered" && modelData.role !== "buyer"
                         text: qsTr("Decline")
-                        onClicked: ordersPage.run(User.escrowDecline(modelData.order_id))
+                        onClicked: {
+                            const id = modelData.order_id
+                            ordersPage.confirm(qsTr("Decline this escrow offer?") + ordersPage.describe(modelData),
+                                function() { ordersPage.run(User.escrowDecline(id)) })
+                        }
                     }
                     Button {
                         visible: modelData.stage === "active" && modelData.role === "buyer" && !modelData.alarm
                         text: qsTr("Approve release")
+                        enabled: ordersPage.allowed(modelData, ["funded", "refunding", "disputed", "ruling", "signed_away"])
                         onClicked: {
                             const id = modelData.order_id
-                            ordersPage.ask(qsTr("This pays the seller. It cannot be taken back. Only continue if you received the order."), function() { return User.escrowApproveRelease(id) })
+                            ordersPage.confirm(qsTr("Release the money to the seller? Only do this after the order has arrived. It cannot be undone.") + ordersPage.describe(modelData),
+                                function() { ordersPage.run(User.escrowApproveRelease(id)) })
                         }
                     }
                     Button {
                         visible: modelData.stage === "active" && modelData.role === "seller" && !modelData.alarm
                         text: qsTr("Request refund")
+                        enabled: ordersPage.allowed(modelData, ["partly_funded", "deposit_missing", "funded", "releasing", "disputed", "ruling", "signed_away"])
                         onClicked: {
                             const id = modelData.order_id
-                            ordersPage.ask(qsTr("This pays the money back to the buyer. It cannot be taken back. Do not ship afterwards."), function() { return User.escrowRequestRefund(id) })
+                            ordersPage.confirm(qsTr("Send the money back to the buyer? It cannot be undone. Do not ship afterwards.") + ordersPage.describe(modelData),
+                                function() { ordersPage.run(User.escrowRequestRefund(id)) })
                         }
                     }
                     Button {
                         visible: modelData.stage === "active" && modelData.mode === "2-of-3" && modelData.role !== "arbiter" && !modelData.alarm
                         text: qsTr("Open dispute")
-                        onClicked: ordersPage.run(User.escrowOpenDispute(modelData.order_id))
+                        enabled: ordersPage.allowed(modelData, ["partly_funded", "deposit_missing", "funded", "releasing", "refunding", "signed_away"])
+                        onClicked: {
+                            const id = modelData.order_id
+                            ordersPage.confirm(qsTr("Open a dispute? The arbiter decides who gets the money and charges the dispute fee. A dispute cannot be withdrawn.") + ordersPage.describe(modelData),
+                                function() { ordersPage.run(User.escrowOpenDispute(id)) })
+                        }
                     }
                     Button {
                         visible: modelData.stage === "active" && modelData.role === "arbiter" && !modelData.alarm
                         text: qsTr("Rule for buyer")
+                        enabled: ordersPage.allowed(modelData, ["disputed", "ruling"])
                         onClicked: {
                             const id = modelData.order_id
-                            ordersPage.ask(qsTr("Rule for the buyer?"), function() { return User.escrowRuleDispute(id, true) })
+                            ordersPage.confirm(qsTr("Rule for the BUYER, so the money goes back to the buyer? It cannot be undone.") + ordersPage.describe(modelData),
+                                function() { ordersPage.run(User.escrowRuleDispute(id, true)) })
                         }
                     }
                     Button {
                         visible: modelData.stage === "active" && modelData.role === "arbiter" && !modelData.alarm
                         text: qsTr("Rule for seller")
+                        enabled: ordersPage.allowed(modelData, ["disputed", "ruling"])
                         onClicked: {
                             const id = modelData.order_id
-                            ordersPage.ask(qsTr("Rule for the seller?"), function() { return User.escrowRuleDispute(id, false) })
+                            ordersPage.confirm(qsTr("Rule for the SELLER, so the money is paid to the seller? It cannot be undone.") + ordersPage.describe(modelData),
+                                function() { ordersPage.run(User.escrowRuleDispute(id, false)) })
                         }
                     }
                     Button {
@@ -248,13 +353,19 @@ Page {
                         text: qsTr("Confirm")
                         onClicked: {
                             const id = modelData.order_id
-                            ordersPage.ask(modelData.state, function() { return User.escrowConfirmRuling(id) })
+                            ordersPage.confirm(modelData.state + "\n\n" + qsTr("This cannot be undone.") + ordersPage.describe(modelData),
+                                function() { ordersPage.run(User.escrowConfirmRuling(id)) })
                         }
                     }
                     Button {
                         visible: modelData.stage === "active" && !modelData.alarm
+                        enabled: ordersPage.allowed(modelData, ["releasing", "refunding", "ruling"])
                         text: qsTr("Cancel pending payout")
-                        onClicked: ordersPage.run(User.escrowCancelAttempt(modelData.order_id))
+                        onClicked: {
+                            const id = modelData.order_id
+                            ordersPage.confirm(qsTr("Cancel the pending payout? A payout that you already signed can still be completed by the other side.") + ordersPage.describe(modelData),
+                                function() { ordersPage.run(User.escrowCancelAttempt(id)) })
+                        }
                     }
                 }
             }

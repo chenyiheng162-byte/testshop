@@ -4,6 +4,27 @@ namespace neroshop {
 
 namespace {
 
+const char * phase_name(EscrowPhase phase) {
+    switch(phase) {
+        case EscrowPhase::New: return "new";
+        case EscrowPhase::KeyExchange: return "key_exchange";
+        case EscrowPhase::AddressCheck: return "address_check";
+        case EscrowPhase::AwaitingDeposit: return "awaiting_deposit";
+        case EscrowPhase::PartlyFunded: return "partly_funded";
+        case EscrowPhase::DepositMissing: return "deposit_missing";
+        case EscrowPhase::Funded: return "funded";
+        case EscrowPhase::Disputed: return "disputed";
+        case EscrowPhase::Releasing: return "releasing";
+        case EscrowPhase::Refunding: return "refunding";
+        case EscrowPhase::Ruling: return "ruling";
+        case EscrowPhase::SignedAway: return "signed_away";
+        case EscrowPhase::Broadcasting: return "broadcasting";
+        case EscrowPhase::Settled: return "settled";
+        case EscrowPhase::Halted: return "halted";
+    }
+    return "";
+}
+
 class SessionAdapter : public EscrowSessionPort {
 public:
     std::unique_ptr<MultisigWallet> wallet; // must outlive the session
@@ -39,6 +60,7 @@ public:
         for(const auto& alert : s.alerts) add(alert.code + " (" + alert.from + ")");
         if(!s.last_error.empty()) add("retrying: " + s.last_error);
         out.needs_confirmation = s.needs_confirmation;
+        out.phase = phase_name(s.phase);
         out.finished = s.finished; // not at Settled: a payout can still vanish before 10 confirmations
         return out;
     }

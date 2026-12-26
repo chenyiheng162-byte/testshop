@@ -1,0 +1,87 @@
+name: totals
+# fork only: unit test and real GUI run of the mixed currency order total
+on:
+  push:
+    branches: [nf/totals-ci]
+permissions:
+  contents: read
+concurrency: { group: totals, cancel-in-progress: true }
+env:
+  BASE: 5ea9b01b34319ccf08356b6710b59c91bff4dd96
+  PACKAGES: >-
+    build-essential cmake git libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev
+    libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev
+    libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev
+    libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev
+    libboost-serialization-dev libboost-system-dev libboost-thread-dev libnorm-dev python3 ccache bison flex
+    qtbase5-dev qtbase5-dev-tools qtdeclarative5-dev qttools5-dev-tools libsqlite3-dev xvfb xdotool imagemagick iproute2
+    qml-module-qtqml qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2
+    qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtgraphicaleffects
+jobs:
+  totals:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES > /dev/null
+      - name: unit test fails on main, passes with the fix
+        run: |
+          mkdir -p /tmp/out
+          t() { g++ -std=c++17 -DFMT_HEADER_ONLY -ffunction-sections -Isrc -Iexternal/json/single_include -Iexternal/fmt/include \
+            -Iexternal/lua/src -Iexternal/stduuid -Iexternal/stduuid/include -include tests/market/offline_client.hpp \
+            tests/market/order_totals.cpp src/core/market/cart.cpp src/core/market/order.cpp src/core/database/sqlite3/sqlite3.cpp \
+            -Wl,--gc-sections -lcrypto -lsqlite3 -o /tmp/order_totals; }
+          git submodule update --init --depth 1 external/json external/fmt external/lua external/stduuid || git submodule update --init external/json external/fmt external/lua external/stduuid
+          git show $BASE:src/core/market/order.cpp > src/core/market/order.cpp
+          t; if /tmp/order_totals > /tmp/out/unit-main.stdout 2> /tmp/out/unit-main.txt; then echo "expected a failure on main"; exit 1; fi
+          echo "== main"; cat /tmp/out/unit-main.txt
+          git checkout -q HEAD -- src/core/market/order.cpp
+          t; /tmp/order_totals > /tmp/out/unit-fix.stdout 2> /tmp/out/unit-fix.txt || { cat /tmp/out/unit-fix.txt; exit 1; }
+          echo "== fix"; cat /tmp/out/unit-fix.txt
+      - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - id: cpu
+        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | sha1sum | cut -c1-12)" >> $GITHUB_OUTPUT
+      - id: mc
+        uses: actions/cache/restore@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: "totals-monero-v1-${{ steps.cpu.outputs.id }}" }
+      - name: monero (only when not cached)
+        if: steps.mc.outputs.cache-hit != 'true'
+        run: |
+          mkdir /tmp/dl; cd /tmp/dl
+          curl -fsSLO https://github.com/libexpat/libexpat/releases/download/R_2_4_8/expat-2.4.8.tar.bz2 && tar xf expat-2.4.8.tar.bz2
+          curl -fsSLO https://www.nlnetlabs.nl/downloads/unbound/unbound-1.22.0.tar.gz && tar xf unbound-1.22.0.tar.gz
+          (cd expat-2.4.8 && ./configure --enable-static --disable-shared >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          (cd unbound-1.22.0 && ./configure --with-libexpat=/usr --with-ssl=/usr --enable-static-exe >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          sudo ldconfig
+          cd $GITHUB_WORKSPACE/external/monero-cpp/external/monero-project
+          make release-static -j4 > /tmp/monero.log 2>&1 || { grep -n 'error\|Error' /tmp/monero.log | head -40; tail -40 /tmp/monero.log; exit 1; }
+      - if: steps.mc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: "totals-monero-v1-${{ steps.cpu.outputs.id }}" }
+      - name: build the whole app, main and fixed
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          (cd external && (cmake . -DCMAKE_BUILD_TYPE=Release && (make -j4 || make)) > /tmp/external.log 2>&1) || { tail -30 /tmp/external.log; exit 1; }
+          cp -r .github/totals /tmp/totals
+          python3 /tmp/totals/hook.py .
+          mkdir -p build
+          build() {
+            (cd build && cmake .. -DCMAKE_BUILD_TYPE=Release -DNEROSHOP_BUILD_TESTS=OFF && make -j4 neroshopd neroshop) > /tmp/out/build-$1.log 2>&1 \
+              || { grep -n 'error' /tmp/out/build-$1.log | head -30; exit 1; }
+            mkdir -p /tmp/bins/$1
+            cp "$(find build -name neroshop -type f -perm -u+x | head -1)" "$(find build -name neroshopd -type f -perm -u+x | head -1)" /tmp/bins/$1/
+          }
+          git show $BASE:src/core/market/order.cpp > src/core/market/order.cpp
+          build main
+          git checkout -q HEAD -- src/core/market/order.cpp
+          build fix
+      - name: place the order in the running app, main and fixed
+        run: |
+          for k in main fix; do
+            sudo timeout -k 10 600 unshare --net --pid --fork --mount-proc bash -c \
+              "ip link set lo up; exec sudo -u $USER HOME=$HOME bash /tmp/totals/gui.sh /tmp/bins/$k $k /tmp/out"
+          done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: totals, path: /tmp/out }

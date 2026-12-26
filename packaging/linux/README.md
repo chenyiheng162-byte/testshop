@@ -44,3 +44,5 @@ Tor and the other runtime dependencies. The GUI embeds its QML, fonts, shaders
 and images via `qml.qrc`. Start it with `neroshop` or its desktop entry.
 The launcher changes to `/usr/lib/neroshop` so the GUI finds `./neroshopd`.
 The daemon is also available on the command line as `neroshopd`.
+
+<!-- fork only: replay run -->

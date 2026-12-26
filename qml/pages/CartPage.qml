@@ -2,6 +2,8 @@ import QtQuick 2.12
 import QtQuick.Controls 2.12
 import QtQuick.Layouts 1.12
 
+import "../components" as NeroshopComponents
+
 Page {
     id: cartPage
     background: Rectangle { color: "transparent" }
@@ -21,6 +23,7 @@ Page {
         Label {
             text: User.logged ? qsTr("Your cart is empty.") : qsTr("Sign in to view your cart.")
             visible: cartList.count === 0
+            color: NeroshopComponents.Style.darkTheme ? "#ffffff" : "#000000"
             Layout.alignment: Qt.AlignHCenter
         }
         ListView {
@@ -42,6 +45,7 @@ Page {
                         text: modelData.name || qsTr("Listing name unavailable")
                         textFormat: Text.PlainText
                         font.bold: true
+                        color: NeroshopComponents.Style.darkTheme ? "#ffffff" : "#000000"
                         elide: Text.ElideRight
                     }
                     Label {
@@ -50,9 +54,10 @@ Page {
                         textFormat: Text.PlainText
                         elide: Text.ElideMiddle
                         opacity: 0.75
+                        color: NeroshopComponents.Style.darkTheme ? "#ffffff" : "#000000"
                     }
                 }
-                Label { text: qsTr("Qty. %1").arg(modelData.quantity) }
+                Label { text: qsTr("Qty. %1").arg(modelData.quantity); color: NeroshopComponents.Style.darkTheme ? "#ffffff" : "#000000" }
                 Button {
                     text: qsTr("−1")
                     enabled: modelData.quantity > 1

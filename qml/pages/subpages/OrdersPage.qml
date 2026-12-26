@@ -131,6 +131,15 @@ Page {
                 }
                 Label {
                     text: modelData.total.toFixed(12) + " XMR  |  " + modelData.status + "  |  " + modelData.created_at
+                        + (modelData.signed ? "" : qsTr("  |  unsigned (old format)"))
+                }
+                TextEdit {
+                    visible: !!modelData.shipping_address
+                    readOnly: true
+                    selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                    color: "#808080"
+                    text: modelData.shipping_address || ""
                 }
                 Label {
                     visible: text.length > 0

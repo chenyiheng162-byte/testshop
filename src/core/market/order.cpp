@@ -158,7 +158,7 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     // Convert price to Monero (XMR), each currency at its own rate
     double subtotal_monero = 0.00;
     for(const auto& [currency, amount] : subtotals) {
-        subtotal_monero += neroshop::Converter::convert_to_xmr(amount, currency);
+        subtotal_monero += (currency == "XMR") ? amount : neroshop::Converter::convert_to_xmr(amount, currency);
     }
     double discount_monero = 0.00, shipping_cost_monero = 0.00; // not implemented yet
     double total_monero = (subtotal_monero - discount_monero) + shipping_cost_monero;
@@ -314,7 +314,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         // Convert price to Monero (XMR), each currency at its own rate
         double subtotal_monero = 0.00;
         for(const auto& [currency, amount] : subtotals) {
-            subtotal_monero += neroshop::Converter::convert_to_xmr(amount, currency);
+            subtotal_monero += (currency == "XMR") ? amount : neroshop::Converter::convert_to_xmr(amount, currency);
         }
         double discount_monero = 0.00, shipping_cost_monero = 0.00; // not implemented yet
         double total_monero = (subtotal_monero - discount_monero) + shipping_cost_monero;

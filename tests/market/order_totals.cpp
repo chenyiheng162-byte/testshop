@@ -36,7 +36,10 @@ public:
 
 // 1 XMR = ? currency
 static const std::map<std::string, double> rates = {{"XMR", 1.0}, {"USD", 200.0}, {"EUR", 160.0}};
+static bool xmr_rate_fails = false;
 double Converter::convert_to_xmr(double amount, const std::string& currency) {
+    // A failed lookup gives a rate of 0, as in get_price.
+    if (xmr_rate_fails && currency == "XMR") return amount / 0.0;
     return amount / rates.at(string_tools::upper(currency));
 }
 bool Converter::is_supported_currency(const std::string& code) { return rates.count(code); }
@@ -89,13 +92,13 @@ static void check(const char* name, double got, double expected) {
     const bool ok = std::fabs(got - expected) < 1e-9;
     failures += !ok;
     std::cerr << (ok ? "ok   " : "FAIL ") << name << ": expected " << expected
-              << " XMR, got " << got << '\n';
+              << ", got " << got << '\n';
 }
 static void check_order(const char* name, const std::vector<Line>& lines, double expected) {
     const auto orders = place_order(lines);
     if (orders.size() != 1) { check(name, -1, expected); return; }
-    check(name, orders[0].get_subtotal(), expected);
-    check(name, orders[0].get_total(), expected);
+    check((std::string(name) + ", subtotal").c_str(), orders[0].get_subtotal(), expected);
+    check((std::string(name) + ", total").c_str(), orders[0].get_total(), expected);
 }
 
 int main() {
@@ -112,6 +115,11 @@ int main() {
     check_order("EUR then USD", {{"a", 40, "EUR", 1}, {"a", 50, "USD", 2}}, 0.75);
     check_order("USD then XMR", {{"a", 50, "USD", 2}, {"a", 0.25, "XMR", 1}}, 0.75);
     check_order("one currency", {{"a", 50, "USD", 2}, {"a", 10, "USD", 5}}, 0.75);
+
+    // XMR prices need no rate.
+    xmr_rate_fails = true;
+    check_order("XMR, no XMR rate", {{"a", 0.25, "XMR", 1}, {"a", 50, "USD", 2}}, 0.75);
+    xmr_rate_fails = false;
 
     // Two sellers are split into two orders.
     const auto orders = place_order({{"a", 50, "USD", 2}, {"a", 40, "EUR", 1}, {"b", 10, "USD", 5}});

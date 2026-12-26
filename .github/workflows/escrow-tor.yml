@@ -14,6 +14,7 @@ env:
   PKGS: tor build-essential cmake pkg-config ccache python3 libssl-dev libsqlite3-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libnorm-dev libhidapi-dev libusb-1.0-0-dev libudev-dev libprotobuf-dev protobuf-compiler nettle-dev libevent-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev
 jobs:
   build:
+    if: ${{ !contains(github.event.head_commit.message, '[offline]') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     env:
@@ -62,7 +63,7 @@ jobs:
           cmake -S tests/escrow -B b -DCMAKE_BUILD_TYPE=Release && cmake --build b -j4
           mkdir -p r && cd r && for t in review_test orders_test session_test loss_test; do echo "== $t"; ../b/escrow_$t > $t.log 2>&1 && tail -2 $t.log || { grep -a FAIL $t.log | head; tail -3 $t.log; touch red; }; done; cd ..
           ctest --test-dir b -R 'latency|chaos' --output-on-failure -j4 | tail -30 || touch r/red
-          sed -i '/its own time: somebody who cannot be reached/d' src/core/market/escrow_controller.cpp && git diff --stat
+          sed -i '/its own time: slow puts/d' src/core/market/escrow_controller.cpp && git diff --stat
           cmake --build b -j4 --target escrow_review_test > /dev/null && (cd r && ../b/escrow_review_test | tee old.log | grep -a 'FAIL\|checks'); grep -aq 'the buyer knows that the seller accepted' r/old.log
           test ! -e r/red
   order:

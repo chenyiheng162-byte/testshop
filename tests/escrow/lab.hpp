@@ -71,14 +71,14 @@ class Transport : public EscrowTransport {
 public:
     Dht& dht; Power& power; sqlite3 *& database;
     bool stored_first = true;
-    std::string unreachable; // mailbox of somebody who cannot be reached: 35 seconds until that is clear, seen over Tor
+    int late = 0; // seconds until the daemon answers a put, because it also tries a node that cannot be reached: too late for us
     Transport(Dht& dht, Power& power, sqlite3 *& database) : dht(dht), power(power), database(database) {}
     bool publish(const std::string& value) override {
         if(!sqlite3_get_autocommit(database)) stored_first = false; // sent from inside an open transaction
         if(!power.on()) return false;
         dht.on_request();
-        if(!unreachable.empty() && json::parse(value)["recipient_id"] == unreachable) { dht.wait(35); return false; }
         dht.put(value);
+        if(late) { dht.wait(late); return false; }
         return true;
     }
     std::vector<std::string> mailbox_keys(const std::string& box) override {

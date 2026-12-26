@@ -718,14 +718,14 @@ static void dead_keys() {
     check(polls <= 2, "the offer does not wait for all of them");
 }
 
-// The buyer cannot reach the arbiter, every attempt takes longer than the time for a whole round.
-// What the seller sends still has to be read
+// The arbiter cannot be reached, so every put of the buyer takes longer than the time for a whole round
+// (35 seconds, seen over Tor) and seems to fail. What the seller sends still has to be read
 static void one_unreachable() {
     context = "one unreachable";
     World world;
     Party& buyer = world.buyer();
     world.dht.orders["order-1"] = { { "buyer", "seller", AMOUNT } };
-    buyer.transport.unreachable = escrow_mailbox("arbiter");
+    buyer.transport.late = 35;
     check(buyer.escrow->offer("order-1", AMOUNT, EscrowMode::TwoOfThree, "seller", buyer.trusted, 1).empty(), "offered");
     for(int i = 0; i < 3; ++i) { buyer.escrow->poll(); world.seller().escrow->poll(); }
     check(world.seller().escrow->accept("order-1").empty(), "accepted");

@@ -4,6 +4,8 @@
 #include "core/crypto/sha3.hpp"
 
 #include <cstdio>
+#include <map>
+#include <utility>
 
 using namespace neroshop;
 using std::chrono::seconds;
@@ -63,6 +65,17 @@ int main() {
     now += seconds(15);
     const auto refreshed = seller.collect({ real, late }, get, seconds(2));
     CHECK(refreshed.size() == 2 && refreshed[0].second == first && refreshed[1].second == second);
+
+    { // every reply comes one request late. Each order still ends up under its own key
+        OrderInbox shifted([&] { return now; });
+        std::map<std::string, std::string> values;
+        std::vector<std::string> wanted;
+        for(const char * text : { "a", "b", "c" }) { wanted.push_back(crypto::sha3_256(text)); values[wanted.back()] = text; }
+        std::string pending = "a listing"; // another part of the program did not wait for this
+        const auto orders = shifted.collect(wanted, [&](const std::string& key) { return std::exchange(pending, values[key]); }, seconds(10));
+        CHECK(orders.size() == 3);
+        for(const auto& [key, value] : orders) CHECK(value == values[key]);
+    }
 
     std::printf(failures ? "%d check(s) failed\n" : "all order_inbox checks passed\n", failures);
     return failures ? 1 : 0;

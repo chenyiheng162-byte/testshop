@@ -9,6 +9,29 @@ from render import CHECKOUT, ORDERS, SCENARIOS, Page
 
 app = QGuiApplication(sys.argv[:1])
 
+# Turning escrow off still allows finishing an order or declining an old invitation.
+page = Page(ORDERS, (1024, 600), enabled=False, **SCENARIOS["03_seller_has_offer"])
+assert not page.button("Accept") and page.button("Decline")
+assert not page.shows("Accept or decline")
+page.close()
+page = Page(ORDERS, (1024, 600), enabled=False, **SCENARIOS["08_paid_buyer_can_release"])
+assert page.button("Approve release").isEnabled()
+page.close()
+old = dict(SCENARIOS["01_no_escrow_yet"]["orders"][0], signed=False)
+page = Page(ORDERS, (1024, 600), orders=[old])
+assert not page.button("Open escrow (experimental)")
+page.close()
+
+for scenario, actions, unavailable in (
+        ("13_dispute_arbiter", ["rule_buyer"], "Rule for seller"),
+        ("14_ruling_needs_confirm", ["cancel"], "Request refund"),
+        ("15_broadcasting", [], "Cancel pending payout"),
+        ("27_deposit_gone", [], "Open dispute")):
+    record = dict(SCENARIOS[scenario]["escrows"][0], actions=actions)
+    page = Page(ORDERS, (1024, 600), escrows=[record])
+    assert not page.button(unavailable).isEnabled(), scenario
+    page.close()
+
 page = Page(ORDERS, (1024, 600), **SCENARIOS["08_paid_buyer_can_release"])
 reads = page.user.order_reads
 page.click("Approve release")

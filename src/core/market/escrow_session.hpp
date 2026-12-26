@@ -88,6 +88,7 @@ struct EscrowStatus {
     std::string outcome;         // "release", "refund", "ruling:buyer", "ruling:seller"; set when settled
     std::vector<std::string> txids;
     std::vector<EscrowAlert> alerts;
+    std::vector<std::string> actions; // available now, in addition to needs_confirmation
 };
 
 class EscrowSession {
@@ -119,7 +120,9 @@ public:
     std::vector<EscrowMessage> rule_dispute(EscrowRole winner, bool leave_surplus = false); // arbiter, after a dispute was opened
     std::vector<EscrowMessage> confirm_ruling();                           // receiving side, see needs_confirmation: a ruling
                                                                            // without a known dispute, or money that stays behind
-    std::vector<EscrowMessage> cancel_attempt();                           // drop a payout attempt that got stuck
+    // Drops a payout attempt that got stuck. The receiving side also uses it when its payout was sent, but the
+    // network lost it and refuses it now: that asks for a new one in the same direction. The old one is kept.
+    std::vector<EscrowMessage> cancel_attempt();
 
     EscrowReceipt last_receipt() const { return receipt; }
     EscrowStatus status() const;
@@ -140,6 +143,8 @@ private:
         std::vector<std::string> txids;  // of signed_tx
         std::string info, tx, signed_tx; // own export, own proposal, fully signed payout
     };
+    // What the receiving side last said about its payout. round: of the last attempt this covers
+    struct Report { enum { Nothing, Paid, Lost } word = Nothing; uint32_t round = 0; std::vector<std::string> txids; };
     struct State {
         bool started = false, halted = false, setup_done = false, nonces_used = true;
         int kex_round = -1;              // last key exchange round produced by our wallet
@@ -147,6 +152,9 @@ private:
         std::map<std::string, Slot> sent, received; // "type#round" for setup, "type" for the rest; received adds "@role"
         std::map<std::string, uint32_t> handled;    // path -> last attempt round we joined
         Attempt attempt;
+        std::vector<Attempt> kept;       // our own signed payouts that the network lost. They stay valid: whatever
+                                         // is signed instead spends the same money, so only one of them can be paid
+        uint64_t least_input = 0;        // the smallest sum spent by a payout we proposed
         uint64_t balance = 0;
         bool funded = false;
         bool final = false;              // our payout is deep enough in the chain
@@ -167,6 +175,7 @@ private:
     std::string hash;
     State state;
     bool dirty = false, broken = false;
+    bool balance_current = false; // a saved balance has to be checked again after a restart
     uint64_t locked = 0; // deposits without 10 confirmations, as of the last refresh_balance()
     bool not_accepted = false; // a node we can reach refused our signed payout
     EscrowReceipt receipt = EscrowReceipt::Accepted;
@@ -194,6 +203,8 @@ private:
     bool advance_setup();
     bool join_attempt();
     bool settled_by_peer();
+    void review_outcome();
+    Report report(EscrowPath path, EscrowRole winner) const;
     bool advance_attempt();
     void settle(EscrowPath path, EscrowRole winner, const std::vector<std::string>& txids);
     bool advance_opener();
@@ -202,8 +213,15 @@ private:
     bool dispute_known() const;
     bool everyone_ready() const;
     bool payout_requested() const;
+    bool ruling_blocked(EscrowRole winner) const;
     void begin(EscrowPath path, EscrowRole winner, bool leave_surplus);
     bool signed_away() const;
+    bool gone() const;
+    bool payout_lost() const;
+    bool own_payout_lost() const;
+    void keep(const Attempt& attempt);
+    bool kept_payout_back();
+    void revise(const Attempt& attempt, const std::vector<std::string>& txids);
     bool safe_to_pay() const;
     void reopen();
     void refuse(const std::string& code, bool tell);

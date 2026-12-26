@@ -68,6 +68,8 @@ struct World {
     int crash_at = -1, points = 0, crashes = 0;
     EscrowRole crash_role = B;
     bool restart_always = false, lossy = false, deposited = false;
+    int swallow_at = -1, batches = 0; // the crash_role stores its state, but this batch of messages never leaves it
+    bool swallowed = false, no_repeats = false, newest_first = false;
     std::function<void(EscrowMessage&)> intercept; // man in the middle inside a participant's own client
 
     explicit World(EscrowMode mode, EscrowPolicy policy = {}, unsigned seed = 1) : terms(make_terms(mode)), random(seed) {
@@ -113,6 +115,7 @@ struct World {
     void act(Party& party, const std::function<std::vector<EscrowMessage>(EscrowSession&)>& call) {
         std::vector<EscrowMessage> messages;
         try { messages = call(*party.session); } catch(const Crash&) { restart(party); return; }
+        if(party.role == crash_role && !messages.empty() && batches++ == swallow_at) { swallowed = true; restart(party); return; }
         for(auto message : messages) {
             if(intercept) intercept(message);
             put(party.id, message);
@@ -135,7 +138,7 @@ struct World {
     }
     void pump(size_t limit = 100000) {
         while(!network.empty() && limit--) {
-            size_t index = lossy ? random() % network.size() : 0;
+            size_t index = lossy ? random() % network.size() : newest_first ? network.size() - 1 : 0;
             auto entry = network[index];
             network.erase(network.begin() + static_cast<long>(index));
             if(lossy && random() % 100 < 35) continue;                    // lost
@@ -167,7 +170,7 @@ struct World {
         start();
         for(int turn = 0; turn < limit; ++turn) {
             pump();
-            if(turn == 0 || turn % 2) resend();
+            if(!no_repeats && (turn == 0 || turn % 2)) resend();
             const bool ready = all([](const EscrowStatus& s) { return !s.deposit_address.empty(); });
             if(ready && !deposited) { chain.deposit(at(B).wallet->address(), amount); deposited = true; }
             poll();
@@ -254,6 +257,29 @@ static int test_crash_everywhere() {
         }
     }
     CHECK(total > 200);
+    return total;
+}
+
+// The state is stored, then the power fails before the messages are. Nobody else repeats anything, because
+// what they sent was received: only what resend() says after the restart can keep the order going.
+static int test_swallowed_messages() {
+    int total = 0;
+    for(EscrowMode mode : modes) for(End end : ends_of(mode)) for(EscrowRole role : { B, S, A }) for(bool newest_first : { false, true }) {
+        if(role == A && mode == EscrowMode::TwoOfTwo) continue;
+        for(int at = 0;; ++at) {
+            World w(mode);
+            w.crash_role = role;
+            w.swallow_at = at;
+            w.no_repeats = true;
+            w.newest_first = newest_first; // then more happens in one step: ready is sent, and the setup is done
+            CHECK(w.play(end, 40));
+            CHECK(w.all([](const EscrowStatus& s) { return s.phase == EscrowPhase::Settled; }));
+            if(w.chain.relayed.size() == 1) check_money(w, end);
+            if(!w.swallowed) break;
+            total++;
+        }
+    }
+    CHECK(total > 60);
     return total;
 }
 
@@ -589,6 +615,19 @@ static void test_someone_disappears() {
 }
 
 static void test_competing_attempts() {
+    { // A message can arrive after restart but before the first balance check.
+        World w(EscrowMode::TwoOfThree);
+        w.setup();
+        w.fund();
+        w.restart(w.at(B));
+        CHECK(w[B].status().actions.empty());
+        w.dispute(S);
+        w.pump();
+        CHECK(w[B].status().phase == EscrowPhase::Disputed);
+        CHECK(w[B].status().actions.empty());
+        w.poll();
+        CHECK(w[B].status().actions == std::vector<std::string>{"release"});
+    }
     { // both give in at the same moment: the refund wins, exactly one payout
         for(EscrowMode mode : modes) for(unsigned seed = 0; seed < 30; ++seed) {
             World w(mode, {}, seed);
@@ -629,6 +668,8 @@ static void test_competing_attempts() {
         w.deliver(held[0].first, held[0].second); // buyer and seller see the ruling, the buyer answers
         w.pump();
         CHECK(w[S].status().phase == EscrowPhase::Ruling);
+        CHECK(w[S].status().actions == std::vector<std::string>{"refund"}); // no attempt to cancel
+        CHECK(w[B].status().actions == std::vector<std::string>{"cancel"}); // a ruling blocks release
         for(int i = 0; i < 5; ++i) { w.refund(); w.pump(); }
         CHECK(w[B].status().phase == EscrowPhase::Ruling);
         CHECK(error_of([&] { w[B].approve_release(); }) == "ruling_in_progress");
@@ -649,6 +690,7 @@ static void test_competing_attempts() {
         w.rule(S); // the seller never heard of the dispute
         w.pump();
         CHECK(w[S].status().needs_confirmation && w.at(S).wallet->signatures == 0);
+        CHECK(w[S].status().actions == std::vector<std::string>{"cancel"}); // can also confirm, cannot refund
         w.act(w.at(S), [](EscrowSession& s) { return s.confirm_ruling(); });
         w.pump();
         check_money(w, End::RuleSeller);
@@ -666,10 +708,61 @@ static void test_competing_attempts() {
         CHECK(error_of([&] { w[A].rule_dispute(S); }) == "payout_already_sent");
         w.act(w.at(A), [](EscrowSession& s) { return s.cancel_attempt(); });
         CHECK(error_of([&] { w[A].rule_dispute(S); }) == "payout_already_sent");
+        CHECK(w[A].status().actions == std::vector<std::string>{"rule_buyer"});
+        w.now += EscrowPolicy{}.stall_after + 1;
+        CHECK((w[A].status().actions == std::vector<std::string>{"rule_buyer", "rule_seller"}));
         w.intercept = nullptr;
         w.rule(B);
         w.pump();
         check_money(w, End::RuleBuyer);
+    }
+}
+
+// The arbiter only watches a release or a refund. It has to notice the end also when the last proposal it
+// saw is not the one that was paid.
+static void test_arbiter_sees_the_end() {
+    for(EscrowPath path : { EscrowPath::Release, EscrowPath::Refund }) {
+        const bool release = path == EscrowPath::Release;
+        const EscrowRole signer = release ? S : B;
+        World w(EscrowMode::TwoOfThree);
+        w.setup();
+        w.fund();
+        const auto propose = [&] { release ? w.release() : w.refund(); };
+        propose();
+        std::string tx;
+        while(!w.network.empty()) { // the signed proposal stays under way
+            auto entry = w.network.front();
+            w.network.pop_front();
+            if(decode_escrow_message(entry.second).type == (release ? "release.tx" : "refund.tx")) tx = entry.second;
+            else w.deliver(entry.first, entry.second);
+        }
+        CHECK(!tx.empty());
+        w.at(signer).offline = true;
+        propose(); // no answer for days, so once more
+        w.pump();
+        w.at(signer).offline = false;
+        w.deliver(w.at(release ? B : S).id, tx); // the first one arrives after all
+        w.pump();
+        w.chain.confirmed = true;
+        w.poll();
+        w.pump();
+        check_money(w, release ? End::Release : End::Refund);
+        CHECK(w.all([](const EscrowStatus& s) { return s.phase == EscrowPhase::Settled && s.finished; }));
+        CHECK(w[A].status().outcome == (release ? "release" : "refund"));
+    }
+    // Nobody can end an order by saying so while the money is still on its way in, or there
+    for(const char * type : { "ruling.done", "release.done" }) for(int when : { 0, 1, 2 }) { // not paid, 10 blocks to go, paid
+        World w(EscrowMode::TwoOfThree);
+        w.setup();
+        if(when == 1) { w.chain.locked[w.at(B).wallet->address()] = amount; w.poll(); w.pump(); }
+        if(when == 2) w.fund();
+        EscrowMessage lie { 1, w.terms.order_id, escrow_terms_hash(w.terms), type, "seller-id", 1, json { { "txids", { "abc" } } }.dump() };
+        w.put("seller-id", lie);
+        w.pump();
+        w.poll();
+        CHECK(!w[B].status().finished && !w[A].status().finished);
+        if(when == 1) { w.chain.unlock(w.at(B).wallet->address()); w.poll(); w.pump(); }
+        if(when) { w.release(); w.pump(); check_money(w, End::Release); }
     }
 }
 
@@ -680,9 +773,14 @@ static void test_money_edge_cases() {
         w.fund(amount / 2);
         CHECK(w[B].status().phase == EscrowPhase::PartlyFunded);
         CHECK(error_of([&] { w[B].approve_release(); }) == "not_funded");
+        CHECK(!w[B].status().deposit_address.empty()); // the rest can still be paid
         w.dispute(B);
         w.pump();
+        CHECK(w.all([](const EscrowStatus& s) { return s.deposit_address.empty(); })); // the arbiter decides about what is there
         CHECK(error_of([&] { w[A].rule_dispute(S); }) == "not_funded");
+        CHECK(w[A].status().actions == std::vector<std::string>{"rule_buyer"});
+        CHECK(w[B].status().actions.empty());
+        CHECK(w[S].status().actions == std::vector<std::string>{"refund"});
         w.rule(B);
         w.pump();
         CHECK(w.chain.paid["buyer-refund"] == amount / 2 - w.chain.fee && w.chain.paid["arbiter-fees"] == 0);
@@ -972,6 +1070,7 @@ int main() {
     test_full_flows();                     std::printf("full flows done\n");
     test_restart_after_every_step();       std::printf("restart after every message done\n");
     int crashes = test_crash_everywhere(); std::printf("crash points tried: %d\n", crashes);
+    int swallowed = test_swallowed_messages(); std::printf("batches of messages swallowed by a crash: %d\n", swallowed);
     test_crash_with_early_wallet_writes();
     int lossy = test_bad_network();        std::printf("runs with lost, repeated and reordered messages: %d\n", lossy);
     test_wrong_senders_and_terms();        std::printf("impostors and changed terms done\n");
@@ -979,6 +1078,7 @@ int main() {
     test_tampered_payouts();               std::printf("tampered payouts done\n");
     test_someone_disappears();             std::printf("disappearing participants done\n");
     test_competing_attempts();             std::printf("competing attempts done\n");
+    test_arbiter_sees_the_end();           std::printf("the arbiter sees the end done\n");
     test_money_edge_cases();               std::printf("deposit and daemon edge cases done\n");
     test_arbiter_fee_rule();               std::printf("arbiter fee rule done\n");
     test_fees_and_terms();                 std::printf("fees and terms done\n");

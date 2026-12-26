@@ -42,6 +42,8 @@ void EscrowWorker::publish(EscrowController& controller) {
             r.status.notice, r.status.phase, r.error }) print += std::to_string(field.size()) + ":" + field;
         print += r.status.needs_confirmation ? '1' : '0';
         print += r.finished ? '1' : '0';
+        for(const auto& action : r.status.actions) print += std::to_string(action.size()) + ":" + action;
+        print += '|';
     }
     bool differs = false;
     {

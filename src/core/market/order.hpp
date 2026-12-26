@@ -45,8 +45,9 @@ public:
 	    PaymentCoin payment_coin, DeliveryOption delivery_option, const std::string& notes,
 	    const std::vector<OrderItem>& items);
 	~Order();
-	void create_order(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option = PaymentOption::Escrow);
+	void create_order(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option = PaymentOption::Escrow, const OrderListings& listings = {});
 	void set_signer(order_seal::Signer signer); // required by create_order
+	void set_verifier(order_seal::Verifier verifier); // without it, no signed key of a seller is recognized
 	static PaymentChoice get_payment_choice(const neroshop::Cart& cart, const order_seal::Verifier& verify, bool has_arbiter); // downloads the listings
 	void cancel_order(); // revoke the order
 	void change_order(); // edit the order info such as: shipping_address, contact_info, removing individual items from order or item_qty, or adding a note, applying coupon
@@ -78,6 +79,7 @@ public:
 	friend class Serializer;
 private:
 	order_seal::Signer signer;
+	order_seal::Verifier verifier;
 	std::string id;
 	std::string date; // date of creation
 	OrderStatus status;
@@ -113,7 +115,7 @@ private:
 	void set_delivery_option_by_string(const std::string& delivery_option);
 	void set_notes(const std::string& notes);		
 	void set_items(const std::vector<OrderItem>& items);
-	void create_order_batch(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option);
+	void create_order_batch(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option, const OrderListings& listings);
 };
 
 }

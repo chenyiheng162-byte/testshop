@@ -4,7 +4,7 @@
 #define ORDER_SEAL_HPP_NEROSHOP
 
 // Protects the JSON value of an order before it is put in the DHT:
-// integer piconero amounts, a shipping note only the seller can read and
+// integer piconero amounts, a shipping note encrypted for the seller and
 // a signature made by the buyer.
 
 #include <cstdint>
@@ -38,10 +38,13 @@ enum class Status {
     Invalid,
 };
 
-// Rewrites a serialized order in place. Returns an empty string on success, otherwise the reason
-std::string seal(nlohmann::json& order, const std::string& seller_public_key, const Signer& signer);
+// Rewrites a serialized order in place. Returns an empty string on success, otherwise the reason.
+// The optional minimum applies to the final total in piconero before signing.
+std::string seal(nlohmann::json& order, const std::string& seller_public_key, const Signer& signer, uint64_t minimum = 0);
 
 Status check(const nlohmann::json& order, const Verifier& verifier);
+// Copying and printing json is recursive, so values from the network must not be nested too deeply
+bool is_shallow(const nlohmann::json& value, int levels);
 
 struct Parties { std::string customer_id, seller_id; uint64_t total = 0; }; // piconero
 // Who buys what from whom, but only if the customer signed the order `order_id` and all items have one seller
@@ -51,10 +54,16 @@ std::optional<Parties> read_signed(const std::string& value, const std::string& 
 // Nothing if it cannot be decrypted
 std::optional<std::string> open_notes(const nlohmann::json& order, const std::string& private_key);
 
-// The RSA key of a user, from the "user" values found in the DHT. Their signature does not cover the
-// key, so anybody can publish the record of a seller with another key. If the records disagree this
-// returns nothing: better no order than a home address encrypted for a stranger
-std::string agreed_public_key(const std::vector<std::string>& records, const std::string& user_id);
+// The RSA key of a user, from the "user" values found in the DHT. The newest one with a public_key_signature
+// counts, also for somebody who registered again with new keys. Values without that signature only count if
+// there is none with it and all of them have the same key
+std::string agreed_public_key(const std::vector<std::string>& records, const std::string& user_id, const Verifier& verifier);
+// Adds the public_key_signature, made with the user's spend key. False if it could not be made
+bool sign_public_key(nlohmann::json& user, const Signer& signer);
+
+// Whether the texts that a list of orders shows look like what neroshop writes. Anybody can send an order, and a
+// date or a payment option that reads "paid, please ship" would be shown as if neroshop said so
+bool has_usual_labels(const nlohmann::json& order);
 
 // The text that is signed: every field but the signature
 std::string signed_text(const nlohmann::json& order);

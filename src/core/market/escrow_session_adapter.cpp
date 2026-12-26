@@ -52,6 +52,13 @@ public:
         const EscrowStatus s = inner->status();
         EscrowSessionStatus out;
         out.state = s.text;
+        // Keep the confirmation count or the qualification that this is a peer report.
+        if(s.phase == EscrowPhase::Settled) {
+            if(s.outcome == "release") out.state += " (Release to the seller)";
+            else if(s.outcome == "refund") out.state += " (Refund to the buyer)";
+            else if(s.outcome == "ruling:buyer") out.state += " (Ruling for the buyer)";
+            else if(s.outcome == "ruling:seller") out.state += " (Ruling for the seller)";
+        }
         if(s.may_ship && s.outcome.empty()) out.state += (out.state.back() == '.' ? " " : ". ") + std::string("You can ship.");
         out.address = s.deposit_address;
         if(s.phase == EscrowPhase::Halted) out.alarm = s.text;
@@ -60,6 +67,7 @@ public:
         for(const auto& alert : s.alerts) add(alert.code + " (" + alert.from + ")");
         if(!s.last_error.empty()) add("retrying: " + s.last_error);
         out.needs_confirmation = s.needs_confirmation;
+        out.actions = s.actions;
         out.phase = phase_name(s.phase);
         out.finished = s.finished; // not at Settled: a payout can still vanish before 10 confirmations
         return out;

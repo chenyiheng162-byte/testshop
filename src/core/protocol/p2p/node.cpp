@@ -326,6 +326,21 @@ std::vector<std::shared_ptr<Node>> Node::find_node(const std::string& target, in
 
 //-----------------------------------------------------------------------------
 
+// These never change, and their key is the hash of the value
+static bool is_order_or_message(const std::string& value) {
+    const auto json = nlohmann::json::parse(value, nullptr, false);
+    return json.is_object() && json.contains("metadata") && (json["metadata"] == "order" || json["metadata"] == "message");
+}
+
+// Listings and users keep their key when they change, so theirs need not be the hash. The key of a known order
+// or message holds nothing else
+static bool is_misplaced(const std::string& key, const std::string& value) {
+    return key != neroshop::crypto::sha3_256(value) && (is_order_or_message(value) || neroshop::get_database()->get_integer_params(
+        "SELECT EXISTS(SELECT key FROM mappings WHERE key = ?1 AND content IN ('order', 'message'))", { key }) == 1);
+}
+
+//-----------------------------------------------------------------------------
+
 bool Node::put(const std::string& key, const std::string& value) {
     // If data is a duplicate, skip it and return success (true)
     {
@@ -344,6 +359,11 @@ bool Node::put(const std::string& key, const std::string& value) {
     {
         std::unique_lock<std::shared_mutex> write_lock(data_mutex); // exclusive lock for both read & write
         if ((data.count(key) > 0) && data[key] != value) {
+            // The key of an order or a message is its hash, so what is there now does not belong there
+            if(is_order_or_message(value)) {
+                data[key] = value;
+                return true;
+            }
             log_info("Updating value for key {} ...", key);
             return set(key, value);
         }
@@ -1405,10 +1425,10 @@ std::string Node::send_get(const std::string& key) {
     #endif
 
     // First, check to see if we have the key before performing any other operations
-    if((data.count(key) > 0)) { return get(key); }
+    if(const std::string value = get(key); !value.empty() && !is_misplaced(key, value)) { return value; }
 
-    if(has_key_cached(key)) {
-        return get_cached(key); // Validate is slow so don't validate our cached hash table (for now)
+    if(const std::string value = has_key_cached(key) ? get_cached(key) : ""; !value.empty() && !is_misplaced(key, value)) {
+        return value; // Validate is slow so don't validate our cached hash table (for now)
     }
 
     // It could not be found a moment ago, so don't make the client wait for the same timeouts again
@@ -2132,6 +2152,11 @@ bool Node::validate(const std::string& key, const std::string& value) {
 
     // Make sure value contains a valid metadata field
     if(!json.is_object()) { return false; }
+    // Copying json is recursive, so its depth has a limit
+    if(!order_seal::is_shallow(json, 16)) {
+        log_error("validate: The value is nested too deeply");
+        return false;
+    }
     if(!json.contains("metadata")) { return false; }
     if(!json["metadata"].is_string()) { return false; }
     std::string metadata = json["metadata"].get<std::string>();
@@ -2141,9 +2166,8 @@ bool Node::validate(const std::string& key, const std::string& value) {
         return false;
     }
 
-    // These never change, so the key has to be the hash of the value. Otherwise anybody could put
-    // something else in the place of an order or a message, or map its key to other search terms
-    if((metadata == "order" || metadata == "message") && key != neroshop::crypto::sha3_256(value)) {
+    // Orders and messages are found by their hash. If a peer answers with something else, the next one is asked
+    if(is_misplaced(key, value)) {
         log_error("validate: The key is not the hash of the value");
         return false;
     }

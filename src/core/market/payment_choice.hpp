@@ -6,15 +6,30 @@
 // Which payment options the buyer may pick for a cart. One order uses one option, so every
 // seller has to accept it.
 
+#include "escrow_session.hpp"
 #include "order_seal.hpp"
 #include "payment.hpp"
 
 #include <map>
+#include <utility>
 #include <vector>
 
 namespace neroshop {
 
+using OrderListings = std::map<std::string, nlohmann::json>;
+
+// The order must leave at least one piconero after both fees, just as in
+// validate_escrow_terms(). The arbiter fee rounds down, so the remainder rounds up.
+inline constexpr uint64_t minimum_order_total(PaymentOption option) {
+    if(option == PaymentOption::Finalize) return 1;
+    constexpr EscrowPolicy policy{};
+    static_assert(policy.arbiter_fee_bps < 10000 && policy.max_network_fee <= UINT64_MAX / 10000);
+    const uint32_t bps = option == PaymentOption::Escrow ? policy.arbiter_fee_bps : 0;
+    return policy.max_network_fee * 10000 / (10000 - bps) + 1;
+}
+
 struct PaymentChoice {
+    OrderListings listings; // the exact records checked for this purchase
     std::map<PaymentOption, std::string> refused; // the options that are not possible, and why
     std::string problem;                          // set if no order can be placed at all
     bool allows(PaymentOption option) const {
@@ -64,6 +79,25 @@ inline PaymentChoice payment_choice(const std::vector<CartListing>& cart, const 
     if(choice.problem.empty() && choice.refused.size() == 3) {
         choice.problem = "There is no payment option that works for everything in your cart. Order from one seller at a time, or ask the seller to accept another option.";
     }
+    return choice;
+}
+
+// Keep one snapshot per checkout. Fetching the items again to price the order can
+// change the terms or lose some items if the connection drops after validation.
+template<typename Items, typename Get>
+PaymentChoice checkout_listings(const Items& items, Get get, const order_seal::Verifier& verify, bool has_arbiter) {
+    OrderListings snapshot;
+    std::vector<CartListing> cart;
+    for(const auto& item : items) {
+        auto [it, added] = snapshot.try_emplace(item.key);
+        if(added) {
+            try { it->second = get(item.key); }
+            catch(const nlohmann::json::exception&) { it->second = nullptr; }
+        }
+        cart.push_back({ item.seller_id, it->second });
+    }
+    auto choice = payment_choice(cart, verify, has_arbiter);
+    if(choice.problem.empty()) choice.listings = std::move(snapshot);
     return choice;
 }
 

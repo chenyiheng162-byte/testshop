@@ -32,6 +32,7 @@ constexpr uint64_t MAX_NETWORK_FEE = 5000000000ULL;  // the limit in EscrowPolic
 constexpr uint64_t CRUMB = 500000000ULL;             // too small to be worth an output, stays in the escrow
 constexpr uint64_t SURPLUS = 10000000000ULL;         // goes back to the buyer
 constexpr uint64_t SHORT = 234567890123ULL;          // what the buyer forgets to pay
+constexpr int REORG = 30;                            // blocks. The ring of a new payout nearly always uses an output of these
 enum { BUYER, SELLER, ARBITER };
 const std::vector<std::string> ROLES { "buyer", "seller", "arbiter" };
 
@@ -151,7 +152,7 @@ public:
 
 struct Scenario {
     const char * name; EscrowMode mode; Goal goal;
-    enum What { Plain, Reopen, PowerCuts, Lossy, Crumb, Surplus, TopUp, ShortRefund, Dropped, StaleHeight } what = Plain;
+    enum What { Plain, Reopen, PowerCuts, Lossy, Crumb, Surplus, LateSurplus, TopUp, ShortRefund, Dropped, StaleHeight, TwoOrders, Lost } what = Plain;
     bool reopen = what == Reopen;
 };
 constexpr auto TWO = EscrowMode::TwoOfTwo;
@@ -174,12 +175,17 @@ const std::vector<Scenario> SCENARIOS {
     { "crumb_release_2of3", THREE, Goal::Release, Scenario::Crumb },
     { "crumb_refund_2of2", TWO, Goal::Refund, Scenario::Crumb },
     { "surplus_release_2of3", THREE, Goal::Release, Scenario::Surplus },
+    { "late_release_2of3", THREE, Goal::Release, Scenario::LateSurplus },
     { "surplus_ruling_seller", THREE, Goal::RuleForSeller, Scenario::Surplus },
     { "topup_release_2of3", THREE, Goal::Release, Scenario::TopUp },
     { "short_refund_2of2", TWO, Goal::Refund, Scenario::ShortRefund },
     { "dropped_release_2of3", THREE, Goal::Release, Scenario::Dropped },
     { "dropped_reopen_2of2", TWO, Goal::Release, Scenario::Dropped, true },
     { "stale_height_2of3", THREE, Goal::Release, Scenario::StaleHeight },
+    { "two_orders", THREE, Goal::Release, Scenario::TwoOrders },
+    { "lost_release_2of3", THREE, Goal::Release, Scenario::Lost },
+    { "lost_refund_2of2", TWO, Goal::Refund, Scenario::Lost, true },
+    { "lost_ruling_buyer", THREE, Goal::RuleForBuyer, Scenario::Lost },
 };
 
 // The transaction ids this client knows for the payout: its own, or those the winner reported
@@ -200,6 +206,20 @@ std::set<std::string> reported_txids(Party& p, const std::string& order) {
     return ids;
 }
 
+// Everybody starts neroshop
+void install(std::vector<std::unique_ptr<Party>>& parties, std::vector<std::unique_ptr<Member>>& members, Dht& dht, const fs::path& dir) {
+    const EscrowArbiter market { members[ARBITER]->wallet->get_primary_address(), members[ARBITER]->payout, 50 };
+    for(size_t i = 0; i < 3; ++i) {
+        Member& me = *members[i];
+        const std::string directory = (dir / (me.role + "-escrow")).string();
+        const EscrowSessionFactory factory = [&parties, &me, i, directory](const EscrowTerms& terms, EscrowRole role, const std::string& saved, EscrowPersist persist) {
+            if(parties.at(i)->power.off) throw std::runtime_error("power cut");
+            return default_escrow_session_factory(*me.wallet, directory, true)(terms, role, saved, std::move(persist));
+        };
+        parties.push_back(std::make_unique<Party>(dht, std::make_unique<WalletIdentity>(me), (dir / (me.role + ".sqlite3")).string(), factory, market));
+    }
+}
+
 void play(const Scenario& scenario, Chain& chain, unsigned seed) {
     const fs::path dir = chain.dir / std::to_string(seed);
     fs::create_directory(dir);
@@ -218,20 +238,11 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
     else members[BUYER]->before = members[BUYER]->balance();
     check(members[BUYER]->before == 4 * AMOUNT && members[SELLER]->before == 0 && members[ARBITER]->before == 0, "the buyer has money, the others have none");
 
-    const EscrowArbiter market { members[ARBITER]->wallet->get_primary_address(), members[ARBITER]->payout, 50 };
     Dht dht;
     if(scenario.what == Scenario::Lossy) dht.drop_percent = 20; // lost, doubled, unreadable and in any order
     dht.random.seed(seed);
     std::vector<std::unique_ptr<Party>> parties;
-    for(size_t i = 0; i < 3; ++i) {
-        Member& me = *members[i];
-        const std::string directory = (dir / (me.role + "-escrow")).string();
-        const EscrowSessionFactory factory = [&, i, directory](const EscrowTerms& terms, EscrowRole role, const std::string& saved, EscrowPersist persist) {
-            if(parties.at(i)->power.off) throw std::runtime_error("power cut");
-            return default_escrow_session_factory(*me.wallet, directory, true)(terms, role, saved, std::move(persist));
-        };
-        parties.push_back(std::make_unique<Party>(dht, std::make_unique<WalletIdentity>(me), (dir / (me.role + ".sqlite3")).string(), factory, market));
-    }
+    install(parties, members, dht, dir);
     Party& buyer = *parties[BUYER], & seller = *parties[SELLER];
     const bool to_buyer = scenario.goal == Goal::Refund || scenario.goal == Goal::RuleForBuyer;
     const bool ruling = scenario.goal >= Goal::RuleForBuyer;
@@ -241,10 +252,11 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
     const std::string view = members[BUYER]->wallet->sign_message("text", monero::monero_message_signature_type::SIGN_WITH_VIEW_KEY, 0, 0);
     check(members[SELLER]->wallet->verify_message("text", from, view).m_is_good && !seller.identity->verify("text", from, view), "one of the view key does not");
 
-    uint64_t deposited = 0, mature_at = 0;
+    uint64_t deposited = 0, mature_at = 0, late_until = 0;
     double address_after = 0, paid_after = 0, dropped_after = 0, resent_after = 0;
     std::chrono::steady_clock::time_point paid_at;
-    bool second = false;
+    bool second = false, asked = false;
+    std::string lost_payout; // its transaction id
     std::mt19937 random { seed };
     Order order { "order-1", scenario.mode, scenario.goal, AMOUNT };
     const auto pay = [&](const std::string& address, uint64_t amount) {
@@ -261,6 +273,7 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
         pay(address, incomplete ? amount - SHORT : amount);
         if(scenario.what == Scenario::Crumb) stranger_pays(CRUMB);
         if(scenario.what == Scenario::Surplus) stranger_pays(SURPLUS);
+        if(scenario.what == Scenario::Lost) chain.mine(REORG + 15); // the reorganization does not reach the deposit
     };
     order.after_round = [&] {
         const std::string buyer_sees = buyer.record(order.id).status.state, seller_sees = seller.record(order.id).status.state;
@@ -280,6 +293,17 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
             const std::string error = seller.escrow->request_refund(order.id);
             check(error.empty(), "the seller can give back a deposit that is too small: " + error);
         }
+        if(scenario.what == Scenario::LateSurplus && mature_at) { // paid twice, the second time shortly before the first is spendable
+            if(!late_until && chain.height() >= mature_at - 5) {
+                stranger_pays(SURPLUS);
+                late_until = chain.height() + 10;
+            } else if(late_until && chain.height() < late_until && contains(buyer_sees, "Paid into escrow")) {
+                second = true;
+                const std::string error = buyer.escrow->approve_release(order.id);
+                check(error == "deposit_still_arriving", "no release while the second payment is locked: " + error);
+                check(chain.daemon.get_tx_pool().empty(), "nothing was sent meanwhile");
+            }
+        }
         if(scenario.what == Scenario::Crumb && !second && (contains(buyer_sees, "Releasing") || contains(seller_sees, "Refunding"))) {
             second = true;
             stranger_pays(CRUMB); // in the middle of the payout
@@ -293,6 +317,25 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
             } else if(dropped_after && in_pool) resent_after = since(start);
             else if(dropped_after) std::this_thread::sleep_for(std::chrono::seconds(5));
             if(dropped_after) check(!winner.record(order.id).finished, "a payout that is not in the chain is not the end for the one who gets it");
+        }
+        if(scenario.what == Scenario::Lost) {
+            const auto pool = chain.daemon.get_tx_pool();
+            if(lost_payout.empty() && !pool.empty()) { // everybody closes the order now, or has done so
+                check(pool.size() == 1, "one payout in the pool");
+                lost_payout = pool[0]->m_hash.get();
+                chain.daemon.flush_tx_pool();
+                chain.daemon.pop_blocks(REORG);
+                chain.mine(REORG + 1); // other rewards: the outputs in the ring of the payout are gone, no node takes it again
+            } else if(!lost_payout.empty() && !asked) {
+                check(pool.empty(), "the lost payout cannot be sent again"); // or its ring had only older outputs, about 1 in 100 runs
+                const auto actions = winner.record(order.id).status.actions;
+                if(std::find(actions.begin(), actions.end(), "cancel") != actions.end()) {
+                    const std::string error = winner.escrow->cancel_attempt(order.id);
+                    check(error.empty(), "the one who was not paid asks for a new payout: " + error);
+                    asked = true;
+                } else std::this_thread::sleep_for(std::chrono::seconds(5));
+            }
+            if(!lost_payout.empty() && !asked) check(!winner.record(order.id).finished, "a lost payout is not the end for the one who gets it");
         }
         if(scenario.what == Scenario::PowerCuts) for(auto& p : parties) if(!p->power.cut_at) p->power.cut_at = p->power.events + 1 + static_cast<int>(random() % (1 + random() % 60)); // mostly soon
         chain.mine(stale && !chain.daemon.get_tx_pool().empty() ? 12 : 1);
@@ -317,9 +360,10 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
     const uint64_t network_fee = payouts[0]->m_fee.get();
     check(network_fee > 0 && network_fee <= MAX_NETWORK_FEE, "a normal network fee");
     say("one payout, network fee " + std::to_string(network_fee));
+    if(scenario.what == Scenario::Lost) check(asked && payouts[0]->m_hash.get() != lost_payout, "it is the new one, the first was lost for good");
 
     // What everybody sees
-    const bool quiet = scenario.what != Scenario::PowerCuts && scenario.what != Scenario::Lossy;
+    const bool quiet = scenario.what != Scenario::PowerCuts && scenario.what != Scenario::Lossy && scenario.what != Scenario::Lost;
     for(size_t i = 0; i < count; ++i) {
         const EscrowRecord r = parties[i]->record(order.id);
         const std::string shown = ROLES[i] + " sees: " + r.status.state + " | " + r.status.notice + " | " + r.error;
@@ -336,7 +380,7 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
     // Who got what
     std::vector<uint64_t> gain(3, 0);
     // Every 2-of-3 order that was paid in full pays the arbiter, however it ends. A short deposit goes back without a fee
-    const uint64_t fee = scenario.mode == THREE && scenario.what != Scenario::ShortRefund ? ARBITER_FEE : 0, back = scenario.what == Scenario::Surplus ? SURPLUS : 0;
+    const uint64_t fee = scenario.mode == THREE && scenario.what != Scenario::ShortRefund ? ARBITER_FEE : 0, back = scenario.what == Scenario::Surplus || scenario.what == Scenario::LateSurplus ? SURPLUS : 0;
     const uint64_t share = scenario.what == Scenario::ShortRefund ? AMOUNT - SHORT : AMOUNT;
     gain[to_buyer ? BUYER : SELLER] = share - fee - network_fee;
     gain[BUYER] += back;
@@ -354,7 +398,7 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
     }
     if(scenario.what == Scenario::Lossy) check(dht.lost > 0 && dht.doubled > 0, "messages were lost and doubled");
     if(scenario.what == Scenario::Dropped) check(resent_after > 0, "the payout was dropped and sent again");
-    if(scenario.what == Scenario::TopUp || scenario.what == Scenario::ShortRefund || scenario.what == Scenario::Crumb) check(second, "the special case happened");
+    if(scenario.what == Scenario::TopUp || scenario.what == Scenario::ShortRefund || scenario.what == Scenario::Crumb || scenario.what == Scenario::LateSurplus) check(second, "the special case happened");
 
     // What is left in the escrow
     parties.clear();
@@ -396,6 +440,76 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
     if(resent_after) std::cout << "  note: sent again " << int(resent_after - dropped_after) << " s after the node dropped it" << std::endl;
 }
 
+// The buyer has two orders with the same seller at the same time and pays both from one wallet. The first
+// is released with an arbiter in it, the second one is refunded without. Everybody restarts now and then.
+void play_two_orders(Chain& chain) {
+    std::vector<std::unique_ptr<Member>> members;
+    chain.mine(130);
+    for(const auto& role : ROLES) members.push_back(std::make_unique<Member>(chain, role, chain.dir));
+    for(int i = 0; i < 2; ++i) chain.pay(*chain.miner, members[BUYER]->wallet->get_primary_address(), 2 * AMOUNT);
+    chain.mine(11);
+    const uint64_t first_block = chain.height();
+    for(auto& m : members) m->before = m->balance();
+    Dht dht;
+    std::vector<std::unique_ptr<Party>> parties;
+    install(parties, members, dht, chain.dir);
+
+    const auto pay = [&](const std::string& address, uint64_t amount) {
+        chain.secrets << address << std::endl;
+        members[BUYER]->spent += amount + chain.pay(*members[BUYER]->wallet, address, amount);
+    };
+    Order one { "order-1", THREE, Goal::Release, AMOUNT, pay }, two { "order-2", TWO, Goal::Refund, AMOUNT / 3, pay };
+    bool both_paid = false;
+    one.after_round = [&] {
+        // The text changes as soon as the buyer's own wallet sees the payment
+        const auto on_its_way = [&](const Order& order) {
+            const std::string state = parties[BUYER]->record(order.id).status.state;
+            return !order.address.empty() && (contains(state, "Waiting for the deposit") || contains(state, "A payment is awaiting confirmation"));
+        };
+        both_paid = both_paid || (on_its_way(one) && on_its_way(two));
+        chain.mine(1);
+        if(one.rounds % 5 == 0) for(size_t i = 0; i < 3; ++i) {
+            parties[i]->stop();
+            members[i]->reopen();
+            parties[i]->start();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    };
+    const std::string problem = run({ &one, &two }, *parties[BUYER], *parties[SELLER], *parties[ARBITER], 900);
+    check(problem.empty(), problem);
+    check(both_paid, "both deposits were on their way at the same time");
+    check(one.address != two.address, "each order has its own escrow");
+    say("both orders ended for everybody after " + std::to_string(one.rounds) + " rounds");
+
+    chain.mine(11);
+    check(chain.daemon.get_tx_pool().empty(), "nothing waits in the pool");
+    std::map<std::string, uint64_t> network_fee; // of each payout
+    for(const auto& tx : chain.payouts(first_block)) network_fee[tx->m_hash.get()] = tx->m_fee.get();
+    check(network_fee.size() == 2, "exactly two payouts in the chain, not " + std::to_string(network_fee.size()));
+    std::vector<uint64_t> gain(3, 0);
+    std::set<std::string> used;
+    for(const Order * order : { &one, &two }) {
+        const std::set<std::string> ids = reported_txids(*parties[BUYER], order->id);
+        check(ids.size() == 1 && network_fee.count(*ids.begin()) && used.insert(*ids.begin()).second, order->id + " has its own payout");
+        const uint64_t fee = order->mode == THREE ? order->amount / 200 : 0;
+        gain[order->goal == Goal::Refund ? BUYER : SELLER] += order->amount - fee - network_fee[*ids.begin()];
+        gain[ARBITER] += fee;
+        for(size_t i = 0; i < (order->mode == THREE ? 3u : 2u); ++i) {
+            const EscrowRecord r = parties[i]->record(order->id);
+            const std::string shown = ROLES[i] + " sees " + order->id + ": " + r.status.state + " | " + r.status.notice + " | " + r.error;
+            check(r.finished && r.status.state.compare(0, 7, "Settled") == 0 && r.status.alarm.empty() && r.error.empty() && !contains(r.status.notice, " ("), shown);
+            check(reported_txids(*parties[i], order->id) == ids, ROLES[i] + " knows the transaction that paid " + order->id);
+            std::cout << "  note: " << shown << std::endl;
+        }
+    }
+    check(parties[ARBITER]->record(two.id).stage.empty(), "the arbiter never hears of the order without one");
+    for(size_t i = 0; i < 3; ++i) {
+        const uint64_t expected = members[i]->before - members[i]->spent + gain[i], got = members[i]->balance();
+        check(got == expected, ROLES[i] + " has " + std::to_string(got) + " piconero instead of " + std::to_string(expected));
+    }
+    say("every main wallet holds the right amount to the piconero");
+}
+
 }
 
 int main(int argc, char ** argv) {
@@ -404,7 +518,8 @@ int main(int argc, char ** argv) {
             fs::create_directories(argv[3]);
             Chain chain(argv[2], argv[3]);
             const bool chance = scenario.what == Scenario::PowerCuts || scenario.what == Scenario::Lossy;
-            for(unsigned seed = 1; seed <= (chance ? 6u : 1u); ++seed) play(scenario, chain, seed);
+            if(scenario.what == Scenario::TwoOrders) play_two_orders(chain);
+            else for(unsigned seed = 1; seed <= (chance ? 6u : 1u); ++seed) play(scenario, chain, seed);
             std::cout << "RESULT " << argv[1] << " PASS (" << checks << " checks)" << std::endl;
             return 0;
         } catch(const std::exception& error) {

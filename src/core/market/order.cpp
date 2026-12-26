@@ -10,6 +10,7 @@
 #include "../tools/uuid.hpp" // neroshop::uuid::generate()
 #include "../protocol/p2p/serializer.hpp"
 #include "../protocol/transport/client.hpp"
+#include "../protocol/transport/put_result.hpp"
 #include "../tools/timestamp.hpp"
 #include "../protocol/rpc/protobuf.hpp"
 
@@ -94,11 +95,17 @@ static void remember_order(const std::string& order_id, const std::string& user_
 static bool send_order(const Order& order, const std::string& key, const std::string& value) {
     remember_order(order.get_id(), order.get_customer_id(), value);
     std::vector<uint8_t> response;
-    Client::get_main_client()->put(key, value, response); // to neighboring nodes (and your node too JIC)
     #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    const bool sent = !response.empty() && resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) && resp_msg.has_response();
+    // The first message to a node takes longer over Tor than the client waits, so ask again. Same key and
+    // value: it cannot become a second order
+    PutResult result = PutResult::Unknown;
+    for(int i = 0; i < 3 && result == PutResult::Unknown; ++i) {
+        Client::get_main_client()->put(key, value, response); // to neighboring nodes (and your node too JIC)
+        result = put_result(response);
+    }
+    const bool sent = result == PutResult::Sent || result == PutResult::OnlyHere; // the daemon keeps publishing it
     #else
+    Client::get_main_client()->put(key, value, response);
     const bool sent = !response.empty();
     #endif
     if(sent) return true;

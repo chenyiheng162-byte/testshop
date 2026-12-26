@@ -13,7 +13,13 @@ timer = '''
         }
         function at(item) { const p = item.mapToGlobal(item.width / 2, item.height / 2); return [Math.round(p.x), Math.round(p.y)] }
         onTriggered: {
-            if(++ticks === 20) pageStack.pushPageWithProperties("qrc:/qml/pages/CatalogPage.qml", {"searchTerm": ""}, StackView.Immediate)
+            if(++ticks === 10) {
+                // The catalog is only reachable after logging in: register a throwaway wallet, as the first page does
+                console.log("wallet", Wallet.createRandomWallet("test", "test", neroshopDefaultWalletDirPath + "/probe"))
+                console.log("register", JSON.stringify(Backend.registerUser(Wallet, "probe", User, {})).slice(0, 80))
+                pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)
+            }
+            if(ticks === 20) pageStack.pushPageWithProperties("qrc:/qml/pages/CatalogPage.qml", {"searchTerm": ""}, StackView.Immediate)
             const page = pageStack.currentItem
             if(ticks <= 20 || !page || !page.model || page.model.total === undefined) return
             const m = page.model, bar = find(page)

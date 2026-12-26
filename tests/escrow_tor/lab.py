@@ -9,10 +9,12 @@ Usage (root, Linux, throw-away machine): lab.py SCENARIO BIN_DIR OUT_DIR
 SCENARIO: release_2of3 dispute_2of3 refund_2of2            nothing goes wrong
           freeze_seller   the seller's daemon hangs for 60 s          (SIGSTOP; its Tor keeps running)
           restart_seller  the seller closes neroshop, back after 180 s (GUI, daemon and Tor)
-          cut_buyer       the buyer has no network for 90 s            (Tor loses its connections and has to reconnect)
+          reopen_seller   the seller closes neroshop and opens it again 5 s later. Like DaemonManager, it uses the daemon
+                          that still runs, and nobody starts a new one when that one exits
+          cut_buyer       the buyer has no network for 90 s            (Tor loses its connections; monerod stays reachable)
           long_cut_buyer  the same for 17 minutes, so that the health check removes all peers
           node_down       monerod is gone for 60 s
-The last five are releases of a 2-of-3 order. The trouble starts when both see the deposit, and the buyer clicks
+The last six are releases of a 2-of-3 order. The trouble starts when both see the deposit, and the buyer clicks
 release right after that. SIMULATED: a block every BLOCK seconds instead of 120, clicks without thinking time."""
 import datetime, json, os, pathlib, pty, re, signal, sqlite3, subprocess as sp, sys, threading, time, traceback, uuid
 
@@ -21,7 +23,7 @@ ROOT, BLOCK, AMOUNT = pathlib.Path('/tmp/nodes'), 10, 1234567890123
 PEOPLE = ['buyer', 'seller', 'arbiter']
 KIND = {'dispute_2of3': 'dispute', 'refund_2of2': 'refund'}.get(SCENARIO, 'release')
 THREE = not SCENARIO.endswith('2of2')
-OUTAGE = {'freeze_seller': 60, 'restart_seller': 180, 'cut_buyer': 90, 'long_cut_buyer': 1020, 'node_down': 60}.get(SCENARIO, 0)
+OUTAGE = {'freeze_seller': 60, 'restart_seller': 180, 'reopen_seller': 5, 'cut_buyer': 90, 'long_cut_buyer': 1020, 'node_down': 60}.get(SCENARIO, 0)
 SIDES = PEOPLE if THREE else PEOPLE[:2]
 GATEWAY, RPC = '172.17.0.1', 28081
 URI = f'http://{GATEWAY}:{RPC}'
@@ -84,6 +86,7 @@ class Node:
         r = run('docker', 'run', '-d', '--name', name, 'alpine:3.20', 'sleep', '100000'); need(r.returncode == 0, r.stderr)
         s.pid = run('docker', 'inspect', '-f', '{{.State.Pid}}', name).stdout.strip()
         for c in (['OUTPUT', '-d'], ['INPUT', '-s']): run(*s.ns('iptables', '-A', *c, GATEWAY, '-j', 'ACCEPT'))   # counts the wallet traffic
+        for c in (['OUTPUT', '-d'], ['INPUT', '-s']): run(*s.ns('iptables', '-A', *c, '172.17.0.0/16', '-j', 'DROP'))   # nobody reaches another person directly, only through Tor
         if seed: s.use(seed)
         Node.all[name] = s
     def ns(s, *c): return ['nsenter', '-t', s.pid, '-n', *[str(x) for x in c]]
@@ -129,8 +132,10 @@ class Node:
         if s.app: s.app.kill(); s.app = None
         elif s.p and s.p.poll() is None: s.p.send_signal(signal.SIGINT)
         if s.p:
-            try: s.p.wait(60)
-            except sp.TimeoutExpired: say(s.name, 'daemon did not exit within 60 s, killed'); R.setdefault('did_not_exit', []).append(s.name)
+            began = time.time()
+            try: s.p.wait(240)
+            except sp.TimeoutExpired: say(s.name, 'daemon did not exit within 240 s, killed'); R.setdefault('did_not_exit', []).append(s.name)
+            R.setdefault('exit_seconds', []).append([s.name, round(time.time() - began, 1)])
             try: os.killpg(s.p.pid, signal.SIGKILL)   # also a Tor that was left behind
             except ProcessLookupError: pass
             s.p.wait()
@@ -148,6 +153,8 @@ class Node:
         dev = [l.split() for l in run(*s.ns('cat', '/proc/net/dev')).stdout.splitlines() if 'eth0' in l][0]
         wallet = sum(int(l.split()[1]) for c in ('OUTPUT', 'INPUT') for l in run(*s.ns('iptables', '-nvxL', c)).stdout.splitlines() if GATEWAY in l)
         return int(dev[1]) + int(dev[9]), wallet
+    def direct(s):
+        return sum(int(l.split()[0]) for c in ('OUTPUT', 'INPUT') for l in run(*s.ns('iptables', '-nvxL', c)).stdout.splitlines() if '172.17.0.0/16' in l)
     def cut(s, on):
         for c, d in (('OUTPUT', '-o'), ('INPUT', '-i')): need(run(*s.ns('iptables', '-A' if on else '-D', c, d, 'eth0', '-j', 'DROP')).returncode == 0, 'iptables')
     def click(s, button, **q):
@@ -188,7 +195,7 @@ def play(node, bank, who):
     while time.time() < limit:
         need('error' not in R, R.get('error'))
         for n in Node.all.values():
-            if not (SCENARIO == 'restart_seller' and n is s and thread and thread.is_alive()): n.p and n.alive()
+            if not (SCENARIO in ('restart_seller', 'reopen_seller') and n is s and thread and thread.is_alive()): n.p and n.alive()
             if n.snap.get('alarm'): raise RuntimeError(f"ALARM {n.name}: {n.snap['alarm']} {n.snap['notice']}")
         if not b.snap: b.click('offer', **terms)
         for n in (s, a):
@@ -223,6 +230,11 @@ def disaster(node):
         elif SCENARIO == 'restart_seller':
             s.close(); s.snap = {}; time.sleep(OUTAGE)
             T['over'] = time.time(); s.start(); s.open_app(); need(not s.app.ask('start', arbiter=WHO['arbiter']['id'], fee_address=WHO['arbiter']['payout']).get('error'), 'start')
+        elif SCENARIO == 'reopen_seller':
+            s.app.kill(); s.app = None; s.snap = {}; time.sleep(OUTAGE); T['over'] = time.time()
+            R['daemon_still_ran'] = s.p.poll() is None
+            if not R['daemon_still_ran']: s.start()
+            s.open_app(); need(not s.app.ask('start', arbiter=WHO['arbiter']['id'], fee_address=WHO['arbiter']['payout']).get('error'), 'start')
         elif SCENARIO.endswith('cut_buyer'): b.cut(True); time.sleep(OUTAGE); b.cut(False)
         elif SCENARIO == 'node_down':
             with node.lock:
@@ -290,6 +302,7 @@ def main():
     used = {n.name: n.traffic() for n in people}
     play(node, bank, WHO)
     R['traffic'] = {n.name: dict(tor_bytes=(t[0] - used[n.name][0]) - (t[1] - used[n.name][1]), wallet_bytes=t[1] - used[n.name][1]) for n in people for t in [n.traffic()]}
+    R['direct_packets'] = {n.name: n.direct() for n in Node.all.values()}   # tries to reach each other without Tor
     # who got what, to the piconero
     node.mining = False; time.sleep(1)
     with node.lock: need('error' not in bank.ask('mine', blocks=11), 'mine')

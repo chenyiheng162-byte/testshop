@@ -14,6 +14,9 @@ env:
   PKGS: tor build-essential cmake pkg-config ccache python3 libssl-dev libsqlite3-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libnorm-dev libhidapi-dev libusb-1.0-0-dev libudev-dev libprotobuf-dev protobuf-compiler nettle-dev libevent-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev
 jobs:
   build:
+    name: "build ${{ matrix.v }}"
+    strategy:
+      matrix: { v: [public, combo, reopen] }
     if: ${{ !contains(github.event.head_commit.message, '[offline]') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 40
@@ -21,12 +24,20 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      # public = #10 (40d42f0) with exactly the public #370 #371 #375 #377; combo = and the two connection fixes that go
+      # with #10; reopen = this branch, combo and the fix for opening neroshop again
+      - name: sources
+        run: |
+          case ${{ matrix.v }} in public) c=fe4203a;; combo) c=ca79960;; reopen) c=HEAD;; esac
+          git rm -rq --cached src proto; rm -rf src proto; git checkout $c -- src proto; git diff --stat $c -- src proto; git diff --quiet $c -- src proto
+          echo "${{ matrix.v }} = $(git rev-parse $c), src $(git rev-parse $c:src), proto $(git rev-parse $c:proto)" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: packages
         run: sudo apt-get update -q && sudo apt-get install -yq $PKGS > /dev/null
       - uses: actions/cache@v4
         with:
           path: .ccache
-          key: escrow-tor-ccache-${{ github.run_id }}
+          key: escrow-tor-ccache-${{ matrix.v }}-${{ github.run_id }}
           restore-keys: escrow-tor-ccache-
       - id: lib
         uses: actions/cache@v4
@@ -51,22 +62,30 @@ jobs:
           LD_LIBRARY_PATH=lab lab/neroshopd --version
           tar cf lab.tar lab
       - uses: actions/upload-artifact@v4
-        with: { name: tor-lab-bin, path: lab.tar, retention-days: 3 }
+        with: { name: "tor-lab-bin-${{ matrix.v }}", path: lab.tar, retention-days: 3 }
   order:
-    name: "${{ matrix.s }} r${{ matrix.r }}"
+    name: "${{ matrix.v }} ${{ matrix.s }} r${{ matrix.r }}"
     needs: build
     runs-on: ubuntu-22.04
     timeout-minutes: 75
     strategy:
       fail-fast: false
-      max-parallel: 6 # leaves room for the other workflows of the account
+      max-parallel: 9 # leaves room for the other workflows of the account
       matrix:
-        r: [1, 2]
+        r: [1]
+        v: [public, combo]
         s: [release_2of3, dispute_2of3, refund_2of2, cut_buyer, restart_seller, freeze_seller]
+        include:
+          - { v: combo, s: node_down, r: 1 }
+          - { v: combo, s: long_cut_buyer, r: 1 }
+          - { v: combo, s: reopen_seller, r: 1 } # without the fix: expected to fail
+          - { v: reopen, s: reopen_seller, r: 1 }
+          - { v: reopen, s: reopen_seller, r: 2 }
+          - { v: reopen, s: restart_seller, r: 1 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: tor-lab-bin }
+        with: { name: "tor-lab-bin-${{ matrix.v }}" }
       - run: sudo apt-get update -q && sudo apt-get install -yq $PKGS > /dev/null; sudo systemctl stop tor || true
       - name: ${{ matrix.s }}
         run: |
@@ -76,4 +95,4 @@ jobs:
         run: grep -h '^RESULT' lab.out >> "$GITHUB_STEP_SUMMARY" || true; sudo cp lab.out /tmp/out/; sudo chmod -R a+rX /tmp/out
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "tor-${{ matrix.s }}-r${{ matrix.r }}", path: /tmp/out }
+        with: { name: "tor-${{ matrix.v }}-${{ matrix.s }}-r${{ matrix.r }}", path: /tmp/out }

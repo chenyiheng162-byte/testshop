@@ -4,7 +4,7 @@ These tests drive `MoneroMultisigWallet` (`src/core/wallet/monero/multisig_walle
 They use throw-away wallets on a private `monerod --regtest --offline` chain and never touch
 stagenet or mainnet.
 
-    # build external/monero-cpp first, see .github/workflows/escrow-wallet.yml
+    # build external/monero-cpp first, see .github/workflows/escrow.yml
     cmake -S tests/escrow_wallet -B build/escrow_wallet && cmake --build build/escrow_wallet
     LD_LIBRARY_PATH=external/monero-cpp/build tests/escrow_wallet/run.sh \
         /path/to/monerod build/escrow_wallet/escrow_wallet_test two_of_two out/two_of_two

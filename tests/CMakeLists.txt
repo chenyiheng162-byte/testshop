@@ -511,6 +511,10 @@ add_executable(${test_sign_verify} sign_verify_test.cpp)
 target_sources(${test_sign_verify} PUBLIC ${neroshop_crypto_src})
 target_link_libraries(${test_sign_verify} ${monero_cpp_src} ${monero_src} ${fmt_src})
 
+# haveno.markets price parsing test (offline)
+set(test_haveno_price "haveno_price_test")
+add_executable(${test_haveno_price} haveno_price_test.cpp ${NEROSHOP_CORE_SRC_DIR}/price_api/haveno/haveno.cpp)
+
 # GUI test (Qt)
 if(NEROSHOP_BUILD_GUI)
     set(CMAKE_AUTOMOC ON)

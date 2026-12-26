@@ -190,9 +190,8 @@ def play(node, bank, who):
         if not b.snap: b.click('offer', **terms)
         for n in (s, a):
             if n.app and n.snap.get('stage') == 'offered': T.setdefault(f'offer_at_{n.name}', time.time()); n.click('accept')
-        if not paid and b.snap.get('address'):
-            T.setdefault('address', time.time()); b.click('pay', amount=AMOUNT)
-            if hasattr(b, 'spent'): paid = True; T['paid'] = time.time(); node.mine_forever(bank)
+        if not paid and hasattr(b, 'spent'): paid = True; T['paid'] = time.time(); node.mine_forever(bank)   # the address is gone by now
+        if not paid and b.snap.get('address'): T.setdefault('address', time.time()); b.click('pay', amount=AMOUNT)
         if 'funded' not in T and paid and reached(['buyer', 'seller'], 'funded'):
             T['funded'] = time.time(); say('both see the deposit')
             if OUTAGE: thread = threading.Thread(target=disaster, args=(node,), daemon=True); thread.start(); time.sleep(3)

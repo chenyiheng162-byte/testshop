@@ -1,0 +1,117 @@
+name: Windows installer
+
+"on":
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Trusted build run with neroshop-ucrt64-release at this commit. Leave blank for a packaging smoke test only."
+        required: false
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify release origin
+        if: inputs.run_id != ''
+        uses: actions/github-script@v7
+        env:
+          BUILD_RUN: ${{ inputs.run_id }}
+        with:
+          script: |
+            const id = process.env.BUILD_RUN
+            if (!/^[1-9][0-9]*$/.test(id) || !Number.isSafeInteger(Number(id)))
+              throw Error("Expected a numeric workflow run ID")
+            const {data: run} = await github.rest.actions.getWorkflowRun({
+              ...context.repo, run_id: Number(id)
+            })
+            if (run.conclusion !== "success" || run.head_sha !== context.sha ||
+                run.head_repository?.full_name !== process.env.GITHUB_REPOSITORY ||
+                !["push", "workflow_dispatch"].includes(run.event))
+              throw Error("Expected a successful trusted build of this commit in this repository")
+
+      - name: Download application binaries
+        if: inputs.run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: neroshop-ucrt64-release
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: release
+
+      - name: Install NSIS
+        shell: pwsh
+        run: choco install nsis --yes --no-progress
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt5-base
+            mingw-w64-ucrt-x86_64-qt5-declarative
+            mingw-w64-ucrt-x86_64-qt5-graphicaleffects
+            mingw-w64-ucrt-x86_64-qt5-imageformats
+            mingw-w64-ucrt-x86_64-qt5-quickcontrols
+            mingw-w64-ucrt-x86_64-qt5-quickcontrols2
+            mingw-w64-ucrt-x86_64-qt5-svg
+            mingw-w64-ucrt-x86_64-openssl
+
+      - name: Run packaging tests
+        run: python -B packaging/windows/test_package.py
+
+      - name: Prepare a local Qt test fixture
+        if: inputs.run_id == ''
+        run: |
+          set -euo pipefail
+          mkdir -p release/{tor,licenses}
+          echo "Packaging test only" > release/licenses/test.txt
+          g++ -std=c++17 packaging/windows/smoke.cpp -o release/neroshop.exe $(pkg-config --cflags --libs Qt5Quick)
+          echo 'int main(void) { return 0; }' | gcc -x c - -o release/neroshopd.exe
+          cp release/neroshopd.exe release/tor/tor.exe
+
+      - name: Build installer
+        run: python -B packaging/windows/package.py release
+
+      - name: Test installation, QML imports and removal with the fixture
+        if: inputs.run_id == ''
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\neroshop'
+          if (Test-Path $dir) { throw "Unexpected existing install" }
+          $p = Start-Process dist\neroshop-windows-x86_64-setup.exe -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode) { throw "Installer failed" }
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          Set-Content "$dir\untouched.txt" "User file"
+          & "$dir\neroshop.exe"
+          if ($LASTEXITCODE) { throw "Qt smoke test failed" }
+          $p = Start-Process "$dir\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -or (Test-Path "$dir\neroshop.exe") -or !(Test-Path "$dir\untouched.txt")) {
+            throw "Uninstall did not preserve the expected files"
+          }
+
+      - name: Upload the installer and checksum
+        if: inputs.run_id != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: neroshop-windows-x86_64-${{ github.sha }}
+          path: |
+            dist/neroshop-windows-x86_64-setup.exe
+            dist/neroshop-windows-x86_64-setup.exe.sha256
+          if-no-files-found: error

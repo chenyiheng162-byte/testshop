@@ -1,5 +1,6 @@
 #if defined(NEROSHOP_USE_QT)
 #if defined(NEROSHOP_USE_QT_WIDGETS)
+#include <csignal>
 #include <QApplication> // For QWidget based Qt applications (QWidget depends on QApplication), but we will be using QML so no need for this
 #endif
 #include <QGuiApplication>
@@ -44,6 +45,12 @@ bool isDesktop = false;
 
 int main(int argc, char *argv[])
 {
+#if defined(SIGPIPE)
+    // A request sent before the daemon connection is up, or after neroshopd exits,
+    // must fail with an error instead of ending the client.
+    std::signal(SIGPIPE, SIG_IGN);
+#endif
+
 #if defined(NEROSHOP_USE_QT)
     std::cout << "Using Qt version: " << qVersion() << "\n";
     // platform dependant settings

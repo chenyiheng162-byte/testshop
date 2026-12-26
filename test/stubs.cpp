@@ -85,14 +85,18 @@ struct Node {
     // the simulated seller
     char mode = 'v';   // 'v' answers, 'e' says "Key not found", 0 silent
     int asked = 0;
+    std::map<std::string, char> modes; // per peer override of mode; 'x' = sending throws
+    bool valid = true;
 
     std::string get_id() const { return "me"; }
     std::string get(const std::string& k) const { return data.at(k); }
     bool has_key_cached(const std::string&) const { return false; }
     std::string get_cached(const std::string&) { return ""; }
-    bool validate(const std::string&, const std::string&) { return true; }
-    void send_query(const std::string&, uint16_t, const std::vector<uint8_t>&) {
+    bool validate(const std::string&, const std::string&) { return valid; }
+    void send_query(const std::string& to, uint16_t, const std::vector<uint8_t>&) {
         ++asked;
+        char mode = modes.count(to) ? modes[to] : this->mode;
+        if (mode == 'x') throw std::runtime_error("cannot send");
         if (mode) { std::scoped_lock l(pending_mutex); for (auto& p : pending_requests) p.second.set_value({(uint8_t)mode}); pending_requests.clear(); }
     }
     // As after a timeout in the real node: the seller is Inactive, so nobody else is asked.
@@ -168,6 +172,16 @@ int main() {
     { Node n; n.add_provider("k", seller); n.mode = 0; n.send_get("k"); n.send_get("k");
       n.heard_from("someone-else.onion"); int before = n.asked; n.send_get("k");
       CHECK("another peer does not reset the delay", n.asked == before); }
+    { Node n; n.add_provider("k", seller); n.mode = 'e'; n.send_get("k");
+      CHECK("delisted (\"Key not found\"): may be removed at once", n.is_lost("k")); }
+    { Node n; n.add_provider("k", seller); n.valid = false; n.send_get("k");
+      CHECK("expired or invalid value: may be removed at once", n.is_lost("k")); }
+    { Node n; n.add_provider("k", seller); n.add_provider("k", {"other.onion", 50881});
+      n.mode = 'e'; n.modes["seller.onion"] = 0; n.send_get("k");
+      CHECK("not found elsewhere, seller silent: key stays", !n.is_lost("k")); }
+    { Node n; n.add_provider("k", seller); n.add_provider("k", {"other.onion", 50881});
+      n.mode = 'e'; n.modes["seller.onion"] = 'x'; n.send_get("k");
+      CHECK("not found elsewhere, seller unreachable: key stays", !n.is_lost("k")); }
 #endif
     std::printf("%d failed\n", failures);
     return failures ? 1 : 0;

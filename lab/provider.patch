@@ -1,5 +1,5 @@
 diff --git a/src/core/protocol/p2p/node.cpp b/src/core/protocol/p2p/node.cpp
-index d600fd3..d46f904 100644
+index d600fd3..6f0a3ce 100644
 --- a/src/core/protocol/p2p/node.cpp
 +++ b/src/core/protocol/p2p/node.cpp
 @@ -456,6 +456,7 @@ bool Node::set(const std::string& key, const std::string& value) {
@@ -53,7 +53,7 @@ index d600fd3..d46f904 100644
      return true;
  }
  
-@@ -1352,8 +1382,16 @@ std::string Node::send_get(const std::string& key) {
+@@ -1352,8 +1382,18 @@ std::string Node::send_get(const std::string& key) {
      if(has_key_cached(key)) {
          return get_cached(key); // Validate is slow so don't validate our cached hash table (for now)
      }
@@ -67,10 +67,20 @@ index d600fd3..d46f904 100644
      //-----------------------------------------------
      // Second option is to check our providers to see if any holds the key we are looking for
 +    std::set<std::string> silent; // providers that did not answer this time
++    bool answered = false; // a provider replied, but not with a valid value
++    bool unreached = false; // a request could not be sent or its reply could not be read
      auto our_providers = get_providers(key);
      if(!our_providers.empty()) {
          log_info("Found {} providers for key ({})", our_providers.size(), key);
-@@ -1393,7 +1431,8 @@ std::string Node::send_get(const std::string& key) {
+@@ -1385,6 +1425,7 @@ std::string Node::send_get(const std::string& key) {
+                 log_error("send_query: {}", e.what());
+                 std::scoped_lock lock(pending_mutex);
+                 pending_requests.erase(transaction_id);
++                unreached = true;
+                 continue;
+             }
+ 
+@@ -1393,7 +1434,8 @@ std::string Node::send_get(const std::string& key) {
                  std::scoped_lock lock(pending_mutex);
                  pending_requests.erase(transaction_id);
                  std::cerr << "Provider \033[91m" << peer.address << "\033[0m did not respond" << std::endl;
@@ -80,15 +90,30 @@ index d600fd3..d46f904 100644
                  continue; // Skip to next provider if this one is unresponsive
              }
  
-@@ -1412,6 +1451,7 @@ std::string Node::send_get(const std::string& key) {
+@@ -1403,6 +1445,7 @@ std::string Node::send_get(const std::string& key) {
+                 get_response = future.get();
+             } catch (const std::exception& e) {
+                 std::cerr << "[ERROR] Failed to parse future result for node: " << peer.address << "\n";
++                unreached = true;
+                 continue;
+             }
+ 
+@@ -1410,11 +1453,14 @@ std::string Node::send_get(const std::string& key) {
+             neroshop::DhtMessage res_msg;
+             if (!res_msg.ParseFromArray(get_response.data(), get_response.size())) {
                  log_error("Failed to parse protobuf message");
++                unreached = true;
                  continue;
              }
 +            heard_from(peer.address);
              // Handle error or response
              if(res_msg.has_error()) { // "Key not found"
                  remove_provider(key, peer.address, peer.port); // Data is lost, remove peer from providers
-@@ -1425,6 +1465,8 @@ std::string Node::send_get(const std::string& key) {
++                answered = true;
+                 continue;
+             }
+             else if (res_msg.has_response()) {
+@@ -1425,8 +1471,11 @@ std::string Node::send_get(const std::string& key) {
                      const std::string& value = it->second;
                      if (validate(key, value)) {
                          // TODO: download file from provider's hardware then only return the value afterwards
@@ -96,8 +121,11 @@ index d600fd3..d46f904 100644
 +                        failed_gets.erase(key);
                          return value;
                      }
++                    answered = true; // Invalid or expired
                  } else {
-@@ -1440,6 +1482,7 @@ std::string Node::send_get(const std::string& key) {
+                     // key "value" not found
+                 }
+@@ -1440,6 +1489,7 @@ std::string Node::send_get(const std::string& key) {
      if(!providers.empty()) {
          log_info("Found {} providers for key ({})", providers.size(), key);
          for(auto const& peer : providers) {
@@ -105,7 +133,15 @@ index d600fd3..d46f904 100644
              // Construct the get query (request)
              std::string transaction_id = generate_transaction_id();
              query.set_tid(transaction_id);
-@@ -1474,7 +1517,8 @@ std::string Node::send_get(const std::string& key) {
+@@ -1466,6 +1516,7 @@ std::string Node::send_get(const std::string& key) {
+                 log_error("send_query: {}", e.what());
+                 std::scoped_lock lock(pending_mutex);
+                 pending_requests.erase(transaction_id);
++                unreached = true;
+                 continue;
+             }
+ 
+@@ -1474,7 +1525,8 @@ std::string Node::send_get(const std::string& key) {
                  std::scoped_lock lock(pending_mutex);
                  pending_requests.erase(transaction_id);
                  std::cerr << "Provider \033[91m" << peer.address << "\033[0m did not respond" << std::endl;
@@ -115,15 +151,30 @@ index d600fd3..d46f904 100644
                  continue; // Skip to next provider if this one is unresponsive
              }
  
-@@ -1493,6 +1537,7 @@ std::string Node::send_get(const std::string& key) {
+@@ -1484,6 +1536,7 @@ std::string Node::send_get(const std::string& key) {
+                 get_response = future.get();
+             } catch (const std::exception& e) {
+                 std::cerr << "[ERROR] Failed to parse future result for node: " << peer.address << "\n";
++                unreached = true;
+                 continue;
+             }
+ 
+@@ -1491,11 +1544,14 @@ std::string Node::send_get(const std::string& key) {
+             neroshop::DhtMessage res_msg;
+             if (!res_msg.ParseFromArray(get_response.data(), get_response.size())) {
                  log_error("Failed to parse protobuf message");
++                unreached = true;
                  continue;
              }
 +            heard_from(peer.address);
              // Handle error or response
              if(res_msg.has_error()) { // "Key not found"
                  remove_provider(key, peer.address, peer.port); // Data is lost, remove peer from providers
-@@ -1504,6 +1549,8 @@ std::string Node::send_get(const std::string& key) {
++                answered = true;
+                 continue;
+             }
+             else if (res_msg.has_response()) {
+@@ -1504,8 +1560,11 @@ std::string Node::send_get(const std::string& key) {
                      const std::string& value = it->second;
                      if (validate(key, value)) {
                          // TODO: download file from provider's hardware then only return the value afterwards
@@ -131,8 +182,11 @@ index d600fd3..d46f904 100644
 +                        failed_gets.erase(key);
                          return value;
                      }
++                    answered = true; // Invalid or expired
                  } else {
-@@ -1513,6 +1560,16 @@ std::string Node::send_get(const std::string& key) {
+                     // key "value" not found
+                 }
+@@ -1513,6 +1572,18 @@ std::string Node::send_get(const std::string& key) {
          }
      }
      //-----------------------------------------------
@@ -146,10 +200,12 @@ index d600fd3..d46f904 100644
 +    failed.retry_at = std::chrono::steady_clock::now() + std::min(delay, NEROSHOP_DHT_MAX_GET_DELAY);
 +    failed.silent.insert(silent.begin(), silent.end());
 +    failed.count++;
++    // Everyone we asked replied without a valid value: it was delisted or has expired, so don't keep it
++    if(answered && !unreached && silent.empty()) failed.count = std::max(failed.count, NEROSHOP_DHT_MAX_FAILED_GETS);
      return "";
  }
  
-@@ -2392,6 +2449,7 @@ void Node::on_ping(const std::vector<uint8_t>& buffer, const std::string& sender
+@@ -2392,6 +2463,7 @@ void Node::on_ping(const std::vector<uint8_t>& buffer, const std::string& sender
      // Validate node id
      std::string calculated_node_id = generate_node_id(sender_addr);
      if (sender_id == calculated_node_id) {
@@ -157,7 +213,7 @@ index d600fd3..d46f904 100644
          bool has_node = routing_table->has_node(sender_id);
          if (!has_node && !is_hardcoded(sender_addr, sender_port)) { // Exclude seed nodes from routing table
              auto node_that_pinged = std::make_unique<Node>(sender_addr, sender_port);
-@@ -2481,6 +2539,9 @@ void Node::on_map(const std::vector<uint8_t>& buffer, const std::string& sender_
+@@ -2481,6 +2553,9 @@ void Node::on_map(const std::vector<uint8_t>& buffer, const std::string& sender_
      if (sender_id == calculated_node_id) {
          // Save this peer as provider for the key
          add_provider(key, Peer{sender_addr, sender_port});
@@ -167,7 +223,7 @@ index d600fd3..d46f904 100644
      }
      #endif
  }
-@@ -3563,6 +3624,15 @@ bool Node::has_key_cached(const std::string& key) const {
+@@ -3563,6 +3638,15 @@ bool Node::has_key_cached(const std::string& key) const {
  
  //-----------------------------------------------------------------------------
  

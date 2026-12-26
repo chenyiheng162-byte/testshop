@@ -2,7 +2,7 @@ name: escrow-wallet
 # Tests the escrow wallet layer with real Monero wallets on a private regtest chain. Throw-away wallets only.
 on:
   push:
-    branches: [nf/escrow-wallet]
+    branches: [nf/escrow-wallet, nf/e1-escrow-regtest]
   workflow_dispatch:
 permissions:
   contents: read

@@ -191,6 +191,27 @@ int main(int argc, char ** argv) {
     }
     std::cout << "  " << cuts << " power cuts\n";
 
+    // One cut is repaired by the message that is read again. The next one can come before the answer is
+    // stored, so everybody loses power over and over, mostly after a few steps.
+    std::cout << "everybody loses power again and again\n";
+    int again = 0;
+    for(unsigned seed = 1; seed <= (quick ? 5u : 60u); ++seed) for(const Case& test : cases) {
+        if(!mine()) continue;
+        context = std::string(test.name) + ", power cuts with seed " + std::to_string(seed);
+        World world;
+        std::mt19937 random { seed };
+        Order order = world.order("order-1", test.mode, test.goal);
+        order.after_round = [&] {
+            for(auto& p : world.parties) if(!p->power.cut_at) p->power.cut_at = p->power.events + 1 + static_cast<int>(random() % (1 + random() % 60));
+        };
+        order.after_round();
+        const std::string problem = run(order, world.buyer(), world.seller(), world.arbiter(), 900);
+        check(problem.empty(), problem);
+        if(problem.empty()) world.check_money(test.goal);
+        for(auto& p : world.parties) again += p->restarts;
+    }
+    std::cout << "  " << again << " power cuts\n";
+
     std::cout << "messages lost, repeated and out of order\n";
     int lost = 0, doubled = 0;
     for(unsigned seed = 1; seed <= (quick ? 3u : 20u); ++seed) for(const Case& test : cases) {

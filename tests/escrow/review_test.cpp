@@ -308,9 +308,17 @@ static void flood() {
     seller.escrow->poll();
     buyer.escrow->poll(); // the accept arrives, the setup starts
     buyer.escrow->poll();
+    // The fake wallets only make short messages, so this long one is made here
+    EscrowEnvelope e;
+    e.message.order_id = order.id; e.message.type = "note"; e.message.payload = std::string(ESCROW_CHUNK_SIZE, 'p');
+    e.message.terms_hash = escrow_negotiation_hash(buyer.record(order.id).terms);
+    e.message.sender_id = "buyer"; e.recipient_id = "seller";
+    e.signature = buyer.identity->sign(escrow_signing_text(e));
+    const auto parts = escrow_split(escrow_seal(seller.identity->public_key(), "seller", escrow_envelope_to_json(e).dump()), box, "t", "x", escrow_secret(buyer.record(order.id).terms));
+    check(parts.size() > 1, "a message in several parts");
+    for(const auto& value : parts) dht.store(value);
     auto& keys = dht.mail[box];
-    const auto part = std::find_if(keys.begin(), keys.end(), [&](const std::string& key) { return escrow_chunk(dht.values[key]).value().count > 1; });
-    check(part != keys.end(), "a message in several parts");
+    const auto part = keys.end() - 1;
     const std::string last = *part;
     keys.erase(part);
     seller.escrow->poll();
@@ -324,6 +332,8 @@ static void flood() {
     check(stored("owner = ''") <= 40, "a limited part of the flood is kept");
     check(stored("owner = 'order-1@buyer'") == half, "and all of the real message");
     dht.mail[box].push_back(last);
+    seller.escrow->poll();
+    check(stored("owner = 'order-1@buyer'") == 0, "the message is read once it is complete");
     order.goal = Goal::Release;
     const std::string problem = world.play(order);
     check(problem.empty(), problem);

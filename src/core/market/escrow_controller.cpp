@@ -361,7 +361,8 @@ EscrowSessionPort& EscrowController::session(const Row& row) {
     auto port = factory(row.terms, row.role, row.blob.empty() ? std::string() : base64_decode(row.blob), persist);
     if(!port) throw std::runtime_error("cannot open the escrow wallet");
     if(!row.blob.empty()) { // queue what a crash may have swallowed; known messages are skipped
-        for(const auto& message : port->resend()) queue(row, message);
+        std::string error; // all or nothing: a message with a part missing would count as known
+        if(!transaction([&] { for(const auto& message : port->resend()) queue(row, message); }, &error)) throw std::runtime_error(error);
     }
     return *(sessions[ref] = std::move(port));
 }

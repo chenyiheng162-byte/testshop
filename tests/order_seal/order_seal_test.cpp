@@ -61,10 +61,12 @@ int main() {
             for(size_t i = 0; i < items; i++) order["items"].push_back({ {"listing_key", std::string(64, 'a')}, {"quantity", 1}, {"seller_id", std::string(95, '5')} });
             return order;
         };
+        const auto monero_sized = [](const std::string&) { return std::string(93, 's'); }; // the RSA one used elsewhere here is much longer
         auto fits = big(10, 470), too_big = big(10, 940);
         const auto before = too_big;
-        CHECK(order_seal::seal(fits, users["seller"].public_key, signer_of("buyer")).empty());
-        CHECK(!order_seal::seal(too_big, users["seller"].public_key, signer_of("buyer")).empty());
+        CHECK(order_seal::seal(fits, users["seller"].public_key, monero_sized).empty());
+        std::printf("10 items and a long note: %zu bytes\n", fits.dump().size());
+        CHECK(!order_seal::seal(too_big, users["seller"].public_key, monero_sized).empty());
         CHECK(too_big == before);
     }
 

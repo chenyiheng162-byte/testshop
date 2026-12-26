@@ -1,17 +1,17 @@
-name: escrow-tor
-# Fork only. Whole escrow orders over the real Tor network, see tests/escrow_tor/lab.py. Throw-away wallets on a private chain.
+name: escrow-i2p
+# Fork only. Whole escrow orders over the real I2P network, see tests/escrow_i2p/lab.py. Throw-away wallets on a private chain.
 on:
   push:
-    branches: [nf/escrow-tor]
+    branches: [nf/escrow-i2p]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: escrow-tor
+  group: escrow-i2p
   cancel-in-progress: true
 env:
   LIB_RUN: 51980752948 # escrow-real-flow: libmonero-cpp built from the pinned commit, and the official monerod
-  PKGS: tor build-essential cmake pkg-config ccache python3 libssl-dev libsqlite3-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libnorm-dev libhidapi-dev libusb-1.0-0-dev libudev-dev libprotobuf-dev protobuf-compiler nettle-dev libevent-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev
+  PKGS: build-essential cmake pkg-config ccache python3 libssl-dev libsqlite3-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libnorm-dev libhidapi-dev libusb-1.0-0-dev libudev-dev libprotobuf-dev protobuf-compiler nettle-dev libevent-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -25,11 +25,11 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .ccache
-          key: escrow-tor-ccache-${{ github.run_id }}
+          key: escrow-i2p-ccache-${{ github.run_id }}
           restore-keys: escrow-tor-ccache-
       - id: lib
         uses: actions/cache@v4
-        with: { path: prebuilt, key: "escrow-tor-prebuilt-51980752948" }
+        with: { path: prebuilt, key: "escrow-i2p-prebuilt-51980752948" }
       - if: steps.lib.outputs.cache-hit != 'true'
         uses: actions/download-artifact@v4
         with: { name: real-flow-bin, path: prebuilt, run-id: "${{ env.LIB_RUN }}", github-token: "${{ github.token }}" }
@@ -50,29 +50,33 @@ jobs:
           LD_LIBRARY_PATH=lab lab/neroshopd --version
           tar cf lab.tar lab
       - uses: actions/upload-artifact@v4
-        with: { name: tor-lab-bin, path: lab.tar, retention-days: 3 }
+        with: { name: i2p-lab-bin, path: lab.tar, retention-days: 3 }
   order:
     name: "${{ matrix.s }} r${{ matrix.r }}"
     needs: build
     runs-on: ubuntu-22.04
-    timeout-minutes: 75
+    timeout-minutes: 130
     strategy:
       fail-fast: false
-      max-parallel: 6 # leaves room for the other workflows of the account
+      max-parallel: 4 # leaves room for the other workflows of the account
       matrix:
         r: [1]
-        s: [release_2of3, dispute_2of3, refund_2of2, freeze_seller, restart_seller, cut_buyer, long_cut_buyer, node_down]
+        s: [hello, refund_2of2, release_2of3, dispute_2of3, restart_seller]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: tor-lab-bin }
-      - run: sudo apt-get update -q && sudo apt-get install -yq $PKGS > /dev/null; sudo systemctl stop tor || true
+        with: { name: i2p-lab-bin }
+      - run: sudo apt-get update -q && sudo apt-get install -yq $PKGS > /dev/null
+      - name: i2pd
+        run: |
+          sudo add-apt-repository -y ppa:purplei2p/i2pd > /dev/null; sudo apt-get install -yq i2pd > /dev/null; sudo systemctl disable --now i2pd || true
+          i2pd --version; ls -d /usr/share/i2pd/certificates /var/lib/i2pd/certificates || true
       - name: ${{ matrix.s }}
         run: |
           tar xf lab.tar; sudo mkdir -p /opt; sudo cp -a lab /opt/lab
-          sudo timeout -k 30 4200 python3 tests/escrow_tor/lab.py ${{ matrix.s }} /opt/lab /tmp/out 2>&1 | tee lab.out; exit ${PIPESTATUS[0]}
+          sudo timeout -k 30 7200 python3 tests/escrow_i2p/lab.py ${{ matrix.s }} /opt/lab /tmp/out 2>&1 | tee lab.out; exit ${PIPESTATUS[0]}
       - if: always()
         run: grep -h '^RESULT' lab.out >> "$GITHUB_STEP_SUMMARY" || true; sudo cp lab.out /tmp/out/; sudo chmod -R a+rX /tmp/out
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "tor-${{ matrix.s }}-r${{ matrix.r }}", path: /tmp/out }
+        with: { name: "i2p-${{ matrix.s }}-r${{ matrix.r }}", path: /tmp/out }

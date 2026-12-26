@@ -7,6 +7,7 @@
 #include "cryptorank/cryptorank.hpp"
 #include "cryptowatch/cryptowatch.hpp"
 #include "fawazahmed0/fawazahmed0.hpp"
+#include "haveno/haveno.hpp"
 #include "kraken/kraken.hpp"
 
 #include "../tools/logger.hpp"
@@ -17,6 +18,7 @@ namespace neroshop {
 //-------------------------------------------------------
 //-------------------------------------------------------
 std::string Converter::json_string ("");
+std::atomic<bool> Converter::prefer_haveno { false };
 //-------------------------------------------------------
 //-------------------------------------------------------
 double Converter::to_kg(double amount, const std::string& unit_name) {
@@ -51,12 +53,18 @@ std::unique_ptr<neroshop::PriceApi> Converter::make_price_source(PriceSource sou
         // Exchanges    
         case PriceSource::Kraken:
             return std::make_unique<KrakenApi>();
+        case PriceSource::Haveno:
+            return std::make_unique<HavenoApi>();
     }
     return nullptr;
 }
 //-------------------------------------------------------
-double Converter::get_price(neroshop::Currency from, neroshop::Currency to) {
-    const std::vector<neroshop::PriceSource> SOURCES_TO_USE{
+void Converter::set_preferred_source(const std::string& source_name) {
+    prefer_haveno = (source_name == "Haveno"); // anything else is "Automatic"
+}
+//-------------------------------------------------------
+std::vector<neroshop::PriceSource> Converter::get_price_sources() {
+    std::vector<neroshop::PriceSource> sources{
         neroshop::PriceSource::CoinMarketCap,
         neroshop::PriceSource::CoinGecko,
         neroshop::PriceSource::CryptoWatch,
@@ -66,10 +74,18 @@ double Converter::get_price(neroshop::Currency from, neroshop::Currency to) {
         neroshop::PriceSource::Fawazahmed0,
         // Exchanges
         neroshop::PriceSource::Kraken,
+        neroshop::PriceSource::Haveno,
     };
-    
+    // The preferred source is asked first. The others are still used when it has no price
+    if(prefer_haveno) {
+        std::rotate(sources.begin(), std::find(sources.begin(), sources.end(), PriceSource::Haveno), sources.end());
+    }
+    return sources;
+}
+//-------------------------------------------------------
+double Converter::get_price(neroshop::Currency from, neroshop::Currency to) {
     double price = 0.0;
-    for (const auto &source : SOURCES_TO_USE) { 
+    for (const auto &source : get_price_sources()) { 
         auto price_source = make_price_source(source);
         auto price_opt = price_source->price(from, to);
         if(price_opt.has_value()) {

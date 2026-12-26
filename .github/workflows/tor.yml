@@ -12,8 +12,6 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - name: Install Qt 5 development headers
         run: |
           sudo apt-get update
@@ -29,8 +27,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - name: Check upstream signatures, then test the recipe offline
         run: |
           contrib/tor/verify-sources.sh

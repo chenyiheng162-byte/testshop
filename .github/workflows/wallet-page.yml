@@ -1,0 +1,26 @@
+name: wallet-page
+# fork only: loads the real wallet page with stand-in context objects, before and after the list change
+on:
+  push:
+    branches: [nf/wallet-page]
+permissions:
+  contents: read
+jobs:
+  page:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ci }
+      - uses: actions/checkout@v4
+        with: { repository: layters/testshop, ref: 5ea9b01b34319ccf08356b6710b59c91bff4dd96, path: ns }
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq python3-pyqt5 python3-pyqt5.qtquick xvfb qml-module-qtquick2 qml-module-qtquick-window2 qml-module-qtquick-controls2 qml-module-qtquick-templates2 qml-module-qtquick-layouts qml-module-qtgraphicaleffects >/dev/null
+      - name: page before the change
+        run: |
+          cd ns && git apply --include=qml/pages/subpages/WalletPage.qml ../ci/stack.patch && cd ..
+          QT_QUICK_BACKEND=software timeout 600 xvfb-run -a /usr/bin/python3 ci/page_test.py ns old
+      - name: page after the change
+        run: |
+          cd ns && git apply ../ci/qml.patch && cd ..
+          QT_QUICK_BACKEND=software timeout 600 xvfb-run -a /usr/bin/python3 ci/page_test.py ns new

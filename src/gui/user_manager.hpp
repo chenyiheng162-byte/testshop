@@ -64,6 +64,7 @@ public:
     Q_INVOKABLE void createOrder(const QString& shipping_address, int payment_option = 0); // PaymentOption
     Q_INVOKABLE QVariantList getOrders() const; // own purchases and incoming sales
 
+    void stopEscrow(); // before the user or the wallet goes away
     // Experimental escrow. The action methods return an empty string or the reason for the failure
     Q_INVOKABLE bool isEscrowEnabled() const; // new escrows can be opened
     Q_INVOKABLE bool isEscrowActive() const;  // enabled, or escrows from before have to be finished
@@ -131,7 +132,6 @@ signals:
 private:
     std::unique_ptr<neroshop::User> _user;
     void startEscrow(); // after login
-    void stopEscrow();
     QString submitEscrow(const QString& order_id, EscrowWorker::Action action);
     std::unique_ptr<EscrowWorker> escrow_worker; // after _user: stopped before the user goes away
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;

@@ -159,7 +159,7 @@ class Node:
 class Monerod:
     def __init__(s): s.p = None; s.lock = threading.Lock(); s.mining = False
     def start(s):
-        s.p = sp.Popen([str(BIN / 'monerod'), '--regtest', '--offline', '--fixed-difficulty', '1', '--non-interactive', '--no-igd', '--no-zmq', '--data-dir', '/tmp/chain',
+        s.p = sp.Popen([str(BIN / 'monerod'), '--regtest', '--keep-fakechain', '--offline', '--fixed-difficulty', '1', '--non-interactive', '--no-igd', '--no-zmq', '--data-dir', '/tmp/chain',
             '--rpc-bind-ip', GATEWAY, '--confirm-external-bind', '--rpc-bind-port', str(RPC), '--p2p-bind-ip', '127.0.0.1', '--log-file', str(OUT / 'monerod.log')], stdout=open(OUT / 'monerod.out', 'ab'), stderr=sp.STDOUT, start_new_session=True)
         need(until(lambda: run('curl', '-fs', '--noproxy', '*', URI + '/get_height').returncode == 0, 60), 'monerod did not start')
     def stop(s): s.p.terminate(); s.p.wait(60)
@@ -222,7 +222,10 @@ def disaster(node):
             T['over'] = time.time(); s.start(); s.open_app(); need(not s.app.ask('start', arbiter=WHO['arbiter']['id'], fee_address=WHO['arbiter']['payout']).get('error'), 'start')
         elif SCENARIO == 'cut_buyer': b.cut(True); time.sleep(OUTAGE); b.cut(False)
         elif SCENARIO == 'node_down':
-            with node.lock: node.stop(); time.sleep(OUTAGE); T['over'] = time.time(); node.start()
+            with node.lock:
+                height = lambda: json.loads(run('curl', '-fs', '--noproxy', '*', URI + '/get_height').stdout)['height']
+                old = height(); node.stop(); time.sleep(OUTAGE); T['over'] = time.time(); node.start()
+                need(height() >= old, f'the chain was lost: {old} -> {height()}')
         T.setdefault('over', time.time()); say('TROUBLE is over')
     except Exception as e: R['error'] = 'LAB: ' + repr(e); traceback.print_exc()
 
@@ -287,7 +290,7 @@ def main():
     # who got what, to the piconero
     node.mining = False; time.sleep(1)
     with node.lock: need('error' not in bank.ask('mine', blocks=11), 'mine')
-    fee = AMOUNT // 200 if KIND == 'dispute' else 0
+    fee = AMOUNT // 200 if THREE else 0   # 0.5% of every 2-of-3 order
     for n in people: n.app.ask('stop')
     got = {n.name: n.app.ask('balance')['balance'] for n in people}
     gain = {'buyer': got['buyer'] - (before['buyer']['balance'] - Node.all['buyer'].spent), 'seller': got['seller'], 'arbiter': got['arbiter']}

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """page_test.py <repo checkout> <old|new>  Loads the real WalletPage.qml with stand-in context objects."""
 import os, sys, pathlib
-from PyQt5.QtCore import QObject, QUrl, QElapsedTimer, QPoint, QPointF, Qt, QVariant, pyqtProperty, pyqtSignal, pyqtSlot, QEventLoop, QTimer
+from PyQt5.QtCore import QMetaObject, Q_ARG, Q_RETURN_ARG, QObject, QUrl, QElapsedTimer, QPoint, QPointF, Qt, QVariant, pyqtProperty, pyqtSignal, pyqtSlot, QEventLoop, QTimer
 from PyQt5.QtGui import QGuiApplication
 from PyQt5.QtQml import qmlRegisterSingletonType
 from PyQt5.QtQuick import QQuickView, QQuickItem
@@ -139,15 +139,24 @@ for n in (0, 3, 2000, 22000):
         pair = rows(5); pair[1] = dict(pair[0], is_incoming=False, is_outgoing=True)
         wallet.data = pair; wallet.transfersChanged.emit(); spin(300)
         s.setProperty("contentY", s.property("originY")); spin(300)
+        def row(i):  # the laid out rows only; released ones can linger among the children
+            lv = find_list(); y = s.property("originY") + 1
+            for _ in range(i):
+                y += QMetaObject.invokeMethod(root, "rowAt", Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", lv), Q_ARG("QVariant", y)).height() + 7
+            return QMetaObject.invokeMethod(root, "rowAt", Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", lv), Q_ARG("QVariant", y))
         def heights():
-            return [int(d.height()) for d in sorted(delegates(find_list()), key=lambda d: d.y())]
-        if heights()[0] != 75: click_chevron()
-        click_chevron()
-        before = heights()
-        wallet.data = list(pair) + rows(6)[5:]; wallet.transfersChanged.emit(); spin(300)
-        print("RESULT %s self-send pair heights before=%s after=%s" % (mode, before[:2], heights()[:2]))
+            return [int(row(0).height()), int(row(1).height())]
+        def click_row(i):
+            area = [a for a in walk(row(i)) if cls(a).startswith("QQuickMouseArea") and a.parentItem() and cls(a.parentItem()).startswith("QQuickText")][-1]
+            QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, area.mapToScene(QPointF(area.width() / 2, area.height() / 2)).toPoint()); spin(300)
         if mode == "new":
-            check("only the opened row of a self-send stays open", before[:2] == [300, 75] and heights()[:2] == [300, 75])
+            if heights()[0] != 75: click_row(0)
+            if heights()[1] != 75: click_row(1)
+            click_row(0)
+            before = heights()
+            wallet.data = list(pair) + rows(6)[5:]; wallet.transfersChanged.emit(); spin(300)
+            print("RESULT %s self-send pair heights before=%s after=%s" % (mode, before, heights()))
+            check("only the opened row of a self-send stays open", before == [300, 75] and heights() == [300, 75])
         wallet.data = []; wallet.transfersChanged.emit(); spin(100)
         check("cleared list is empty at the top", lv.property("count") == 0 and s.property("contentY") <= 0)
     root.setProperty("open", False); spin(300)

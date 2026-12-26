@@ -3,6 +3,7 @@ import QtQuick.Controls 2.12
 
 Item {
     property bool open: false
+    function rowAt(list, y) { return list.itemAt(0, y) }
     Loader {
         anchors.fill: parent
         active: parent.open

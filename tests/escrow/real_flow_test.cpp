@@ -335,7 +335,8 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
 
     // Who got what
     std::vector<uint64_t> gain(3, 0);
-    const uint64_t fee = ruling ? ARBITER_FEE : 0, back = scenario.what == Scenario::Surplus ? SURPLUS : 0;
+    // Every 2-of-3 order that was paid in full pays the arbiter, however it ends. A short deposit goes back without a fee
+    const uint64_t fee = scenario.mode == THREE && scenario.what != Scenario::ShortRefund ? ARBITER_FEE : 0, back = scenario.what == Scenario::Surplus ? SURPLUS : 0;
     const uint64_t share = scenario.what == Scenario::ShortRefund ? AMOUNT - SHORT : AMOUNT;
     gain[to_buyer ? BUYER : SELLER] = share - fee - network_fee;
     gain[BUYER] += back;

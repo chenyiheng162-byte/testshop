@@ -14,6 +14,7 @@
 #include <iostream>
 
 namespace neroshop {
+namespace db { class Sqlite3; }
 class Backend : public QObject { // This class was created for storing utility functions and backend implementations // Maybe I should rename this to BackendTools?
     Q_OBJECT
 public:
@@ -120,6 +121,7 @@ signals:
     //void categoryProductCountChanged();//(int category_id);
     //void searchResultsChanged();
 private:
+    int finishLogin(WalletManager* wallet_manager, UserManager* user_manager, db::Sqlite3* database);
 };
 }
 #endif

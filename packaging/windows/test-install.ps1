@@ -69,7 +69,7 @@ if (!(Start-Client 'default')) {
     # CI machines have no GPU. Record whether Qt's software renderer works.
     $env:QT_QUICK_BACKEND = 'software'
     if (!(Start-Client 'software')) { $failures += 'the client did not start' }
-    else { $failures += 'the client only started with QT_QUICK_BACKEND=software' }
+    else { Note 'NOTE: no usable OpenGL here, the client only started with QT_QUICK_BACKEND=software' }
 }
 
 Set-Content "$dir\untouched.txt" 'User file'

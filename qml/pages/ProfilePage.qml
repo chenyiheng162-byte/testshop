@@ -38,7 +38,7 @@ Page {
             
             onAccepted: {
                 console.log("Ok clicked")
-                if(commentTextArea.text.length > 0 && rateButtonGroup.checkedButton != null) {
+                if(!User.rating && commentTextArea.text.length > 0 && rateButtonGroup.checkedButton != null) {
                     User.rateSeller(userModel.monero_address, rateButtonGroup.checkedButton.buttonValue, commentTextArea.text)
                     commentTextArea.text = "" // clear message after sending it
                     rateButtonGroup.checkedButton = null
@@ -137,6 +137,7 @@ Page {
                         Layout.fillWidth: true
                         implicitHeight: 40
                         text: "Rate"
+                        enabled: !User.rating
                         background: Rectangle {
                             color: "#e0e0c0"//"#e0e0e0"
                             radius: 18
@@ -268,11 +269,16 @@ Page {
             closePolicy: Popup.NoAutoClose | Popup.CloseOnEscape
             focus: true // The Popup will receive focus when it is shown
             
-            onAccepted: {
-                console.log("Ok clicked")
-                if(messageTextArea.text.length > 0) {
-                    User.sendMessage(userModel.monero_address, messageTextArea.text, userModel.public_key)
-                    messageTextArea.text = "" // clear message after sending it
+            property bool pending: false
+            onClosed: pending = false
+            Connections {
+                target: User
+                function onMessageSubmitted(ok) {
+                    if (!messageDialog.pending) return
+                    messageDialog.pending = false
+                    if (!ok) return
+                    messageTextArea.text = ""
+                    messageDialog.accept()
                 }
             }
             onRejected: {
@@ -368,6 +374,7 @@ Page {
                         Layout.fillWidth: true
                         implicitHeight: 40
                         text: "Send"
+                        enabled: !User.sendingMessage
                         background: Rectangle {
                             color: "#e0c0e0"//"#e0e0e0"
                             radius: 18
@@ -384,7 +391,12 @@ Page {
                             cursorShape: Qt.PointingHandCursor
                         }
                         onClicked: {
-                            messageDialog.accept()
+                            if (!messageTextArea.text.length) {
+                                messageDialog.accept()
+                                return
+                            }
+                            messageDialog.pending = User.sendMessage(userModel.monero_address,
+                                messageTextArea.text, userModel.public_key)
                         }
                     }
                 }
@@ -408,6 +420,7 @@ Page {
                     anchors.fill: parent
                     TextArea {
                         id: messageTextArea
+                        readOnly: messageDialog.pending
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         wrapMode: Text.Wrap

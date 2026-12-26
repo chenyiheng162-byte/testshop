@@ -1,7 +1,7 @@
 #include "cryptowatch.hpp"
 
 #if defined(NEROSHOP_USE_QT)
-#include <QEventLoop>
+#include "../price_reply.hpp"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -43,15 +43,9 @@ std::optional<double> CryptoWatchApi::price(neroshop::Currency from, neroshop::C
     #if defined(NEROSHOP_USE_QT)
     const QString BASE_URL{QStringLiteral("https://billboard.service.cryptowat.ch/"
                                       "markets?sort=price&onlyBaseAssets=%1&onlyQuoteAssets=%2")};
-    QNetworkAccessManager manager;
-    QEventLoop loop;
-    QObject::connect(&manager, &QNetworkAccessManager::finished, &loop, &QEventLoop::quit);
-
     const QUrl url(BASE_URL.arg(QString::fromStdString(idFrom), QString::fromStdString(idTo)));
-    auto reply = manager.get(QNetworkRequest(url));
-    loop.exec();
     QJsonParseError error;
-    const auto json_doc = QJsonDocument::fromJson(reply->readAll(), &error);
+    const auto json_doc = QJsonDocument::fromJson(neroshop::requestPrice(url, cancelled), &error);
     if (error.error != QJsonParseError::NoError) {
         return std::nullopt;
     }

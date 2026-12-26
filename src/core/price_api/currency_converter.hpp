@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 #endif
 
+#include <atomic>
 #include <vector>
 #include <algorithm>
 #include <map>
@@ -33,6 +34,7 @@ public:
     static std::vector<std::string> get_currency_list();
     static int get_currency_decimals(const std::string& currency);
     static double get_xmr_price(const std::string& currency);
+    static double get_xmr_price(const std::string& currency, const std::atomic_bool *cancelled);
 
     static double get_price(neroshop::Currency from, neroshop::Currency to);
     

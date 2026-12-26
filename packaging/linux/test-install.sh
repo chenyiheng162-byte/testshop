@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Install the package in a clean ubuntu:22.04 container, start both programs and
-# remove it again. Needs Docker. The programs run with --network none, so nothing
+# Install the package in a clean Ubuntu container, start both programs and
+# remove it again. NEROSHOP_TEST_IMAGE picks the release the package was built on. Needs Docker. The programs run with --network none, so nothing
 # reaches the Tor network or other nodes.
 set -euo pipefail
 [[ $# == 2 ]] || { echo "Usage: $0 package.deb output-dir" >&2; exit 1; }
@@ -10,10 +10,11 @@ out=$(realpath "$2")
 chmod 0777 "$out"
 here=$(cd "$(dirname "$0")" && pwd)
 tag=neroshop-test-$$
+image=${NEROSHOP_TEST_IMAGE:-ubuntu:22.04}
 trap 'docker rm -f "$tag" >/dev/null 2>&1; docker rmi -f "$tag:installed" "$tag:tools" >/dev/null 2>&1 || true' EXIT
 
 echo '== install (apt, no recommended packages)'
-docker run --name "$tag" -v "$deb:/tmp/neroshop.deb:ro" -e DEBIAN_FRONTEND=noninteractive ubuntu:22.04 bash -euc '
+docker run --name "$tag" -v "$deb:/tmp/neroshop.deb:ro" -e DEBIAN_FRONTEND=noninteractive "$image" bash -euc '
     apt-get update -qq
     apt-get install -y -qq --no-install-recommends /tmp/neroshop.deb >/dev/null
     useradd -m tester

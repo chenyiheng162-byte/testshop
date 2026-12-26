@@ -23,7 +23,17 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+; neroshopd and tor keep running after the client is closed and lock their files.
+; Stop the programs that run from the install folder, and only those. Sysnative is
+; the 64-bit PowerShell, the 32-bit one cannot read the path of a 64-bit process.
+!macro StopPrograms
+  System::Call 'kernel32::SetEnvironmentVariable(t "NEROSHOP_DIR", t "$INSTDIR")'
+  nsExec::Exec `"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$p = Get-Process neroshop, neroshopd, tor -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and $$_.Path.StartsWith($$env:NEROSHOP_DIR + '\', 'OrdinalIgnoreCase') }; if ($$p) { $$p | Stop-Process -Force; $$p | Wait-Process -Timeout 15 }"`
+  Pop $0
+!macroend
+
 Section "neroshop"
+  !insertmacro StopPrograms
   SetShellVarContext current
   SetRegView 64
   SetOutPath "$INSTDIR"
@@ -38,6 +48,7 @@ Section "neroshop"
 SectionEnd
 
 Section "Uninstall"
+  !insertmacro StopPrograms
   SetShellVarContext current
   SetRegView 64
   SetOutPath "$TEMP"

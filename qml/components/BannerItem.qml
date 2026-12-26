@@ -4,11 +4,13 @@ Item {
     id: root
 
     default property alias content: container.data
+    // The software renderer draws no ShaderEffect: show the banner without rounded corners there.
+    readonly property bool software: GraphicsInfo.api === GraphicsInfo.Software
 
     Item {
         id: container
-        visible: false
-        layer.enabled: true
+        visible: root.software
+        layer.enabled: !root.software
         anchors.fill: root.visible ? parent : undefined
     }
 
@@ -21,6 +23,7 @@ Item {
     }
 
     ShaderEffect {
+        visible: !root.software
         property var source: container
         property var maskSource: mask
 

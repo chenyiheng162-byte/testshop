@@ -62,5 +62,7 @@ blocked, screenshot, close, silent uninstall.
 The hosted runners have no OpenGL 2.0. Qt Quick would only show a "Failed to
 create OpenGL context" box there, so the client switches to Qt's software
 renderer on such machines (virtual machines without 3D acceleration too).
-Graphical effects are not drawn by that renderer. The install test also creates
+Graphical effects are not drawn by that renderer, so banners have square
+corners there. The installer and the uninstaller stop neroshop, neroshopd and
+tor if they run from the install folder. The install test also creates
 a throwaway wallet and account.

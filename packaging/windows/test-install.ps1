@@ -102,15 +102,27 @@ function Start-Client($label) {
     }
     Start-Sleep 15
     $left = Get-Process neroshopd, tor -ErrorAction SilentlyContinue
+    # They stay running on purpose here: the upgrade and the uninstall below have to cope.
     Note "${label}: processes left after closing the client: $(($left.ProcessName -join ', '))"
-    $left | Stop-Process -Force
-    Start-Sleep 3
     return [bool]$result
 }
 
 # No environment variables: the client has to cope with a machine without OpenGL by itself.
 if (!(Start-Client 'default')) { $failures += 'the client did not start' }
 
+function Installed-Processes { @(Get-Process neroshop, neroshopd, tor -ErrorAction SilentlyContinue | Where-Object Path -like "$dir\*") }
+
+# Install over the running programs, as an upgrade would.
+Note "before the upgrade: $((Installed-Processes).ProcessName -join ', ')"
+$p = Start-Process $Setup -ArgumentList '/S' -Wait -PassThru
+Note "upgrade: exit code $($p.ExitCode), still running: $((Installed-Processes).ProcessName -join ', ')"
+if ($p.ExitCode -or (Installed-Processes).Count) { $failures += 'upgrade over the running programs failed' }
+
+# Uninstall while the daemon and tor run.
+Start-Process "$dir\neroshopd.exe" -WorkingDirectory $dir
+Start-Sleep 20
+Note "before the uninstall: $((Installed-Processes).ProcessName -join ', ')"
+if (!(Installed-Processes).Count) { $failures += 'neroshopd did not start after the upgrade' }
 Set-Content "$dir\untouched.txt" 'User file'
 $p = Start-Process "$dir\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
 Start-Sleep 10

@@ -1,0 +1,51 @@
+name: y2-gui3
+on:
+  push:
+    branches: [nf/y2-gui3]
+permissions:
+  contents: read
+jobs:
+  gui:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 200
+    steps:
+      - name: packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libcurl4-openssl-dev tor pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev python3 ccache bison flex libnorm-dev qtdeclarative5-dev qml-module-qt-labs-platform qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtquick-window2 qml-module-qtgraphicaleffects qml-module-qtquick2 qttools5-dev-tools >/dev/null
+      - uses: actions/checkout@v4
+        with: { path: ns, ref: "nf/y2-main", fetch-depth: 0 }
+      - name: submodules
+        working-directory: ns
+        run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - name: expat and unbound
+        run: |
+          mkdir dl; cd dl
+          curl -fsSLO https://github.com/libexpat/libexpat/releases/download/R_2_4_8/expat-2.4.8.tar.bz2 && tar xf expat-2.4.8.tar.bz2
+          curl -fsSLO https://www.nlnetlabs.nl/downloads/unbound/unbound-1.22.0.tar.gz && tar xf unbound-1.22.0.tar.gz
+          (cd expat-2.4.8 && ./configure --enable-static --disable-shared >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          (cd unbound-1.22.0 && ./configure --with-libexpat=/usr --with-ssl=/usr --enable-static-exe >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          sudo ldconfig
+      - name: monero and external libraries
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          cd ns/external/monero-cpp/external/monero-project
+          make release-static -j4 > /tmp/monero.log 2>&1 || { grep -n 'error\|Error' /tmp/monero.log | head -40; tail -40 /tmp/monero.log; exit 1; }
+          cd $GITHUB_WORKSPACE/ns/external; (cmake . && (make -j4 || make)) > /tmp/external.log 2>&1 || { tail -30 /tmp/external.log; exit 1; }
+      - name: build and start the GUI of each variant
+        run: |
+          export PATH=/usr/lib/ccache:$PATH; mkdir -p logs ns/build ~/.config; cd ns
+          for v in main m370 m371 m372 mall; do
+            git checkout -q origin/nf/y2-$v; echo "== $v $(git rev-parse --short HEAD)"
+            (cd build && cmake .. -DNEROSHOP_BUILD_GUI=ON > ../../logs/cmake-$v.log 2>&1 && make -j4 neroshop neroshopd > ../../logs/make-$v.log 2>&1) || { echo "RESULT $v build failed"; grep error ../logs/make-$v.log | head; continue; }
+            g=$(find $PWD/build -name neroshop -type f -perm -u+x | head -1); echo "RESULT $v built $g"
+            for i in 1 2 3; do
+              rm -rf ~/.config/neroshop
+              (cd $(dirname $g) && ls neroshopd >/dev/null && sudo unshare -n sudo -u $USER env HOME=$HOME QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software timeout -s INT -k 5 30 ./neroshop > $GITHUB_WORKSPACE/logs/gui-$v-$i.log 2>&1); c=$?; pkill -u $USER neroshopd 2>/dev/null; pkill -u $USER tor 2>/dev/null
+              echo "RESULT $v gui run $i exit $c (124 = still running after 30 s) qml_errors=$(grep -ciE 'qml.*(error|is not a type|not installed)|TypeError|ReferenceError' $GITHUB_WORKSPACE/logs/gui-$v-$i.log)"; tail -8 $GITHUB_WORKSPACE/logs/gui-$v-$i.log
+            done
+          done
+        shell: bash {0}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: gui-logs, path: logs }

@@ -425,6 +425,19 @@ int main(int argc, char ** argv) {
     }
     std::cout << "  " << lost << " lost, " << doubled << " repeated\n";
 
+    context = "failed transaction";
+    {
+        World world;
+        Order order = world.order("order-1", EscrowMode::TwoOfThree, Goal::RuleForBuyer);
+        order.deposit = [](const std::string&, uint64_t) {}; // not paid yet
+        run(order, world.buyer(), world.seller(), world.arbiter(), 12);
+        const int open = world.open_wallets;
+        Party& buyer = world.buyer();
+        buyer.power.cut_at = buyer.power.events + 1;
+        check(open == 3 && !buyer.escrow->offer("order-2", AMOUNT, EscrowMode::TwoOfTwo, "seller", {}, 1790000000).empty(), "the offer was not stored");
+        check(world.open_wallets == open, "the wallets of other orders stay open");
+    }
+
     context = "wallet file";
     {
         World world;

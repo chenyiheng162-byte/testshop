@@ -21,7 +21,7 @@ Cart::~Cart() {
 }
 ////////////////////
 ////////////////////
-static nlohmann::json get_listing_object(const std::string& listing_key) {
+static nlohmann::json fetch_listing(const std::string& listing_key) {
     neroshop::Client * client = neroshop::Client::get_main_client();
     
     // Get the value of the corresponding key from the DHT
@@ -65,6 +65,7 @@ static nlohmann::json get_listing_object(const std::string& listing_key) {
 ////////////////////
 ////////////////////
 void Cart::load(const std::string& user_id) {
+    listing_names.clear();
     neroshop::db::Sqlite3 * database = neroshop::get_client_database();
     if(!database) throw std::runtime_error("database is NULL");
     // Set the cart's id
@@ -224,10 +225,55 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
     return CartError::Ok;
 }
 ////////////////////
-void Cart::remove(const std::string& user_id, const std::string& listing_key, int quantity) {
-    neroshop::db::Sqlite3 * database = neroshop::get_client_database();
-    if(!database) throw std::runtime_error("database is NULL");
-    
+bool Cart::remove(const std::string& user_id, const std::string& listing_key, int quantity) {
+    if (user_id.empty() || user_id != owner_id || quantity <= 0) return false;
+    const auto index = get_listing_index(listing_key);
+    if (index >= contents.size()) return false;
+    const auto current = contents[index].quantity;
+    if (static_cast<unsigned int>(quantity) > current) return false;
+
+    auto* db = get_client_database();
+    if (!db) return false;
+    const auto cart_id = id.empty()
+        ? db->get_text_params("SELECT uuid FROM cart WHERE user_id = ?1", {user_id}) : id;
+    if (cart_id.empty()) return false;
+
+    // Change only the row the buyer saw. Leave memory intact on a stale or failed write.
+    const auto remaining = current - quantity;
+    const std::string where = " WHERE cart_id = ?1 AND listing_key = ?2 AND quantity = ?3"
+                              " AND EXISTS (SELECT 1 FROM cart WHERE uuid = ?1 AND user_id = ?4)";
+    std::vector<std::string> params{cart_id, listing_key, std::to_string(current), user_id};
+    if (remaining) params.push_back(std::to_string(remaining));
+    const auto sql = (remaining ? "UPDATE cart_item SET quantity = ?5" : "DELETE FROM cart_item") + where;
+    if (db->execute_params(sql, params) != SQLITE_OK || sqlite3_changes(db->get_handle()) != 1) return false;
+
+    if (remaining) {
+        contents[index].quantity = remaining;
+    } else {
+        listing_names.erase(listing_key);
+        contents.erase(contents.begin() + index);
+    }
+    return true;
+}
+
+// Reuse the name already fetched on add or login. Viewing the cart and removing
+// a delisted product must not depend on another network request.
+nlohmann::json Cart::get_listing_object(const std::string& key) {
+    auto listing = fetch_listing(key);
+    if (listing.contains("product") && listing["product"].contains("name") &&
+        listing["product"]["name"].is_string()) {
+        for (auto it = listing_names.begin(); it != listing_names.end();) {
+            if (in_cart(it->first)) ++it;
+            else it = listing_names.erase(it);
+        }
+        listing_names[key] = listing["product"]["name"].get<std::string>();
+    }
+    return listing;
+}
+
+std::string Cart::get_listing_name(const std::string& key) const {
+    const auto it = listing_names.find(key);
+    return it == listing_names.end() ? std::string{} : it->second;
 }
 ////////////////////
 void Cart::empty() {
@@ -236,6 +282,7 @@ void Cart::empty() {
     if(!database) throw std::runtime_error("database is NULL");
     database->execute_params("DELETE FROM cart_item WHERE cart_id = $1;", { this->id });
     contents.clear();
+    listing_names.clear();
 }
 ////////////////////
 void Cart::change_quantity(const std::string& user_id, const std::string& listing_key, int quantity) {

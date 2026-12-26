@@ -1,3 +1,12 @@
+> **复查更正（2026-12-26 11:1x UTC）**
+> - `claude/ns-1226-370-windows` 里提交了没解完的冲突标记（sam_client.cpp），**不要用**；改用 `claude/ns-1226-370-windows-r2`。
+> - replies / haveno 请用 `claude/ns-replies-v2`、`claude/ns-haveno-price-v2`（旧分支有提交的提交者是默认身份）。
+> - 上游 main 已是 5ea9b01。
+> - #372 × reservation 的冲突已解：`claude/ns-1226-reservation-r2`（#372 + reservation）。
+> - debounce 已做离屏组件测试（打桩，不是整个界面）：备稿打字 6 个字符只查 1 次，main 每个字符查一次。
+> - readme：v0.0.3 归档的目录名、文件名、apt 包名已核对；AppImage 没实际启动。
+> 详情见 cloud-relay 分支 claude/review-1226 的 REVIEW.md。
+
 # neroshop 备稿核查（2026-12-26 UTC，云端无人值守）
 
 ## 结论

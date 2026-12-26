@@ -239,7 +239,7 @@ Off by default. **Do not use it with money you cannot afford to lose.** Monero i
 To switch it on, set `"experimental_escrow": true` in `settings.json`. For 2-of-3 orders everybody also has to agree on the same arbiter there: `"escrow_arbiter": { "id": "<user id>", "fee_address": "<Monero address>" }`. The escrow buttons are on the Orders page.
 
 - 2-of-2 (buyer and seller): if either side disappears or loses its wallet, the money is locked forever. There is no time-out, and nobody can recover it.
-- 2-of-3 (with an arbiter): any two participants can move the money. Only accept an arbiter you trust. The arbiter gets 0.5%, and only for a ruling.
+- 2-of-3 (with an arbiter): any two participants can move the money. Only accept an arbiter you trust. The arbiter gets 0.5% of every order that was paid in full, also of a release or a refund. It is taken out of the escrow.
 - Release, refund and ruling cannot be taken back. Whoever receives the money pays the network fee.
 - The seed of your main wallet does not restore an escrow wallet. Neroshop shows a separate seed before it shows the address to pay; write it down. There is no screen for restoring it yet. Never put back an older copy of an escrow wallet file: signing twice from the same state can expose a key.
 - Pay the exact amount, once, and only while the order shows the address.

@@ -79,14 +79,16 @@ static void second_accept() {
         check(escrow_negotiation_hash(r.terms) == escrow_negotiation_hash(agreed), "the terms stay as agreed");
         const std::string problem = world.play(order); // release, refund and dispute all go on
         check(problem.empty(), problem);
-        if(problem.empty()) world.check_money(test.goal);
+        if(problem.empty()) world.check_money(test.goal, test.mode);
     }
 }
 
-static EscrowMessage offer_of(const EscrowTerms& terms) {
+static EscrowMessage offer_of(const EscrowTerms& terms, const json& fee_always = true) {
     EscrowMessage offer;
     offer.order_id = terms.order_id; offer.type = "offer"; offer.terms_hash = escrow_negotiation_hash(terms);
-    offer.payload = escrow_terms_to_json(terms).dump();
+    json payload = escrow_terms_to_json(terms);
+    if(!fee_always.is_null()) payload["arbiter_fee_always"] = fee_always;
+    offer.payload = payload.dump();
     return offer;
 }
 
@@ -124,6 +126,23 @@ static void bad_terms() {
     check(!offered("t5", [](EscrowTerms& t) { t.buyer_refund = t.arbiter_fee_address; }), "one address for two parties");
     check(!offered("t6", [](EscrowTerms& t) { t.arbiter_id = t.seller_id; }), "the seller as arbiter");
     check(!offered("t7", [](EscrowTerms& t) { t.created_at = 0; }), "no date");
+
+    // Another fee rule than ours, or none named: shown with the reason, and nobody can accept it
+    for(const json& rule : { json(true), json(false), json() }) for(EscrowMode mode : { EscrowMode::TwoOfTwo, EscrowMode::TwoOfThree }) {
+        const std::string id = "rule-" + rule.dump() + (mode == EscrowMode::TwoOfTwo ? "-2" : "-3");
+        const EscrowTerms terms = terms_of(id, "buyer", mode);
+        world.dht.orders[id] = { { terms.buyer_id, terms.seller_id, terms.amount } };
+        deliver(world.dht, *world.buyer().identity, *world.seller().identity, offer_of(terms, rule));
+        world.seller().escrow->poll();
+        const EscrowRecord r = world.seller().record(id);
+        const bool ours = rule == json(true);
+        check(r.stage == "offered" && r.arbiter_fee_always == ours && r.error.empty() == ours, "the seller sees the rule of " + id);
+        check(world.seller().escrow->accept(id).empty() == ours, "only our rule is accepted, " + id);
+        check(world.seller().record(id).stage == (ours ? "waiting" : "offered") || (ours && mode == EscrowMode::TwoOfTwo), "stage of " + id);
+        if(!ours) continue;
+        world.arbiter().escrow->poll();
+        if(mode == EscrowMode::TwoOfThree) check(world.arbiter().record(id).arbiter_fee_always, "the arbiter sees it too");
+    }
 
     // An accept that the session would refuse does not reach the buyer's terms
     EscrowTerms bad = world.buyer().record("fair").terms;
@@ -199,7 +218,8 @@ static void same_order_id() {
     check(world.buyer().escrow->approve_release(id).empty(), "the buyer releases");
     check(seller.request_refund(other).empty(), "Mallory is refunded");
     rounds(world, 12);
-    check(world.chain.paid == std::map<std::string, uint64_t> { { "payout-seller", AMOUNT - world.chain.fee }, { "payout-mallory", AMOUNT - world.chain.fee } }, "each escrow paid the right party");
+    check(world.chain.paid == std::map<std::string, uint64_t> { { "payout-seller", AMOUNT - AMOUNT / 200 - world.chain.fee },
+        { "payout-mallory", AMOUNT - AMOUNT / 200 - world.chain.fee }, { "payout-arbiter", 2 * (AMOUNT / 200) } }, "each escrow paid the right party");
     for(auto& party : world.parties) for(const auto& r : party->escrow->list()) check(r.finished && r.status.alarm.empty() && r.error.empty(), party->file + ": " + r.ref + " " + r.status.alarm + r.error);
     check(!world.chain.nonce_reused(), "no nonce was used twice");
 }
@@ -337,7 +357,7 @@ static void flood() {
     order.goal = Goal::Release;
     const std::string problem = world.play(order);
     check(problem.empty(), problem);
-    if(problem.empty()) world.check_money(Goal::Release);
+    if(problem.empty()) world.check_money(Goal::Release, order.mode);
 
     // Offers for orders that do not exist, then offers for many real orders of one buyer
     for(int i = 0; i < 30; ++i) deliver(dht, mallory, *seller.identity, offer_of(terms_of("none-" + std::to_string(i), "mallory", EscrowMode::TwoOfTwo)));
@@ -392,7 +412,7 @@ static void long_absence() {
         }
         if(!problem.empty()) problem = run(order, world.buyer(), world.seller(), world.arbiter());
         check(problem.empty(), problem);
-        if(problem.empty()) world.check_money(test.goal);
+        if(problem.empty()) world.check_money(test.goal, test.mode);
     }
     context = "40 days, nobody there";
     {
@@ -451,7 +471,7 @@ static void switched_off() {
         check(world.buyer().escrow->list().size() == 1 && world.buyer().escrow->has_ongoing(), "it is still shown");
         const std::string problem = world.play(order);
         check(problem.empty(), problem);
-        if(problem.empty()) world.check_money(test.goal);
+        if(problem.empty()) world.check_money(test.goal, test.mode);
     }
     context = "switched off, new escrows";
     World world;

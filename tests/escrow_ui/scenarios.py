@@ -5,14 +5,18 @@ ORDER_ID = "6f1c2a9e-3b7d-4c55-9a1e-8d2f4b6c7e90"
 ARBITER = "888tNkZrPN6JsEgekjMnABU4TBzc2Dt29EPAvkRxbANsAnjyPbb3iQ1YBRk1UXcdRsiKc9dhwMVgN5S9cQUiyoogDavup3H"
 BUYER = "46" + "BuyerExampleAddress" * 4 + "abcdefghijklmnopq"
 ADDRESS = "5B8s3obCY2ETeQB3GNAGPK2zRGen5UeW1WzegSizVsmf6z5NvM2GLoN6zzk1vHyzGAAfA8pGhuYAeCFZjHAp59jRVQkunGS"
+SELLER = "58SellerExample" + "abcdefghij" * 8
+PAY_AMOUNT = "1.250000000003"
 WARNING_22 = ("2-of-2: buyer and seller must both sign. If either side disappears or refuses, "
               "the money is locked forever and nobody can recover it.")
 
 
-def order(role="buyer", option="Escrow", order_id=ORDER_ID, total=1.25):
-    return {"id": order_id, "role": role, "status": "New", "created_at": "2026-12-26 16:00:00",
+def order(role="buyer", option="Escrow", order_id=ORDER_ID, total=1.25, **extra):
+    record = {"id": order_id, "role": role, "status": "New", "created_at": "2026-12-26 16:00:00",
             "total": total, "payment_option": option, "signed": True,
             "shipping_address": "Jane Doe, 12 Long Example Street, 12345 Springfield" if role == "seller" else ""}
+    record.update(extra)
+    return record
 
 
 def escrow(role="buyer", mode="2-of-3", stage="active", state="", **extra):
@@ -20,7 +24,10 @@ def escrow(role="buyer", mode="2-of-3", stage="active", state="", **extra):
     record = {"order_id": ORDER_ID if buyer else ORDER_ID + "@" + BUYER,
               "title": ORDER_ID if buyer else ORDER_ID + "  |  buyer " + BUYER[:8], "role": role, "mode": mode, "amount": 1.25,
               "arbiter_id": ARBITER if mode == "2-of-3" else "",
-              "arbiter_fee": 0.00625 if mode == "2-of-3" else 0.0,
+              "arbiter_fee": "0.006250000000" if mode == "2-of-3" else "0.000000000000", "arbiter_fee_always": True,
+              "release_amount": "1.243750000000" if mode == "2-of-3" else "1.250000000000",
+              "refund_amount": "1.243750000000" if mode == "2-of-3" else "1.250000000000",
+              "ruling_amount": "1.243750000000" if mode == "2-of-3" else "1.250000000000",
               "stage": stage, "state": state, "address": "", "alarm": "", "error": "",
               "notice": "", "needs_confirmation": False, "finished": False, "pending": False}
     record.update(extra)
@@ -59,7 +66,7 @@ SCENARIOS = {
     "12_dispute_buyer": one(funded("buyer", "Dispute open, waiting for the arbiter")),
     "13_dispute_arbiter": one(funded("arbiter", "Dispute open, your decision is needed")),
     "14_ruling_needs_confirm": one(funded("seller", "The arbiter ruled for the seller, but no dispute was opened here. "
-                                          "Confirm to accept the arbiter fee.", needs_confirmation=True)),
+                                          "Confirm to accept the ruling and the arbiter fee.", needs_confirmation=True)),
     "15_broadcasting": one(funded("seller", "The payout is fully signed and is being sent to the network")),
     "16_settled": one(funded("buyer", "Settled", finished=True)),
     "17_setup_stopped": one(escrow(state="Stopped during setup. Do not pay. Start a new order.",
@@ -78,6 +85,10 @@ SCENARIOS = {
                      "escrows": [funded("seller", PAID_SELLER,
                                         notice="; ".join(["conflicting_message (arbiter)"] * 6),
                                         error="std::runtime_error: " + "x" * 300)]},
+    "31_direct_buyer": {"orders": [order(option="Finalize", pay_amount=PAY_AMOUNT, pay_address=SELLER)], "escrows": []},
+    "32_direct_seller": {"orders": [order("seller", option="Finalize", pay_amount=PAY_AMOUNT)], "escrows": []},
+    "33_fee_only_for_rulings": one(escrow(role="seller", stage="offered", arbiter_fee_always=False,
+                                          release_amount="1.250000000000", refund_amount="1.250000000000")),
     "22_empty": {"orders": [], "escrows": []},
     "24_signed_release": one(funded("buyer", "Paid into escrow. You signed a release. The seller can complete it at any time.")),
     "25_signed_refund": one(funded("seller", "Paid into escrow. You signed a refund. The buyer can complete it at any time, "
@@ -115,9 +126,9 @@ ENABLED = {
     "10": ["Request refund", "Open dispute", "Cancel pending payout"],
     "11": ["Approve release", "Open dispute", "Cancel pending payout"],
     "12": ["Approve release"], "13": ["Rule for buyer", "Rule for seller"],
-    "14": ["Request refund", "Cancel pending payout", "Confirm"], "15": [], "16": [], "17": [],
+    "14": ["Request refund", "Cancel pending payout", "Confirm"], "15": ["Open dispute", "Cancel pending payout"], "16": [], "17": [],
     "19": [], "20": ["Cancel pending payout"], "23": [],
     "24": ["Approve release", "Open dispute"], "25": ["Request refund", "Open dispute"],
     "26": ["Request refund", "Open dispute", "Cancel pending payout", "Confirm"],
-    "27": ["Open dispute"], "28": [], "29": [], "30": [],
+    "27": ["Open dispute"], "28": ["Open dispute", "Cancel pending payout"], "29": [], "30": [], "31": [], "32": [], "33": [],
 }

@@ -285,7 +285,7 @@ static void L10_update_changes_the_defaults() {
         w.start(); w.fund();
         for(auto& p : w.parties) {
             if(change == 0) p->policy.arbiter_fee_bps = 25;
-            if(change == 1) p->policy.arbiter_fee_always = true;
+            if(change == 1) p->policy.arbiter_fee_always = false;
             if(change == 2) p->policy.max_network_fee = amount;
         }
         const std::string error = error_of([&] { for(auto& p : w.parties) { p->session.reset(); w.open(*p); } });
@@ -550,9 +550,9 @@ static void N01_dropped_payout_with_a_low_fee() {
 static void C01_honest_paths() {
     for(EscrowMode mode : { EscrowMode::TwoOfTwo, EscrowMode::TwoOfThree }) {
         { World w(mode); w.start(); w.fund(); w.release(); w.settle_down();
-          SAFE(w.chain.paid["seller-payout"] == amount - w.chain.fee); SAFE(w.status(B).phase == EscrowPhase::Settled); SAFE(!w.chain.nonce_reused()); }
+          SAFE(w.chain.paid["seller-payout"] == amount - w.terms.arbiter_fee - w.chain.fee); SAFE(w.chain.paid["arbiter-fees"] == w.terms.arbiter_fee); SAFE(w.status(B).phase == EscrowPhase::Settled); SAFE(!w.chain.nonce_reused()); }
         { World w(mode); w.start(); w.fund(); w.refund(); w.settle_down();
-          SAFE(w.chain.paid["buyer-refund"] == amount - w.chain.fee); SAFE(w.status(S).phase == EscrowPhase::Settled); }
+          SAFE(w.chain.paid["buyer-refund"] == amount - w.terms.arbiter_fee - w.chain.fee); SAFE(w.chain.paid["arbiter-fees"] == w.terms.arbiter_fee); SAFE(w.status(S).phase == EscrowPhase::Settled); }
     }
     for(EscrowRole winner : { B, S }) {
         World w(EscrowMode::TwoOfThree);

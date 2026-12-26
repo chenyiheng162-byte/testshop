@@ -1,16 +1,16 @@
 diff --git a/src/core/protocol/p2p/node.cpp b/src/core/protocol/p2p/node.cpp
-index 2f0c28c..08e87b6 100644
+index d600fd3..d46f904 100644
 --- a/src/core/protocol/p2p/node.cpp
 +++ b/src/core/protocol/p2p/node.cpp
-@@ -435,6 +435,7 @@ bool Node::set(const std::string& key, const std::string& value) {
+@@ -456,6 +456,7 @@ bool Node::set(const std::string& key, const std::string& value) {
+ //-----------------------------------------------------------------------------
  
  void Node::add_provider(const std::string& data_hash, const Peer& peer) {
++    heard_from(peer.address); // It was announced again
      std::unique_lock<std::shared_mutex> lock(providers_mutex);
-+    unanswered.erase(peer.address); // It was announced again
  
      // Check if the data_hash is already in the providers map
-     auto it = providers.find(data_hash);
-@@ -498,6 +499,28 @@ void Node::remove_provider(const std::string& data_hash, const std::string& addr
+@@ -520,6 +521,34 @@ void Node::remove_provider(const std::string& data_hash, const std::string& addr
  
  //-----------------------------------------------------------------------------
  
@@ -29,9 +29,15 @@ index 2f0c28c..08e87b6 100644
 +
 +//-----------------------------------------------------------------------------
 +
-+void Node::provider_answered(const std::string& address) {
-+    std::unique_lock<std::shared_mutex> lock(providers_mutex);
-+    unanswered.erase(address);
++void Node::heard_from(const std::string& address) {
++    {
++        std::unique_lock<std::shared_mutex> lock(providers_mutex);
++        unanswered.erase(address);
++    }
++    std::scoped_lock lock(failed_gets_mutex);
++    for (auto it = failed_gets.begin(); it != failed_gets.end(); ) {
++        it = it->second.silent.count(address) ? failed_gets.erase(it) : std::next(it);
++    }
 +}
 +
 +//-----------------------------------------------------------------------------
@@ -39,54 +45,174 @@ index 2f0c28c..08e87b6 100644
  std::deque<Peer> Node::get_providers(const std::string& data_hash) const {
      std::shared_lock<std::shared_mutex> lock(providers_mutex); // read only (shared)
  
-@@ -1342,7 +1365,7 @@ std::string Node::send_get(const std::string& key) {
+@@ -887,6 +916,7 @@ bool Node::send_ping(const std::string& destination, uint16_t port) {
+     // Get the result
+     std::vector<uint8_t> pong_message = future.get();
+ 
++    heard_from(destination);
+     return true;
+ }
+ 
+@@ -1352,8 +1382,16 @@ std::string Node::send_get(const std::string& key) {
+     if(has_key_cached(key)) {
+         return get_cached(key); // Validate is slow so don't validate our cached hash table (for now)
+     }
++
++    // It could not be found a moment ago, so don't make the client wait for the same timeouts again
++    {
++        std::scoped_lock lock(failed_gets_mutex);
++        auto it = failed_gets.find(key);
++        if(it != failed_gets.end() && std::chrono::steady_clock::now() < it->second.retry_at) return "";
++    }
+     //-----------------------------------------------
+     // Second option is to check our providers to see if any holds the key we are looking for
++    std::set<std::string> silent; // providers that did not answer this time
+     auto our_providers = get_providers(key);
+     if(!our_providers.empty()) {
+         log_info("Found {} providers for key ({})", our_providers.size(), key);
+@@ -1393,7 +1431,8 @@ std::string Node::send_get(const std::string& key) {
                  std::scoped_lock lock(pending_mutex);
                  pending_requests.erase(transaction_id);
                  std::cerr << "Provider \033[91m" << peer.address << "\033[0m did not respond" << std::endl;
 -                remove_provider(key, peer.address, peer.port); // Remove this peer from providers
++                silent.insert(peer.address);
 +                provider_unanswered(key, peer); // Only remove it if it stays silent
                  continue; // Skip to next provider if this one is unresponsive
              }
  
-@@ -1361,6 +1384,7 @@ std::string Node::send_get(const std::string& key) {
+@@ -1412,6 +1451,7 @@ std::string Node::send_get(const std::string& key) {
                  log_error("Failed to parse protobuf message");
                  continue;
              }
-+            provider_answered(peer.address);
++            heard_from(peer.address);
              // Handle error or response
              if(res_msg.has_error()) { // "Key not found"
                  remove_provider(key, peer.address, peer.port); // Data is lost, remove peer from providers
-@@ -1423,7 +1447,7 @@ std::string Node::send_get(const std::string& key) {
+@@ -1425,6 +1465,8 @@ std::string Node::send_get(const std::string& key) {
+                     const std::string& value = it->second;
+                     if (validate(key, value)) {
+                         // TODO: download file from provider's hardware then only return the value afterwards
++                        std::scoped_lock lock(failed_gets_mutex);
++                        failed_gets.erase(key);
+                         return value;
+                     }
+                 } else {
+@@ -1440,6 +1482,7 @@ std::string Node::send_get(const std::string& key) {
+     if(!providers.empty()) {
+         log_info("Found {} providers for key ({})", providers.size(), key);
+         for(auto const& peer : providers) {
++            if(silent.count(peer.address)) continue; // One request counts as one timeout
+             // Construct the get query (request)
+             std::string transaction_id = generate_transaction_id();
+             query.set_tid(transaction_id);
+@@ -1474,7 +1517,8 @@ std::string Node::send_get(const std::string& key) {
                  std::scoped_lock lock(pending_mutex);
                  pending_requests.erase(transaction_id);
                  std::cerr << "Provider \033[91m" << peer.address << "\033[0m did not respond" << std::endl;
 -                remove_provider(key, peer.address, peer.port); // Remove this peer from providers
++                silent.insert(peer.address);
 +                provider_unanswered(key, peer); // Only remove it if it stays silent
                  continue; // Skip to next provider if this one is unresponsive
              }
  
-@@ -1442,6 +1466,7 @@ std::string Node::send_get(const std::string& key) {
+@@ -1493,6 +1537,7 @@ std::string Node::send_get(const std::string& key) {
                  log_error("Failed to parse protobuf message");
                  continue;
              }
-+            provider_answered(peer.address);
++            heard_from(peer.address);
              // Handle error or response
              if(res_msg.has_error()) { // "Key not found"
                  remove_provider(key, peer.address, peer.port); // Data is lost, remove peer from providers
+@@ -1504,6 +1549,8 @@ std::string Node::send_get(const std::string& key) {
+                     const std::string& value = it->second;
+                     if (validate(key, value)) {
+                         // TODO: download file from provider's hardware then only return the value afterwards
++                        std::scoped_lock lock(failed_gets_mutex);
++                        failed_gets.erase(key);
+                         return value;
+                     }
+                 } else {
+@@ -1513,6 +1560,16 @@ std::string Node::send_get(const std::string& key) {
+         }
+     }
+     //-----------------------------------------------
++    // Without any peers we could not ask anyone, so this says nothing about the key
++    if(our_providers.empty() && get_active_peer_count() == 0) return "";
++
++    // One free retry, then wait 1, 2, 4 ... minutes up to the maximum
++    std::scoped_lock lock(failed_gets_mutex);
++    auto& failed = failed_gets[key];
++    std::chrono::minutes delay{failed.count == 0 ? 0 : 1 << std::min(failed.count - 1, NEROSHOP_DHT_MAX_FAILED_GETS)};
++    failed.retry_at = std::chrono::steady_clock::now() + std::min(delay, NEROSHOP_DHT_MAX_GET_DELAY);
++    failed.silent.insert(silent.begin(), silent.end());
++    failed.count++;
+     return "";
+ }
+ 
+@@ -2392,6 +2449,7 @@ void Node::on_ping(const std::vector<uint8_t>& buffer, const std::string& sender
+     // Validate node id
+     std::string calculated_node_id = generate_node_id(sender_addr);
+     if (sender_id == calculated_node_id) {
++        heard_from(sender_addr); // A seller that restarted pings us before it announces again
+         bool has_node = routing_table->has_node(sender_id);
+         if (!has_node && !is_hardcoded(sender_addr, sender_port)) { // Exclude seed nodes from routing table
+             auto node_that_pinged = std::make_unique<Node>(sender_addr, sender_port);
+@@ -2481,6 +2539,9 @@ void Node::on_map(const std::vector<uint8_t>& buffer, const std::string& sender_
+     if (sender_id == calculated_node_id) {
+         // Save this peer as provider for the key
+         add_provider(key, Peer{sender_addr, sender_port});
++        // It is back, so don't wait until the next attempt
++        std::scoped_lock lock(failed_gets_mutex);
++        failed_gets.erase(key);
+     }
+     #endif
+ }
+@@ -3563,6 +3624,15 @@ bool Node::has_key_cached(const std::string& key) const {
+ 
+ //-----------------------------------------------------------------------------
+ 
++bool Node::is_lost(const std::string& key) const {
++    std::scoped_lock lock(failed_gets_mutex);
++
++    auto it = failed_gets.find(key);
++    return (it != failed_gets.end() && it->second.count >= NEROSHOP_DHT_MAX_FAILED_GETS);
++}
++
++//-----------------------------------------------------------------------------
++
+ bool Node::has_value(const std::string& value) const {
+     std::shared_lock<std::shared_mutex> lock(data_mutex); // read only (shared)
+ 
 diff --git a/src/core/protocol/p2p/node.hpp b/src/core/protocol/p2p/node.hpp
-index aa05cf9..f3f1fc2 100644
+index 752ab48..3ac3a8c 100644
 --- a/src/core/protocol/p2p/node.hpp
 +++ b/src/core/protocol/p2p/node.hpp
-@@ -89,6 +89,8 @@ public:
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include <iostream>
++#include <set>
+ #include <string>
+ #include <unordered_map>
+ #include <vector>
+@@ -90,6 +91,8 @@ public:
      void remove_providers(const std::string& data_hash);
      void remove_provider(const std::string& data_hash, const std::string& address, uint16_t port);
      std::deque<Peer> get_providers(const std::string& data_hash) const; // A query to get a list of peers for a specific torrent or infohash.
 +    void provider_unanswered(const std::string& data_hash, const Peer& peer); // Removes a provider that stays silent
-+    void provider_answered(const std::string& address);
++    void heard_from(const std::string& address); // Forgets the timeouts and delays caused by this peer
      
      // Setters
      static void set_network_type(NetworkType network_type);
-@@ -178,6 +180,11 @@ private:
+@@ -134,6 +137,7 @@ public:
+     static bool is_hardcoded(const std::string& address, uint16_t port);
+     
+     bool has_key_cached(const std::string& key) const;
++    bool is_lost(const std::string& key) const; // true if send_get() has failed too many times for this key
+     bool has_value(const std::string& value) const;
+     bool is_dead() const;
+     static bool is_value_publishable(const std::string& value);
+@@ -180,6 +184,18 @@ private:
      mutable std::shared_mutex data_mutex;
      std::unordered_map<std::string, std::deque<Peer>> providers; // maps a data's hash (key) to a vector of Peers who have the data
      mutable std::shared_mutex providers_mutex;
@@ -95,17 +221,43 @@ index aa05cf9..f3f1fc2 100644
 +        std::chrono::steady_clock::time_point since; // first timeout in a row
 +    };
 +    std::unordered_map<std::string, Unanswered> unanswered; // providers that timed out, guarded by providers_mutex
++    struct FailedGet {
++        int count = 0;
++        std::chrono::steady_clock::time_point retry_at;
++        std::set<std::string> silent; // providers that did not answer
++    };
++    std::unordered_map<std::string, FailedGet> failed_gets; // keys that send_get() could not find
++    mutable std::mutex failed_gets_mutex;
      std::unique_ptr<SamClient> sam_client;
      std::unique_ptr<Socks5Client> socks5_client;
      /*std::unique_ptr<Reticulum> reticulum_client;
+diff --git a/src/core/protocol/rpc/protobuf.cpp b/src/core/protocol/rpc/protobuf.cpp
+index 56550d1..f45c3f6 100644
+--- a/src/core/protocol/rpc/protobuf.cpp
++++ b/src/core/protocol/rpc/protobuf.cpp
+@@ -297,6 +297,10 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
+         auto it_key = args_map.find("key");
+         if (it_key == args_map.end()) {
+             code = static_cast<int>(DhtResultCode::ParseError);
++        } else if (!node.has_key(it_key->second) && !node.has_key_cached(it_key->second) && !node.is_lost(it_key->second)) {
++            // The client asks for this after every failed "get", but the peer that has the value may only be offline.
++            // It would not send us the key again, so keep it in our index
++            code = static_cast<int>(DhtResultCode::RemoveFailed);
+         } else {
+             std::string key = it_key->second;
+             if (node.has_key(key)) {
 diff --git a/src/neroshop_config.hpp b/src/neroshop_config.hpp
-index 50ec1a6..2cd2492 100644
+index 50ec1a6..8370d95 100644
 --- a/src/neroshop_config.hpp
 +++ b/src/neroshop_config.hpp
-@@ -45,6 +45,7 @@ inline constexpr int NEROSHOP_DHT_MAX_ROUTING_TABLE_NODES =
+@@ -43,8 +43,11 @@ inline constexpr int NEROSHOP_DHT_NODES_PER_BUCKET        = 20;   // Each bucket
+ inline constexpr int NEROSHOP_DHT_MAX_ROUTING_TABLE_NODES = 
+     NEROSHOP_DHT_ROUTING_TABLE_BUCKETS * NEROSHOP_DHT_NODES_PER_BUCKET; // = 5120
  inline constexpr int NEROSHOP_DHT_MAX_HEALTH_CHECKS       = 3;    // Maximum number of consecutive failed checks before marking the node as dead
++inline constexpr int NEROSHOP_DHT_MAX_FAILED_GETS         = 20;   // Maximum number of failed attempts to get a value (over about 7 hours) before its key can be removed from the index
  
  // DHT intervals
++inline constexpr std::chrono::minutes NEROSHOP_DHT_MAX_GET_DELAY{32};             // Longest wait before a failed "get" is tried again
 +inline constexpr std::chrono::seconds NEROSHOP_DHT_PROVIDER_GRACE_PERIOD{600};     // How long a provider may stay silent before it is removed
  inline constexpr std::chrono::seconds NEROSHOP_DHT_NODE_HEARTBEAT_INTERVAL{300};  // Number of seconds between each node health check
  inline constexpr std::chrono::seconds NEROSHOP_DHT_BUCKET_REFRESH_INTERVAL{3600}; // Number of seconds between each find_node query to neighboring nodes

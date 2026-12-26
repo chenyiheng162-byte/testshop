@@ -7,6 +7,7 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <set>
 #include <shared_mutex>
 #include <string>
 #include <unordered_map>
@@ -29,6 +30,8 @@ constexpr int NEROSHOP_DHT_RECV_TIMEOUT = 1;
 constexpr int NEROSHOP_DHT_MAX_HEALTH_CHECKS = 3;
 constexpr std::chrono::seconds NEROSHOP_DHT_PROVIDER_GRACE_PERIOD{600};
 constexpr const char* NEROSHOP_DHT_VERSION = "t";
+constexpr int NEROSHOP_DHT_MAX_FAILED_GETS = 20;
+constexpr std::chrono::minutes NEROSHOP_DHT_MAX_GET_DELAY{32};
 
 struct Query {
     std::map<std::string, std::string> args;
@@ -62,8 +65,20 @@ struct Node {
     struct Unanswered { int count = 0; FakeClock::time_point since; };
     std::unordered_map<std::string, Unanswered> unanswered;
     void provider_unanswered(const std::string&, const Peer&);
+#ifdef COMBINED
+    void heard_from(const std::string&);
+#else
     void provider_answered(const std::string&);
 #endif
+#endif
+#ifdef BACKOFF
+    struct FailedGet { int count = 0; FakeClock::time_point retry_at; std::set<std::string> silent; };
+    std::unordered_map<std::string, FailedGet> failed_gets;
+    mutable std::mutex failed_gets_mutex;
+    bool is_lost(const std::string&) const;
+#endif
+    int get_active_peer_count() const { return 1; }
+    std::deque<Peer> known; // what other nodes answer to get_providers
     std::unordered_map<std::string, std::promise<std::vector<uint8_t>>> pending_requests;
     std::mutex pending_mutex;
 
@@ -81,7 +96,7 @@ struct Node {
         if (mode) { std::scoped_lock l(pending_mutex); for (auto& p : pending_requests) p.second.set_value({(uint8_t)mode}); pending_requests.clear(); }
     }
     // As after a timeout in the real node: the seller is Inactive, so nobody else is asked.
-    std::deque<Peer> send_get_providers(const std::string&) { return {}; }
+    std::deque<Peer> send_get_providers(const std::string&) { return known; }
 
     void add_provider(const std::string&, const Peer&);
     void remove_provider(const std::string&, const std::string&, uint16_t);
@@ -125,6 +140,35 @@ int main() {
     { Node n; n.add_provider("k", seller); n.add_provider("k", {"other.onion", 50881});
       n.mode = 0; n.send_get("k");
       CHECK("other sources are kept", n.get_providers("k").size() == 2); }
+#ifdef COMBINED
+    { Node n; n.add_provider("k", seller);                    // down for one minute, nothing heard from it
+      n.mode = 0; n.send_get("k"); wait(30); n.send_get("k");
+      wait(30); n.mode = 'v'; wait(30);
+      CHECK("down 1 min: next try after the delay works", n.send_get("k") == "listing"); }
+    { Node n; n.add_provider("k", seller);                    // down for one minute, then it pings
+      n.mode = 0; n.send_get("k"); n.send_get("k"); wait(10);
+      int before = n.asked; n.send_get("k");
+      CHECK("during the delay the seller is not asked", n.asked == before);
+      n.mode = 'v'; n.heard_from("seller.onion");
+      CHECK("down 1 min, then heard from it: works at once", n.send_get("k") == "listing"); }
+    { Node n; n.add_provider("k", seller); n.mode = 0;        // long outage, provider already dropped
+      for (int i = 0; i < 8; ++i) { n.send_get("k"); wait(1920); }
+      CHECK("long outage: provider dropped", n.get_providers("k").empty());
+      n.send_get("k"); n.mode = 'v'; n.add_provider("k", seller);
+      CHECK("announces again: works at once", n.send_get("k") == "listing"); }
+    { Node n; n.add_provider("k", seller); n.known = {seller}; n.mode = 0;
+      n.send_get("k");
+      CHECK("one get asks a silent provider only once", n.asked == 1); }
+    { Node n; n.add_provider("k", seller); n.mode = 0;        // gone for good, client asks every 30 s for a day
+      int lost_at = -1;
+      for (int t = 0; t < 86400; t += 30) { n.send_get("k"); if (lost_at < 0 && n.is_lost("k")) lost_at = t; wait(30); }
+      std::printf("     lost after %d min, asked %d times in 24 h\n", lost_at / 60, n.asked);
+      CHECK("gone for good: provider dropped", n.get_providers("k").empty());
+      CHECK("gone for good: key may be removed after 6-9 h", lost_at > 6 * 3600 && lost_at < 9 * 3600); }
+    { Node n; n.add_provider("k", seller); n.mode = 0; n.send_get("k"); n.send_get("k");
+      n.heard_from("someone-else.onion"); int before = n.asked; n.send_get("k");
+      CHECK("another peer does not reset the delay", n.asked == before); }
+#endif
     std::printf("%d failed\n", failures);
     return failures ? 1 : 0;
 }

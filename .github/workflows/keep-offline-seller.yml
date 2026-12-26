@@ -1,8 +1,8 @@
-name: provider-timeout
-# fork only: does a buyer get a listing again after one unanswered request (seller paused), and after a seller restart? (real Tor)
+name: keep-offline-seller
+# fork only: daemon build and offline test with the change on top of #370, #371, #375; real Tor before/after
 on:
   push:
-    branches: [nf/provider-timeout]
+    branches: [nf/keep-offline-seller]
 permissions:
   contents: read
 env:
@@ -14,11 +14,11 @@ env:
 jobs:
   build:
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - id: cache
         uses: actions/cache/restore@v4
-        with: { path: bin, key: "t371-bin-prov1-5ea9b01" }
+        with: { path: bin, key: "keepoffline-bin1-5ea9b01" }
       - uses: actions/checkout@v4
         with: { path: ci }
       - if: steps.cache.outputs.cache-hit != 'true'
@@ -68,7 +68,7 @@ jobs:
           ldd ../bin/neroshopd-after; sha256sum ../bin/neroshopd-*
       - if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
-        with: { path: bin, key: "t371-bin-prov1-5ea9b01" }
+        with: { path: bin, key: "keepoffline-bin1-5ea9b01" }
       - uses: actions/upload-artifact@v4
         with: { name: bin, path: bin }
   net:

@@ -87,17 +87,14 @@ static nlohmann::json get_listing_object(const std::string& listing_key) {
 static bool publish_order(const Order& order, const std::string& key, const std::string& value) {
     std::vector<uint8_t> response;
     #if defined(NEROSHOP_USE_PROTOBUF)
-    // The first message to a node takes longer over Tor than the client waits, so ask again. Same key and
-    // value: it cannot become a second order
-    PutResult result = PutResult::Unknown;
-    for(int i = 0; i < 3 && result == PutResult::Unknown; ++i) {
+    const PutResult result = put_with_retry([&] {
         response.clear();
-        Client::get_main_client()->put(key, value, response); // to neighboring nodes (and your node too JIC)
-        result = put_result(response);
-    }
-    if(result == PutResult::Sent || result == PutResult::OnlyHere) return true; // the daemon keeps publishing it
+        Client::get_main_client()->put(key, value, response);
+        return put_result(response);
+    });
+    if(result == PutResult::Sent || result == PutResult::OnlyHere) return true;
     if(result == PutResult::Unknown) { // the seller may have it, so the buyer must not lose it
-        neroshop::log_error("No answer to the order request. Order {} may have been sent, look at it before you order again", order.get_id());
+        neroshop::log_error("Order {} may have been sent. Check it before you order again", order.get_id());
         return false;
     }
     #else

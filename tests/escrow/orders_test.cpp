@@ -4,6 +4,7 @@
 
 #include "core/market/escrow_worker.hpp"
 #include "core/market/order_store.hpp"
+#include "core/protocol/transport/put_result.hpp"
 #include "core/crypto/rsa.hpp"
 
 #include <openssl/evp.h>
@@ -274,8 +275,26 @@ static void store_before_publish() {
     CHECK(send(true) && puts == 2);
 }
 
+static void ambiguous_order_retry() {
+    using P = PutResult;
+    const auto check_retry = [](const std::vector<P>& replies, P expected) {
+        size_t calls = 0;
+        const auto result = put_with_retry([&] { return replies.at(calls++); });
+        CHECK(result == expected && calls == replies.size());
+    };
+    check_retry({ P::Unknown, P::Failed }, P::Unknown);
+    check_retry({ P::Unknown, P::Unknown, P::Failed }, P::Unknown);
+    check_retry({ P::Unknown, P::Unknown, P::Unknown }, P::Unknown);
+    check_retry({ P::Failed }, P::Failed);
+    check_retry({ P::Sent }, P::Sent);
+    check_retry({ P::OnlyHere }, P::OnlyHere);
+    check_retry({ P::Unknown, P::Sent }, P::Sent);
+    check_retry({ P::Unknown, P::Unknown, P::OnlyHere }, P::OnlyHere);
+}
+
 int main() {
     store_before_publish();
+    ambiguous_order_retry();
     FakeDht dht;
     Party buyer(dht, "buyer"), seller(dht, "seller"), arbiter(dht, "arbiter"), mallory(dht, "mallory");
     const EscrowArbiter market{ "arbiter", "payout-arbiter", 50 };

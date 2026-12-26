@@ -263,7 +263,6 @@ RowLayout {
         Layout.preferredWidth : 100
         property string reservedColor: "#323232"//(useDefaultButtonColor) ? defaultButtonColor : "#323232"
         hoverEnabled: true
-        Accessible.name: qsTr("Cart (%1)").arg(cartButtonText.text)
      
         background: Rectangle {
             //width: cartButton.width; height: cartButton.height//width: 100; height: 40

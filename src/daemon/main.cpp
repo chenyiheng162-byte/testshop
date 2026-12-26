@@ -217,6 +217,7 @@ int main(int argc, char** argv)
         ("public,public-node", "Make this node publicly accessible")
         ("network,network-type", "Set anonymous overlay network [i2p | tor | reticulum]", cxxopts::value<std::string>())
         ("socks-port", "Set SocksPort in torrc file", cxxopts::value<unsigned int>())
+        ("no-peer-list", "Do not keep a list of known peers on disk, and delete the existing one")
         ("tor,enable-tor", "Starts Tor so the client can proxy clearnet traffic regardless of network type")
     ;
     
@@ -305,6 +306,9 @@ int main(int argc, char** argv)
     }
     //-------------------------------------------------------
     neroshop::Node node(network_type, tor_manager);
+    if(result.count("no-peer-list")) {
+        node.disable_peer_store();
+    }
     
     std::thread ipc_thread([&node]() { ipc_server(node); }); // For IPC communication between the local GUI client and the local daemon server
     std::thread dht_thread([&node]() { dht_server(node); }); // DHT communication for peer discovery and data storage

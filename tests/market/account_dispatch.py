@@ -16,6 +16,12 @@ account = backend[start:backend.index('Backend::loginWithKeys(')]
 
 
 class AccountDispatch(unittest.TestCase):
+    def test_connections_use_function_handlers(self):
+        # "onFoo: {}" inside Connections logs a deprecation warning on Qt 5.15
+        for name in ('qml/pages/MainPage.qml', 'qml/components/SettingsDialog.qml'):
+            text = (repo / name).read_text()
+            self.assertEqual(re.findall(r'^\s*on\w*(?:Finished|SyncStarted)\s*:', text, re.M), [], name)
+
     def test_no_waiting_on_the_job_we_just_started(self):
         self.assertEqual(re.findall(r'future_result\.get\(|\.detach\(|\.join\(', account), [])
         self.assertNotIn('Client::get_main_client()', account)

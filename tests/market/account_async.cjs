@@ -41,7 +41,7 @@ function fixture() {
     for (const name of ['finishFileLogin', 'finishSeedLogin']) ctx.loginButton[name] = ctx[name]
     for (const name of ['finishGeneration', 'finishRegistration']) ctx.mainPage[name] = ctx[name]
     ctx.deliver = (signal, args, owner = ctx.mainPage) => {
-        const body = source.match(new RegExp('on' + signal + 'Finished:\\s*\\{([^}]*)\\}'))
+        const body = source.match(new RegExp('function on' + signal + 'Finished\\([^)]*\\)\\s*\\{([^}]*)\\}'))
         assert.ok(body, signal)
         Object.assign(ctx, args, {owner})
         vm.runInContext(body[1], ctx)

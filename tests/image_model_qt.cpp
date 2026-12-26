@@ -1,6 +1,7 @@
 // Standalone Qt adapter test. No wallet, daemon or SAM session.
 #include "../src/gui/image_model.hpp"
 #include "../src/core/protocol/p2p/image_metadata.hpp"
+#include "../src/core/protocol/p2p/image_protocol.hpp"
 
 #include <QDir>
 #include <QGuiApplication>

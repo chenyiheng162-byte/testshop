@@ -58,6 +58,21 @@ def main():
         click('field'); time.sleep(.3); x('key', 'ctrl+a'); x('type', typed); x('key', 'Return')
         check(f'typing {typed} and Return: page {page + 1}', wait(lambda s: s['page'] == page and s['text'] == str(page + 1)))
     shot('typed.png')
+    def scroll_down():
+        x('mousemove', '--sync', *state['viewAt'])
+        for _ in range(60):
+            if state['atEnd']: break
+            x('click', '--repeat', '3', '--delay', '50', 5); time.sleep(.7)
+        return state['atEnd']
+    def info(): print('INFO', {k: state[k] for k in ('view', 'page', 'count', 'viewH', 'contentH', 'atStart', 'atEnd')}, flush=True)
+    def views(label):
+        info(); check(label + ': scrolling reaches the last listing of page 2', scroll_down()); info(); shot(label + '-page2-end.png')
+        click('next'); check(label + ': Next goes to page 3, scrolled back to the top', wait(lambda s: s['page'] == 2 and s['atStart']) and state['count'] == 6); info()
+        click('prev'); check(label + ': Previous goes to page 2, at the top', wait(lambda s: s['page'] == 1 and s['atStart']) and state['names'] == second)
+        shot(label + '-page2-top.png')
+    check('grid view is the view under test', state['view'] == 'grid'); views('grid')
+    x('mousemove', '--sync', 532, 118); time.sleep(.3); x('click', 1)
+    check('list view toggle: same page 2', wait(lambda s: s['view'] == 'list') and state['page'] == 1 and state['names'] == second); views('list')
     log = (OUT / 'gui.log').read_text()
     bad = [l for l in log.splitlines() if re.search(r'(CatalogPage|CatalogGrid|CatalogList|PaginationBar|main)\.qml.*(Error|loop)|ListingsModel.*[Ee]rror', l)]
     check('no QML errors from the catalog page or the bar', not bad); print('\n'.join(bad[:10]))

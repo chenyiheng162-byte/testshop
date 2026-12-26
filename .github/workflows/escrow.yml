@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -yq cmake libssl-dev libsqlite3-dev
-      - run: cmake -S tests/escrow -B build-escrow -D CMAKE_CXX_FLAGS=-O1 && cmake --build build-escrow -j4 && ctest --test-dir build-escrow -j4 --timeout 900 --output-on-failure
+      - run: cmake -S tests/escrow -B /dev/shm/build-escrow -D CMAKE_CXX_FLAGS=-O1 && cmake --build /dev/shm/build-escrow -j4 && ctest --test-dir /dev/shm/build-escrow -j4 --timeout 900 --output-on-failure
       - run: cmake -S tests/order_seal -B build-order && cmake --build build-order -j4 && ctest --test-dir build-order --output-on-failure
   file: # needs no monero
     name: wallet file (${{ matrix.os }})

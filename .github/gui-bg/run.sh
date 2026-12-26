@@ -4,13 +4,14 @@
 # usage: bash run.sh <dir with base/ and new/ builds> <out dir>
 set -u
 BINS=$1; O=$2; T=$(dirname "$(readlink -f "$0")")
-for delay in 0 100; do
-  for rep in 1 2 3; do
+for delay in ${DELAYS:-0 100}; do
+  for rep in $(seq ${REPS:-3}); do
     for kind in base new; do
       tag=$kind-delay$delay-r$rep
-      sudo timeout -k 10 900 unshare --net --pid --fork --mount-proc bash -c \
+      sudo timeout -k 10 600 unshare --net --pid --fork --mount-proc bash -c \
         "ip link set lo up; exec sudo -u $USER HOME=$HOME bash $T/one.sh $BINS $O $kind $delay $tag"
-      grep -ha '^BENCH' $O/$tag-*.log | sed "s/^/$tag /"
+      echo "$tag finished $(date -u +%T)"
+      grep -ha '^BENCH\|TypeError\|terminate called' $O/$tag-*.log | cut -c1-300 | sed "s/^/$tag /"
     done
   done
 done

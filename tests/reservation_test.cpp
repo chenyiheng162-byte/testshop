@@ -97,6 +97,9 @@ static void test_timeout_moves_to_next() {
     CHECK(book.add_refund(a.id, 501) == ReservationError::InvalidArgument);
     CHECK(book.add_refund(a.id, 500) == ReservationError::Ok && book.get_refunds_due().empty());
     CHECK(book.add_refund(a.id, 500) == ReservationError::InvalidArgument); // Not twice
+    // The lamp is free again, but alice already has her money back, so her old payment cannot buy it
+    CHECK(book.cancel("bob", "r") == ReservationError::Ok && book.get_available("lamp") == 1);
+    CHECK(book.accept_late(a.id) == ReservationError::WrongStatus && book.get_stock("lamp") == 1);
 }
 
 static void test_payment_and_timeout_together() {

@@ -66,6 +66,7 @@ public:
 
     int getCount() const;
     Q_INVOKABLE QVariantMap get(int row) const;
+    static QVariantMap parse(const QString& key, const QByteArray& value);
 
 signals:
     void activeChanged(); // Not queryChanged(), so that it can be bound to the search term

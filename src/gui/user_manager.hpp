@@ -24,11 +24,9 @@ public:
 
     Q_PROPERTY(neroshop::User* user READ getUser NOTIFY userChanged);
     Q_PROPERTY(bool logged READ isUserLogged NOTIFY userLogged);
-    Q_PROPERTY(int productsCount READ getProductsCount NOTIFY productsCountChanged);
     Q_PROPERTY(int cartQuantity READ getCartQuantity NOTIFY cartQuantityChanged);
     Q_PROPERTY(int messagesCount READ getMessagesCount NOTIFY messagesCountChanged);
 
-    Q_PROPERTY(QVariantList inventory READ getInventory NOTIFY inventoryChanged);
     //Q_PROPERTY(QVariantList cart READ getCart NOTIFY cartQuantityChanged);
 
     Q_INVOKABLE QString listProduct(
@@ -81,12 +79,10 @@ public:
     Q_INVOKABLE QVariantMap decryptMessage(const QString& content_encoded, const QString& sender_encoded);
         
     Q_INVOKABLE QString getId() const;//Q_INVOKABLE neroshop::WalletManager * getWallet() const;
-    Q_INVOKABLE int getProductsCount() const;
     Q_INVOKABLE int getReputation() const;
     //Q_INVOKABLE <type> <function_name>() const;
     Q_INVOKABLE int getCartQuantity() const;
     
-    Q_INVOKABLE QVariantList getInventory(int sorting = 0) const;
 
     Q_INVOKABLE QVariantList getMessages() const;
     Q_INVOKABLE QVariantList getMessages(const QString& sender_id) const;

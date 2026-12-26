@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: layters/testshop, ref: 5ea9b01b34319ccf08356b6710b59c91bff4dd96, path: ns }
       - run: |
-          sudo apt-get update -q && sudo apt-get install -yq python3-pyqt5 python3-pyqt5.qtquick xvfb qml-module-qtquick2 qml-module-qtquick-window2 qml-module-qtquick-controls2 qml-module-qtquick-templates2 qml-module-qtquick-layouts qml-module-qtgraphicaleffects >/dev/null
+          sudo apt-get update -q && sudo apt-get install -yq python3-pyqt5 python3-pyqt5.qtquick xvfb qml-module-qtquick2 qml-module-qtquick-window2 qml-module-qtquick-controls2 qml-module-qtquick-templates2 qml-module-qtquick-layouts qml-module-qtgraphicaleffects qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qt-labs-platform >/dev/null
       - name: page before the change
         run: |
           cd ns && git apply --include=qml/pages/subpages/WalletPage.qml ../ci/stack.patch && cd ..

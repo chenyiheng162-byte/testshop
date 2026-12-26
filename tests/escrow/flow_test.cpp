@@ -115,15 +115,19 @@ struct World {
         return { id, mode, goal, AMOUNT, [this](const std::string& address, uint64_t amount) { chain.deposit(address, amount); } };
     }
 
-    // Everything that was ever sent, as the recipients can read it
+    // Everything that was ever sent, as the recipients can read it, whether it arrived or not
     void reveal_all() {
+        std::map<std::string, std::string> slots; // order, sender, type and round -> what was said, receipts aside
         for(const auto& party : parties) {
             EscrowReassembler parts;
-            for(const auto& key : dht.mail[escrow_mailbox(party->identity->id())]) parts.add(key, dht.values[key]);
+            const std::string box = escrow_mailbox(party->identity->id());
+            for(const auto& [key, value] : dht.said) if(json::parse(value)["recipient_id"] == box) parts.add(key, value);
             for(const auto& [blob, keys] : parts.complete()) {
                 const auto text = escrow_open(party->identity->private_key(), party->identity->id(), blob);
                 if(!text) continue;
                 const EscrowEnvelope e = escrow_envelope_from_json(json::parse(*text));
+                const std::string slot = e.message.order_id + " " + e.message.sender_id + " " + e.message.type + " " + std::to_string(e.message.round);
+                if(e.message.type != "ack") check(slots.emplace(slot, e.message.payload).first->second == e.message.payload, "one answer per round, not two different ones: " + slot);
                 if(e.message.type.size() > 3 && e.message.type.substr(e.message.type.size() - 3) == ".tx") chain.reveal(json::parse(e.message.payload)["tx"]);
             }
         }

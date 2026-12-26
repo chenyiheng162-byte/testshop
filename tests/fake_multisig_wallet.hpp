@@ -142,7 +142,8 @@ public:
         for(const auto& coin : coins) if(!coin.spent && taken < wanted) { taken += coin.amount; inputs++; }
         if(taken < wanted || inputs > 100) fail("cannot build transaction");
         nlohmann::json tx { { "from", address() }, { "fee", chain.fee }, { "change", taken - wanted }, { "change_ours", true },
-            { "nonces", { { memory.id, memory.nonce }, { memory.peer, memory.peer_nonce } } }, { "signers", { memory.id } } };
+            { "nonces", { { memory.id, memory.nonce }, { memory.peer, memory.peer_nonce } } }, { "signers", { memory.id } },
+            { "decoys", ++chain.counter } }; // building it again never gives the same transaction
         for(size_t i = 0; i < payouts.size(); ++i) {
             tx["outputs"].push_back({ payouts[i].address, payouts[i].amount - (i == 0 && subtract_fee_from_first ? chain.fee : 0) });
         }

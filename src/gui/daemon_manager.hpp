@@ -3,8 +3,6 @@
 #ifndef DAEMON_MANAGER_HPP_NEROSHOP
 #define DAEMON_MANAGER_HPP_NEROSHOP
 
-#include <mutex>
-
 #include <QApplication>
 #include <QProcess>
 
@@ -51,9 +49,6 @@ private:
     bool m_daemonRunning;
     bool m_daemonConnected;
     static qint64 pid;
-    std::mutex clientMutex;
-    void onConnectionSuccess();
-    void onConnectionFailure();    
 };
 
 }

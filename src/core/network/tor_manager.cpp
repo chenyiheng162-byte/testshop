@@ -1,442 +1,335 @@
+#include "tor_ports.hpp"
 #include "tor_manager.hpp"
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <sys/types.h>
-#include <sys/socket.h>   // socket, connect, getsockopt, sockaddr, SOL_SOCKET, SO_ERROR
-#include <netinet/in.h>   // sockaddr_in, htons, AF_INET
-#include <arpa/inet.h>    // inet_addr
-#include <unistd.h>       // close
-#include <fcntl.h>        // fcntl, F_GETFL, F_SETFL, O_NONBLOCK
-#include <errno.h>        // errno
-#include <string.h>       // memset (if you use it)
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <stdexcept>
+#include <utility>
+#include <limits>
+#include <vector>
+
+#ifdef NEROSHOP_USE_QT
+#include <QCoreApplication>
+#endif
+#ifndef _WIN32
+#include <unistd.h>
 #include <signal.h>
 #endif
 
-#include <thread>
-#include <chrono>
-#include <fstream>
-#include <stdexcept>
-#include <regex>
-#include <cassert> // assert
-
 namespace neroshop {
 
-//-----------------------------------------------------------------------------
+namespace {
+namespace fs = std::filesystem;
+using namespace std::chrono_literals;
 
-TorManager::TorManager(uint16_t socks_port) : socks_port(socks_port), control_port(socks_port + 1) {
-    base_dir = neroshop::get_default_config_path();
-    hs_dir = neroshop::get_hidden_service_dir_path();
-    data_dir = neroshop::get_default_tor_path() / "data";
-    torrc_path = (neroshop::get_default_tor_path() / TOR_TORRC_FILENAME).string();
-    set_socks_port(socks_port); // Initializes both socks_port and control_port
+#ifdef _WIN32
+constexpr auto executable = "tor.exe";
+#else
+constexpr auto executable = "tor";
+#endif
+
+fs::path bundled_executable() {
+#ifdef NEROSHOP_USE_QT
+    auto bin = fs::path(QCoreApplication::applicationDirPath().toStdString());
+#elif defined(__linux__)
+    std::error_code ec;
+    auto bin = fs::read_symlink("/proc/self/exe", ec).parent_path();
+#else
+    fs::path bin;
+#endif
+    return bin.is_absolute() ? bin / "tor" / executable : fs::path{};
 }
 
-//-----------------------------------------------------------------------------
+bool runnable(const fs::path& path) {
+    std::error_code ec;
+    if (!path.is_absolute() || !fs::is_regular_file(path, ec)) return false;
+#ifndef _WIN32
+    return access(path.c_str(), X_OK) == 0;
+#else
+    return true;
+#endif
+}
+
+fs::path pid_file(const fs::path& data_dir, uint16_t port) {
+    return data_dir / ("tor-" + std::to_string(port) + ".pid");
+}
+
+// Ignore stale PID files. Never terminate a process by a PID from disk.
+bool has_live_pid(const fs::path& data_dir, uint16_t port) {
+#ifndef _WIN32
+    const auto path = pid_file(data_dir, port);
+    std::error_code ec;
+    if (!fs::is_regular_file(fs::symlink_status(path, ec)) || fs::file_size(path, ec) > 32) return false;
+    std::ifstream file(path);
+    long pid = 0;
+    return (file >> pid) && (file >> std::ws).eof() &&
+           pid > 0 && pid <= std::numeric_limits<pid_t>::max() &&
+           ::kill(static_cast<pid_t>(pid), 0) == 0;
+#else
+    return false;
+#endif
+}
+
+std::string owner_pid() {
+#ifdef _WIN32
+    return std::to_string(GetCurrentProcessId());
+#else
+    return std::to_string(getpid());
+#endif
+}
+
+} // namespace
+
+TorManager::TorManager(uint16_t port)
+    : TorManager(port, get_default_tor_path(), bundled_executable()) {}
+
+TorManager::TorManager(uint16_t port, fs::path directory, fs::path bundle)
+    : directory(std::move(directory)), bundle(std::move(bundle)),
+      hs_dir(this->directory / TOR_HIDDEN_SERVICE_DIR_FOLDER_NAME),
+      data_dir(this->directory / "data"),
+      torrc_path((this->directory / TOR_TORRC_FILENAME).string()),
+      preferred_port(port), socks_port(port) {}
 
 TorManager::~TorManager() {
-    if (is_running) stop_tor();
+    stop_tor();
 }
 
-//-----------------------------------------------------------------------------
-
-static bool is_file_empty(const std::string& file_path) {
-    std::ifstream file(file_path);
-    if (!file) {
-        // File doesn't exist or can't be opened, treat as empty
-        return true;
-    }
-    return (file.peek() == std::ifstream::traits_type::eof());
+void TorManager::create_torrc(const std::string& path, const std::string& hidden_service_dir,
+                              uint16_t hidden_service_port) {
+    if (fs::exists(path)) return; // Never delete existing settings when a port changes.
+    add_hidden_service(hidden_service_dir, hidden_service_port);
+    add_hidden_service((directory / "hidden_service_1").string(), hidden_service_port + 1);
 }
 
-//-----------------------------------------------------------------------------
-
-void TorManager::create_torrc(const std::string& torrc_path, const std::string& hidden_service_dir, uint16_t hidden_service_port) {
-    // If torrc already exists, exit function
-    if (std::filesystem::exists(torrc_path)) {
-        std::cout << "[TorManager]: Found torrc: " << torrc_path << "\n";
-        return;
+void TorManager::add_hidden_service(const std::string& dir, uint16_t port) {
+    const bool initialize = !fs::exists(torrc_path) || fs::file_size(torrc_path) == 0;
+    std::ofstream file(torrc_path, std::ios::app);
+    if (initialize) {
+        file << "DataDirectory " << data_dir.string() << "\n"
+             << "SocksPort 127.0.0.1:" << get_socks_port() << "\n"
+             << "ControlPort auto\nCookieAuthentication 1\nLog notice stdout\n";
     }
-    
-    // Check if file is empty to determine whether to open it in truncate mode or append mode (in case we want to add more hidden services)
-    bool file_empty = is_file_empty(torrc_path);
-    std::ofstream torrc_file(torrc_path, file_empty ? std::ios::out : std::ios::app);
-    if (!torrc_file) {
-        throw std::runtime_error("Failed to open torrc file for writing");
-    }
-    
-    // If file is not empty, add a newline before appending new hidden service
-    if (!file_empty) {
-        torrc_file << "\n";
-    } else {
-        torrc_file << "DataDirectory " << data_dir.string() << "\n"; // ~/.config/neroshop/tor/data
-        torrc_file << "SocksPort 127.0.0.1:" << socks_port << "\n"; // For outgoing connections
-        torrc_file << "ControlPort 127.0.0.1:" << control_port << "\n"; // Optional: for control (GETINFO queries, etc.)
-        torrc_file << "CookieAuthentication 1\n"; // ~/.config/neroshop/tor/control_auth_cookie ("locks" the control port)
-        torrc_file << "Log notice stdout\n";
-        torrc_file << "Log notice file " << (data_dir / "tor.log").string() << "\n";
-        torrc_file << "\n"; // For readability and separating each local user's hidden service
-    }
-    torrc_file << "HiddenServiceDir " << hidden_service_dir << "\n";
-    torrc_file << "HiddenServicePort " << hidden_service_port 
-        << " 127.0.0.1:" << hidden_service_port << "\n";
-    // For second neroshopd instance
-    auto hidden_service_dir1 = neroshop::get_hidden_service_dir_path(1);
-    uint16_t hidden_service_port1  = (TOR_HIDDEN_SERVICE_PORT + 1);
-    torrc_file << "\n";
-    torrc_file << "HiddenServiceDir " << hidden_service_dir1 << "\n";
-    torrc_file << "HiddenServicePort " << hidden_service_port1 
-        << " 127.0.0.1:" << hidden_service_port1 << "\n";
-
-    torrc_file.close();
-    
-    // Start Tor daemon with the following command and args: ./tor -f ~/.config/neroshop/tor/torrc
+    file << "\nHiddenServiceDir " << dir << "\n"
+         << "HiddenServicePort " << port << " 127.0.0.1:" << port << "\n";
+    file.close();
+    if (!file) throw std::runtime_error("Failed to write torrc");
 }
 
-//-----------------------------------------------------------------------------
-
-void TorManager::start_tor() {
-    // If external tor is running, don't start tor again
-    if(is_external_tor_running()) {
-        std::cout << "[TorManager]: External Tor detected on port " << socks_port << "\n";
-        // Cannot set 'is_running' to true since we don't own this process
-        external_tor = true;
-        // Get hostname ('.onion' address)
-        hs_dir = neroshop::get_hidden_service_dir_path(1); // Switch to hidden_service_1
-        std::cout << hs_dir.string() << "\n";
-        auto hostname_path = hs_dir / "hostname";
-        if (std::filesystem::exists(hostname_path) && 
-            std::filesystem::is_regular_file(hostname_path)) {
-            std::ifstream file(hostname_path.string());
-            std::getline(file, onion_address);
-        } else {
-            std::cout << "[TorManager]: No existing hostname found for external Tor\n";
-            onion_address = "";
-        }
-        // Don't store bootstrap progress as we don't own this process
-        return; // Exit function without starting tor
-    }
-
-    std::string tor_path = base_dir + "/tor";
-    std::string program;
-    #ifdef _WIN32
-    // Windows: always use bundled Tor
-    program = tor_path + "/" + "tor.exe";
-    #else
-    // Linux/macOS: prefer system Tor
-    if (std::filesystem::exists("/usr/bin/tor")) {
-        program = "/usr/bin/tor";
-    } else if (std::filesystem::exists("/usr/local/bin/tor")) {
-        program = "/usr/local/bin/tor";
-    } else {
-        // Fallback to bundled Tor
-        program = tor_path + "/" + "./tor";
-    }
-    #endif
-    
-    // If tor binary is not found, try current_dir
-    if (!std::filesystem::exists(program)) {
-        #ifdef _WIN32
-        program = "tor/tor.exe";
-        #else
-        program = "tor/./tor";
-        #endif
-        if (!std::filesystem::exists(program)) {
-            throw std::runtime_error("Tor binary not found");
-        }
-    }
-    std::cout << "[TorManager]: Using Tor binary: " << program << "\n";
-    tor_binary = program;
-    
-    // Create 'data' folder BEFORE writing torrc (Tor creates HiddenServiceDir automatically)
-    std::filesystem::create_directories(data_dir);
-
-    // Create torrc
-    create_torrc(torrc_path, hs_dir.string(), TOR_HIDDEN_SERVICE_PORT);
-    
-    // Start Tor
-    const char* command[] = {tor_binary.c_str(), "-f", torrc_path.c_str(), nullptr};
-    //struct subprocess_s tor_proc;
-
-    if (subprocess_create(command,
-            subprocess_option_no_window | subprocess_option_enable_async |
-            subprocess_option_combined_stdout_stderr, &tor_proc) != 0) {
-        throw std::runtime_error("Failed to start Tor process");
-    }
-    
-    is_running = true;
-    
-    // Track the bootstrap progress so we can store it
-    // Read stdout in background thread
-    std::thread progress_thread([this]() {
-        FILE* stdout_pipe = subprocess_stdout(&tor_proc);
-        if (!stdout_pipe) return;
-        char buffer[2048];
-        while (fgets(buffer, sizeof(buffer), stdout_pipe)) {
-            printf("[Tor] %s", buffer);
-            if (strstr(buffer, "Bootstrapped")) {
-                const char* boot_pos = strstr(buffer, "Bootstrapped ");
-                if (boot_pos) {
-                    int progress;
-                    if (sscanf(boot_pos, "Bootstrapped %d%%", &progress) == 1) {
-                        bootstrap_progress.store(progress);
-                    }
-                }
-            }
-        }
-    });
-    progress_thread.detach();
-    
-    // Now we need to check if the hidden service folder is created and retrieve the onion address from the 'hostname' file
-    read_hostname(); // Still blocks for onion
-}
-
-//-----------------------------------------------------------------------------
-
-void TorManager::stop_tor() {
-    if (!is_running) return;
-    
-    // Terminate process
-    subprocess_terminate(&tor_proc);
-    
-    // Wait for it to finish
-    int exit_code;
-    subprocess_join(&tor_proc, &exit_code);
-    
-    subprocess_destroy(&tor_proc);
-    is_running = false;
-    onion_address.clear();
-    bootstrap_progress.store(0);  // Reset progress
-    std::cout << "[TorManager]: Tor stopped. Progress reset to " << bootstrap_progress.load() << "\n";
-}
-
-//-----------------------------------------------------------------------------
-
-void TorManager::add_hidden_service(const std::string& hidden_service_dir, uint16_t hidden_service_port) {
-    // Check if file is empty to determine whether to open it in truncate mode or append mode (in case we want to add more hidden services)
-    bool file_empty = is_file_empty(torrc_path);
-    std::ofstream torrc_file(torrc_path, file_empty ? std::ios::out : std::ios::app);
-    if (!torrc_file) {
-        throw std::runtime_error("Failed to open torrc file for writing");
-    }
-    
-    // If file is not empty, add a newline before appending new hidden service
-    if (!file_empty) {
-        torrc_file << "\n";
-    } else {
-        torrc_file << "DataDirectory " << data_dir.string() << "\n"; // ~/.config/neroshop/tor/data
-        torrc_file << "SocksPort 127.0.0.1:" << socks_port << "\n"; // For outgoing connections
-        torrc_file << "ControlPort 127.0.0.1:" << control_port << "\n"; // Optional: for control (GETINFO queries, etc.)
-        torrc_file << "CookieAuthentication 1\n"; // ~/.config/neroshop/tor/control_auth_cookie ("locks" the control port)
-        torrc_file << "Log notice stdout\n";
-        torrc_file << "Log notice file " << (data_dir / "tor.log").string() << "\n";
-        torrc_file << "\n"; // For readability and separating each local peer's hidden service
-    }
-    torrc_file << "HiddenServiceDir " << hidden_service_dir << "\n";
-    torrc_file << "HiddenServicePort " << hidden_service_port 
-        << " 127.0.0.1:" << hidden_service_port << "\n";
-        
-    torrc_file.close();
-    
-    std::cout << "[TorManager]: Hidden service added: " << hidden_service_dir << " (127.0.0.1:" << hidden_service_port << ")\n";
-    
-    // Tor daemon must be restarted if previously running with the following command and args: ./tor -f ~/.config/neroshop/tor/torrc
-}
-
-//-----------------------------------------------------------------------------
-
-void TorManager::read_hostname() {
-    // Poll hostname file every 500ms, timeout after 60s
-    auto hostname_path = hs_dir / "hostname";
-    auto start = std::chrono::steady_clock::now();
-    
-    while (std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::steady_clock::now() - start).count() < 60) {
-        
-        if (std::filesystem::exists(hostname_path) && 
-            std::filesystem::is_regular_file(hostname_path)) {
-            
-            std::ifstream file(hostname_path.string());
-            std::getline(file, onion_address);
-            ////onion_address = onion_address.substr(0, onion_address.find('.')); // <- removes '.onion' prefix
+void TorManager::start_tor(bool (*cancelled)()) {
+    if (is_running || external_tor || starter.joinable()) return;
+    // An arbitrary system Tor can proxy HTTP but cannot supply the daemon's
+    // inbound onion service. Preserve the existing second-node convention.
+    if (has_live_pid(data_dir, preferred_port) && tor::is_tor(preferred_port)) {
+        std::ifstream hostname(directory / "hidden_service_1" / "hostname");
+        if (std::getline(hostname, onion_address) && !onion_address.empty()) {
+            external_tor = true;
             return;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
-    throw std::runtime_error("Tor bootstrap timeout - no onion address");
+    launch(false);
+    read_hostname(cancelled);
 }
 
-//-----------------------------------------------------------------------------
-//-----------------------------------------------------------------------------
-
-void TorManager::set_socks_port(uint16_t socks_port) {
-    // If tor is already running then its too late to set the socks port
-    if(is_tor_running() || external_tor) {
-        std::cerr << "[TorManager]: Cannot change SocksPort while Tor is running\n";
-        return;
-    }
-    
-    if (is_socks_port_same_as_torrc(socks_port)) {
-        // Ports are the same, no need to change it
-        return;
-    }
-    
-    // Ports differ, update the SocksPort
-    this->socks_port = socks_port;
-    control_port = socks_port + 1;
-    
-    // Remove old torrc file to force recreation
-    if (std::filesystem::exists(torrc_path) && std::filesystem::is_regular_file(torrc_path)) {
+void TorManager::start_proxy() {
+    if (has_failed()) stop_tor();
+    if (starter.joinable() || is_running || external_tor) return;
+    starter = std::thread([this] {
         try {
-            std::filesystem::remove(torrc_path);
-            std::cerr << "[TorManager]: Deleted previous torrc file\n";
-        } catch (const std::filesystem::filesystem_error& e) {
-            std::cerr << "[TorManager]: Delete failed: " << e.what() << "\n";
+            try_proxy();
+        } catch (const std::exception& e) {
+            std::cerr << "[TorManager] " << e.what() << '\n';
+            failed = true;
+        }
+    });
+}
+
+void TorManager::try_proxy() {
+    std::vector<uint16_t> ports{preferred_port};
+    if (preferred_port == 9050) {
+        ports.push_back(9150); // Tor Browser
+        ports.push_back(9052); // neroshopd
+    }
+    // The detached daemon is started alongside the GUI. Give its SOCKS
+    // listener a chance to appear before starting a proxy-only child.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (attempt) {
+            if (preferred_port != 9050) break;
+            for (int i = 0; i < 10 && !stopping; ++i) std::this_thread::sleep_for(100ms);
+        }
+        // A daemon started with --socks-port or after a collision may be
+        // elsewhere. Only consider its own per-port PID files, never scan TCP.
+        std::error_code ec;
+        for (const auto& entry : fs::directory_iterator(data_dir, ec)) {
+            if (stopping || ports.size() >= 8) break;
+            const auto name = entry.path().filename().string();
+            if (name.size() < 9 || name.size() > 13 || name.compare(0, 4, "tor-") ||
+                name.compare(name.size() - 4, 4, ".pid")) continue;
+            uint16_t port = 0;
+            const char* end = name.data() + name.size() - 4;
+            const auto parsed = std::from_chars(name.data() + 4, end, port);
+            if (parsed.ec == std::errc{} && parsed.ptr == end && port &&
+                std::find(ports.begin(), ports.end(), port) == ports.end() &&
+                has_live_pid(data_dir, port)) ports.push_back(port);
+        }
+        for (uint16_t port : ports) {
+            if (stopping) return;
+            if (!tor::is_tor(port)) continue;
+            socks_port = port;
+            external_tor = true;
+            // An external proxy can disappear while the application is open.
+            while (!stopping) {
+                for (int i = 0; i < 100 && !stopping; ++i) std::this_thread::sleep_for(100ms);
+                if (!stopping && !tor::is_tor(port)) {
+                    failed = true;
+                    return;
+                }
+            }
+            return;
         }
     }
+    if (stopping) return;
+    launch(true);
+    const auto deadline = std::chrono::steady_clock::now() + 90s;
+    while (!stopping && !failed && !is_tor_ready()) {
+        if (std::chrono::steady_clock::now() >= deadline)
+            throw std::runtime_error("Tor bootstrap timed out");
+        std::this_thread::sleep_for(100ms);
+    }
 }
 
-//-----------------------------------------------------------------------------
-//-----------------------------------------------------------------------------
+void TorManager::launch(bool proxy_only) {
+    fs::path program = directory / executable;
+    if (!runnable(program)) program = bundle;
+#ifndef _WIN32
+    // Retain the standalone daemon's system installation fallback.
+    if (!proxy_only && !runnable(program)) {
+        program = "/usr/bin/tor";
+        if (!runnable(program)) program = "/usr/local/bin/tor";
+    }
+#endif
+    if (!runnable(program)) throw std::runtime_error("Tor executable unavailable");
+    if (!directory.is_absolute()) throw std::runtime_error("Expected an absolute Tor directory");
+    socks_port = tor::available_port(preferred_port);
+    auto data = proxy_only ? directory / "proxy" : data_dir;
+    fs::create_directories(data);
+    auto config = proxy_only ? (data / TOR_TORRC_FILENAME).string() : torrc_path;
+    if (proxy_only) {
+        // An independent proxy must never lock the daemon's data directory
+        // or enable onion services from the daemon's torrc.
+        if (!fs::exists(config) && !std::ofstream(config))
+            throw std::runtime_error("Failed to create Tor proxy configuration");
+    } else {
+        create_torrc(config, hs_dir.string(), TOR_HIDDEN_SERVICE_PORT);
+    }
+
+    // Override runtime settings on the command line. A stale SocksPort in a
+    // user torrc must not select another listener or require rewriting it.
+    std::vector<std::string> args{
+        program.string(), "-f", config, "--RunAsDaemon", "0",
+        "--SocksPort", "127.0.0.1:" + std::to_string(get_socks_port()),
+        "--ControlPort", proxy_only ? "0" : "auto",
+        "--Log", "notice stdout", "--__OwningControllerProcess", owner_pid()
+    };
+    if (proxy_only) {
+        args.insert(args.end(), {"--DataDirectory", data.string()});
+    } else {
+        args.insert(args.end(), {"--CookieAuthentication", "1", "--PidFile",
+                                 pid_file(data_dir, get_socks_port()).string()});
+    }
+    std::vector<const char*> command;
+    for (const auto& arg : args) command.push_back(arg.c_str());
+    command.push_back(nullptr);
+    if (subprocess_create(command.data(), subprocess_option_no_window |
+                          subprocess_option_combined_stdout_stderr, &tor_proc) != 0)
+        throw std::runtime_error("Failed to start Tor process");
+
+    is_running = true;
+    progress_thread = std::thread([this] {
+        FILE* pipe = subprocess_stdout(&tor_proc);
+        char line[2048];
+        while (pipe && fgets(line, sizeof(line), pipe)) {
+            if (auto pos = std::strstr(line, "Bootstrapped ")) {
+                int percent = 0, consumed = 0;
+                std::sscanf(pos, "Bootstrapped %3d%%%n", &percent, &consumed);
+                if (consumed && percent >= 0 && percent <= 100)
+                    bootstrap_progress = percent;
+            }
+        }
+        // The owner retains the process handle until stop_tor() reaps it.
+        if (!stopping) failed = true;
+    });
+}
+
+void TorManager::stop_tor() {
+    stopping = true;
+    if (starter.joinable()) starter.join();
+    if (is_running) {
+        // Only this instance's child may be signalled. subprocess_alive()
+        // can reap an exited child and reset its PID to zero.
+#ifndef _WIN32
+        if (subprocess_alive(&tor_proc) == 1 && tor_proc.child > 0) {
+            ::kill(tor_proc.child, SIGTERM);
+            for (int i = 0; i < 10 && subprocess_alive(&tor_proc) == 1; ++i)
+                std::this_thread::sleep_for(10ms);
+        }
+#endif
+        if (subprocess_alive(&tor_proc) == 1) subprocess_terminate(&tor_proc);
+        subprocess_join(&tor_proc, nullptr);
+        if (progress_thread.joinable()) progress_thread.join();
+        subprocess_destroy(&tor_proc);
+        is_running = false;
+    }
+    onion_address.clear();
+    bootstrap_progress = 0;
+    external_tor = false;
+    failed = false;
+    stopping = false;
+    socks_port = preferred_port;
+}
+
+void TorManager::read_hostname(bool (*cancelled)()) {
+    const auto deadline = std::chrono::steady_clock::now() + 60s;
+    while (!failed && std::chrono::steady_clock::now() < deadline) {
+        if (cancelled && cancelled()) throw std::runtime_error("Tor startup cancelled");
+        std::ifstream file(hs_dir / "hostname");
+        if (std::getline(file, onion_address) && !onion_address.empty()) return;
+        std::this_thread::sleep_for(100ms);
+    }
+    throw std::runtime_error("Tor did not provide an onion address");
+}
+
+void TorManager::set_socks_port(uint16_t port) {
+    if (is_running || external_tor || starter.joinable()) return;
+    preferred_port = port;
+    socks_port = port;
+}
 
 uint16_t TorManager::get_socks_port() const {
     return socks_port;
 }
 
-//-----------------------------------------------------------------------------
-
-int TorManager::get_bootstrap_progress() const { 
-    return bootstrap_progress.load(); 
+int TorManager::get_bootstrap_progress() const {
+    return external_tor ? -1 : bootstrap_progress.load();
 }
-
-//-----------------------------------------------------------------------------
 
 std::string TorManager::get_onion_address() const {
     return onion_address;
 }
 
-//-----------------------------------------------------------------------------
-//-----------------------------------------------------------------------------
-
 bool TorManager::is_tor_running() const {
-    return is_running;
+    return is_running && !failed;
 }
-
-//-----------------------------------------------------------------------------
 
 bool TorManager::is_tor_ready() const {
-    if(external_tor) {
-        return !onion_address.empty();
-    }
-    
-    return bootstrap_progress.load() >= 100;
+    return !stopping && !failed && (external_tor || bootstrap_progress == 100);
 }
-
-//-----------------------------------------------------------------------------
 
 bool TorManager::is_tor_external() const {
     return external_tor;
 }
 
-//-----------------------------------------------------------------------------
-
-bool TorManager::is_socks_port_same_as_torrc(uint16_t socks_port) {
-    if (!std::filesystem::exists(torrc_path) || !std::filesystem::is_regular_file(torrc_path)) {
-        return false; // No file to compare
-    }
-
-    std::ifstream file(torrc_path);
-    if (!file.is_open()) {
-        return false; // Can't open file, assume different
-    }
-
-    std::string line;
-    std::regex socks_regex(R"(^\s*SocksPort\s+[^\s:]*:?(\d+))", std::regex::icase);
-    while (std::getline(file, line)) {
-        std::smatch match;
-        if (std::regex_search(line, match, socks_regex)) {
-            // Extract port
-            int current_socks_port = std::stoi(match[1]);
-            #ifdef NEROSHOP_DEBUG0
-            std::cout << "[TorManager] Full match: '" << match[0] << "' Port: '" << match[1] << "'\n";
-            #endif
-            // SocksPort in torrc matches the socks_port arg
-            return current_socks_port == socks_port;
-        }
-    }
-    return false; // SocksPort not found, assume different
-}
-
-//-----------------------------------------------------------------------------
-
-bool TorManager::is_external_tor_running() const {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return false;
-
-    int flags = fcntl(fd, F_GETFL, 0);
-    fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-
-    sockaddr_in addr = {};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(socks_port);
-    addr.sin_addr.s_addr = inet_addr("127.0.0.1");
-
-    connect(fd, (sockaddr*)&addr, sizeof(addr));
-
-    fd_set wfds;
-    FD_ZERO(&wfds);
-    FD_SET(fd, &wfds);
-    timeval tv = {0, 500000};
-
-    bool writable = (select(fd+1, nullptr, &wfds, nullptr, &tv) > 0);
-    
-    int so_error = 0;
-    socklen_t len = sizeof(so_error);
-    getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &len);
-    
-    close(fd);
-    
-    // FIXED: Only return true for actual TCP success
-    return writable && so_error == 0;
-}
-
-//-----------------------------------------------------------------------------
-
-} 
-
-/*int main() {
-    try {
-        neroshop::TorManager tor_manager(9050);//(9052);
-        tor_manager.start_tor();
-        
-        if(!tor_manager.is_tor_running()) {
-            throw std::runtime_error("Tor failed to start");
-        }
-        
-        // Get the onion address
-        std::cout << "Onion: " << tor_manager.get_onion_address() << std::endl;
-        
-        // Track the bootstrap progress
-        while (!tor_manager.is_tor_ready()) {
-            printf("Progress: %d%%\n", tor_manager.get_bootstrap_progress());
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
-        }
-        
-        // Print final progress (100%)
-        printf("Progress: %d%%\n", tor_manager.get_bootstrap_progress());
-        
-        // Wait 10 secs before stopping Tor
-        std::this_thread::sleep_for(std::chrono::seconds(10));
-        
-        ////tor_manager.stop_tor();
-        // Tor will stop at end of scope even without calling stop_tor()
-    } catch (const std::exception& e) {
-        std::cerr << "Error: " << e.what() << std::endl;
-        return 1;
-    }
-    
-    return 0;
-}*/
-
-// g++ -std=c++17 -pthread -I ../../../external/subprocess.h/ tor_manager.cpp -o torman
+} // namespace neroshop

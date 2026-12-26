@@ -3,8 +3,10 @@
 #include <QFile>
 
 #include <iostream>
-#include <chrono>
-#include <thread>
+#include <QFutureWatcher>
+#include <QTimer>
+#include <QProcessEnvironment>
+#include <QtConcurrent>
 
 #include "../neroshop_config.hpp"
 #include "../core/protocol/transport/client.hpp"
@@ -63,56 +65,26 @@ void neroshop::DaemonManager::startDaemonProcessDetached() {
     if (m_daemonRunning)
         return;
 
-    #ifdef Q_OS_WIN
-    QString program = "neroshopd.exe";
-    #else
-    QString program;
-    if (QFile::exists("neroshopd.AppImage")) {
-        program = "./neroshopd.AppImage";
-    } else {
-        program = "./neroshopd";
-    }
-    #endif
-
-    if(isDaemonRunningAlready()) {
-        std::cout << "\033[35m" << program.toStdString() << " was already running in the background\033[0m\n";
-        setDaemonRunning(true);
-        // Connect to daemon server
-        std::thread connectionThread([this]() {
-            /*// Wait for a certain period before attempting to connect
-            std::chrono::seconds delay(10);  // Adjust the duration as needed (e.g., 5 seconds)
-            std::this_thread::sleep_until(std::chrono::steady_clock::now() + delay);*/
-            while (!isDaemonServerBound()) {
-                std::this_thread::sleep_for(std::chrono::seconds(1)); // Adjust the delay as needed
-            }
-
-            // Connect to the daemon
-            connectToDaemon();
-        });
-        // Detach the thread, so it runs independently
-        connectionThread.detach();
-        return;
-    }
-
-    // Note: If the calling process exits, the detached process will continue to run unaffected.
-    bool success = QProcess::startDetached(program, {}, QString(), &pid);
-    if(!success) {
-        throw std::runtime_error("neroshop daemon process could not be started");
-    }
-    std::cout << "\033[35;1mneroshopd started (pid: " << pid << ")\033[0m\n";
-    setDaemonRunning(true);
-
-    std::thread connectionThread([this]() {
-        // Wait for the port to be bound before attempting to connect
-        while (!isDaemonServerBound()) {
-            std::this_thread::sleep_for(std::chrono::seconds(1)); // Adjust the delay as needed
+    if (!isDaemonRunningAlready()) {
+        const auto bin = QCoreApplication::applicationDirPath();
+#ifdef Q_OS_WIN
+        const auto program = bin + "/neroshopd.exe";
+#else
+        const auto program = QFile::exists(bin + "/neroshopd.AppImage")
+                           ? bin + "/neroshopd.AppImage" : bin + "/neroshopd";
+#endif
+        QProcess daemon;
+        daemon.setProgram(program);
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("NEROSHOP_GUI_PID", QString::number(QCoreApplication::applicationPid()));
+        daemon.setProcessEnvironment(env);
+        if (!daemon.startDetached(&pid)) {
+            std::cerr << "Could not launch neroshopd\n";
+            return;
         }
-
-        // Connect to the daemon
-        connectToDaemon();
-    });
-    // Detach the thread, so it runs independently
-    connectionThread.detach();
+    }
+    setDaemonRunning(true);
+    connectToDaemon();
 }
 
 void neroshop::DaemonManager::terminateDaemonProcess() {
@@ -134,30 +106,19 @@ void neroshop::DaemonManager::terminateDaemonProcess() {
 }
 
 void neroshop::DaemonManager::connectToDaemon() {
-    // Lock the mutex before accessing the client object
-    //std::lock_guard<std::mutex> lock(clientMutex);
-    
-    neroshop::Client * client = neroshop::Client::get_main_client();
-
-    if (!client->connect(NEROSHOP_IPC_DEFAULT_PORT, "127.0.0.1")) {
-        onConnectionFailure();
-        return;
-    }
-
-    onConnectionSuccess(); // setDaemonConnected(true) called here
-}
-
-void neroshop::DaemonManager::onConnectionSuccess() {
-    std::cout << "\033[32;1mconnected to neroshopd\033[0m\n";
-    setDaemonConnected(true);
-}
-
-void neroshop::DaemonManager::onConnectionFailure() {
-    std::cout << "Failed to connect to neroshopd. Retrying...\n";
-
-    std::this_thread::sleep_until(std::chrono::steady_clock::now() + std::chrono::seconds(5));
-    Client* client = Client::get_main_client();
-    client->connect(NEROSHOP_IPC_DEFAULT_PORT, "127.0.0.1");
+    // A failed Tor startup may leave no IPC server. Retry without keeping
+    // a detached waiter alive past the Qt object it was going to notify.
+    auto* watcher = new QFutureWatcher<bool>(this);
+    QObject::connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher] {
+        const bool connected = watcher->result();
+        watcher->deleteLater();
+        if (connected) setDaemonConnected(true);
+        else QTimer::singleShot(1000, this, &DaemonManager::connectToDaemon);
+    });
+    watcher->setFuture(QtConcurrent::run([] {
+        return DaemonManager::isDaemonServerBound() &&
+               Client::get_main_client()->connect(NEROSHOP_IPC_DEFAULT_PORT, "127.0.0.1");
+    }));
 }
 
 void neroshop::DaemonManager::disconnect() {
@@ -221,9 +182,11 @@ bool neroshop::DaemonManager::isDaemonRunningAlready()
     
     QProcess process;
     process.start("pgrep", QStringList() << program); // specific to Linux-based systems
-    process.waitForFinished();
-
-    return process.exitCode() == 0;
+    if (!process.waitForFinished(250)) {
+        if (process.state() != QProcess::NotRunning) process.kill();
+        return false;
+    }
+    return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
 }
 
 bool neroshop::DaemonManager::isDaemonServerBound() {

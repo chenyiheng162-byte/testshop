@@ -10,6 +10,7 @@
 #include "../core/protocol/p2p/routing_table.hpp"
 #include "../core/network/sam_client.hpp"
 #include "../core/network/tor_manager.hpp"
+#include "launcher.hpp"
 #include "../core/protocol/transport/server.hpp"
 #include "../core/protocol/rpc/json_rpc.hpp"
 #include "../core/protocol/rpc/msgpack.hpp"
@@ -29,6 +30,10 @@ std::mutex server_mutex;
 std::condition_variable server_cv;
 
 std::atomic<bool> running(true);
+
+static bool gui_exited() {
+    return launcher_exited(std::getenv("NEROSHOP_GUI_PID"));
+}
 
 void signal_handler(int signum) {
     std::cout << "\nSIGINT caught. Exiting...\n";
@@ -157,9 +162,10 @@ void ipc_server(Node& node) {
     while (node.is_running()) {
         if (connections > 0) last_connected = std::chrono::steady_clock::now();
         // The client app was closed (or has crashed). It may only be replacing a connection, so wait a little
-        if (had_client && std::chrono::steady_clock::now() - last_connected > std::chrono::seconds(2)) {
+        if ((had_client || gui_exited()) &&
+            connections == 0 && std::chrono::steady_clock::now() - last_connected > std::chrono::seconds(2)) {
             // Republish data before exiting
-            node.republish_once();
+            if (had_client) node.republish_once();
             // Send signal to stop both DHT and IPC servers
             raise(SIGINT);
             break;
@@ -288,7 +294,12 @@ int main(int argc, char** argv)
             exit(0);
         }
         
-        socks_port = result["socks-port"].as<unsigned int>();
+        const auto value = result["socks-port"].as<unsigned int>();
+        if (value == 0 || value > UINT16_MAX) {
+            std::cerr << "Invalid SOCKS port\n";
+            return 1;
+        }
+        socks_port = static_cast<uint16_t>(value);
     }
     
     //-------------------------------------------------------
@@ -305,20 +316,29 @@ int main(int argc, char** argv)
         database->execute("CREATE VIRTUAL TABLE mappings USING fts5(search_term, key, content, tokenize = \"porter unicode61 remove_diacritics 1 tokenchars '-_:'\");"); // 0=uses accent characters (diacritics) like é; default is 1
     }
     //-------------------------------------------------------
-    // Start TorManager on same thread (blocking)
-    // Note: Tor can be started regardless of the daemon's network type so that the GUI can always connect to Tor at port 9052. The GUI will also wait for tor to be ready before using it to proxy the clearnet
+    // Only the daemon needs to wait for the hidden service hostname.
     auto tor_manager = std::make_shared<neroshop::TorManager>(socks_port);
     if((network_type == neroshop::NetworkType::Tor) || result.count("tor")) {
-        tor_manager->start_tor();
+        try {
+            tor_manager->start_tor(gui_exited);
+        } catch (const std::exception& error) {
+            if (gui_exited()) return 0;
+            std::cerr << "Tor startup failed: " << error.what() << '\n';
+            return 1;
+        }
 
         auto start = std::chrono::steady_clock::now();
         while (!tor_manager->is_tor_ready() &&
                std::chrono::steady_clock::now() - start < std::chrono::seconds(15)) {
+            if (gui_exited()) return 0;
+            if (tor_manager->has_failed()) return 1;
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
             printf("Tor bootstrap progress: %d%%\n", tor_manager->get_bootstrap_progress());
         }
     }
     //-------------------------------------------------------
+    if (gui_exited()) return 0;
+    if (tor_manager->has_failed()) return 1;
     neroshop::Node node(network_type, tor_manager);
     
     std::thread ipc_thread([&node]() { ipc_server(node); }); // For IPC communication between the local GUI client and the local daemon server

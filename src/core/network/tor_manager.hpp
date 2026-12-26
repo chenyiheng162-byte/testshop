@@ -8,6 +8,8 @@
 #include <iostream>
 #include <string>
 #include <atomic>
+#include <thread>
+#include <cstdlib>
 
 #include <subprocess.h>
 
@@ -20,6 +22,13 @@ inline const std::filesystem::path TOR_TORRC_FILENAME{"torrc"}; // Will be store
 namespace neroshop {
 
 inline std::filesystem::path get_default_tor_path() {
+#if defined(__linux__) && !defined(NEROSHOP_USE_QT)
+    // Match the GUI's QStandardPaths, including nonstandard home directories.
+    if (auto dir = std::getenv("XDG_CONFIG_HOME"); dir && *dir == '/')
+        return std::filesystem::path(dir) / "neroshop" / "tor";
+    if (auto home = std::getenv("HOME"); home && *home == '/')
+        return std::filesystem::path(home) / ".config" / "neroshop" / "tor";
+#endif
     return std::filesystem::path(get_default_config_path()) / "tor";
 }
 
@@ -35,38 +44,47 @@ inline std::filesystem::path get_hidden_service_dir_path(unsigned int id = 0) {
 class TorManager {
 public:
     explicit TorManager(uint16_t socks_port = 9050);
+    TorManager(uint16_t socks_port, std::filesystem::path directory, std::filesystem::path bundle);
     ~TorManager();
     
-    void start_tor();
+    // A detached daemon can lose its launching GUI while it waits for an onion address.
+    void start_tor(bool (*cancelled)() = nullptr);
+    void start_proxy(); // GUI. Starts discovery and bootstrap in the background.
+    bool has_failed() const { return failed.load(); }
     void stop_tor();
     void add_hidden_service(const std::string& hidden_service_dir, uint16_t hidden_service_port);
     
     void set_socks_port(uint16_t socks_port); // Call BEFORE start_tor()
     
     uint16_t get_socks_port() const;
-    int get_bootstrap_progress() const;
+    int get_bootstrap_progress() const; // -1 for externally managed proxies
     std::string get_onion_address() const;
     
     bool is_tor_running() const;
-    bool is_tor_ready() const; // Bootstrap at 100%
+    bool is_tor_ready() const; // Local bootstrap complete or external SOCKS listener available
     bool is_tor_external() const;
 private:
     void create_torrc(const std::string& torrc_path, const std::string& hidden_service_dir, uint16_t hidden_service_port);
-    void read_hostname();
-    bool is_socks_port_same_as_torrc(uint16_t socks_port);
-    bool is_external_tor_running() const; // Checks if external tor is running in background
-    std::atomic<int> bootstrap_progress{0};  // 0-100%
+    void read_hostname(bool (*cancelled)());
+    void launch(bool proxy_only);
+    void try_proxy();
+
+    const std::filesystem::path directory;
+    const std::filesystem::path bundle;
+    const std::filesystem::path hs_dir;
+    const std::filesystem::path data_dir;
+    const std::string torrc_path;
     std::string onion_address;
-    std::string tor_binary;
-    std::string base_dir;
-    std::filesystem::path hs_dir;
-    std::filesystem::path data_dir;
-    uint16_t socks_port;
-    uint16_t control_port;
-    std::string torrc_path;
-    bool is_running = false;
-    bool external_tor = false;
-    struct subprocess_s tor_proc;  // Store process handle
+    uint16_t preferred_port;
+    std::atomic<uint16_t> socks_port;
+    std::atomic<int> bootstrap_progress{0};
+    std::atomic<bool> is_running{false};
+    std::atomic<bool> external_tor{false};
+    std::atomic<bool> stopping{false};
+    std::atomic<bool> failed{false};
+    std::thread starter;
+    std::thread progress_thread;
+    struct subprocess_s tor_proc{};
 };
 
 }

@@ -310,7 +310,8 @@ neroshop_market_srcs = [
 neroshop_network_srcs = [
     neroshop_core_src_dir + '/network/sam_client.cpp',
     neroshop_core_src_dir + '/network/socks5_client.cpp',
-    neroshop_core_src_dir + '/network/tor_manager.cpp'
+    neroshop_core_src_dir + '/network/tor_manager.cpp',
+    neroshop_core_src_dir + '/network/tor_ports.cpp'
 ]
 
 neroshop_price_srcs = [
@@ -368,6 +369,7 @@ if get_option('NEROSHOP_BUILD_TESTS')
     #subdir('tests')
 endif
 
+subprocess_inc = include_directories('external/subprocess.h')
 neroshop_daemon = 'neroshopd'
 neroshop_daemon_srcs = [
     neroshop_daemon_src_dir + '/main.cpp',
@@ -386,7 +388,7 @@ neroshop_daemon_srcs = [
     neroshop_core_src_dir + '/tools/timestamp.cpp'
 ]
 executable(neroshop_daemon, neroshop_daemon_srcs,
-    include_directories: [monero_inc, monero_cpp_inc, sqlite3_inc, json_inc, zlib_inc, i2pd_inc, fmt_inc, cxxopts_inc],
+    include_directories: [monero_inc, monero_cpp_inc, sqlite3_inc, json_inc, zlib_inc, i2pd_inc, fmt_inc, cxxopts_inc, subprocess_inc],
     cpp_args: ['-DNEROSHOP_DEBUG', '-DNEROSHOP_USE_SYSTEM_SOCKETS'],
     link_args: cxx_flags,
     dependencies: [i2pd_dep, i2pd_daemon_dep, monero_cpp_dep, sqlite3_dep, monero_dep, zlib_dep, fmt_dep, pthread_dep, dl_dep, m_dep]
@@ -406,8 +408,9 @@ endif
 if get_option('NEROSHOP_BUILD_GUI')
     neroshop_gui = 'neroshop'
     neroshop_gui_srcs = qt5_resources + moc_output + [neroshop_gui_src_dir + '/main.cpp', 'src/gui/settings_manager.cpp', 'src/gui/wallet_manager.cpp', 'src/gui/user_manager.cpp', 'src/gui/image_loader.cpp', 'src/gui/image_provider.cpp', 'src/gui/wallet_qr_provider.cpp', 'src/gui/currency_rate_provider.cpp', 'src/gui/daemon_manager.cpp', 'src/gui/enum_wrapper.cpp', 'src/gui/proxy_manager.cpp', 'src/gui/notification_manager.cpp', 'src/gui/backend.cpp', 'src/gui/listings_model.cpp', 'src/gui/value_loader.cpp'] + neroshop_client_srcs
+    neroshop_gui_srcs += ['src/core/network/tor_manager.cpp', 'src/core/network/tor_ports.cpp']
     executable(neroshop_gui, neroshop_gui_srcs,
-        include_directories: [monero_inc, monero_cpp_inc, sqlite3_inc, json_inc, zlib_inc, i2pd_inc, fmt_inc, lua_inc, qrcodegen_inc],
+        include_directories: [monero_inc, monero_cpp_inc, sqlite3_inc, json_inc, zlib_inc, i2pd_inc, fmt_inc, lua_inc, qrcodegen_inc, subprocess_inc],
         cpp_args: ['-DNEROSHOP_DEBUG', '-DNEROSHOP_USE_SYSTEM_SOCKETS', '-DNEROSHOP_BUILD_GUI', '-DNEROSHOP_USE_QT'] + qt5_widgets_arg,
         link_args: cxx_flags,
         dependencies: [i2pd_dep, monero_cpp_dep, sqlite3_dep, qrcodegen_dep, monero_dep, zlib_dep, fmt_dep, lua_dep, qt5_dep, pthread_dep, dl_dep, m_dep]

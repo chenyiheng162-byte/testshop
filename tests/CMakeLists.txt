@@ -36,6 +36,7 @@ set(neroshop_network_src
     ${NEROSHOP_CORE_SRC_DIR}/network/sam_client.cpp
     ${NEROSHOP_CORE_SRC_DIR}/network/socks5_client.cpp
     ${NEROSHOP_CORE_SRC_DIR}/network/tor_manager.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/network/tor_ports.cpp
 )
 
 set(neroshop_price_src 

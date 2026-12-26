@@ -42,7 +42,17 @@ fi
 stdbuf -oL -eL neroshop > "/out/client-$mode.log" 2>&1 &
 client=$!
 sleep 30
-kill -0 "$client" 2>/dev/null || { cat "/out/client-$mode.log"; fail "the client exited"; }
+if ! kill -0 "$client" 2>/dev/null; then
+    status=0; wait "$client" || status=$?
+    cat "/out/client-$mode.log"
+    # Run it again under a debugger if there is one, to see where it stops.
+    if command -v gdb > /dev/null; then
+        pkill -x neroshopd || true; pkill -x tor || true; sleep 3
+        (cd /usr/lib/neroshop && timeout 90 gdb -batch -ex run -ex bt ./neroshop) 2>&1 |
+            tee "/out/gdb-$mode.log" | grep -v -E '\[Tor\]|bootstrap' | tail -n 40 || true
+    fi
+    fail "the client exited (status $status)"
+fi
 listening || { cat "/out/client-$mode.log"; fail "the client did not start neroshopd"; }
 if grep -E 'module .* is not installed|is not a type|cannot load library|Toast object not found|Component creation error' "/out/client-$mode.log"; then
     fail "the client could not load part of its interface"

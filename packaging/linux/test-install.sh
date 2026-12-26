@@ -28,17 +28,18 @@ docker commit "$tag" "$tag:installed" >/dev/null
 docker rm "$tag" >/dev/null
 
 echo '== start neroshopd and the client (offscreen, only what the package pulled in)'
+failed=0
 docker run --rm --network none -v "$here:/test:ro" -v "$out:/out" -u tester -e HOME=/home/tester -e USER=tester \
-    "$tag:installed" bash /test/run-programs.sh offscreen
+    "$tag:installed" bash /test/run-programs.sh offscreen || failed=1
 
 echo '== screenshots (Xvfb, test tools added on top of the installed image)'
 docker run --name "$tag" -e DEBIAN_FRONTEND=noninteractive "$tag:installed" bash -euc '
     apt-get update -qq
-    apt-get install -y -qq --no-install-recommends xvfb xauth xdotool imagemagick libgl1-mesa-dri >/dev/null'
+    apt-get install -y -qq --no-install-recommends xvfb xauth xdotool imagemagick libgl1-mesa-dri gdb >/dev/null'
 docker commit "$tag" "$tag:tools" >/dev/null
 docker rm "$tag" >/dev/null
 docker run --rm --network none -v "$here:/test:ro" -v "$out:/out" -u tester -e HOME=/home/tester -e USER=tester \
-    "$tag:tools" bash /test/run-programs.sh xvfb
+    "$tag:tools" bash /test/run-programs.sh xvfb || failed=1
 
 echo '== remove'
 docker run --rm -e DEBIAN_FRONTEND=noninteractive "$tag:installed" bash -euc '
@@ -57,3 +58,4 @@ docker run --rm -e DEBIAN_FRONTEND=noninteractive "$tag:installed" bash -euc '
     done
     [[ $left == 0 ]] && echo "removed cleanly"
 ' | tee "$out/remove.log"
+[[ $failed == 0 ]] || { echo "FAIL: a start test failed, see above"; exit 1; }

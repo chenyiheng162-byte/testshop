@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -yq cmake libssl-dev libsqlite3-dev
       - run: cmake -S tests/escrow -B build-escrow && cmake --build build-escrow -j4 && ctest --test-dir build-escrow --output-on-failure
+      - run: cmake -S tests/order_seal -B build-order && cmake --build build-order -j4 && ctest --test-dir build-order --output-on-failure
   file: # needs no monero
     name: wallet file (${{ matrix.os }})
     strategy:

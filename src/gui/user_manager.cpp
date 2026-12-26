@@ -3,12 +3,13 @@
 #include <QCoreApplication>
 #include <QDateTime>
 
-#include <cmath> // std::llround
 #include <ctime> // std::time
 
 #include "../core/market/cart.hpp"
 #include "../core/market/category.hpp"
 #include "../core/database/database.hpp"
+#include "../core/market/order_seal.hpp"
+#include "../core/wallet/wallet.hpp"
 #include "../neroshop_config.hpp"
 #include "../core/protocol/transport/client.hpp"
 #include "../core/tools/logger.hpp"
@@ -270,6 +271,9 @@ QVariantList neroshop::UserManager::getOrders() const {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
     const std::string user_id = _user->get_id();
     QVariantList orders;
+    const auto verify = [&](const std::string& message, const std::string& address, const std::string& signature) {
+        return _user->get_wallet()->get_monero_wallet()->verify_message(message, address, signature).m_is_good;
+    };
     const auto add = [&](const std::string& value, const QString& role) {
         const nlohmann::json order = nlohmann::json::parse(value, nullptr, false);
         if(!order.is_object() || order.value("metadata", "") != "order" || !order.contains("items") || !order["items"].is_array() || order["items"].empty()) return;
@@ -277,12 +281,19 @@ QVariantList neroshop::UserManager::getOrders() const {
             const std::string seller_id = order["items"][0].at("seller_id").get<std::string>();
             const std::string customer_id = order.at("customer_id").get<std::string>();
             if((role == "seller" ? seller_id : customer_id) != user_id) return;
+            const order_seal::Status signature = order_seal::check(order, verify);
+            if(signature == order_seal::Status::Invalid) return; // altered or forged
             QVariantMap object;
             object.insert("id", QString::fromStdString(order.at("id").get<std::string>()));
             object.insert("role", role);
             object.insert("status", QString::fromStdString(order.at("status").get<std::string>()));
             object.insert("created_at", QString::fromStdString(order.at("created_at").get<std::string>()));
             object.insert("total", order.at("total").get<double>()); // XMR
+            object.insert("signed", signature == order_seal::Status::Signed);
+            if(role == "seller") {
+                const auto notes = order_seal::open_notes(order, _user->get_private_key());
+                object.insert("shipping_address", notes ? QString::fromStdString(*notes) : QString());
+            }
             object.insert("payment_option", QString::fromStdString(order.at("payment_option").get<std::string>()));
             object.insert("seller_id", QString::fromStdString(seller_id));
             object.insert("customer_id", QString::fromStdString(customer_id));
@@ -344,6 +355,9 @@ void neroshop::UserManager::startEscrow() {
             };
             auto state = std::make_shared<State>();
             state->identity = identity;
+            state->transport.set_order_verifier([identity](const std::string& message, const std::string& address, const std::string& signature) {
+                return identity->verify(message, address, signature);
+            });
             if(sqlite3_open(path.c_str(), &state->database) != SQLITE_OK) throw std::runtime_error("cannot open the escrow database");
             state->controller = std::make_unique<EscrowController>(state->database, *state->identity, state->transport,
                 sessions, true, arbiter);
@@ -429,15 +443,17 @@ QString neroshop::UserManager::escrowOpen(const QString& order_id) {
     try {
         const std::string option = order.at("payment_option").get<std::string>();
         if (option != "Escrow" && option != "Multisig") return "this order does not use escrow";
-        const long long amount = std::llround(order.at("total").get<double>() * 1e12);
-        if (amount <= 0) return "the order has no total";
+        // Orders placed before signing only have the double
+        const uint64_t amount = order.contains("total_piconero") ? order.at("total_piconero").get<uint64_t>()
+            : order_seal::to_piconero(order.at("total").get<double>()).value_or(0);
+        if (amount == 0) return "the order has no total";
         const std::string seller_id = order.at("items").at(0).at("seller_id").get<std::string>();
         const EscrowMode mode = option == "Escrow" ? EscrowMode::TwoOfThree : EscrowMode::TwoOfTwo;
         const EscrowArbiter arbiter = configured_escrow_arbiter();
         const std::string id = order_id.toStdString();
         const int64_t created_at = std::time(nullptr);
         return submitEscrow(order_id, [=](EscrowController& c) {
-            return c.offer(id, static_cast<uint64_t>(amount), mode, seller_id, arbiter, created_at);
+            return c.offer(id, amount, mode, seller_id, arbiter, created_at);
         });
     } catch (const std::exception&) {
         return "the stored order is damaged";

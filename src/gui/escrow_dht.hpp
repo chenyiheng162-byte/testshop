@@ -3,6 +3,7 @@
 // Connects EscrowWorker to the logged in user: wallet signatures, the user's
 // RSA keys and the DHT through the local daemon.
 
+#include "../core/market/order_seal.hpp"
 #include "../core/market/escrow_worker.hpp"
 #include "../core/market/user.hpp"
 
@@ -29,6 +30,7 @@ class DhtEscrowTransport : public EscrowTransport {
 public:
     DhtEscrowTransport();
     ~DhtEscrowTransport() override;
+    void set_order_verifier(order_seal::Verifier verifier) { verify_order = std::move(verifier); } // required by lookup_order
     bool publish(const std::string& value) override;
     std::vector<std::string> mailbox_keys(const std::string& mailbox) override;
     std::string get(const std::string& key) override;
@@ -40,6 +42,7 @@ public:
 private:
     std::vector<std::string> mapped_keys(const std::string& search_term, const std::string& content);
     sqlite3 * mappings = nullptr;
+    order_seal::Verifier verify_order;
 };
 
 // Off unless settings.json has "experimental_escrow": true

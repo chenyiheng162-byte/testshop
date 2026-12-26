@@ -12,7 +12,6 @@
 #include <nlohmann/json.hpp>
 
 #include <chrono>
-#include <cmath> // std::llround
 #include <stdexcept>
 #include <thread>
 
@@ -98,8 +97,9 @@ std::vector<EscrowOrderInfo> DhtEscrowTransport::lookup_order(const std::string&
         const auto order = nlohmann::json::parse(get(key), nullptr, false);
         try {
             if(!order.is_object() || order.at("id") != order_id) continue;
+            if(order_seal::check(order, verify_order) != order_seal::Status::Signed) continue; // altered, forged or old
             orders.push_back({ order.at("customer_id").get<std::string>(), order.at("items").at(0).at("seller_id").get<std::string>(),
-                static_cast<uint64_t>(std::llround(order.at("total").get<double>() * 1e12)) });
+                order.at("total_piconero").get<uint64_t>() });
         } catch(const std::exception&) {} // malformed order from the network
     }
     return orders;

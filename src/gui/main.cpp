@@ -10,6 +10,10 @@
 ////#include <QQuickView> // we're not using QQuickView for now//#include <QQmlComponent>
 #include <QStandardPaths>
 #include <QFile>
+#ifdef Q_OS_WIN
+#include <QOpenGLContext>
+#include <QQuickWindow>
+#endif
 #endif
 
 #include "currency_rate_provider.hpp"
@@ -53,6 +57,11 @@ int main(int argc, char *argv[])
 #endif
 
 #if defined(NEROSHOP_USE_QT)
+    #ifdef Q_OS_WIN
+    // There is no console after a double click, and fmt::print() throws when it cannot write
+    if (_fileno(stdout) < 0) freopen("NUL", "w", stdout);
+    if (_fileno(stderr) < 0) freopen("NUL", "w", stderr);
+    #endif
     std::cout << "Using Qt version: " << qVersion() << "\n";
     // platform dependant settings
     #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
@@ -78,6 +87,18 @@ int main(int argc, char *argv[])
     #endif
     // Set application name
     app.setApplicationName("neroshop");
+
+    #ifdef Q_OS_WIN
+    // Without OpenGL 2.0 (many virtual machines) Qt Quick only shows an error box,
+    // so draw with its software renderer there.
+    {
+        QOpenGLContext openGL;
+        if (!openGL.create() || openGL.format().majorVersion() < 2) {
+            std::cout << "No OpenGL 2.0, using the Qt Quick software renderer\n";
+            QQuickWindow::setSceneGraphBackend(QSGRendererInterface::Software);
+        }
+    }
+    #endif
 
     qmlRegisterSingletonType<CurrencyExchangeRatesProvider>(
         "neroshop", 1, 0, "CurrencyExchangeRatesProvider",

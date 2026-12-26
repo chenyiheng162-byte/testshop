@@ -95,7 +95,18 @@ void neroshop::DaemonManager::startDaemonProcessDetached() {
     }
 
     // Note: If the calling process exits, the detached process will continue to run unaffected.
+    #ifdef Q_OS_WIN
+    // Without this flag the daemon gets a console window of its own, and closing that window kills it
+    QProcess process;
+    process.setProgram(program);
+    process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
+        args->flags &= ~CREATE_NEW_CONSOLE;
+        args->flags |= CREATE_NO_WINDOW;
+    });
+    bool success = process.startDetached(&pid);
+    #else
     bool success = QProcess::startDetached(program, {}, QString(), &pid);
+    #endif
     if(!success) {
         throw std::runtime_error("neroshop daemon process could not be started");
     }
@@ -220,10 +231,17 @@ bool neroshop::DaemonManager::isDaemonRunningAlready()
     #endif
     
     QProcess process;
+    #ifdef Q_OS_WIN
+    process.start("tasklist", QStringList() << "/NH" << "/FI" << "IMAGENAME eq " + program);
+    process.waitForFinished();
+
+    return process.readAllStandardOutput().contains(program.toLatin1());
+    #else
     process.start("pgrep", QStringList() << program); // specific to Linux-based systems
     process.waitForFinished();
 
     return process.exitCode() == 0;
+    #endif
 }
 
 bool neroshop::DaemonManager::isDaemonServerBound() {
@@ -239,7 +257,7 @@ bool neroshop::DaemonManager::isDaemonServerBound() {
     serverAddress.sin_port = htons(NEROSHOP_IPC_DEFAULT_PORT);
 
     int result = bind(sockfd, (struct sockaddr*) &serverAddress, sizeof(serverAddress));
-    close(sockfd);
+    close_socket(sockfd);
 
     return (result == -1); // If bind fails, daemon is already bound to port
 }
@@ -261,7 +279,7 @@ bool neroshop::DaemonManager::isDaemonDHTServerBound() {
     serverAddress.sin_port = htons(NEROSHOP_P2P_DEFAULT_PORT);
 
     int result = bind(sockfd, (struct sockaddr*) &serverAddress, sizeof(serverAddress));
-    close(sockfd);
+    close_socket(sockfd);
 
     return (result == -1);
 }
@@ -282,7 +300,7 @@ bool neroshop::DaemonManager::isSAMBridgePortBound() {
 
     // Try to bind the port
     int result = bind(sockfd, (struct sockaddr*) &serverAddress, sizeof(serverAddress));
-    close(sockfd);
+    close_socket(sockfd);
 
     // If bind fails (returns -1), port is already bound => SAM bridge likely running
     return (result == -1);

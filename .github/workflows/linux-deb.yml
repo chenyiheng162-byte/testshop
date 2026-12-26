@@ -2,9 +2,6 @@ name: Ubuntu packages
 
 "on":
   workflow_dispatch:
-  push:
-    branches: [nf/pkg]
-    paths: [packaging/linux/**]
 
 permissions:
   contents: read
@@ -59,17 +56,6 @@ jobs:
           name: neroshop-ubuntu-${{ matrix.ubuntu }}-amd64
           path: dist/*.deb
           if-no-files-found: error
-      - name: Unfixed client for the backtrace (fork only)
-        if: matrix.ubuntu == '22.04'
-        run: |
-          sed -i '/std::signal(SIGPIPE, SIG_IGN);/d' src/gui/main.cpp
-          cmake --build build --parallel 4 --target neroshop
-          mkdir debug && cp build/neroshop debug/neroshop-unfixed
-      - if: matrix.ubuntu == '22.04'
-        uses: actions/upload-artifact@v4
-        with:
-          name: neroshop-unfixed-unstripped
-          path: debug
 
   install:
     needs: deb
@@ -96,30 +82,3 @@ jobs:
         with:
           name: neroshop-ubuntu-${{ matrix.ubuntu }}-install-test
           path: shots
-      - if: always() && matrix.ubuntu == '22.04'
-        uses: actions/download-artifact@v4
-        with:
-          name: neroshop-unfixed-unstripped
-          path: debug
-      - name: Backtrace of the unfixed client, and the 22.04 package on 24.04 (fork only)
-        if: always() && matrix.ubuntu == '22.04'
-        continue-on-error: true
-        run: |
-          mkdir -p checks
-          deb=$(realpath "$(ls dist/*.deb | head -n1)")
-          chmod 0755 debug/neroshop-unfixed
-          docker run --name dbg -v "$deb:/tmp/neroshop.deb:ro" -e DEBIAN_FRONTEND=noninteractive ubuntu:22.04 bash -euc '
-            apt-get update -qq; apt-get install -y -qq --no-install-recommends /tmp/neroshop.deb gdb >/dev/null; useradd -m tester'
-          docker commit dbg dbg:installed >/dev/null
-          docker run --rm --network none -v "$PWD/debug:/debug:ro" -u tester -e HOME=/home/tester -e USER=tester \
-            -e QT_QPA_PLATFORM=offscreen -e QT_QUICK_BACKEND=software dbg:installed bash -c '
-            cd /usr/lib/neroshop && timeout 90 gdb -batch -ex run -ex bt /debug/neroshop-unfixed > /tmp/gdb.log 2>&1
-            grep -A25 "received signal" /tmp/gdb.log || echo "no signal within 90 s"' | tee checks/unfixed-backtrace.txt
-          echo "== the 22.04 package on 24.04"
-          docker run --rm -v "$deb:/tmp/neroshop.deb:ro" ubuntu:24.04 bash -c '
-            apt-get update -qq; apt-get install --simulate --no-install-recommends /tmp/neroshop.deb 2>&1 | tail -n 15' | tee checks/jammy-deb-on-noble.txt
-      - if: always() && matrix.ubuntu == '22.04'
-        uses: actions/upload-artifact@v4
-        with:
-          name: neroshop-fork-only-checks
-          path: checks

@@ -112,7 +112,11 @@ struct lab {
         check(daemon->get_height() < 1000, "daemon has a short private chain");
         miner = create((dir / "miner").string(), "miner");
         mine(130); // 60 blocks to unlock a coinbase output, and enough outputs for the rings
-        miner->sync();
+        // The wallet remembers the height of the daemon for 30 seconds. It was created at
+        // height 1, where sync() silently does nothing, so connect again to forget that.
+        miner->set_daemon_connection(uri);
+        const auto synced = miner->sync();
+        check(synced.m_num_blocks_fetched >= 130, "miner has read the private chain");
         check(miner->get_unlocked_balance() > 2 * FUNDED, "miner has spendable coins");
     }
 };

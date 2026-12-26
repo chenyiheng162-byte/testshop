@@ -59,7 +59,8 @@ Windows runner then runs `packaging/windows/test-install.ps1`: silent install,
 start from the install folder with outbound traffic of the installed programs
 blocked, screenshot, close, silent uninstall.
 
-The hosted runners have no OpenGL 2.0, so Qt shows its "Failed to create
-OpenGL context" box there and the client only comes up with
-`QT_QUICK_BACKEND=software`. The same applies to virtual machines without 3D
-acceleration.
+The hosted runners have no OpenGL 2.0. Qt Quick would only show a "Failed to
+create OpenGL context" box there, so the client switches to Qt's software
+renderer on such machines (virtual machines without 3D acceleration too).
+Graphical effects are not drawn by that renderer. The install test also creates
+a throwaway wallet and account.

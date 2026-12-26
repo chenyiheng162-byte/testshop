@@ -11,6 +11,12 @@ function Note($text) { Write-Host $text; Add-Content "$Out\result.txt" $text }
 Add-Type -Namespace Win32 -Name User -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)]
 public static extern int GetClassName(System.IntPtr window, System.Text.StringBuilder name, int size);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr window);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);
+[DllImport("user32.dll")] public static extern bool MoveWindow(System.IntPtr window, int x, int y, int width, int height, bool repaint);
+[DllImport("user32.dll")] public static extern bool ClientToScreen(System.IntPtr window, ref Point point);
+[StructLayout(LayoutKind.Sequential)] public struct Point { public int X; public int Y; }
 '@
 function Window-Class($handle) {
     $name = New-Object System.Text.StringBuilder 256
@@ -39,6 +45,38 @@ foreach ($exe in Get-ChildItem $dir -Recurse -Filter *.exe) {
 # Only Windows itself on PATH, as on a machine without MSYS2 or Qt.
 $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
 
+# Positions are inside the window, the same as in the Linux install test.
+function Click($window, $x, $y) {
+    $p = New-Object Win32.User+Point; $p.X = $x; $p.Y = $y
+    [Win32.User]::ClientToScreen($window, [ref]$p) | Out-Null
+    [Win32.User]::SetCursorPos($p.X, $p.Y) | Out-Null
+    Start-Sleep -Milliseconds 300
+    [Win32.User]::mouse_event(2, 0, 0, 0, [System.UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 100
+    [Win32.User]::mouse_event(4, 0, 0, 0, [System.UIntPtr]::Zero)
+}
+# A throwaway wallet and account. Outbound traffic is blocked.
+function Register-Account($window) {
+    Add-Type -AssemblyName System.Windows.Forms
+    [Win32.User]::SetForegroundWindow($window) | Out-Null
+    Click $window 511 536; Start-Sleep 5
+    Screenshot 'register-page'
+    foreach ($y in 244, 304) {
+        Click $window 500 $y
+        [System.Windows.Forms.SendKeys]::SendWait('test-only')
+    }
+    Click $window 576 440; Start-Sleep 20
+    Screenshot 'keys-page'
+    Click $window 973 340; Start-Sleep 5
+    Screenshot 'account-page'
+    Click $window 511 478; Start-Sleep 25
+    Screenshot 'home-page'
+    $key = Get-ChildItem $env:USERPROFILE -Recurse -Force -Filter *.key -ErrorAction SilentlyContinue |
+        Where-Object FullName -like '*neroshop*keys*' | Select-Object -First 1
+    Note "registration: account key created=$([bool]$key)"
+    return [bool]$key
+}
+
 function Start-Client($label) {
     # Start through the shortcut's working directory, as the Start menu would.
     $client = Start-Process "$dir\neroshop.exe" -WorkingDirectory $dir -PassThru `
@@ -53,6 +91,11 @@ function Start-Client($label) {
     Screenshot "first-page-$label"
     # An error box also carries the program's name. Only a Qt window means the interface came up.
     $result = !$client.HasExited -and $class -like 'Qt5*' -and $daemon -and $ipc
+    if ($result) {
+        if (!(Register-Account $client.MainWindowHandle)) { $script:failures += 'no account keys, registration did not happen' }
+        $client.Refresh()
+        if ($client.HasExited) { $script:failures += 'the client exited while registering' }
+    }
     if (!$client.HasExited) {
         $client.CloseMainWindow() | Out-Null
         if (!$client.WaitForExit(20000)) { Note "${label}: client did not close within 20 s"; Stop-Process -Id $client.Id -Force }
@@ -65,12 +108,8 @@ function Start-Client($label) {
     return [bool]$result
 }
 
-if (!(Start-Client 'default')) {
-    # CI machines have no GPU. Record whether Qt's software renderer works.
-    $env:QT_QUICK_BACKEND = 'software'
-    if (!(Start-Client 'software')) { $failures += 'the client did not start' }
-    else { Note 'NOTE: no usable OpenGL here, the client only started with QT_QUICK_BACKEND=software' }
-}
+# No environment variables: the client has to cope with a machine without OpenGL by itself.
+if (!(Start-Client 'default')) { $failures += 'the client did not start' }
 
 Set-Content "$dir\untouched.txt" 'User file'
 $p = Start-Process "$dir\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru

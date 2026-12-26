@@ -215,6 +215,7 @@ private:
     std::deque<std::string> unconfirmed; // Keys that were sent without a reply
     size_t announce_retries = 0;
     int announce_misses = 0; // Consecutive
+    std::chrono::steady_clock::time_point announce_next{}; // When to try again after a miss
     std::atomic<bool> announce_retry{false}; // Set by heartbeat()
     // Connection pool
     std::unordered_map<std::string, std::unique_ptr<Socks5Client>> tor_peers;

@@ -36,7 +36,7 @@ public:
     virtual std::string get(const std::string& key) = 0; // network; empty if it could not be read
     virtual std::string key_for(const std::string& value) = 0; // the DHT key publish() uses
     virtual std::vector<EscrowOrderInfo> lookup_order(const std::string& order_id) = 0; // records signed by their customer only
-    virtual std::string lookup_public_key(const std::string& user_id) = 0; // NOT authenticated
+    virtual std::string lookup_public_key(const std::string& user_id) = 0; // empty if unknown
     virtual std::string now() = 0;
     virtual std::string expiration() = 0;
 };
@@ -141,7 +141,7 @@ private:
     // Calls into the session outside of any transaction (it stores its own state), then
     // stores the messages it wants to send together with the new status
     void drive(const std::string& ref, const std::function<std::vector<EscrowMessage>(EscrowSessionPort&)>& action,
-        const std::vector<std::string>& seen = {}, const std::function<void()>& also = {});
+        const std::vector<std::string>& seen = {}, const std::function<void()>& also = {}, bool reopen = false);
     void activate_if_ready(Row& row); // negotiation is complete once everybody's key is known
     void start_session(const std::string& ref);
     std::string act(const std::string& ref, const std::function<std::vector<EscrowMessage>(EscrowSessionPort&)>& action);

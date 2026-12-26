@@ -84,8 +84,7 @@ static bool has_sealed_fields(const nlohmann::json& order) {
     return false;
 }
 
-// Copying and printing json is recursive, so a deeply nested value from a stranger would overflow the stack
-static bool is_shallow(const nlohmann::json& value, int levels = 8) {
+bool is_shallow(const nlohmann::json& value, int levels) {
     if(!value.is_structured()) return true;
     if(levels == 0) return false;
     for(const auto& child : value) if(!is_shallow(child, levels - 1)) return false;
@@ -110,7 +109,7 @@ static bool amounts_are_consistent(const nlohmann::json& order) {
 }
 
 Status check(const nlohmann::json& order, const Verifier& verifier) {
-    if(!order.is_object() || !is_shallow(order)) return Status::Invalid;
+    if(!order.is_object() || !is_shallow(order, 8)) return Status::Invalid;
     if(!order.contains("signature")) return has_sealed_fields(order) ? Status::Invalid : Status::Unsigned;
     if(!order["signature"].is_string() || !order.contains("customer_id") || !order["customer_id"].is_string()) return Status::Invalid;
     if(!amounts_are_consistent(order)) return Status::Invalid;
@@ -142,17 +141,49 @@ std::optional<Parties> read_signed(const std::string& value, const std::string& 
     }
 }
 
-std::string agreed_public_key(const std::vector<std::string>& records, const std::string& user_id) {
-    std::string agreed;
+static std::string public_key_text(const nlohmann::json& user) {
+    return "neroshop:public_key:1\n" + nlohmann::json{ user.at("monero_address").get<std::string>(), user.at("created_at").get<std::string>(),
+        user.at("public_key").get<std::string>() }.dump();
+}
+
+bool sign_public_key(nlohmann::json& user, const Signer& signer) {
+    const std::string signature = signer ? signer(public_key_text(user)) : "";
+    if(!signature.empty()) user["public_key_signature"] = signature;
+    return !signature.empty();
+}
+
+std::string agreed_public_key(const std::vector<std::string>& records, const std::string& user_id, const Verifier& verifier) {
+    std::string agreed, proven, newest;
+    bool several = false;
     for(const auto& record : records) {
         const auto user = nlohmann::json::parse(record, nullptr, false);
         if(!user.is_object() || !user.contains("monero_address") || user["monero_address"] != user_id) continue;
         if(!user.contains("public_key") || !user["public_key"].is_string()) continue;
         const std::string key = user["public_key"].get<std::string>();
-        if(!agreed.empty() && key != agreed) return "";
+        try {
+            if(user.contains("public_key_signature") && verifier &&
+                verifier(public_key_text(user), user_id, user["public_key_signature"].get<std::string>())) {
+                const std::string created_at = user["created_at"].get<std::string>();
+                if(proven.empty() || created_at > newest) { proven = key; newest = created_at; }
+                continue;
+            }
+        } catch(const std::exception&) {} // malformed, counts like one without
+        if(!agreed.empty() && key != agreed) several = true;
         agreed = key;
     }
-    return agreed;
+    if(!proven.empty()) return proven;
+    return several ? "" : agreed;
+}
+
+bool has_usual_labels(const nlohmann::json& order) {
+    const auto text = [&](const char * field, size_t length, const std::string& allowed) {
+        if(!order.contains(field) || !order[field].is_string()) return false;
+        const std::string& value = order[field].get_ref<const std::string&>();
+        return !value.empty() && value.size() <= length && value.find_first_not_of(allowed) == std::string::npos;
+    };
+    const std::string digits = "0123456789", letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    if(!order.is_object() || !text("id", 64, digits + letters + "-") || !text("created_at", 40, digits + "-:. TZ")) return false;
+    return order.contains("payment_option") && (order["payment_option"] == "Escrow" || order["payment_option"] == "Multisig" || order["payment_option"] == "Finalize");
 }
 
 std::optional<std::string> open_notes(const nlohmann::json& order, const std::string& private_key) {

@@ -9,6 +9,7 @@
 #include <chrono>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,6 +19,8 @@ namespace neroshop {
 // Downloads the orders behind a list of DHT keys. Anybody can add keys to such a list, also keys
 // that lead nowhere and take seconds to fail. So every value is downloaded once, keys that failed
 // come last and wait before they are tried again, and one call stops after `budget`.
+// The client gives up on a slow request and then gets its reply with the next one. The key is the hash
+// of the order, so what arrives says itself what it is.
 class OrderInbox {
 public:
     using Time = std::chrono::steady_clock::time_point;
@@ -32,24 +35,26 @@ public:
         const Time until = clock() + budget;
         const auto failed = [this](const std::string& key) { const auto it = misses.find(key); return it == misses.end() ? 0 : it->second.count; };
         std::stable_sort(keys.begin(), keys.end(), [&](const std::string& a, const std::string& b) { return failed(a) < failed(b); });
+        const std::set<std::string> wanted(keys.begin(), keys.end());
+        for(const auto& key : keys) {
+            const auto miss = misses.find(key);
+            if(values.count(key) || clock() >= until || (miss != misses.end() && miss->second.retry > clock())) continue;
+            // Asked again if something else came: then this reply is the next one
+            for(int i = 0; i < 2 && !values.count(key) && clock() < until; i++) {
+                std::string text = get(key);
+                if(text.empty()) break;
+                const std::string arrived = crypto::sha3_256(text);
+                if(!arrived.empty() && wanted.count(arrived)) { misses.erase(arrived); values[arrived] = std::move(text); }
+            }
+            if(values.count(key)) continue;
+            Miss& entry = misses[key];
+            entry.retry = clock() + std::chrono::seconds(15) * (1 << std::min(entry.count, 8));
+            entry.count++;
+        }
         std::vector<std::pair<std::string, std::string>> found;
         for(const auto& key : keys) {
-            auto value = values.find(key);
-            if(value == values.end()) {
-                const auto miss = misses.find(key);
-                if(clock() >= until || (miss != misses.end() && miss->second.retry > clock())) continue;
-                std::string text = get(key);
-                // A slow reply can arrive with the next request. Never cache it under that order's key.
-                if(text.empty() || key.empty() || crypto::sha3_256(text) != key) {
-                    Miss& entry = misses[key];
-                    entry.retry = clock() + std::chrono::seconds(15) * (1 << std::min(entry.count, 8));
-                    entry.count++;
-                    continue;
-                }
-                misses.erase(key);
-                value = values.emplace(key, std::move(text)).first;
-            }
-            found.emplace_back(key, value->second);
+            const auto value = values.find(key);
+            if(value != values.end()) found.emplace_back(key, value->second);
         }
         return found;
     }

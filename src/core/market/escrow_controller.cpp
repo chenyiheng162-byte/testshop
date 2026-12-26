@@ -440,10 +440,10 @@ bool EscrowController::room_for_offer(const EscrowTerms& terms) {
 }
 
 void EscrowController::drive(const std::string& ref, const std::function<std::vector<EscrowMessage>(EscrowSessionPort&)>& action,
-    const std::vector<std::string>& seen, const std::function<void()>& also) {
+    const std::vector<std::string>& seen, const std::function<void()>& also, bool reopen) {
     auto row = load(ref);
     if(!row || row->stage != "active") throw std::runtime_error("the escrow session is not active yet");
-    if(row->finished()) throw std::runtime_error("this escrow is over or stopped");
+    if(row->finished() && !reopen) throw std::runtime_error("this escrow is over or stopped");
     EscrowSessionPort& port = session(*row);
     const std::vector<EscrowMessage> messages = action(port); // the session stores itself through `persist`
     const std::string blob = base64_encode(port.serialize());
@@ -792,7 +792,12 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
     const auto row = row_for(e.message);
     if(!row) { finish(keys); return true; } // from a stranger: nobody sends these before the escrow is known here
     const std::string ref = ref_of(row->terms);
-    if(row->finished()) { // no wallet needed, just stop the sender repeating
+    // The network can lose a payout after it was reported. The session decides whether that is true, and keeps
+    // a dispute that arrives before the news.
+    const std::string news = ".revised";
+    const bool reopen = row->done && row->alarm.empty() && row->stage == "active" && (type == "dispute.open"
+        || (type.size() > news.size() && type.compare(type.size() - news.size(), news.size(), news) == 0));
+    if(row->finished() && !reopen) { // no wallet needed, just stop the sender repeating
         std::string error;
         transaction([&] { finish(keys); acknowledge(*row, e.message.sender_id, digest); }, &error);
         return true;
@@ -801,7 +806,7 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
     start_session(ref);
     // Duplicates, conflicts and wrong terms are the session's job
     drive(ref, [&](EscrowSessionPort& s) { return s.on_message(e.message, e.message.sender_id); }, keys,
-        [&] { acknowledge(*load(ref), e.message.sender_id, digest); });
+        [&] { acknowledge(*load(ref), e.message.sender_id, digest); }, reopen);
     return true;
 }
 
@@ -826,6 +831,12 @@ bool EscrowController::fetch(const std::function<bool()>& interrupted) {
     if(!fresh.empty()) for(const auto& ref : refs()) {
         try { secrets[ref] = escrow_secret(load(ref)->terms); } catch(const std::exception&) {} // a damaged row
     }
+    // Anybody can copy a part of a message, tag included, under any number of other keys. One copy is enough,
+    // more would count against the limit of the escrow until the real message has to go
+    std::set<std::tuple<std::string, std::string, size_t>> parts; // message, owner, part
+    if(!fresh.empty()) for(const auto& row : query("SELECT value, message, owner FROM escrow_chunk WHERE user_id = ?1;", { user })) {
+        if(const auto chunk = escrow_chunk(row[0])) parts.emplace(row[1], row[2], chunk->part);
+    }
     std::vector<std::array<std::string, 4>> items; // key, value, message, owner
     std::vector<std::string> junk;
     for(const auto& key : fresh) {
@@ -846,7 +857,7 @@ bool EscrowController::fetch(const std::function<bool()>& interrupted) {
         const auto chunk = escrow_chunk(value);
         std::string owner;
         if(chunk) for(const auto& [ref, secret] : secrets) if(chunk->tag == escrow_tag(secret, chunk->id)) owner = ref;
-        if(!chunk || (owner.empty() && chunk->count > limits.offer_chunks)) junk.push_back(arrived);
+        if(!chunk || (owner.empty() && chunk->count > limits.offer_chunks) || !parts.emplace(chunk->id, owner, chunk->part).second) junk.push_back(arrived);
         else items.push_back({ arrived, value, chunk->id, owner });
     }
     if(!items.empty()) ++moved;
@@ -891,10 +902,11 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
         }
     }
     // Messages can arrive in any order, so go again as long as something was consumed
+    bool all = true;
     for(bool progress = true; progress;) {
         progress = false;
         for(auto it = incoming.begin(); it != incoming.end();) {
-            if(interrupted && interrupted()) { progress = false; break; } // the chunks are stored, so the next poll goes on
+            if(interrupted && interrupted()) { all = progress = false; break; } // the chunks are stored, so the next poll goes on
             bool consumed = false;
             try {
                 consumed = receive(it->envelope, it->keys);
@@ -911,8 +923,8 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
             progress = true;
         }
     }
-    // Everything had its chance, now make room
-    transaction([&] {
+    // Everything had its chance, now make room. After an interruption some messages were not even tried
+    if(all) transaction([&] {
         std::map<std::string, size_t> waiting;
         size_t total = 0;
         for(auto& [envelope, keys] : incoming) {

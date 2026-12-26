@@ -112,7 +112,7 @@ static bool send_order(const Order& order, const std::string& key, const std::st
 }
 ////////////////////
 // RSA public key of the seller's account on the DHT, see agreed_public_key()
-static std::string get_seller_public_key(const std::string& seller_id) {
+static std::string get_seller_public_key(const std::string& seller_id, const order_seal::Verifier& verifier) {
     db::Sqlite3 * database = neroshop::get_database();
     if(!database) return "";
     std::vector<std::string> keys;
@@ -136,18 +136,18 @@ static std::string get_seller_public_key(const std::string& seller_id) {
         if (it != data_map.end()) records.push_back(it->second);
         #endif
     }
-    return order_seal::agreed_public_key(records, seller_id);
+    return order_seal::agreed_public_key(records, seller_id, verifier);
 }
 ////////////////////
 // The key and value to put in the DHT: note encrypted for the seller, signed by the buyer.
 // Empty on failure, so that nothing is sent in plain text
-static std::pair<std::string, std::string> seal_order(const Order& order, const order_seal::Signer& signer, bool check_total) {
+static std::pair<std::string, std::string> seal_order(const Order& order, const order_seal::Signer& signer, const order_seal::Verifier& verifier, bool check_total) {
     auto data = Serializer::serialize(order);
     nlohmann::json value = nlohmann::json::parse(data.second, nullptr, false);
     std::string error = "malformed order";
     if(value.is_object() && !order.get_items().empty()) {
         const auto minimum = check_total ? minimum_order_total(order.get_payment_option()) : 0;
-        error = order_seal::seal(value, get_seller_public_key(order.get_items().front().seller_id), signer, minimum);
+        error = order_seal::seal(value, get_seller_public_key(order.get_items().front().seller_id, verifier), signer, minimum);
     }
     if(!error.empty()) {
         neroshop::log_error("Order request failed (Reason: " + error + ")");
@@ -267,7 +267,7 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
         notes, order_items
     };
 
-    auto data = seal_order(order, signer, !listings.empty());
+    auto data = seal_order(order, signer, verifier, !listings.empty());
     if(data.first.empty()) return;
     std::string key = data.first;
     std::string value = data.second;
@@ -284,7 +284,8 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     }    
     // Display order details
     nlohmann::json json = nlohmann::json::parse(neroshop::load_json(), nullptr, false); // allow_exceptions set to false
-    std::string your_currency = (json.is_discarded()) ? "USD" : json["preferred_currency"].get<std::string>();
+    const auto preferred = json.find("preferred_currency");
+    std::string your_currency = preferred != json.end() && preferred->is_string() ? preferred->get<std::string>() : "USD";
     if(your_currency.empty() || !neroshop::Converter::is_supported_currency(your_currency)) your_currency = "USD"; // default //neroshop::Converter::from_xmr(neroshop::Converter::to_xmr(, currency), your_currency);
     neroshop::log_info("Sit tight as we notify the seller(s) about your order.");
     auto from = Converter::get_currency_enum(currency);
@@ -408,7 +409,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
     std::vector<std::string> sent; // listing keys
     std::vector<std::pair<std::string, std::string>> sealed; // seal all of them before any is sent
     for (const auto& order : orders) {
-        sealed.push_back(seal_order(order, signer, !listings.empty()));
+        sealed.push_back(seal_order(order, signer, verifier, !listings.empty()));
         if(sealed.back().first.empty()) return;
     }
     std::size_t next = 0;
@@ -452,6 +453,10 @@ PaymentChoice Order::get_payment_choice(const neroshop::Cart& cart, const order_
 ////////////////////
 void Order::set_signer(order_seal::Signer signer) {
     this->signer = std::move(signer);
+}
+////////////////////
+void Order::set_verifier(order_seal::Verifier verifier) {
+    this->verifier = std::move(verifier);
 }
 ////////////////////
 void Order::cancel_order()

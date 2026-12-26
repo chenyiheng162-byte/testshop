@@ -31,7 +31,7 @@ class DhtEscrowTransport : public EscrowTransport {
 public:
     DhtEscrowTransport();
     ~DhtEscrowTransport() override;
-    void set_order_verifier(order_seal::Verifier verifier) { verify_order = std::move(verifier); } // required by lookup_order
+    void set_order_verifier(order_seal::Verifier verifier) { verify_order = std::move(verifier); } // required by lookup_order and lookup_public_key
     bool publish(const std::string& value) override;
     std::vector<std::string> mailbox_keys(const std::string& mailbox) override;
     std::string get(const std::string& key) override;

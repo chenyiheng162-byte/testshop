@@ -284,11 +284,12 @@ QVariantList neroshop::UserManager::getOrders() const {
             const std::string customer_id = order.at("customer_id").get<std::string>();
             if((role == "seller" ? seller_id : customer_id) != user_id) return;
             const order_seal::Status signature = order_seal::check(order, verify);
-            if(signature == order_seal::Status::Invalid) return; // altered or forged
+            if(signature == order_seal::Status::Invalid || !order_seal::has_usual_labels(order)) return; // altered or forged
             QVariantMap object;
             object.insert("id", QString::fromStdString(order.at("id").get<std::string>()));
             object.insert("role", role);
-            object.insert("status", QString::fromStdString(order.at("status").get<std::string>()));
+            // The buyer wrote the status. It never changes afterwards, so to the seller an order that says "Paid" is just new
+            object.insert("status", role == "seller" ? QString("New") : QString::fromStdString(order.at("status").get<std::string>()));
             object.insert("created_at", QString::fromStdString(order.at("created_at").get<std::string>()));
             const QString total = signature == order_seal::Status::Signed
                 ? QString::fromStdString(order_seal::format_piconero(order.at("total_piconero").get<uint64_t>()))

@@ -39,6 +39,7 @@
 #include "../core/tools/filesystem.hpp"
 #include "../core/tools/logger.hpp"
 #include "../core/market/category.hpp"
+#include "../core/market/order_seal.hpp"
 #include "../core/tools/string.hpp"
 #include "../core/tools/timestamp.hpp"
 #include "../core/crypto/rsa.hpp"
@@ -2151,8 +2152,13 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     if (!client->is_connected()) return { false, "Not connected to local daemon IPC server" };
     // Serialize user object
     auto data = Serializer::serialize(*user_manager->_user);
-    std::string key = data.first;
-    std::string value = data.second;
+    // Old versions ignore the additional signature
+    nlohmann::json record = nlohmann::json::parse(data.second);
+    if(!order_seal::sign_public_key(record, [&](const std::string& message) {
+        return wallet_manager->getWallet()->sign_message(message, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
+    })) return { false, "Failed to sign the public key" };
+    std::string value = record.dump();
+    std::string key = neroshop::crypto::sha3_256(value);
     
     // Send put and receive response
     std::vector<uint8_t> response;

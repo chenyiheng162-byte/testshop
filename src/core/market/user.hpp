@@ -95,6 +95,7 @@ public:
     friend class UserManager;
     friend class Serializer;
     friend class Seller;
+    friend class UserEscrowIdentity;
     void set_id(const std::string& id);
     void set_name(const std::string& name); // the same for every derived class
 protected: // can only be accessed by classes that inherit from class User (even instants of the bass class User cannot call these functions unless you dynamically cast them into a derived class)

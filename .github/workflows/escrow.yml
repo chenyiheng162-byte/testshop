@@ -1,19 +1,34 @@
-name: escrow-wallet
-# Tests the escrow wallet layer with real Monero wallets on a private regtest chain. Throw-away wallets only.
+name: escrow
+# offline: whole orders with a fake wallet, chain and DHT. No Monero, no Qt.
+# file, library, regtest: real Monero wallets on a private regtest chain, first alone, then as whole orders. Throw-away wallets only.
+# monero, neroshop: the full build of the daemon and the GUI, split so that each job stays under an hour.
 on:
-  push:
-    branches: [nf/escrow-wallet]
   workflow_dispatch:
+  push:
+    branches: [feature/escrow, 'ci/escrow*']
 permissions:
   contents: read
 concurrency:
-  group: escrow-wallet-${{ github.ref }}
+  group: escrow-${{ github.ref }}
   cancel-in-progress: true
 env:
   MONEROD_URL: https://downloads.getmonero.org/cli/monero-linux-x64-v0.18.5.5.tar.bz2
   MONEROD_SHA256: 143522112e46ff2a878e96986302da732fa51a34411e4a3a75e75c3775f82978
   PKGS: build-essential cmake pkg-config ccache python3 libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libnorm-dev libhidapi-dev libusb-1.0-0-dev libudev-dev libprotobuf-dev protobuf-compiler nettle-dev libevent-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev
+  PACKAGES: >-
+    build-essential cmake git libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev
+    libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev
+    libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev
+    libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev
+    libboost-serialization-dev libboost-system-dev libboost-thread-dev python3 ccache bison flex
 jobs:
+  offline:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq cmake libssl-dev libsqlite3-dev
+      - run: cmake -S tests/escrow -B build-escrow && cmake --build build-escrow -j4 && ctest --test-dir build-escrow --output-on-failure
   file: # needs no monero
     name: wallet file (${{ matrix.os }})
     strategy:
@@ -37,7 +52,7 @@ jobs:
           cmake -S tests/escrow_wallet -B build/escrow_wallet -D CMAKE_BUILD_TYPE=Release -D FILE_TEST_ONLY=ON
           cmake --build build/escrow_wallet
           mkdir file-test && build/escrow_wallet/multisig_file_test file-test
-  build:
+  library:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     env:
@@ -46,7 +61,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: packages
-        run: sudo apt-get update -q && sudo apt-get install -yq $PKGS > /dev/null
+        run: sudo apt-get update -q && sudo apt-get install -yq $PKGS libsqlite3-dev > /dev/null
       - name: pinned monero-cpp
         run: |
           git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
@@ -87,12 +102,12 @@ jobs:
         with:
           path: external/monero-cpp/build/libmonero-cpp.so
           key: escrow-monero-cpp-ubuntu22-v1-${{ env.MONERO_CPP }}
-      - name: build the test
+      - name: build the tests
         run: |
           cmake -S tests/escrow_wallet -B build/escrow_wallet -D CMAKE_BUILD_TYPE=Release
           cmake --build build/escrow_wallet -j4
-          mkdir bin && cp build/escrow_wallet/escrow_wallet_test external/monero-cpp/build/libmonero-cpp.so tests/escrow_wallet/run.sh bin/
-          LD_LIBRARY_PATH=bin ldd bin/escrow_wallet_test | tee ldd.txt; ! grep 'not found' ldd.txt
+          mkdir bin && cp build/escrow_wallet/escrow_{wallet,order}_test external/monero-cpp/build/libmonero-cpp.so tests/escrow_wallet/run.sh bin/
+          LD_LIBRARY_PATH=bin ldd bin/escrow_order_test bin/escrow_wallet_test | tee ldd.txt; ! grep 'not found' ldd.txt
       - name: official monerod
         run: |
           curl -fsSL --retry 3 -o monero.tar.bz2 "$MONEROD_URL"
@@ -104,22 +119,23 @@ jobs:
         with: { name: bin, path: bin.tar, retention-days: 3 }
   regtest:
     name: ${{ matrix.scenario }}
-    needs: build
+    needs: library
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        scenario: [two_of_two, two_of_three, restarts_2of2, restarts_2of3, one_signature_2of2, one_signature_2of3, changed_payout, two_deposits, extra_deposit, short_deposit, old_payout, subaddresses, dust, stale_height, dropped, bad_export, send_twice, lost_file, bad_setup, files, cost]
+        scenario: [two_of_two, two_of_three, restarts_2of2, restarts_2of3, one_signature_2of2, one_signature_2of3, changed_payout, two_deposits, extra_deposit, short_deposit, old_payout, subaddresses, dust, stale_height, dropped, bad_export, send_twice, lost_file, bad_setup, files, wrong_password, cost,
+          order_2of2_release, order_2of2_refund, order_2of3_release, order_2of3_refund, order_ruling_buyer, order_ruling_seller]
     steps:
       - uses: actions/download-artifact@v4
         with: { name: bin }
       - name: packages
-        run: sudo apt-get update -q && sudo apt-get install -yq $PKGS > /dev/null
+        run: sudo apt-get update -q && sudo apt-get install -yq $PKGS libsqlite3-dev > /dev/null
       - name: ${{ matrix.scenario }}
         run: |
           tar xf bin.tar
-          LD_LIBRARY_PATH=$PWD/bin bin/run.sh bin/monerod bin/escrow_wallet_test ${{ matrix.scenario }} out
+          LD_LIBRARY_PATH=$PWD/bin bin/run.sh bin/monerod bin/escrow_${{ startsWith(matrix.scenario, 'order_') && 'order' || 'wallet' }}_test ${{ matrix.scenario }} out
       - if: always()
         name: result
         run: |
@@ -132,3 +148,55 @@ jobs:
           path: |
             out/result.txt
             out/monerod.out
+  monero:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - id: key
+        run: echo "sha=$(git rev-parse HEAD:external/monero-cpp)" >> $GITHUB_OUTPUT
+      - uses: actions/cache/restore@v4
+        id: libs
+        with: { path: external/monero-cpp/external/monero-project/build, key: "monero-2204-${{ steps.key.outputs.sha }}" }
+      - if: steps.libs.outputs.cache-hit != 'true'
+        run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES
+      - if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with: { path: ~/.cache/ccache, key: "cc-monero-${{ github.run_id }}-${{ github.run_attempt }}", restore-keys: cc-monero- }
+      - if: steps.libs.outputs.cache-hit != 'true'
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          cd external/monero-cpp/external/monero-project
+          cmake -S . -B build/release -DSTATIC=ON -DARCH=x86-64 -DBUILD_64=ON -DCMAKE_BUILD_TYPE=Release -DUSE_DEVICE_TREZOR=OFF
+          timeout 50m cmake --build build/release -j4 --target wallet cryptonote_protocol
+      - if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: "monero-2204-${{ steps.key.outputs.sha }}" }
+  neroshop:
+    needs: monero
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES qtdeclarative5-dev qttools5-dev-tools
+      - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - id: key
+        run: echo "sha=$(git rev-parse HEAD:external/monero-cpp)" >> $GITHUB_OUTPUT
+      - uses: actions/cache/restore@v4
+        with:
+          path: external/monero-cpp/external/monero-project/build
+          key: "monero-2204-${{ steps.key.outputs.sha }}"
+          fail-on-cache-miss: true
+      - uses: actions/cache@v4
+        with: { path: ~/.cache/ccache, key: "cc-app-${{ github.run_id }}-${{ github.run_attempt }}", restore-keys: cc-app- }
+      - name: External libraries
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          cd external && cmake . -DCMAKE_BUILD_TYPE=Release && (make -j4 || make)
+      - name: neroshop
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          mkdir -p build && cd build
+          cmake .. -DCMAKE_BUILD_TYPE=Release
+          make -j4 neroshopd neroshop

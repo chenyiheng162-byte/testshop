@@ -161,6 +161,7 @@ static void play_once(const Case& test, int party, int cut_at, std::vector<int> 
 }
 
 int main(int argc, char ** argv) {
+    std::cout << std::unitbuf;
     const bool quick = argc > 1 && std::string(argv[1]) == "quick";
 
     std::cout << "every way an order can end\n";

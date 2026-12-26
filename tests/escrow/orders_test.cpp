@@ -64,6 +64,7 @@ public:
         chain.balance[multisig_address] = 0;
         return { "txid" };
     }
+    PayoutState payout_state(const std::vector<std::string>&) override { return PayoutState::Final; }
     void save() override {}
 };
 

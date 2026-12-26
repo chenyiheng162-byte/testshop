@@ -79,6 +79,7 @@ public:
     Q_INVOKABLE QString escrowRuleDispute(const QString& order_id, bool buyer_wins); // arbiter
     Q_INVOKABLE QString escrowConfirmRuling(const QString& order_id);
     Q_INVOKABLE QString escrowCancelAttempt(const QString& order_id);
+    Q_INVOKABLE QString escrowBackup(const QString& order_id); // answers with escrowBackupReady
     Q_INVOKABLE void rateItem(const QString& product_id, int stars, const QString& comments);//, const QString& signature);
     Q_INVOKABLE void rateSeller(const QString& seller_id, int score, const QString& comments);//, const QString& signature);
     
@@ -125,6 +126,7 @@ signals:
     void cartQuantityChanged();
     void messagesCountChanged();
     void escrowsChanged();
+    void escrowBackupReady(const QString& order_id, const QString& seed); // secret
 private:
     std::unique_ptr<neroshop::User> _user;
     void startEscrow(); // after login

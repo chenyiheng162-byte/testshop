@@ -78,6 +78,8 @@ public:
     std::string rule_dispute(const std::string& order_id, EscrowRole winner); // arbiter
     std::string confirm_ruling(const std::string& order_id);
     std::string cancel_attempt(const std::string& order_id);
+    // Secret: only ever show it to the user. Not stored, not logged.
+    std::string backup_seed(const std::string& order_id, std::string& seed);
     // Sends what is due and reads new messages. False if the network or a wallet failed.
     bool poll(const std::function<bool()>& interrupted = {});
     bool has_ongoing(); // anything that is still waiting for somebody

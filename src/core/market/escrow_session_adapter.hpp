@@ -15,6 +15,7 @@ struct EscrowWalletSource {
     // wallet must then be an error: a new one could never spend what was paid to the old one.
     std::function<std::unique_ptr<MultisigWallet>(const EscrowTerms&, EscrowRole, bool is_new)> open;
     std::function<void(MultisigWallet&)> refresh; // optional, before every poll()
+    std::function<std::string(const MultisigWallet&)> backup_seed; // optional
 };
 
 EscrowSessionFactory make_escrow_session_factory(EscrowWalletSource wallets, EscrowPolicy policy = {},

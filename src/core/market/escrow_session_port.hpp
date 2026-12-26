@@ -15,7 +15,7 @@ struct EscrowSessionStatus {
     std::string address; // multisig address, only once all parties agree on it
     std::string alarm;   // non-empty: the session stopped for good, do not pay or sign
     std::string notice;  // alerts and errors worth showing
-    bool needs_confirmation = false; // a ruling for this user that it has to confirm
+    bool needs_confirmation = false; // `state` says what the user has to agree to
     bool finished = false;           // paid out or stopped: the wallet is not needed any more
 };
 
@@ -35,6 +35,7 @@ public:
     virtual std::vector<EscrowMessage> poll() = 0; // wallet sync, funding checks
     virtual EscrowSessionStatus status() const = 0;
     virtual std::string serialize() const = 0;
+    virtual std::string backup_seed() const { return ""; } // secret, brings back the escrow wallet if its file is lost
 };
 
 // Stores the serialized session durably before it returns, throws if it cannot

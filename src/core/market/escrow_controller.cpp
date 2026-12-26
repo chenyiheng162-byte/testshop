@@ -409,6 +409,19 @@ std::string EscrowController::cancel_attempt(const std::string& order_id) {
     return act(order_id, [](EscrowSessionPort& s) { return s.cancel_attempt(); });
 }
 
+std::string EscrowController::backup_seed(const std::string& order_id, std::string& seed) {
+    if(!available()) return "escrow is switched off or not available in this build";
+    try {
+        const auto row = load(order_id);
+        if(!row || row->stage != "active" || row->finished() || row->address.empty()) return "there is no escrow wallet to back up";
+        seed = session(*row).backup_seed();
+        return seed.empty() ? "this escrow wallet has no backup" : "";
+    } catch(const std::exception& e) {
+        sessions.erase(order_id);
+        return e.what();
+    }
+}
+
 bool EscrowController::receive_offer(const EscrowEnvelope& e) {
     const EscrowTerms terms = escrow_terms_from_json(nlohmann::json::parse(e.message.payload));
     if(terms.order_id != e.message.order_id || escrow_negotiation_hash(terms) != e.message.terms_hash) return true;
@@ -421,9 +434,9 @@ bool EscrowController::receive_offer(const EscrowEnvelope& e) {
     // Order ids are public: the offer has to match the order's own buyer, seller and total
     const auto orders = transport.lookup_order(terms.order_id);
     if(orders.empty()) return false; // not here yet, try again later
-    for(const auto& order : orders) {
-        if(order.customer_id != terms.buyer_id || order.seller_id != terms.seller_id || order.total != terms.amount) return true;
-    }
+    // Anybody can store another record under this id, so one that fits is enough
+    if(std::none_of(orders.begin(), orders.end(), [&](const EscrowOrderInfo& order) {
+        return order.customer_id == terms.buyer_id && order.seller_id == terms.seller_id && order.total == terms.amount; })) return true;
     Row row;
     row.terms = terms;
     row.role = EscrowRole::Seller;

@@ -471,6 +471,15 @@ QString neroshop::UserManager::escrowCancelAttempt(const QString& order_id) {
     return submitEscrow(order_id, [id = order_id.toStdString()](EscrowController& c) { return c.cancel_attempt(id); });
 }
 //----------------------------------------------------------------
+QString neroshop::UserManager::escrowBackup(const QString& order_id) {
+    return submitEscrow(order_id, [this, order_id](EscrowController& c) {
+        std::string seed;
+        const std::string error = c.backup_seed(order_id.toStdString(), seed);
+        if(error.empty()) QMetaObject::invokeMethod(this, [this, order_id, text = QString::fromStdString(seed)] { emit escrowBackupReady(order_id, text); }, Qt::QueuedConnection);
+        return error;
+    });
+}
+//----------------------------------------------------------------
 QString neroshop::UserManager::escrowRuleDispute(const QString& order_id, bool buyer_wins) {
     const EscrowRole winner = buyer_wins ? EscrowRole::Buyer : EscrowRole::Seller;
     return submitEscrow(order_id, [id = order_id.toStdString(), winner](EscrowController& c) { return c.rule_dispute(id, winner); });

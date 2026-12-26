@@ -22,7 +22,10 @@ if [[ $# == 0 ]]; then
     cmake -S "$monero" -B "$monero/build/release" -DCMAKE_BUILD_TYPE=Release \
         -DARCH=default -DBUILD_SHARED_LIBS=OFF -DSTATIC=OFF -DBUILD_TESTS=OFF \
         -DMANUAL_SUBMODULES=ON -DSTACK_TRACE=OFF
-    cmake --build "$monero/build/release" --parallel "$jobs"
+    # Only the archives the client links against, not monerod or the CLI wallet.
+    cmake --build "$monero/build/release" --parallel "$jobs" --target \
+        wallet cryptonote_protocol rpc_base net lmdb easylogging hardforks device_trezor \
+        multisig version randomx blocks checkpoints
     for archive in lib/libwallet.a src/device_trezor/libdevice_trezor.a external/db_drivers/liblmdb/liblmdb.a; do
         [[ -s $monero/build/release/$archive ]] || fail "Missing Monero archive: $archive"
     done

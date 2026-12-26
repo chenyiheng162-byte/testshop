@@ -1,4 +1,4 @@
-build-essential ca-certificates cmake desktop-file-utils dpkg-dev git pkg-config
+build-essential ca-certificates ccache cmake desktop-file-utils dpkg-dev git pkg-config
 python3 python3-protobuf qtbase5-dev qtdeclarative5-dev qttools5-dev-tools
 libcurl4-openssl-dev libssl-dev libzmq3-dev libunbound-dev libsodium-dev
 libunwind-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev zlib1g-dev

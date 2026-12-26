@@ -6,6 +6,10 @@ name: Ubuntu 22.04 package
 permissions:
   contents: read
 
+concurrency:
+  group: linux-deb-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   deb:
     runs-on: ubuntu-latest
@@ -13,7 +17,10 @@ jobs:
     timeout-minutes: 300
     env:
       DEBIAN_FRONTEND: noninteractive
-      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      CMAKE_BUILD_PARALLEL_LEVEL: '4'
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: /tmp/ccache
       NEROSHOP_DEB_VERSION: 0.1.0~alpha+ci${{ github.run_number }}.${{ github.run_attempt }}
     steps:
       - name: Install Git before checkout
@@ -27,8 +34,18 @@ jobs:
         run: |
           xargs -a packaging/linux/build-deps.txt apt-get install -y --no-install-recommends
           git -c safe.directory="$GITHUB_WORKSPACE" submodule update --init --recursive -- external/monero-cpp
+      - uses: actions/cache/restore@v4
+        with:
+          path: /tmp/ccache
+          key: jammy-ccache-${{ github.run_id }}
+          restore-keys: jammy-ccache-
       - name: Build the client, daemon and Debian package
         run: packaging/linux/build-deb.sh
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/ccache
+          key: jammy-ccache-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Inspect contents and simulate installation
         run: packaging/linux/verify-deb.sh dist/*.deb
       - uses: actions/upload-artifact@v4
@@ -36,3 +53,23 @@ jobs:
           name: neroshop-ubuntu-22.04-amd64
           path: dist/*.deb
           if-no-files-found: error
+
+  install:
+    needs: deb
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: neroshop-ubuntu-22.04-amd64
+          path: dist
+      - name: Install, start and remove in a clean ubuntu:22.04
+        run: packaging/linux/test-install.sh dist/*.deb shots
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: neroshop-ubuntu-22.04-install-test
+          path: shots

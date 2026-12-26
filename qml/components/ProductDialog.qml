@@ -1824,6 +1824,11 @@ Popup {
                                     shippingCostsItem.getShippingCosts(),
                                     customRatesItem.getCustomRates()
                                 )                       
+                                if (!listing_key) {
+                                    messageBox.text = qsTr("Could not confirm publication. Your draft is still here. Check your inventory before retrying.")
+                                    messageBox.open()
+                                    return
+                                }
                                 // Save product thumbnail
                                 Backend.saveProductThumbnail(productImages[0].source, listing_key)
                                 // Save product image(s) to datastore folder

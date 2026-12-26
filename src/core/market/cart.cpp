@@ -116,6 +116,7 @@ void Cart::load(const std::string& user_id) {
         std::string item_name = listing_key;
         // Get listing object from DHT and use it to check the stock available.
         nlohmann::json listing_obj = get_listing_object(listing_key);
+        if(!listing_obj.contains("quantity")) continue; // lookup failed: keep the saved item
         if (listing_obj.contains("product") && listing_obj["product"].is_object()) {
             nlohmann::json product_obj = listing_obj["product"];
             item_name = product_obj["name"].get<std::string>();

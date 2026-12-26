@@ -36,6 +36,7 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -yq $PKGS $QT >/dev/null
       - uses: actions/checkout@v4
         with: { repository: layters/testshop, ref: "${{ env.BASE }}", path: ns }
+      - run: cd ns && git apply --verbose ../ci/stack.patch # before external/, which generates build/pb from proto/
       - name: submodules
         working-directory: ns
         run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
@@ -61,7 +62,7 @@ jobs:
           cd $GITHUB_WORKSPACE/ns/external; (cmake . && (make -j4 || make)) > /tmp/external.log 2>&1 || { tail -30 /tmp/external.log; exit 1; }
       - name: neroshopd and neroshop
         run: |
-          cd ns; git apply --verbose ../ci/stack.patch; mkdir -p build; cd build
+          cd ns; mkdir -p build; cd build
           cmake .. -DNEROSHOP_BUILD_GUI=ON -DNEROSHOP_BUILD_TESTS=OFF > cmake.log 2>&1 || { tail -30 cmake.log; exit 1; }
           make -j4 neroshopd neroshop > make.log 2>&1 || { grep -n 'error' make.log | head -40; tail -30 make.log; exit 1; }
           ls -la $(find . -type f -perm -u+x \( -name neroshop -o -name neroshopd \))

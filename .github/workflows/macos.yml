@@ -1,0 +1,185 @@
+name: macos
+
+# Builds neroshop.app for Apple Silicon and zips it. The app is signed ad-hoc only, not notarized.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  TOR_VERSION: 16.0.4
+  TOR_SHA256: cad68d130daeaa24a10a6dd3c42174f5c20cbc0a91e84a9e0a88422fafebf0c8 # from sha256sums-signed-build.txt
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: |
+          brew install -q cmake boost openssl@3 expat zeromq libsodium hidapi libusb protobuf qt@5
+          BP=$(brew --prefix)
+          echo "OPENSSL_ROOT_DIR=$BP/opt/openssl@3" >> $GITHUB_ENV
+          echo "CPATH=$BP/opt/openssl@3/include:$BP/include" >> $GITHUB_ENV
+          echo "LIBRARY_PATH=$BP/opt/openssl@3/lib:$BP/lib" >> $GITHUB_ENV
+          echo "BOOST=$(brew list --versions boost | tr ' ' -)" >> $GITHUB_ENV
+      - name: Submodules
+        run: git submodule update --init --recursive --depth 1 external/monero-cpp
+      - uses: actions/cache/restore@v4
+        id: monero
+        with:
+          path: |
+            external/monero-cpp/external/monero-project/build
+            ~/unbound
+          key: macos-monero-${{ env.BOOST }}-v1
+      - name: Unbound (static, OpenSSL 3)
+        if: steps.monero.outputs.cache-hit != 'true'
+        run: |
+          cd $RUNNER_TEMP
+          curl -fsSLO https://www.nlnetlabs.nl/downloads/unbound/unbound-1.22.0.tar.gz
+          tar xf unbound-1.22.0.tar.gz && cd unbound-1.22.0
+          ./configure --prefix=$HOME/unbound --with-ssl=$OPENSSL_ROOT_DIR --with-libexpat=$(brew --prefix expat) --with-libunbound-only --with-libevent=no --enable-static --disable-shared --with-pic > /dev/null
+          make -j3 > /dev/null 2>&1 && make install > /dev/null
+      - name: Monero libraries
+        if: steps.monero.outputs.cache-hit != 'true'
+        run: |
+          cd external/monero-cpp/external/monero-project
+          cmake -S . -B build/release -DSTATIC=ON -DARCH=armv8-a -DBUILD_64=ON -DCMAKE_BUILD_TYPE=Release -DUSE_DEVICE_TREZOR=OFF -DOPENSSL_ROOT_DIR=$OPENSSL_ROOT_DIR -DUNBOUND_ROOT=$HOME/unbound -DCMAKE_PREFIX_PATH=$HOME/unbound
+          cmake --build build/release -j3 --target wallet cryptonote_protocol
+      - uses: actions/cache/save@v4
+        if: steps.monero.outputs.cache-hit != 'true'
+        with:
+          path: |
+            external/monero-cpp/external/monero-project/build
+            ~/unbound
+          key: ${{ steps.monero.outputs.cache-primary-key }}
+      - name: External libraries
+        run: |
+          cd external
+          cmake . -DCMAKE_BUILD_TYPE=Release
+          make -j3 || make
+      - name: neroshop
+        run: |
+          mkdir -p build && cd build
+          cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qt@5);$HOME/unbound" -DUNBOUND_ROOT=$HOME/unbound
+          make -j3
+      - name: Package
+        run: |
+          cd build
+          APP=neroshop.app/Contents
+          mkdir -p $APP/Resources/licenses icon.iconset
+          for s in 16 32 128 256; do sips -z $s $s ../assets/neroshop.png --out icon.iconset/icon_${s}x$s.png > /dev/null; done
+          iconutil -c icns icon.iconset -o $APP/Resources/neroshop.icns
+          cp neroshopd $APP/MacOS/
+          cp ../LICENSE $APP/Resources/licenses/
+          $(brew --prefix qt@5)/bin/macdeployqt neroshop.app -qmldir=../qml -executable=$APP/MacOS/neroshopd
+          # Tor from the Tor Project, neroshopd looks for tor/tor
+          curl -fsSL -o tor.tar.gz https://archive.torproject.org/tor-package-archive/torbrowser/$TOR_VERSION/tor-expert-bundle-macos-aarch64-$TOR_VERSION.tar.gz
+          echo "$TOR_SHA256  tor.tar.gz" | shasum -a 256 -c
+          mkdir torx && tar xzf tor.tar.gz -C torx
+          mkdir $APP/MacOS/tor
+          cp torx/tor/tor torx/tor/libevent*.dylib $APP/MacOS/tor/
+          cp torx/docs/*.txt $APP/Resources/licenses/
+          /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string $(sw_vers -productVersion | cut -d. -f1).0" $APP/Info.plist
+          # macdeployqt misses some libraries that other libraries load. Add them, drop build paths,
+          # and fail if anything still points outside the app
+          cat > bundle.py <<'PY'
+          import os, shutil, subprocess
+          app = os.path.realpath('neroshop.app')
+          macos, frameworks = app + '/Contents/MacOS', app + '/Contents/Frameworks'
+          brew = subprocess.check_output(['brew', '--prefix'], text=True).strip()
+
+          def run(*args):
+              return subprocess.check_output(args, text=True)
+
+          def binaries():
+              for root, _, files in os.walk(app):
+                  for name in files:
+                      path = os.path.join(root, name)
+                      if not os.path.islink(path):
+                          with open(path, 'rb') as f:
+                              if f.read(4) in (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe'):
+                                  yield path
+
+          def commands(path):
+              deps, rpaths, cmd = [], [], ''
+              for line in run('otool', '-l', path).splitlines():
+                  words = line.split()
+                  if words[:1] == ['cmd']:
+                      cmd = words[1]
+                  elif words[:1] == ['name'] and cmd in ('LC_LOAD_DYLIB', 'LC_LOAD_WEAK_DYLIB', 'LC_REEXPORT_DYLIB'):
+                      deps.append(line.strip()[5:].rsplit(' (offset', 1)[0])
+                  elif words[:1] == ['path'] and cmd == 'LC_RPATH':
+                      rpaths.append(line.strip()[5:].rsplit(' (offset', 1)[0])
+              return deps, rpaths
+
+          def found(dep, path, rpaths):
+              exe = os.path.dirname(path) if path.startswith(macos) else macos
+              here = os.path.dirname(path)
+              expand = lambda p: p.replace('@loader_path', here).replace('@executable_path', exe)
+              if dep.startswith('@rpath/'):
+                  return any(found(r + dep[6:], path, []) for r in rpaths)
+              full = os.path.realpath(expand(dep))
+              return full.startswith(app + '/') and os.path.exists(full)
+
+          def check():
+              main_rpaths = commands(macos + '/neroshop')[1]
+              for path in list(binaries()):
+                  deps, rpaths = commands(path)
+                  for dep in deps:
+                      if not dep.startswith(('/usr/lib/', '/System/')) and not found(dep, path, rpaths + main_rpaths):
+                          yield path, dep
+
+          # libraries refer to each other by @rpath, so both programs must say where that is
+          for exe in ('neroshop', 'neroshopd'):
+              if '@executable_path/../Frameworks' not in commands(macos + '/' + exe)[1]:
+                  subprocess.check_call(['install_name_tool', '-add_rpath', '@executable_path/../Frameworks', macos + '/' + exe])
+
+          for path in list(binaries()):
+              for rpath in commands(path)[1]:
+                  if not rpath.startswith(('@', '/usr/lib')):
+                      subprocess.check_call(['install_name_tool', '-delete_rpath', rpath, path])
+
+          changed = True
+          while changed:
+              changed = False
+              for path, dep in list(check()):
+                  name = os.path.basename(dep)
+                  target = os.path.join(frameworks, name)
+                  if not os.path.exists(target) and os.path.exists(os.path.join(brew, 'lib', name)):
+                      shutil.copy(os.path.join(brew, 'lib', name), target)
+                      os.chmod(target, 0o755)
+                      subprocess.check_call(['install_name_tool', '-id', '@rpath/' + name, target])
+                      for rpath in commands(target)[1]:
+                          if not rpath.startswith(('@', '/usr/lib')):
+                              subprocess.check_call(['install_name_tool', '-delete_rpath', rpath, target])
+                      print('added', name)
+                      changed = True
+                  if dep.startswith('/') and os.path.exists(target):
+                      subprocess.check_call(['install_name_tool', '-change', dep, '@executable_path/../Frameworks/' + name, path])
+                      changed = True
+
+          missing = list(check())
+          for path, dep in missing:
+              print('missing:', path[len(app) + 1:], '->', dep)
+          raise SystemExit(1 if missing else 0)
+          PY
+          python3 bundle.py
+          # install_name_tool breaks the signatures, sign everything again (ad-hoc)
+          find neroshop.app -type f -name '*.dylib' -exec codesign --force --sign - {} \;
+          codesign --force --sign - $APP/MacOS/tor/tor
+          codesign --force --sign - $APP/MacOS/neroshopd
+          codesign --force --deep --sign - neroshop.app
+          codesign --verify --deep --strict neroshop.app
+          ditto -c -k --keepParent neroshop.app neroshop-macos-arm64.zip
+          shasum -a 256 neroshop-macos-arm64.zip | tee neroshop-macos-arm64.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neroshop-macos-arm64
+          path: build/neroshop-macos-arm64.zip*

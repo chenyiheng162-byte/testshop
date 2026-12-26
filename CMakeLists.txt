@@ -149,7 +149,7 @@ add_definitions(-DBOOST_DISABLE_PRAGMA_MESSAGE)
 if (APPLE AND NOT IOS)
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fvisibility=default -std=c++14")
   if (NOT OPENSSL_ROOT_DIR)
-      EXECUTE_PROCESS(COMMAND brew --prefix openssl
+      EXECUTE_PROCESS(COMMAND brew --prefix openssl@3
         OUTPUT_VARIABLE OPENSSL_ROOT_DIR
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     message(STATUS "Using OpenSSL found at ${OPENSSL_ROOT_DIR}")
@@ -562,6 +562,13 @@ if(NEROSHOP_BUILD_GUI)
     target_link_libraries(${neroshop_gui} #[[${i2pd_src}]] ${monero_cpp_src} ${sqlite_src} ${qrcodegen_src} ${monero_src} #[[${zlib_src}]] ${fmt_src} ${lua_src})
     message(STATUS "${BoldMagenta}NEROSHOP_BUILD_GUI: ON${ColourReset}")
     target_compile_definitions(${neroshop_gui} PRIVATE NEROSHOP_BUILD_GUI)
+    if(APPLE)
+        set_target_properties(${neroshop_gui} PROPERTIES MACOSX_BUNDLE TRUE
+            MACOSX_BUNDLE_BUNDLE_NAME "neroshop"
+            MACOSX_BUNDLE_GUI_IDENTIFIER "org.neroshop.neroshop"
+            MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+            MACOSX_BUNDLE_ICON_FILE "neroshop.icns")
+    endif()
     if(NEROSHOP_USE_PROTOBUF)
         target_compile_definitions(${neroshop_gui} PRIVATE NEROSHOP_USE_PROTOBUF)
     endif()
@@ -663,7 +670,7 @@ endif()
 if(Qt5_FOUND)
     if(NEROSHOP_BUILD_GUI AND NEROSHOP_USE_QT)
         # Some Linux distros require Qt::Widgets due to the lack of a native platform file dialog implementation
-        if(NEROSHOP_USE_QT_WIDGETS OR ${CMAKE_SYSTEM_NAME} MATCHES "Linux")
+        if(NEROSHOP_USE_QT_WIDGETS OR ${CMAKE_SYSTEM_NAME} MATCHES "Linux|Darwin")
             message(STATUS "Using Qt5::Widgets")
             target_compile_definitions(${neroshop_gui} PRIVATE NEROSHOP_USE_QT_WIDGETS)
             find_package(Qt5 COMPONENTS Widgets)

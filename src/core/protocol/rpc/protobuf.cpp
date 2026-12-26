@@ -12,7 +12,7 @@
 #include <winsock2.h>
 #endif
 
-#if defined(__gnu_linux__)
+#if defined(__gnu_linux__) || defined(__APPLE__)
 #include <sys/socket.h> // ::send, ::recv
 #endif
 

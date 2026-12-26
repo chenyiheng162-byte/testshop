@@ -129,6 +129,8 @@ void TorManager::start_tor() {
         program = "/usr/bin/tor";
     } else if (std::filesystem::exists("/usr/local/bin/tor")) {
         program = "/usr/local/bin/tor";
+    } else if (std::filesystem::exists("/opt/homebrew/bin/tor")) {
+        program = "/opt/homebrew/bin/tor"; // Homebrew on Apple Silicon
     } else {
         // Fallback to bundled Tor
         program = tor_path + "/" + "./tor";

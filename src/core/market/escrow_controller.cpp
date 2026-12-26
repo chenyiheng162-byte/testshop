@@ -833,6 +833,7 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
     for(bool progress = true; progress;) {
         progress = false;
         for(auto it = incoming.begin(); it != incoming.end();) {
+            if(interrupted && interrupted()) { progress = false; break; } // the chunks are stored, so the next poll goes on
             bool consumed = false;
             try {
                 consumed = receive(it->envelope, it->keys);

@@ -1,5 +1,6 @@
 #include "wallet.hpp"
 
+#include "../network/openalias.hpp"
 #include "../tools/logger.hpp"
 #include "../tools/string.hpp"
 ////#include "../tools/process.hpp" // for monerod daemon process
@@ -348,14 +349,13 @@ void Wallet::transfer(const std::vector<std::pair<std::string, double>>& payment
     for(const auto& recipient : payment_addresses) {
         // Check if address is valid
         if(!monero_utils::is_valid_address(recipient.first, monero_wallet_obj->get_network_type())) {
-            neroshop::log_error(recipient.first + " is not a valid Monero address");
-            continue; // skip to the next address
+            // Never log a possible alias or silently pay only part of the list.
+            neroshop::log_error("Invalid Monero recipient");
+            return;
         }
         // Convert monero to piconero
         uint64_t monero_to_piconero = recipient.second / PICONERO; //std::cout << neroshop::string_tools::precision(recipient.second, 12) << " xmr to piconero: " << monero_to_piconero << "\n";
         destinations.push_back(std::make_shared<monero_destination>(recipient.first, monero_to_piconero));
-        // Print address and amount
-        std::cout << "Address: " << recipient.first << ", Amount: " << recipient.second << std::endl;
     }
     tx_config.m_destinations = destinations;
     if(tx_config.m_destinations.empty()) {
@@ -1476,7 +1476,7 @@ bool Wallet::is_valid_monero_address(const std::string& address) {
 }*/
 //-------------------------------------------------------
 bool Wallet::is_valid_openalias_address(const std::string& address) {
-    return (string_tools::is_valid_domain(address) || string_tools::is_email(address));
+    return openalias::normalize(address).has_value();
 }
 //-------------------------------------------------------
 bool Wallet::is_cryptonote_based() const {

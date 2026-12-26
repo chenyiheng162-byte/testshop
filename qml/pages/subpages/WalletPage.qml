@@ -5,6 +5,7 @@ import QtGraphicalEffects 1.12
 
 import FontAwesome 1.0
 import neroshop.CurrencyExchangeRates 1.0
+import neroshop.OpenAlias 1.0
 
 // Wallet page
 import "../../components" as NeroshopComponents
@@ -332,6 +333,27 @@ Page {
             // Send
             Item {
                 id: sendTab
+                onVisibleChanged: if (!visible && aliasDialog && aliasDialog.visible) aliasDialog.close()
+
+                function recipientsReady() {
+                    for (let i = 0; i < recipientRepeater.count; ++i) {
+                        const address = recipientRepeater.itemAt(i).children[0].text
+                        if (!/^[1-9A-HJ-NP-Za-km-z]+$/.test(address) || !Wallet.isValidAddress(address)) {
+                            messageBox.text = qsTr("Resolve every alias and check all recipient addresses before sending.")
+                            messageBox.open()
+                            return false
+                        }
+                    }
+                    return recipientRepeater.count > 0
+                }
+
+                NeroshopComponents.OpenAliasDialog {
+                    id: aliasDialog
+                    wallet: Wallet
+                    proxyManager: ProxyManager
+                    resolver: OpenAliasResolver {}
+                }
+
                 // StackLayout child Items' Layout.fillWidth and Layout.fillHeight properties default to true
                 Flickable {
                     anchors.fill: parent
@@ -350,6 +372,7 @@ Page {
                         }
                         Repeater {
                             id: recipientRepeater
+                            onItemRemoved: if (aliasDialog && aliasDialog.visible) aliasDialog.close()
                             model: recipientModel
                             delegate: Row {
                                 anchors.horizontalCenter: parent.horizontalCenter
@@ -358,10 +381,10 @@ Page {
                                 TextField {
                                     id: addressField
                                     width: 450/*parent.width*/; height: 50
-                                    placeholderText: qsTr("Receiver address")
+                                    placeholderText: qsTr("Receiver address or OpenAlias")
                                     color: balanceTxColumn.textColor
                                     selectByMouse: true
-                                    maximumLength: 95//200 // TODO: set to 200 when Seraphis goes live
+                                    inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
                                     background: Rectangle { 
                                         color: balanceTxColumn.baseColor
                                         border.color: balanceTxColumn.borderColor
@@ -377,7 +400,8 @@ Page {
                                         anchors.verticalCenter: parent.verticalCenter
                                         hoverEnabled: true
                                         visible: Wallet.isValidOpenAliasAddress(addressField.text)
-                                        ////onClicked: // TODO: handle OpenAlias resolution 
+                                        enabled: Wallet.opened
+                                        onClicked: aliasDialog.begin(addressField)
                                         background: Rectangle {
                                             color: NeroshopComponents.Style.moneroGrayColor
                                             radius: 10
@@ -518,6 +542,7 @@ Page {
                                     messageBox.open()
                                     return
                                 }
+                                if (!sendTab.recipientsReady()) return
                                 if(settingsDialog.requirePasswordOnWithdrawal) {
                                     walletPasswordSendPrompt.open()
                                     walletPasswordSendPrompt.editAt(1).forceActiveFocus()
@@ -571,6 +596,11 @@ Page {
                                 error_edit.text = qsTr("Password is incorrect. Try again")
                                 password_edit.text = ""
                                 return;
+                            }
+                            if (!sendTab.recipientsReady()) {
+                                onCloseCallback()
+                                close()
+                                return
                             }
                             if(recipientRepeater.count == 1) {
                                 Wallet.transfer(recipientRepeater.itemAt(0).children[0].text, recipientRepeater.itemAt(0).children[1].text)

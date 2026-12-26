@@ -497,6 +497,7 @@ set(neroshop_tools_src
 )
 
 set(neroshop_wallet_src 
+    ${NEROSHOP_CORE_SRC_DIR}/network/openalias.cpp
     ${NEROSHOP_CORE_SRC_DIR}/wallet/wallet.cpp 
     #[[${NEROSHOP_CORE_SRC_DIR}/wallet/monero/monero.cpp]]
 )
@@ -562,6 +563,7 @@ if(NEROSHOP_BUILD_GUI)
     target_link_libraries(${neroshop_gui} #[[${i2pd_src}]] ${monero_cpp_src} ${sqlite_src} ${qrcodegen_src} ${monero_src} #[[${zlib_src}]] ${fmt_src} ${lua_src})
     message(STATUS "${BoldMagenta}NEROSHOP_BUILD_GUI: ON${ColourReset}")
     target_compile_definitions(${neroshop_gui} PRIVATE NEROSHOP_BUILD_GUI)
+    target_sources(${neroshop_gui} PRIVATE src/gui/openalias_resolver.cpp)
     if(NEROSHOP_USE_PROTOBUF)
         target_compile_definitions(${neroshop_gui} PRIVATE NEROSHOP_USE_PROTOBUF)
     endif()

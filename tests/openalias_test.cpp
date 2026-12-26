@@ -94,7 +94,8 @@ void answers() {
         prefix + standard.substr(1) + ";", prefix + standard + "a;",
         prefix + "0" + standard.substr(1) + ";", prefix + standard + "\0;"s,
         record + "recipient_address=" + integrated + ";", record + "payment_id=1234;",
-        record + "recipient_payment_id=xyz;", record + "\r\n", record + "garbage",
+        record + "recipient_payment_id=xyz;", record + "tx_payment_id=abcd;",
+        record + "\r\n", record + "garbage",
         "oa1:xmr recipient_name=test\\;recipient_address=" + standard + ";"
     };
     for (const auto& bad : bad_texts) {

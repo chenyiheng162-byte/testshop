@@ -54,7 +54,8 @@ std::optional<std::string> recipient(std::string_view text) {
             if (address || (value.size() != 95 && value.size() != 106) ||
                 value.find_first_not_of(base58) != value.npos) return {};
             address = std::string(value);
-        } else if ((key == "payment_id" || key == "recipient_payment_id") && !value.empty()) {
+        } else if ((key == "payment_id" || key == "recipient_payment_id" || key == "tx_payment_id")
+                   && !value.empty()) {
             // Filling in only the address would silently drop payment instructions.
             return {};
         }

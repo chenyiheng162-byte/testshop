@@ -70,6 +70,7 @@ set(neroshop_tools_src
 )
 
 set(neroshop_wallet_src
+    ${NEROSHOP_CORE_SRC_DIR}/network/openalias.cpp
     ${NEROSHOP_CORE_SRC_DIR}/wallet/wallet.cpp
     #[[${NEROSHOP_CORE_SRC_DIR}/wallet/monero/monero.cpp]]
 )
@@ -475,6 +476,7 @@ endif()
 
 ######################################
 # All Tests go here...
+add_subdirectory(openalias)
 
 # Encryption, Decryption, Signing, & Verifying tests by @yuriio147
 set(test_sign_verify_yuriio147 "sign_verify_test_yuriio147")

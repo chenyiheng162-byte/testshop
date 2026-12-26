@@ -67,7 +67,7 @@ class FakeMultisigWallet : public neroshop::MultisigWallet {
 public:
     std::function<void()> on_save;                                   // crash injection
     std::function<void(nlohmann::json&)> tamper;                     // makes this wallet build a wrong payout
-    int signatures = 0;
+    int signatures = 0, prepared = 0;
     bool writes_early = false;                                       // like wallet2, which stores its files while it works
     bool lagging = false;                                            // not synced yet
 
@@ -77,7 +77,9 @@ public:
     std::string prepare() override {
         if(memory.stage > 1) fail("already multisig");
         memory.stage = 1;
-        return kex(0);
+        std::string hex = kex(0); // the real one signs with a new random number each time
+        hex.back() = static_cast<char>('a' + prepared++ % 26);
+        return hex;
     }
     std::string make(const std::vector<std::string>& peers, int threshold) override {
         if(memory.stage != 1 || threshold != 2) fail("already multisig");

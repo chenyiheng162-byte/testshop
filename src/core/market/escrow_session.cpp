@@ -356,7 +356,10 @@ void EscrowSession::load(const std::string& text) {
 // copy until save()), otherwise the session halts before any money is involved.
 void EscrowSession::recover() {
     Attempt& a = state.attempt;
-    if(state.pending == "prepare") state.kex_round = -1; // nothing was sent yet, start over
+    if(state.pending == "prepare") { // nothing was sent yet, start over
+        state.kex_round = -1;
+        state.sent.erase("setup.kex#0"); // the next one is signed again, two different ones would stop the order
+    }
     else if(state.pending == "kex") {
         std::vector<std::string> inputs;
         for(EscrowRole peer : peers()) inputs.push_back(got("setup.kex#" + std::to_string(state.kex_round - 1), peer)->payload);
@@ -369,7 +372,8 @@ void EscrowSession::recover() {
     else if(state.pending == "import" && is_opener()) a.step = Step::WaitPeer;       // import again
     else if(state.pending.empty() && is_opener() && a.step == Step::NeedCreate && a.tx.empty()) reopen(); // may have died while building
     // create, sign, submit: the result is in the state and the nonces are marked as used
-    if(!state.pending.empty()) commit_wallet("");
+    // Still marked as pending until the wallet is saved: the power can fail again right here
+    if(!state.pending.empty()) commit_wallet(std::string(state.pending));
     if(!state.address.empty() && !state.halted) {
         std::string address;
         try { address = wallet.address(); } catch(const std::exception&) {}
@@ -906,7 +910,11 @@ std::vector<EscrowMessage> EscrowSession::poll() {
         PayoutState seen = PayoutState::Missing;
         if(try_wallet("payout_state", [&] { seen = wallet.payout_state(state.attempt.txids); })) {
             if(seen == PayoutState::Final) { state.final = true; progress(); }
-            else if(seen == PayoutState::Missing) try_wallet("submit", [&] { wallet.submit(state.attempt.signed_tx); });
+            else if(seen == PayoutState::Missing && !try_wallet("submit", [&] { wallet.submit(state.attempt.signed_tx); })) {
+                const uint64_t before = state.balance; // status() tells whether the money is gone
+                try { state.balance = wallet.unlocked_balance(); } catch(const std::exception&) {}
+                if(state.balance != before) dirty = true;
+            }
             if(seen != PayoutState::Missing && state.last_error == "submit") { state.last_error.clear(); dirty = true; }
         }
         return finish();
@@ -1123,7 +1131,8 @@ EscrowStatus EscrowSession::status() const {
         can_stall = false;
     } else if(!state.outcome.empty() && !is_opener() && !state.final && state.last_error == "submit") {
         s.phase = EscrowPhase::Broadcasting;
-        s.text = "The payout is no longer in the network and sending it again failed. You have not been paid. Do not ship.";
+        s.text = gone ? "Your payout cannot be sent, the money has left the escrow another way. You have not been paid. Do not ship."
+            : "The payout is no longer in the network and sending it again failed. You have not been paid. Do not ship.";
         can_stall = false;
     } else if(!state.outcome.empty() || (!observed.empty() && (a.step != Step::NeedSubmit || state.last_error == "submit"))) {
         s.phase = EscrowPhase::Settled;

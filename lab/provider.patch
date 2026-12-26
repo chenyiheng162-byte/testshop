@@ -1,0 +1,112 @@
+diff --git a/src/core/protocol/p2p/node.cpp b/src/core/protocol/p2p/node.cpp
+index 2f0c28c..08e87b6 100644
+--- a/src/core/protocol/p2p/node.cpp
++++ b/src/core/protocol/p2p/node.cpp
+@@ -435,6 +435,7 @@ bool Node::set(const std::string& key, const std::string& value) {
+ 
+ void Node::add_provider(const std::string& data_hash, const Peer& peer) {
+     std::unique_lock<std::shared_mutex> lock(providers_mutex);
++    unanswered.erase(peer.address); // It was announced again
+ 
+     // Check if the data_hash is already in the providers map
+     auto it = providers.find(data_hash);
+@@ -498,6 +499,28 @@ void Node::remove_provider(const std::string& data_hash, const std::string& addr
+ 
+ //-----------------------------------------------------------------------------
+ 
++// One timeout may only mean that the peer is restarting or that Tor is slow
++void Node::provider_unanswered(const std::string& data_hash, const Peer& peer) {
++    bool give_up = false;
++    {
++        std::unique_lock<std::shared_mutex> lock(providers_mutex);
++        auto& silent = unanswered[peer.address];
++        auto now = std::chrono::steady_clock::now();
++        if (silent.count++ == 0) silent.since = now;
++        give_up = silent.count >= NEROSHOP_DHT_MAX_HEALTH_CHECKS && now - silent.since >= NEROSHOP_DHT_PROVIDER_GRACE_PERIOD;
++    }
++    if (give_up) remove_provider(data_hash, peer.address, peer.port);
++}
++
++//-----------------------------------------------------------------------------
++
++void Node::provider_answered(const std::string& address) {
++    std::unique_lock<std::shared_mutex> lock(providers_mutex);
++    unanswered.erase(address);
++}
++
++//-----------------------------------------------------------------------------
++
+ std::deque<Peer> Node::get_providers(const std::string& data_hash) const {
+     std::shared_lock<std::shared_mutex> lock(providers_mutex); // read only (shared)
+ 
+@@ -1342,7 +1365,7 @@ std::string Node::send_get(const std::string& key) {
+                 std::scoped_lock lock(pending_mutex);
+                 pending_requests.erase(transaction_id);
+                 std::cerr << "Provider \033[91m" << peer.address << "\033[0m did not respond" << std::endl;
+-                remove_provider(key, peer.address, peer.port); // Remove this peer from providers
++                provider_unanswered(key, peer); // Only remove it if it stays silent
+                 continue; // Skip to next provider if this one is unresponsive
+             }
+ 
+@@ -1361,6 +1384,7 @@ std::string Node::send_get(const std::string& key) {
+                 log_error("Failed to parse protobuf message");
+                 continue;
+             }
++            provider_answered(peer.address);
+             // Handle error or response
+             if(res_msg.has_error()) { // "Key not found"
+                 remove_provider(key, peer.address, peer.port); // Data is lost, remove peer from providers
+@@ -1423,7 +1447,7 @@ std::string Node::send_get(const std::string& key) {
+                 std::scoped_lock lock(pending_mutex);
+                 pending_requests.erase(transaction_id);
+                 std::cerr << "Provider \033[91m" << peer.address << "\033[0m did not respond" << std::endl;
+-                remove_provider(key, peer.address, peer.port); // Remove this peer from providers
++                provider_unanswered(key, peer); // Only remove it if it stays silent
+                 continue; // Skip to next provider if this one is unresponsive
+             }
+ 
+@@ -1442,6 +1466,7 @@ std::string Node::send_get(const std::string& key) {
+                 log_error("Failed to parse protobuf message");
+                 continue;
+             }
++            provider_answered(peer.address);
+             // Handle error or response
+             if(res_msg.has_error()) { // "Key not found"
+                 remove_provider(key, peer.address, peer.port); // Data is lost, remove peer from providers
+diff --git a/src/core/protocol/p2p/node.hpp b/src/core/protocol/p2p/node.hpp
+index aa05cf9..f3f1fc2 100644
+--- a/src/core/protocol/p2p/node.hpp
++++ b/src/core/protocol/p2p/node.hpp
+@@ -89,6 +89,8 @@ public:
+     void remove_providers(const std::string& data_hash);
+     void remove_provider(const std::string& data_hash, const std::string& address, uint16_t port);
+     std::deque<Peer> get_providers(const std::string& data_hash) const; // A query to get a list of peers for a specific torrent or infohash.
++    void provider_unanswered(const std::string& data_hash, const Peer& peer); // Removes a provider that stays silent
++    void provider_answered(const std::string& address);
+     
+     // Setters
+     static void set_network_type(NetworkType network_type);
+@@ -178,6 +180,11 @@ private:
+     mutable std::shared_mutex data_mutex;
+     std::unordered_map<std::string, std::deque<Peer>> providers; // maps a data's hash (key) to a vector of Peers who have the data
+     mutable std::shared_mutex providers_mutex;
++    struct Unanswered {
++        int count = 0;
++        std::chrono::steady_clock::time_point since; // first timeout in a row
++    };
++    std::unordered_map<std::string, Unanswered> unanswered; // providers that timed out, guarded by providers_mutex
+     std::unique_ptr<SamClient> sam_client;
+     std::unique_ptr<Socks5Client> socks5_client;
+     /*std::unique_ptr<Reticulum> reticulum_client;
+diff --git a/src/neroshop_config.hpp b/src/neroshop_config.hpp
+index 50ec1a6..2cd2492 100644
+--- a/src/neroshop_config.hpp
++++ b/src/neroshop_config.hpp
+@@ -45,6 +45,7 @@ inline constexpr int NEROSHOP_DHT_MAX_ROUTING_TABLE_NODES =
+ inline constexpr int NEROSHOP_DHT_MAX_HEALTH_CHECKS       = 3;    // Maximum number of consecutive failed checks before marking the node as dead
+ 
+ // DHT intervals
++inline constexpr std::chrono::seconds NEROSHOP_DHT_PROVIDER_GRACE_PERIOD{600};     // How long a provider may stay silent before it is removed
+ inline constexpr std::chrono::seconds NEROSHOP_DHT_NODE_HEARTBEAT_INTERVAL{300};  // Number of seconds between each node health check
+ inline constexpr std::chrono::seconds NEROSHOP_DHT_BUCKET_REFRESH_INTERVAL{3600}; // Number of seconds between each find_node query to neighboring nodes
+ inline constexpr std::chrono::seconds NEROSHOP_DHT_DATA_REPUBLISH_INTERVAL{3600}; // Number of seconds between each republishing of in-memory hash table data

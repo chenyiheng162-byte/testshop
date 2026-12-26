@@ -1,14 +1,15 @@
-name: t371-restart
-# fork only: a seller that restarts soon gets another port (real Tor), and a one-line SO_REUSEADDR fix
+name: provider-timeout
+# fork only: does a buyer get a listing again after asking while the seller was closed? (real Tor)
 on:
   push:
-    branches: [nf/t371-restart]
+    branches: [nf/provider-timeout]
 permissions:
   contents: read
 env:
   BASE: 5ea9b01b34319ccf08356b6710b59c91bff4dd96
   P370: 9b1c5246550d24c0a26313c2cac449b90a46b9ff
   P371: 8c75209208aa830807d108bc05dfb192e9ca9ea5
+  P375: b6801479033eeabe88b242819e5cde8716455742
   PKGS: libcurl4-openssl-dev tor pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev python3 ccache bison flex libnorm-dev
 jobs:
   build:
@@ -17,7 +18,7 @@ jobs:
     steps:
       - id: cache
         uses: actions/cache/restore@v4
-        with: { path: bin, key: "t371-bin-fix1-5ea9b01-9b1c524-8c75209" }
+        with: { path: bin, key: "t371-bin-prov1-5ea9b01" }
       - uses: actions/checkout@v4
         with: { path: ci }
       - if: steps.cache.outputs.cache-hit != 'true'
@@ -53,42 +54,33 @@ jobs:
         run: |
           export PATH=/usr/lib/ccache:$PATH; mkdir -p bin/lib ns/build; cd ns
           git config user.name chenyiheng162-byte; git config user.email 310524974+chenyiheng162-byte@users.noreply.github.com
-          git fetch -q origin pull/370/head pull/371/head
-          for v in main mall mallfix; do
+          git fetch -q origin pull/370/head pull/371/head pull/375/head
+          for v in before after; do
             git checkout -q -f --detach $BASE
-            case $v in mall*) git merge -q --no-edit $P370; git merge -q --no-edit $P371;; esac
-            case $v in *fix) git apply --verbose ../ci/lab/reuseport.patch;; esac
-            echo "== $v tree $(git rev-parse HEAD^{tree})"; git diff --stat $BASE HEAD
+            for p in $P370 $P371 $P375; do git merge -q --no-edit $p; done
+            if [ $v = after ]; then git apply --3way --verbose ../ci/lab/provider.patch; python3 ../ci/test/run.py . /tmp/unit-after; else ! python3 ../ci/test/run.py . /tmp/unit-before; fi
+            echo "== $v tree $(git rev-parse HEAD^{tree})"; git diff --stat $BASE
             (cd build && cmake .. -DNEROSHOP_BUILD_GUI=OFF -DNEROSHOP_BUILD_TESTS=OFF > cmake.log 2>&1 || { tail -30 cmake.log; exit 1; }
              make -j4 neroshopd > make.log 2>&1 || { grep -n 'error' make.log | head -30; tail -30 make.log; exit 1; })
             cp "$(find build -name neroshopd -type f -perm -u+x | head -1)" ../bin/neroshopd-$v
           done
           cp -a /usr/local/lib/libunbound.so* /usr/local/lib/libexpat.so* ../bin/lib/ 2>/dev/null || true
-          ldd ../bin/neroshopd-main; sha256sum ../bin/neroshopd-*
+          ldd ../bin/neroshopd-after; sha256sum ../bin/neroshopd-*
       - if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
-        with: { path: bin, key: "t371-bin-fix1-5ea9b01-9b1c524-8c75209" }
+        with: { path: bin, key: "t371-bin-prov1-5ea9b01" }
       - uses: actions/upload-artifact@v4
         with: { name: bin, path: bin }
   net:
-    name: "${{ matrix.v }} pause ${{ matrix.pause }} r${{ matrix.r }}"
+    name: "${{ matrix.v }} r${{ matrix.r }}"
     needs: build
     runs-on: ubuntu-22.04
-    timeout-minutes: 100
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { v: mallfix, pause: 30, r: 1, limit: 900, climit: 600 }
-          - { v: mallfix, pause: 30, r: 2, limit: 900, climit: 600 }
-          - { v: mallfix, pause: 30, r: 3, limit: 900, climit: 600 }
-          - { v: mallfix, pause: 120, r: 1, limit: 900, climit: 600 }
-          - { v: mall, pause: 120, r: 1, limit: 900, climit: 600 }
-          - { v: mall, pause: 120, r: 2, limit: 900, climit: 600 }
-          - { v: mall, pause: 120, r: 3, limit: 900, climit: 600 }
-          - { v: mall, pause: 30, r: 4, limit: 900, climit: 600 }
-          - { v: main, pause: 30, r: 4, limit: 420, climit: 600 }
-          - { v: main, pause: 30, r: 5, limit: 420, climit: 600 }
+        v: [before, after]
+        r: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -yq $PKGS >/dev/null; tor --version | head -1
@@ -98,7 +90,7 @@ jobs:
         run: |
           sudo cp -a bin/lib/. /usr/local/lib/ 2>/dev/null || true; sudo ldconfig; chmod +x bin/neroshopd-*
           sudo mkdir -p /opt/lab; sudo cp bin/neroshopd-* lab/*.py /opt/lab/; sudo mkdir -p /tmp/out
-          sudo sh -c "PAUSE=${{ matrix.pause }} CLIMIT=${{ matrix.climit }} setsid nohup python3 /opt/lab/tor_lab.py /opt/lab/neroshopd-${{ matrix.v }} /opt/lab/neroshopd-${{ matrix.v }} /tmp/out ${{ matrix.limit }} < /dev/null > /tmp/out/lab.out 2>&1 &"
+          sudo sh -c "PAUSE=30 CLIMIT=600 DOWNASK=1 setsid nohup python3 /opt/lab/tor_lab.py /opt/lab/neroshopd-${{ matrix.v }} /opt/lab/neroshopd-${{ matrix.v }} /tmp/out 420 < /dev/null > /tmp/out/lab.out 2>&1 &"
           sleep 15
       - id: a
         name: wait for A
@@ -128,4 +120,4 @@ jobs:
           cat /tmp/out/lab.out; sudo chmod -R a+rX /tmp/out
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "t371-${{ matrix.v }}-pause${{ matrix.pause }}-r${{ matrix.r }}", path: /tmp/out }
+        with: { name: "provider-${{ matrix.v }}-r${{ matrix.r }}", path: /tmp/out }

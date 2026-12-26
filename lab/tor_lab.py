@@ -216,7 +216,13 @@ def main():
     # --- C: the seller restarts ---
     item = item1 if buyer.sees(item1[0]) else item2 if buyer.sees(item2[0]) else None
     pre = get(buyer, item, time.time(), tries=2)[0] if item else None
-    seller.stop(); time.sleep(PAUSE)
+    seller.stop()
+    # DOWNASK=1: the buyer asks once while the seller is closed, so the first request fails for certain
+    down = None
+    if item and os.environ.get('DOWNASK') == '1':
+        time.sleep(5); got_down, down = get(buyer, item, time.time(), tries=1, every=0)
+        say('asked while the seller was closed:', down)
+    time.sleep(PAUSE)
     tw = run(*seller.ns('cat', '/proc/net/tcp')).stdout   # state 06 = TIME_WAIT on local port 50881 (C6C1)
     time_wait = sum(1 for l in tw.splitlines() if len(l.split()) > 3 and l.split()[1].endswith(':C6C1') and l.split()[3] == '06')
     blog = buyer.log.stat().st_size
@@ -224,7 +230,7 @@ def main():
     port = until(lambda: re.search(r'Listening on 127\.0\.0\.1:(\d+)', seller.text()), 30)
     port = port and int(port.group(1))
     say('seller is back after a pause of', PAUSE, 's, listening on port', port, 'TIME_WAIT sockets on 50881 before the start:', time_wait)
-    base = dict(start=utc(t0), pause=PAUSE, limit=CLIMIT, port_after_restart=port, time_wait_before_start=time_wait, get_before_restart=pre)
+    base = dict(start=utc(t0), pause=PAUSE, limit=CLIMIT, port_after_restart=port, time_wait_before_start=time_wait, get_before_restart=pre, get_while_closed=down)
     if not item:
         done('C', f'port {port} after restart; get skipped (the buyer never saw a listing)', **base); return
     time.sleep(60); got = None; tries = []

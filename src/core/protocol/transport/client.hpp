@@ -81,6 +81,9 @@ public:
 	void set(const std::string& key, const std::string& value, std::vector<uint8_t>& response);
 	void remove(const std::string& key, std::vector<uint8_t>& response);
 	void clear(std::vector<uint8_t>& response);
+	// How long put(), set() and remove() wait for the reply. The daemon first asks other nodes, which can take a while
+	void set_write_timeout(int milliseconds) { write_timeout = milliseconds; }
+	int write_timeout_ms() const { return write_timeout; }
 	void close(); // kills socket
 	void shutdown(); // shuts down connection (disconnects from server)
     void disconnect(); // breaks connection to server then closes the client socket // combination of shutdown() and close()
@@ -99,6 +102,7 @@ private:
 	std::mutex mutex; // one request and its answer at a time
 	std::vector<uint8_t> inbox; // received bytes that are not yet a whole message
 	uint64_t last_tid = 0;
+	int write_timeout = 5000;
 	bool awaiting_reply = false; // a request timed out and its answer is still to come
 	bool connection_lost = false;
 	// Sends a query and waits for the answer to that query; reply is left empty otherwise

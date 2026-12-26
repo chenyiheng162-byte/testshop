@@ -366,7 +366,7 @@ int main(int argc, char ** argv) {
     int cuts = 0;
     for(size_t i = 0; i < std::size(cases); ++i) for(int party = 0; party < 3; ++party) {
         for(int cut = 1; cut <= events[i][party]; cut += quick ? 7 : 1) {
-            if(!mine()) continue;
+            if(cut % parts != part % parts) continue; // not mine(): the number of events is a bit random, and each part has to count the same
             ++cuts;
             context = std::string(cases[i].name) + ", party " + std::to_string(party) + ", event " + std::to_string(cut) + "/" + std::to_string(events[i][party]);
             // Keys and nonces are random, so an order takes an event more or less each time. If this one was

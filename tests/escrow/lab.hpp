@@ -218,7 +218,7 @@ inline bool phase_fits(const EscrowRecord& r) {
 
 // Runs orders side by side until nobody has anything left to do. Empty on success, otherwise what everybody shows.
 inline std::string run(const std::vector<Order *>& orders, Party& buyer, Party& seller, Party& arbiter, int max_rounds = 60, int64_t seconds = 61) {
-    const auto takes_part = [&](const Party * p, const Order * order) { return p != &arbiter || order->mode == EscrowMode::TwoOfThree; };
+    const auto takes_part = [&](const Party * p, const Order * order) { return p == &buyer || p == &seller || order->mode == EscrowMode::TwoOfThree; };
     std::vector<Party *> all { &buyer, &seller };
     if(std::any_of(orders.begin(), orders.end(), [&](const Order * order) { return takes_part(&arbiter, order); })) all.push_back(&arbiter);
     for(const Order * order : orders) buyer.dht.orders[order->id].push_back({ buyer.identity->id(), seller.identity->id(), order->amount });

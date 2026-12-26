@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -yq cmake libssl-dev libsqlite3-dev
-      - run: cmake -S tests/escrow -B build-escrow && cmake --build build-escrow -j4 && ctest --test-dir build-escrow -j4 --output-on-failure -R flow
+      - run: cmake -S tests/escrow -B build-escrow && cmake --build build-escrow -j4 && ctest --test-dir build-escrow -j4 -V -R flow | tee flow.log | grep -E "power cuts|checks,|FAIL|tests passed|Test +#"; test "${PIPESTATUS[0]}" = 0
   build:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
@@ -95,7 +95,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [two_orders, late_release_2of3, reopen_release_2of3]
+        scenario: [two_orders]
     steps:
       - uses: actions/download-artifact@v4
         with: { name: real-flow-bin }

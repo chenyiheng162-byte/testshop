@@ -260,14 +260,16 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
                 }
 
                 if (node.store(key, value)) {
-                    if (node.cache(key, value)) {
+                    // store() keeps the newer value when this one is outdated, so save the one held now
+                    const std::string current = node.get(key);
+                    if (node.cache(key, current)) {
                         if (put_messages_sent == 0) {
                             code = static_cast<int>(DhtResultCode::StoreToSelf);
                         }
-                        if (!Node::is_value_publishable(value)) {
+                        if (!Node::is_value_publishable(current)) {
                             code = static_cast<int>(DhtResultCode::Success);
                         }
-                        node.map(key, value);
+                        node.map(key, current);
                     }
                 }
 

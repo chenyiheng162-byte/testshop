@@ -309,7 +309,8 @@ void EscrowController::queue(const Row& row, const EscrowMessage& message, const
         envelope.message.order_id = row.terms.order_id;
         if(envelope.message.terms_hash.empty()) envelope.message.terms_hash = escrow_negotiation_hash(row.terms);
         envelope.recipient_id = recipient;
-        if(!ack) envelope.sender_key = identity.public_key(); // the RSA key would double an ack
+        // Only these introduce a participant, and the key is longer than most messages
+        if(message.type == TYPE_OFFER || message.type == TYPE_ACCEPT || message.type == TYPE_JOIN) envelope.sender_key = identity.public_key();
         envelope.signature = identity.sign(escrow_signing_text(envelope));
         seal(slot, recipient, nlohmann::json{ {"key", key}, {"secret", escrow_secret(row.terms)}, {"envelope", escrow_envelope_to_json(envelope).dump()} }.dump(),
             ack ? 0 : limits.republish, 0);

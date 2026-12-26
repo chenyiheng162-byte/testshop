@@ -12,6 +12,7 @@ set(PROJECT_VERSION ${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_PATCH})
 
 option(NEROSHOP_BUILD_TESTS "Build neroshop tests" OFF)
 option(NEROSHOP_BUILD_CLI "Build neroshop CLI" OFF) # CLI is for testing only. This is a GUI-based ecommerce app so BUILD_CLI will be off by default
+option(NEROSHOP_BUNDLE_TOR "Build and package static Tor for Linux x86-64" OFF)
 option(NEROSHOP_BUILD_GUI "Build neroshop GUI" ON)
 include(CMakeDependentOption)
 cmake_dependent_option(NEROSHOP_USE_QT "Build neroshop with Qt" ON "NEROSHOP_BUILD_GUI" OFF)
@@ -569,6 +570,13 @@ endif()
 
 ######################################
 add_subdirectory(assets)
+if(NEROSHOP_BUNDLE_TOR)
+    add_subdirectory(contrib/tor)
+    add_dependencies(${neroshop_daemon} neroshop_tor)
+    if(NEROSHOP_BUILD_GUI)
+        add_dependencies(${neroshop_gui} neroshop_tor)
+    endif()
+endif()
 
 ######################################
 # system sockets

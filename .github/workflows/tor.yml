@@ -1,0 +1,43 @@
+name: Linux x86-64 Tor bundle
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      OPENSSL_SHA256: ${{ vars.OPENSSL_SHA256 }}
+      LIBEVENT_SHA256: ${{ vars.LIBEVENT_SHA256 }}
+      ZLIB_SHA256: ${{ vars.ZLIB_SHA256 }}
+      TOR_SHA256: ${{ vars.TOR_SHA256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check required digests and test the recipe offline
+        run: |
+          cmake -S contrib/tor -B build-tor
+          python3 tests/tor_bundle.py
+      - name: Prepare the native toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools build-essential binutils perl pkg-config
+      - name: Build, inspect and package
+        run: |
+          cmake --build build-tor --target neroshop_tor
+          cmake --install build-tor --prefix "$PWD/stage" --component Tor
+          test -x stage/bin/tor/tor
+          cmp /usr/share/doc/musl/copyright stage/bin/tor/licenses/musl
+          cmp build-tor/tor/tor stage/bin/tor/tor
+          readelf -W -h -l -d stage/bin/tor/tor
+          tar -C stage -czf neroshop-tor-linux-x86_64.tar.gz bin/tor
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neroshop-tor-linux-x86_64
+          path: neroshop-tor-linux-x86_64.tar.gz
+          if-no-files-found: error

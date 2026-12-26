@@ -197,6 +197,8 @@ make -j$(nproc)
 
 ### Using Tor (default)
 
+For Linux x86-64 packaging, see the [optional static Tor build](contrib/tor/README.md).
+
 ### Using i2p
 1. Download the Java I2P from the [official website](https://geti2p.net/en/download)
 ```bash

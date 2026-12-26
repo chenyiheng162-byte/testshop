@@ -416,7 +416,7 @@ Popup {
                         }
                         NeroshopComponents.ComboBox {
                             id: themeBox
-                            Accessible.name: qsTr("Theme")
+                            Accessible.name: qsTr("Theme: %1").arg(displayText)
                             anchors.right: parent.right//Layout.alignment: Qt.AlignRight; Layout.rightMargin: 0
                             width: settingsStack.comboBoxWidth
                             currentIndex: model.indexOf(Settings.getString("theme"))//Component.onCompleted: currentIndex = model.indexOf(NeroshopComponents.Style.themeName) // Set the initial currentIndex to the index in the array containing themeName string
@@ -460,7 +460,7 @@ Popup {
                       
                         NeroshopComponents.ComboBox {
                             id: currencyBox
-                            Accessible.name: qsTr("Display currency")
+                            Accessible.name: qsTr("Display currency: %1").arg(displayText)
                             anchors.right: parent.right//Layout.alignment: Qt.AlignRight; Layout.rightMargin: 0
                             width: settingsStack.comboBoxWidth
                             currentIndex: model.indexOf(Settings.getString("preferred_currency").toUpperCase())
@@ -579,7 +579,7 @@ Popup {
 
                 NeroshopComponents.ComboBox {
                     id: languageBox
-                    Accessible.name: qsTr("Language")
+                    Accessible.name: qsTr("Language: %1").arg(displayText)
                     anchors.right: parent.right//Layout.alignment: Qt.AlignRight; Layout.rightMargin: 0
                     width: settingsStack.comboBoxWidth
                     currentIndex: model.indexOf(Settings.getString("language"))
@@ -629,7 +629,7 @@ Popup {
 
                         NeroshopComponents.ComboBox {
                             id: seedLanguageBox
-                            Accessible.name: qsTr("Seed language")
+                            Accessible.name: qsTr("Seed language: %1").arg(displayText)
                             anchors.right: parent.right
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: Wallet.getSeedLanguages()
@@ -651,7 +651,7 @@ Popup {
 
                         NeroshopComponents.ComboBox {
                             id: balanceDisplayBox
-                            Accessible.name: qsTr("Balance display")
+                            Accessible.name: qsTr("Balance display: %1").arg(displayText)
                             anchors.right: parent.right//; anchors.rightMargin: 0
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: ["All balances", "Locked balance only", "Unlocked balance only"]
@@ -673,7 +673,7 @@ Popup {
 
                         NeroshopComponents.ComboBox {
                             id: balancePrecisionBox
-                            Accessible.name: qsTr("Decimals")
+                            Accessible.name: qsTr("Decimals: %1").arg(displayText)
                             anchors.right: parent.right
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: [3, 6, 9, 12]
@@ -716,7 +716,7 @@ Popup {
                         
                         NeroshopComponents.ComboBox {
                             id: blockExplorerBox
-                            Accessible.name: qsTr("Block explorer")
+                            Accessible.name: qsTr("Block explorer: %1").arg(displayText)
                             anchors.right: parent.right
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: ["xmrchain.net", "monerohash.com/explorer", "localmonero.co/blocks"]
@@ -791,7 +791,7 @@ Popup {
                         
                         NeroshopComponents.ComboBox {
                             id: viewBox
-                            Accessible.name: qsTr("Display")
+                            Accessible.name: qsTr("Display: %1").arg(displayText)
                             anchors.right: parent.right
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: ["Grid view", "List view"]
@@ -834,7 +834,7 @@ Popup {
                         
                         NeroshopComponents.ComboBox {
                             id: priceDisplayBox
-                            Accessible.name: qsTr("Price display")
+                            Accessible.name: qsTr("Price display: %1").arg(displayText)
                             anchors.right: parent.right
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: ["All prices", "Fiat price only", "Monero price only"]

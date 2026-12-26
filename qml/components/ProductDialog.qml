@@ -174,7 +174,7 @@ Popup {
                         }
                         NeroshopComponents.ComboBox {
                             id: currencyBox
-                            Accessible.name: qsTr("Price currency")
+                            Accessible.name: qsTr("Price currency: %1").arg(displayText)
                             height: parent.children[0].height
                             model: ["USD", "XMR"]
                             Component.onCompleted: currentIndex = find("USD")
@@ -380,7 +380,7 @@ Popup {
                     }
                     NeroshopComponents.ComboBox {
                         id: productConditionBox
-                        Accessible.name: qsTr("Condition")
+                        Accessible.name: qsTr("Condition: %1").arg(displayText)
                         width: 500; height: 50
                         model: ["New", "Used", "Refurbished/Renewed", "Not applicable"] // default is New
                         Component.onCompleted: currentIndex = find("New")
@@ -433,7 +433,7 @@ Popup {
                         }
                         NeroshopComponents.ComboBox {
                             id: productCodeTypeBox
-                            Accessible.name: qsTr("Product code type")
+                            Accessible.name: qsTr("Product code type: %1").arg(displayText)
                             height: parent.children[0].height//Layout.preferredWidth: 100; Layout.preferredHeight: parent.children[0].height
                             model: ["EAN", "ISBN", "JAN", "SKU", "UPC"] // default is UPC (each code will be validated before product is listed)
                             Component.onCompleted: currentIndex = find("UPC")
@@ -471,7 +471,7 @@ Popup {
                         spacing: 5
                         NeroshopComponents.ComboBox {
                             id: productCategoryBox
-                            Accessible.name: qsTr("Category")
+                            Accessible.name: qsTr("Category: %1").arg(displayText)
                             width: addSubCategoryButton.visible ? (500 - addSubCategoryButton.width - parent.spacing) : 500; height: 50
                             model: parent.parent.parent.getCategoryStringList()
                             Component.onCompleted: {
@@ -551,7 +551,7 @@ Popup {
                             spacing: 5
                             NeroshopComponents.ComboBox {
                                 id: productSubCategoryBox
-                                Accessible.name: qsTr("Subcategory %1").arg(index + 1)
+                                Accessible.name: qsTr("Subcategory %1: %2").arg(index + 1).arg(displayText)
                                 width: removeSubCategoryButton.visible ? (500 - removeSubCategoryButton.width - parent.spacing) : 500; height: 50
                                 model: parent.parent.parent.getSubCategoryStringList()
                                 currentIndex: 0
@@ -661,7 +661,7 @@ Popup {
                         }
                         NeroshopComponents.ComboBox {
                             id: weightUnitBox
-                            Accessible.name: qsTr("Weight unit")
+                            Accessible.name: qsTr("Weight unit: %1").arg(displayText)
                             height: parent.children[0].height
                             model: ["kg", "lb"] // default is kg (every unit of measurement will be converted to kg)
                             Component.onCompleted: currentIndex = find("kg")
@@ -828,7 +828,7 @@ Popup {
                             
                     NeroshopComponents.ComboBox {
                         id: productLocationBox
-                        Accessible.name: qsTr("Location")
+                        Accessible.name: qsTr("Location: %1").arg(displayText)
                         width: 500; height: 50
                         model: parent.parent.countriesModel
                         Component.onCompleted: {

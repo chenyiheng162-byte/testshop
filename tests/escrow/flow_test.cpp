@@ -187,7 +187,7 @@ static void hardly_there(const Case& test, int party, int cut) {
     };
     const std::string problem = run(order, world.buyer(), world.seller(), world.arbiter(), 120);
     check(problem.empty(), problem);
-    if(problem.empty()) world.check_money(test.goal);
+    if(problem.empty()) world.check_money(test.goal, test.mode);
 }
 
 // Both are there, but the DHT lost a message so often that the next repeat is hours away
@@ -291,7 +291,7 @@ static Chaos chaos(unsigned seed, const std::vector<Cut> * script = nullptr) {
     for(size_t i = 0; i < count; ++i) if(world.parties[i]->restarts > restarts[i]) result.cuts.push_back(planned[i]);
     context = std::string(test.name) + ", chaos seed " + std::to_string(seed) + ", loss " + std::to_string(world.dht.drop_percent) + "%";
     if(!script) check(result.problem.empty(), result.problem);
-    if(result.problem.empty()) world.check_money(test.goal);
+    if(result.problem.empty()) world.check_money(test.goal, test.mode);
     if(result.problem.empty() && failures > failed) result.problem = "wrong payout";
     return result;
 }

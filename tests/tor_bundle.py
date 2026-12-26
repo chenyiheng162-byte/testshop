@@ -158,6 +158,9 @@ touch configured
         log = self.build()
         self.assertEqual(log.count('https://'), 4)
         self.assertEqual(log.count('--proto =https'), 4)
+        # What a musl-gcc build of OpenSSL cannot compile.
+        for flag in ('no-secure-memory', 'no-afalgeng', 'no-async'):
+            self.assertIn(' ' + flag, log)
         for flag in ('no-shared', '--disable-shared', '--static', '--enable-static-tor'):
             self.assertIn(flag, log)
         for name in ('openssl', 'libevent', 'zlib', 'tor'):

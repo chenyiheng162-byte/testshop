@@ -51,8 +51,10 @@ export CC=musl-gcc CFLAGS='-O2 -fstack-protector-strong'
 export PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$stage"
 (
     cd "$work/openssl"
+    # musl-gcc has no kernel headers (linux/mman.h) and musl has no ucontext.
     ./Configure linux-x86_64 --prefix=/usr --libdir=lib --openssldir=/etc/ssl \
-        no-shared no-module no-dso no-tests
+        no-shared no-module no-dso no-tests \
+        no-secure-memory no-afalgeng no-async
     make -j2 build_sw
     make DESTDIR="$stage" install_sw
 )

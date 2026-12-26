@@ -8,6 +8,7 @@
 #include <array>
 #include <ctime>
 #include <filesystem>
+#include <set>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -806,6 +807,7 @@ bool EscrowController::fetch(const std::function<bool()>& interrupted) {
     // come first, so such a pile does not delay what arrives after it
     std::reverse(fresh.begin(), fresh.end());
     fresh.insert(fresh.end(), retry.begin(), retry.end());
+    std::set<std::string> wanted(fresh.begin(), fresh.end());
     bool ok = true;
     std::map<std::string, std::string> secrets; // of the known escrows
     if(!fresh.empty()) for(const auto& ref : refs()) {
@@ -814,21 +816,25 @@ bool EscrowController::fetch(const std::function<bool()>& interrupted) {
     std::vector<std::array<std::string, 4>> items; // key, value, message, owner
     std::vector<std::string> junk;
     for(const auto& key : fresh) {
+        if(!wanted.count(key)) continue; // came with an earlier request
         if(clock() >= deadline || (interrupted && interrupted())) break;
         const std::string value = transport.get(key);
-        if(value.empty() || transport.key_for(value) != key) { // nothing, or another request's reply
+        // The client gives up on a slow request and then gets its reply with the next one. The key is the
+        // hash of the value, so a late reply still says what it is.
+        const std::string arrived = value.empty() ? "" : transport.key_for(value);
+        if(arrived != key) {
             auto& entry = missing[key];
             entry.second = std::min<int64_t>(std::max<int64_t>(entry.second * 2, 2), 3600);
             entry.first = clock() + entry.second;
             ok = false;
-            continue;
         }
-        missing.erase(key);
+        if(!wanted.erase(arrived)) continue; // nothing, or nothing that was asked for in this round
+        missing.erase(arrived);
         const auto chunk = escrow_chunk(value);
         std::string owner;
         if(chunk) for(const auto& [ref, secret] : secrets) if(chunk->tag == escrow_tag(secret, chunk->id)) owner = ref;
-        if(!chunk || (owner.empty() && chunk->count > limits.offer_chunks)) junk.push_back(key);
-        else items.push_back({ key, value, chunk->id, owner });
+        if(!chunk || (owner.empty() && chunk->count > limits.offer_chunks)) junk.push_back(arrived);
+        else items.push_back({ arrived, value, chunk->id, owner });
     }
     if(!items.empty()) ++moved;
     transaction([&] {

@@ -435,6 +435,7 @@ bool Node::set(const std::string& key, const std::string& value) {
 
 void Node::add_provider(const std::string& data_hash, const Peer& peer) {
     std::unique_lock<std::shared_mutex> lock(providers_mutex);
+    unanswered.erase(peer.address); // It was announced again
 
     // Check if the data_hash is already in the providers map
     auto it = providers.find(data_hash);
@@ -494,6 +495,28 @@ void Node::remove_provider(const std::string& data_hash, const std::string& addr
             providers.erase(it);
         }
     }
+}
+
+//-----------------------------------------------------------------------------
+
+// One timeout may only mean that the peer is restarting or that Tor is slow
+void Node::provider_unanswered(const std::string& data_hash, const Peer& peer) {
+    bool give_up = false;
+    {
+        std::unique_lock<std::shared_mutex> lock(providers_mutex);
+        auto& silent = unanswered[peer.address];
+        auto now = std::chrono::steady_clock::now();
+        if (silent.count++ == 0) silent.since = now;
+        give_up = silent.count >= NEROSHOP_DHT_MAX_HEALTH_CHECKS && now - silent.since >= NEROSHOP_DHT_PROVIDER_GRACE_PERIOD;
+    }
+    if (give_up) remove_provider(data_hash, peer.address, peer.port);
+}
+
+//-----------------------------------------------------------------------------
+
+void Node::provider_answered(const std::string& address) {
+    std::unique_lock<std::shared_mutex> lock(providers_mutex);
+    unanswered.erase(address);
 }
 
 //-----------------------------------------------------------------------------
@@ -1342,7 +1365,7 @@ std::string Node::send_get(const std::string& key) {
                 std::scoped_lock lock(pending_mutex);
                 pending_requests.erase(transaction_id);
                 std::cerr << "Provider \033[91m" << peer.address << "\033[0m did not respond" << std::endl;
-                remove_provider(key, peer.address, peer.port); // Remove this peer from providers
+                provider_unanswered(key, peer); // Only remove it if it stays silent
                 continue; // Skip to next provider if this one is unresponsive
             }
 
@@ -1361,6 +1384,7 @@ std::string Node::send_get(const std::string& key) {
                 log_error("Failed to parse protobuf message");
                 continue;
             }
+            provider_answered(peer.address);
             // Handle error or response
             if(res_msg.has_error()) { // "Key not found"
                 remove_provider(key, peer.address, peer.port); // Data is lost, remove peer from providers
@@ -1423,7 +1447,7 @@ std::string Node::send_get(const std::string& key) {
                 std::scoped_lock lock(pending_mutex);
                 pending_requests.erase(transaction_id);
                 std::cerr << "Provider \033[91m" << peer.address << "\033[0m did not respond" << std::endl;
-                remove_provider(key, peer.address, peer.port); // Remove this peer from providers
+                provider_unanswered(key, peer); // Only remove it if it stays silent
                 continue; // Skip to next provider if this one is unresponsive
             }
 
@@ -1442,6 +1466,7 @@ std::string Node::send_get(const std::string& key) {
                 log_error("Failed to parse protobuf message");
                 continue;
             }
+            provider_answered(peer.address);
             // Handle error or response
             if(res_msg.has_error()) { // "Key not found"
                 remove_provider(key, peer.address, peer.port); // Data is lost, remove peer from providers

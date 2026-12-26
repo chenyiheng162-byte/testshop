@@ -89,6 +89,8 @@ public:
     void remove_providers(const std::string& data_hash);
     void remove_provider(const std::string& data_hash, const std::string& address, uint16_t port);
     std::deque<Peer> get_providers(const std::string& data_hash) const; // A query to get a list of peers for a specific torrent or infohash.
+    void provider_unanswered(const std::string& data_hash, const Peer& peer); // Removes a provider that stays silent
+    void provider_answered(const std::string& address);
     
     // Setters
     static void set_network_type(NetworkType network_type);
@@ -178,6 +180,11 @@ private:
     mutable std::shared_mutex data_mutex;
     std::unordered_map<std::string, std::deque<Peer>> providers; // maps a data's hash (key) to a vector of Peers who have the data
     mutable std::shared_mutex providers_mutex;
+    struct Unanswered {
+        int count = 0;
+        std::chrono::steady_clock::time_point since; // first timeout in a row
+    };
+    std::unordered_map<std::string, Unanswered> unanswered; // providers that timed out, guarded by providers_mutex
     std::unique_ptr<SamClient> sam_client;
     std::unique_ptr<Socks5Client> socks5_client;
     /*std::unique_ptr<Reticulum> reticulum_client;

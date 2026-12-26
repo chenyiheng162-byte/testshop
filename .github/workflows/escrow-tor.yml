@@ -2,7 +2,7 @@ name: escrow-tor
 # Fork only. Whole escrow orders over the real Tor network, see tests/escrow_tor/lab.py. Throw-away wallets on a private chain.
 on:
   push:
-    branches: [release_2of3, dispute_2of3, refund_2of2, cut_buyer, restart_seller, freeze_seller]
+    branches: [nf/escrow-tor]
 permissions:
   contents: read
   actions: read

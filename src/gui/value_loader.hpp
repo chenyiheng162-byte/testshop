@@ -45,7 +45,14 @@ public:
     std::string load(const std::string& key);
     void cancel(const std::string& key); // Undoes one load(). Requests that were already sent are not interrupted
 
+    // Run once, without the read cache or retries. The connection is private to
+    // this call. A null client means connection failed or was not requested.
+    using Job = std::function<void(Client *)>;
+    void submit(Job job, bool connect = true);
+
 private:
+    void runJob(Job job, bool connect);
+
     struct Value {
         std::string text;
         std::chrono::steady_clock::time_point time;
@@ -89,6 +96,7 @@ private:
     std::unordered_map<std::string, int> wanted; // Number of load() calls without a cancel()
     std::unordered_map<std::string, Value> values;
     std::set<Client *> clients;
+    std::deque<std::pair<Job, bool>> jobs;
     bool connected = false;
     bool stopped = false;
     std::vector<std::thread> threads; // Last member, since they use the others

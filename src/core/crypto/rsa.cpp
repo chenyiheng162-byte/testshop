@@ -1,6 +1,9 @@
 #include "rsa.hpp"
 
 #include <sstream>
+#include <cstdio>
+#include <filesystem>
+#include <memory>
 
 #include <openssl/rsa.h>
 #include <openssl/err.h>
@@ -67,6 +70,56 @@ bool rsa_generate_keys(std::string public_key_filename, std::string private_key_
     EVP_PKEY_free(pkey);
     EVP_PKEY_CTX_free(ctx);
     return true;
+}
+//-----------------------------------------------------------------------------
+// A registration may have reached a peer even if the reply was lost. Never
+// replace the message key for that address when registration is retried.
+std::pair<std::string, std::string> rsa_load_or_create_keys(const std::string& public_file, const std::string& private_file, bool *generation_failed) {
+    if (generation_failed) *generation_failed = false;
+    std::error_code ec;
+    const bool has_public = std::filesystem::exists(public_file, ec);
+    if (ec) return {};
+    const bool has_private = std::filesystem::exists(private_file, ec);
+    if (ec || has_public != has_private) return {};
+
+    std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(nullptr, EVP_PKEY_free);
+    if (has_private) {
+        std::unique_ptr<BIO, decltype(&BIO_free)> input(BIO_new_file(private_file.c_str(), "r"), BIO_free);
+        if (!input) return {};
+        auto no_prompt = [](char*, int, int, void*) { return 0; };
+        key.reset(PEM_read_bio_PrivateKey(input.get(), nullptr, no_prompt, nullptr));
+        if (!key || EVP_PKEY_base_id(key.get()) != EVP_PKEY_RSA) return {};
+        auto keys = rsa_get_keys(key.get());
+        std::ifstream saved_public(public_file);
+        std::ostringstream buffer;
+        if (!saved_public || !(buffer << saved_public.rdbuf()) || buffer.str() != keys.first) return {};
+        return keys;
+    }
+    if (generation_failed) *generation_failed = true;
+    key.reset(rsa_generate_keys_get());
+    if (!key) return {};
+    auto keys = rsa_get_keys(key.get());
+    if (keys.first.empty() || keys.second.empty()) return {};
+    if (generation_failed) *generation_failed = false;
+
+    // Exclusive creation also protects against a second registration starting
+    // between the existence check and key generation.
+    auto write_new = [](const std::string& path, const std::string& contents) {
+        std::FILE* file = std::fopen(path.c_str(), "wbx");
+        if (!file) return false;
+        std::error_code error;
+        std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, error);
+        bool written = !error && std::fwrite(contents.data(), 1, contents.size(), file) == contents.size();
+        if (std::fclose(file) == 0 && written) return true;
+        std::remove(path.c_str());
+        return false;
+    };
+    if (!write_new(public_file, keys.first)) return {};
+    if (!write_new(private_file, keys.second)) {
+        std::remove(public_file.c_str());
+        return {};
+    }
+    return keys;
 }
 //-----------------------------------------------------------------------------
 bool rsa_generate_keys_ex() {

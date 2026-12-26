@@ -56,7 +56,7 @@ private:
 	bool opened;
 	std::string filename;
 	std::vector<std::pair<int, std::string>> errors; // arg 1 = error code, arg 2 = error message 
-    static nlohmann::json json_object;
+    static thread_local nlohmann::json json_object; // sqlite3_exec callbacks, including PRAGMAs during open()
     mutable std::mutex db_mutex;
     bool enable_mutex;
 };

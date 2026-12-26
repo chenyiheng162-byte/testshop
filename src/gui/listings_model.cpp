@@ -10,6 +10,7 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QPointer>
 #include <QTimer>
 #include <QFutureWatcher>
 #include <QJsonDocument>
@@ -248,6 +249,26 @@ QByteArray ListingsLoader::load(const QString& key) {
 
 void ListingsLoader::cancel(const QString& key) {
     loader.cancel(key.toStdString());
+}
+
+//-----------------------------------------------------------------------------
+
+void ListingsLoader::submit(std::function<bool(Client *)> job, QObject * context,
+                            std::function<void(bool)> finished, bool connect) {
+    // The loader outlives its workers. Always post to it, and check the
+    // receiver on the GUI thread, where it can safely be used or discarded.
+    loader.submit([this, job = std::move(job), owner = QPointer<QObject>(context),
+                   finished = std::move(finished)](Client * client) {
+        bool success = false;
+        try {
+            success = job(client);
+        } catch (...) {
+            log_error("Background request failed");
+        }
+        QMetaObject::invokeMethod(this, [owner, finished, success] {
+            if (owner) finished(success);
+        }, Qt::QueuedConnection);
+    }, connect);
 }
 
 //-----------------------------------------------------------------------------

@@ -185,7 +185,7 @@ struct World {
     }
 };
 
-static void check_money(World& w, End end, bool fee_always = false) {
+static void check_money(World& w, End end, bool fee_always = true) {
     const bool ruled = end == End::RuleBuyer || end == End::RuleSeller;
     const uint64_t fee = ruled || fee_always ? w.terms.arbiter_fee : 0;
     const bool seller = end == End::Release || end == End::RuleSeller;
@@ -216,11 +216,11 @@ static void test_full_flows() {
         CHECK(w.network.empty());
     }
     EscrowPolicy policy;
-    policy.arbiter_fee_always = true;
+    policy.arbiter_fee_always = false; // the other setting: only a ruling costs something
     for(End end : all_ends) {
         World w(EscrowMode::TwoOfThree, policy);
         CHECK(w.play(end));
-        check_money(w, end, true);
+        check_money(w, end, false);
     }
 }
 
@@ -342,7 +342,7 @@ static void test_wrong_senders_and_terms() {
     CHECK(changed.all([](const EscrowStatus& s) { return s.deposit_address.empty(); }));
     // The same goes for different fee rules
     EscrowPolicy policy;
-    policy.arbiter_fee_always = true;
+    policy.arbiter_fee_always = false;
     World rules(EscrowMode::TwoOfThree);
     rules.at(A).policy = policy;
     rules.open(rules.at(A));
@@ -437,6 +437,29 @@ static void test_tampered_payouts() {
         CHECK(w[victim].status().phase == EscrowPhase::Settled);
         CHECK(w.chain.relayed.size() == 1);
         // reveal() saw the tampered copy instead of the original, so nonce reuse is not checked here
+    }
+    // The side that builds the payout cheats with the arbiter fee
+    const std::vector<std::pair<const char *, std::function<void(json&)>>> cheats {
+        { "outputs", [](json& tx) { tx["outputs"][0][1] = tx["outputs"][0][1].get<uint64_t>() + tx["outputs"][1][1].get<uint64_t>(); tx["outputs"].erase(1); } },
+        { "outputs", [](json& tx) { tx["change"] = tx["change"].get<uint64_t>() + tx["outputs"][1][1].get<uint64_t>(); tx["outputs"].erase(1); } },
+        { "wrong_address", [](json& tx) { tx["outputs"][1][0] = "thief"; } },
+        { "wrong_amount", [](json& tx) { tx["outputs"][1][1] = tx["outputs"][1][1].get<uint64_t>() + 1; tx["outputs"][0][1] = tx["outputs"][0][1].get<uint64_t>() - 1; } },
+        { "wrong_amount", [](json& tx) { tx["outputs"][1][1] = tx["outputs"][1][1].get<uint64_t>() - 1; tx["outputs"][0][1] = tx["outputs"][0][1].get<uint64_t>() + 1; } },
+    };
+    for(const auto& [code, cheat] : cheats) for(bool release : { true, false }) {
+        World fees(EscrowMode::TwoOfThree);
+        fees.setup();
+        fees.fund();
+        fees.intercept = [&, change = cheat](EscrowMessage& m) {
+            if(m.type != "release.tx" && m.type != "refund.tx") return;
+            json tx = json::parse(json::parse(m.payload)["tx"].get<std::string>());
+            change(tx);
+            m.payload = json { { "tx", tx.dump() } }.dump();
+        };
+        release ? fees.release() : fees.refund();
+        fees.pump();
+        const EscrowRole signer = release ? S : B;
+        CHECK(fees.at(signer).wallet->signatures == 0 && fees.has_alert(signer, std::string("refused:") + code) && fees.chain.relayed.empty());
     }
     // The arbiter raises its own fee
     World w(EscrowMode::TwoOfThree);
@@ -720,6 +743,65 @@ static void test_money_edge_cases() {
     }
 }
 
+// Every way to pay in and every way to end, with both fee rules: each piconero is accounted for
+static void test_arbiter_fee_rule() {
+    const uint64_t agreed = amount / 200, extra = 7000000000, dust = 999999999;
+    const std::vector<std::vector<uint64_t>> deposits {
+        { amount }, { amount / 3, amount - amount / 3 }, { 1, amount - 2, 1 },          // exact, at once and in parts
+        { amount, extra }, { amount / 2, amount / 2 + extra }, { amount, 1 }, { amount, dust }, // too much
+        { amount - 1 }, { amount / 2 }, { amount / 4, amount / 4 },                     // too little
+    };
+    for(bool always : { true, false }) for(const auto& parts : deposits) for(End end : all_ends) {
+        EscrowPolicy policy;
+        policy.arbiter_fee_always = always;
+        World w(EscrowMode::TwoOfThree, policy);
+        w.setup();
+        uint64_t in = 0;
+        for(uint64_t part : parts) { w.fund(part); in += part; }
+        const bool ruled = end == End::RuleBuyer || end == End::RuleSeller, to_seller = end == End::Release || end == End::RuleSeller;
+        if(ruled) { w.dispute(B); w.pump(); }
+        if(in < amount && to_seller) { // nothing to release yet
+            CHECK(error_of([&] { ruled ? w[A].rule_dispute(S) : w[B].approve_release(); }) == "not_funded");
+            continue;
+        }
+        end == End::Release ? w.release() : end == End::Refund ? w.refund() : w.rule(end == End::RuleBuyer ? B : S);
+        w.pump();
+        const uint64_t left = in > amount && in - amount < 1000000000 ? in - amount : 0; // too little to be worth an output
+        const uint64_t fee = in >= amount && (always || ruled) ? agreed : 0, rest = in - left;
+        std::map<std::string, uint64_t> expected;
+        if(to_seller) expected["seller-payout"] = amount - fee - w.chain.fee;
+        if(to_seller && rest > amount) expected["buyer-refund"] = rest - amount;
+        if(!to_seller) expected["buyer-refund"] = rest - fee - w.chain.fee;
+        if(fee) expected["arbiter-fees"] = fee;
+        CHECK(w.chain.paid == expected && w.chain.relayed.size() == 1);
+        uint64_t out = w.chain.fee + w.chain.balance(w.at(B).wallet->address());
+        for(const auto& entry : w.chain.paid) out += entry.second;
+        CHECK(out == in && w.chain.balance(w.at(B).wallet->address()) == left);
+    }
+    // An order made under the other rule keeps it after an update
+    for(bool always : { true, false }) for(End end : { End::Release, End::Refund }) {
+        EscrowPolicy policy;
+        policy.arbiter_fee_always = always;
+        World w(EscrowMode::TwoOfThree, policy);
+        w.setup();
+        w.fund();
+        for(auto& party : w.parties) { party->policy.arbiter_fee_always = !always; w.restart(*party); }
+        end == End::Release ? w.release() : w.refund();
+        w.pump();
+        check_money(w, end, always);
+    }
+    // The smallest order that still pays the network fee at its limit after the arbiter fee
+    EscrowTerms small = make_terms(EscrowMode::TwoOfThree);
+    const uint64_t limit = EscrowPolicy {}.max_network_fee;
+    for(small.amount = limit * 10000 / 9950 - 20; small.amount - escrow_fee(small.amount, 50) <= limit; ++small.amount) {
+        small.arbiter_fee = escrow_fee(small.amount, 50);
+        CHECK(error_of([&] { validate_escrow_terms(small); }) == "bad_terms");
+    }
+    small.arbiter_fee = escrow_fee(small.amount, 50);
+    validate_escrow_terms(small);
+    for(EscrowRole winner : { B, S }) CHECK(escrow_payouts(small, winner == S ? EscrowPath::Release : EscrowPath::Refund, winner, small.amount)[0].amount == limit + 1);
+}
+
 static void test_fees_and_terms() {
     CHECK(escrow_fee(0, 50) == 0 && escrow_fee(199, 50) == 0 && escrow_fee(200, 50) == 1 && escrow_fee(399, 50) == 1);
     CHECK(escrow_fee(1000000000000, 50) == 5000000000);
@@ -739,10 +821,10 @@ static void test_fees_and_terms() {
     variants[4].seller_id += "x"; variants[5].arbiter_id += "x"; variants[6].seller_payout += "x"; variants[7].buyer_refund += "x";
     variants[8].arbiter_fee_address += "x"; variants[9].arbiter_fee--; variants[10].created_at++;
     variants[11].buyer_id = base.seller_id; variants[11].seller_id = base.buyer_id;
-    std::set<std::string> hashes { escrow_terms_hash(base), escrow_terms_hash(base, true) };
+    std::set<std::string> hashes { escrow_terms_hash(base), escrow_terms_hash(base, false) };
     for(const auto& terms : variants) hashes.insert(escrow_terms_hash(terms));
     CHECK(hashes.size() == variants.size() + 2);
-    CHECK(escrow_terms_hash(base) == "95c30565109d85baf0362d8d40a1a9d73f3d8f71ff33f939bf874632916e77b2"); // pins the wire format
+    CHECK(escrow_terms_hash(base, false) == "95c30565109d85baf0362d8d40a1a9d73f3d8f71ff33f939bf874632916e77b2"); // pins the wire format
     EscrowTerms x = base, y = base; // text cannot move from one field into the next
     x.order_id = "a\nmode=4:2of2"; y.order_id = "a";
     CHECK(canonical_escrow_terms(x) != canonical_escrow_terms(y));
@@ -892,6 +974,7 @@ int main() {
     test_someone_disappears();             std::printf("disappearing participants done\n");
     test_competing_attempts();             std::printf("competing attempts done\n");
     test_money_edge_cases();               std::printf("deposit and daemon edge cases done\n");
+    test_arbiter_fee_rule();               std::printf("arbiter fee rule done\n");
     test_fees_and_terms();                 std::printf("fees and terms done\n");
     test_encoding_and_storage();           std::printf("encoding and storage done\n");
     int hostile = test_hostile_seller();   std::printf("hostile seller runs: %d\n", hostile);

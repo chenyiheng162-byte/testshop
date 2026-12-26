@@ -122,15 +122,14 @@ struct World {
         }
     }
 
-    void check_money(Goal goal, size_t orders = 1) {
-        const uint64_t fee = AMOUNT / 200;
-        std::map<std::string, uint64_t> expected;
-        if(goal == Goal::Release) expected["payout-seller"] = AMOUNT - chain.fee;
-        if(goal == Goal::Refund) expected["payout-buyer"] = AMOUNT - chain.fee;
-        if(goal == Goal::RuleForBuyer) expected = { { "payout-buyer", AMOUNT - fee - chain.fee }, { "payout-arbiter", fee } };
-        if(goal == Goal::RuleForSeller) expected = { { "payout-seller", AMOUNT - fee - chain.fee }, { "payout-arbiter", fee } };
+    // However a 2-of-3 order ends, the arbiter gets the agreed fee out of the escrow
+    void check_money(Goal goal, EscrowMode mode) {
+        const uint64_t fee = mode == EscrowMode::TwoOfThree ? AMOUNT / 200 : 0;
+        const bool to_seller = goal == Goal::Release || goal == Goal::RuleForSeller;
+        std::map<std::string, uint64_t> expected { { to_seller ? "payout-seller" : "payout-buyer", AMOUNT - fee - chain.fee } };
+        if(fee) expected["payout-arbiter"] = fee;
         check(chain.paid == expected, "exactly the agreed payout");
-        check(chain.relayed.size() == orders, "paid once");
+        check(chain.relayed.size() == 1, "paid once");
         reveal_all();
         check(!chain.nonce_reused(), "no nonce was used for two transactions");
         for(const auto& party : parties) check(party->transport.stored_first, party->file + " stored its state before it changed the wallet or sent anything");
@@ -156,7 +155,7 @@ static void play_once(const Case& test, int party, int cut_at, std::vector<int> 
     Order order = world.order("order-1", test.mode, test.goal);
     const std::string problem = world.play(order);
     check(problem.empty(), problem);
-    if(problem.empty()) world.check_money(test.goal);
+    if(problem.empty()) world.check_money(test.goal, test.mode);
     if(events) for(size_t i = 0; i < before.size(); ++i) events->push_back(world.parties[i]->power.events - before[i]);
     if(party < 0) std::cout << "  " << test.name << ": " << order.rounds << " rounds, " << world.dht.values.size() << " DHT values\n";
     else check(world.parties[party]->restarts == 1, "the power cut happened");
@@ -196,7 +195,7 @@ int main(int argc, char ** argv) {
         Order order = world.order("order-1", test.mode, test.goal);
         const std::string problem = world.play(order);
         check(problem.empty(), problem);
-        if(problem.empty()) world.check_money(test.goal);
+        if(problem.empty()) world.check_money(test.goal, test.mode);
         lost += world.dht.lost;
         doubled += world.dht.doubled;
     }

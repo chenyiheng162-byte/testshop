@@ -205,6 +205,16 @@ static bool is_participant(const EscrowTerms& terms, const std::string& id) {
     return std::find(ids.begin(), ids.end(), id) != ids.end();
 }
 
+// The fee rule the buyer signed. Offers of older builds do not name one, they only charged for a ruling
+static bool fee_always(const std::string& offer) {
+    try {
+        const auto terms = nlohmann::json::parse(nlohmann::json::parse(offer).at("payload").get<std::string>());
+        return terms.value("arbiter_fee_always", false);
+    } catch(const nlohmann::json::exception&) {
+        return false;
+    }
+}
+
 std::optional<EscrowController::Row> EscrowController::row_for(const EscrowMessage& message) {
     std::vector<Row> rows;
     for(const auto& found : query("SELECT buyer_id FROM escrow_session WHERE order_id = ?1 AND user_id = ?2;", { message.order_id, identity.id() })) {
@@ -215,10 +225,12 @@ std::optional<EscrowController::Row> EscrowController::row_for(const EscrowMessa
     }
     if(rows.size() == 1) return rows[0];
     for(const auto& row : rows) { // one arbiter or seller in several escrows with this order id: the terms decide
-        if(message.terms_hash == escrow_negotiation_hash(row.terms) || message.terms_hash == escrow_terms_hash(row.terms, limits.policy.arbiter_fee_always)) return row;
+        if(message.terms_hash == escrow_negotiation_hash(row.terms) || message.terms_hash == escrow_terms_hash(row.terms, fee_always(row.offer))) return row;
     }
     return std::nullopt;
 }
+
+static const char * const OTHER_FEE_RULE = "the buyer's version of neroshop has another rule for the arbiter fee, both need the same version";
 
 // The rules of the session, applied before anybody agrees to terms it would refuse.
 // Payout addresses may still be missing at this point.
@@ -474,7 +486,9 @@ std::string EscrowController::offer(const std::string& order_id, uint64_t amount
     transaction([&] {
         EscrowMessage message;
         message.type = TYPE_OFFER;
-        message.payload = escrow_terms_to_json(row.terms).dump();
+        auto payload = escrow_terms_to_json(row.terms);
+        payload["arbiter_fee_always"] = limits.policy.arbiter_fee_always; // so that nobody agrees to another rule
+        message.payload = payload.dump();
         queue(row, message, seller_id);
         // Keep our own signed copy: the arbiter gets it inside the seller's accept
         EscrowEnvelope own;
@@ -502,6 +516,8 @@ std::string EscrowController::accept(const std::string& ref) {
             && (trusted.id != row->terms.arbiter_id || trusted.fee_address != row->terms.arbiter_fee_address)) {
             return "the arbiter or fee address in this offer is not the one configured here";
         }
+        // The sessions would refuse to talk to each other, better say so now
+        if(fee_always(row->offer) != limits.policy.arbiter_fee_always) return OTHER_FEE_RULE;
         if(row->role == EscrowRole::Seller) row->terms.seller_payout = payout_address(row->terms);
     } catch(const std::exception& e) {
         return e.what();
@@ -630,7 +646,7 @@ bool EscrowController::receive_offer(const EscrowEnvelope& e) {
     row.offer = escrow_envelope_to_json(e).dump();
     if(terms.mode == EscrowMode::TwoOfThree && (trusted.id != terms.arbiter_id || trusted.fee_address != terms.arbiter_fee_address)) {
         row.error = "the buyer names an arbiter that is not the one configured here";
-    }
+    } else if(fee_always(row.offer) != limits.policy.arbiter_fee_always) row.error = OTHER_FEE_RULE;
     save(row);
     return true;
 }
@@ -657,6 +673,7 @@ bool EscrowController::receive_accept(const EscrowEnvelope& e) {
         joined.stage = "offered";
         joined.keys[terms.buyer_id] = offer.sender_key;
         joined.keys[terms.seller_id] = e.sender_key;
+        joined.offer = escrow_envelope_to_json(offer).dump();
         save(joined);
         return true;
     }
@@ -897,7 +914,7 @@ std::optional<EscrowRecord> EscrowController::find(const std::string& ref) {
     if(!row) return std::nullopt;
     return EscrowRecord{ row->terms, row->role, row->stage, { row->state, row->address, row->alarm,
         row->warning + (row->warning.empty() || row->notice.empty() ? "" : "; ") + row->notice, row->confirm, row->done, row->phase },
-        row->error, row->finished(), ref_of(row->terms) };
+        row->error, row->finished(), ref_of(row->terms), fee_always(row->offer) };
 }
 
 std::vector<EscrowRecord> EscrowController::list() {

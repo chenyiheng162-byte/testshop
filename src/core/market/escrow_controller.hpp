@@ -53,6 +53,7 @@ struct EscrowRecord {
     std::string error;
     bool finished = false; // declined, stopped or paid out: not polled any more
     std::string ref;
+    bool arbiter_fee_always = false; // the rule in the buyer's offer, see EscrowPolicy
 };
 
 using EscrowClock = std::function<int64_t()>; // seconds

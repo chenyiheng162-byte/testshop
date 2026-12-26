@@ -215,7 +215,18 @@ void validate_escrow_terms(const EscrowTerms& terms, const EscrowPolicy& policy)
     for(const auto& address : addresses) if(address.size() == 106) throw EscrowError("bad_terms");
     if(terms.created_at <= 0 || terms.amount <= policy.max_network_fee) throw EscrowError("bad_terms");
     if(terms.arbiter_fee > escrow_fee(terms.amount, policy.arbiter_fee_bps)) throw EscrowError("bad_terms");
+    // Every payout has to cover the arbiter fee and the network fee and still pay somebody
     if(terms.amount - terms.arbiter_fee <= policy.max_network_fee) throw EscrowError("bad_terms");
+}
+
+std::vector<Payout> escrow_payouts(const EscrowTerms& terms, EscrowPath path, EscrowRole winner, uint64_t total, bool arbiter_fee_always) {
+    const uint64_t fee = total >= terms.amount && (path == EscrowPath::Ruling || arbiter_fee_always) ? terms.arbiter_fee : 0;
+    std::vector<Payout> list;
+    if(winner == EscrowRole::Seller) list.push_back({ terms.seller_payout, terms.amount - fee });
+    else list.push_back({ terms.buyer_refund, total - fee });
+    if(fee > 0) list.push_back({ terms.arbiter_fee_address, fee });
+    if(winner == EscrowRole::Seller && total > terms.amount) list.push_back({ terms.buyer_refund, total - terms.amount });
+    return list;
 }
 
 //-----------------------------------------------------------------------------
@@ -787,16 +798,8 @@ bool EscrowSession::advance_cosigner() {
     }
 }
 
-// The first payout carries the network fee
 std::vector<Payout> EscrowSession::payouts(const Attempt& a) const {
-    const bool complete = a.total >= terms.amount;
-    const uint64_t fee = complete && (a.path == EscrowPath::Ruling || policy.arbiter_fee_always) ? terms.arbiter_fee : 0;
-    std::vector<Payout> list;
-    if(a.winner == EscrowRole::Seller) list.push_back({ terms.seller_payout, terms.amount - fee });
-    else list.push_back({ terms.buyer_refund, a.total - fee });
-    if(fee > 0) list.push_back({ terms.arbiter_fee_address, fee });
-    if(a.winner == EscrowRole::Seller && a.total > terms.amount) list.push_back({ terms.buyer_refund, a.total - terms.amount });
-    return list;
+    return escrow_payouts(terms, a.path, a.winner, a.total, policy.arbiter_fee_always);
 }
 
 // Empty if the transaction pays exactly what the terms say
@@ -1154,7 +1157,7 @@ EscrowStatus EscrowSession::status() const {
             : std::string("The arbiter ruled for the ") + role_name(a.winner);
         s.needs_confirmation = a.step == Step::NeedConfirm;
         if(s.needs_confirmation && a.surplus == 1) s.text += ", but part of the money would stay behind for good. Confirm to accept that.";
-        else if(s.needs_confirmation) s.text += ", but no dispute was opened here. Confirm to accept the arbiter fee.";
+        else if(s.needs_confirmation) s.text += ", but no dispute was opened here. Confirm to accept the ruling and the arbiter fee.";
         if(a.step == Step::WaitPeer || a.step == Step::WaitDone) {
             s.waiting_on = { is_opener() ? cosigner_of(a) : opener_of(a.path) };
             s.text += ", waiting for " + names();

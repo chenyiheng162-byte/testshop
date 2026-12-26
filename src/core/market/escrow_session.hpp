@@ -23,7 +23,9 @@ namespace neroshop {
 // Local settings. The two fee settings have to be the same for all participants.
 struct EscrowPolicy {
     uint32_t arbiter_fee_bps = 50;          // 0.5%, the most a session accepts as arbiter fee
-    bool arbiter_fee_always = false;        // true: release and refund pay the arbiter too (part of the terms hash)
+    // true: every 2-of-3 order that was paid in full pays the arbiter, however it ends. false: only a ruling does.
+    // Part of the terms hash and of the offer, see escrow_payouts() for the amounts
+    bool arbiter_fee_always = true;
     uint64_t max_network_fee = 5000000000;  // 0.005 XMR, refuse to sign anything above
     int64_t stall_after = 3 * 24 * 60 * 60; // seconds without progress before status() reports a stall
 };
@@ -31,8 +33,8 @@ struct EscrowPolicy {
 // Rounded down to a whole piconero, cannot overflow for bps <= 10000
 uint64_t escrow_fee(uint64_t amount, uint32_t bps);
 // Unambiguous text form of the terms (every field is length-prefixed)
-std::string canonical_escrow_terms(const EscrowTerms& terms, bool arbiter_fee_always = false);
-std::string escrow_terms_hash(const EscrowTerms& terms, bool arbiter_fee_always = false);
+std::string canonical_escrow_terms(const EscrowTerms& terms, bool arbiter_fee_always = true);
+std::string escrow_terms_hash(const EscrowTerms& terms, bool arbiter_fee_always = true);
 // Throws EscrowError("bad_terms")
 void validate_escrow_terms(const EscrowTerms& terms, const EscrowPolicy& policy = {});
 
@@ -44,6 +46,14 @@ EscrowMessage decode_escrow_message(const std::string& text);
 struct EscrowError : std::runtime_error { using std::runtime_error::runtime_error; };
 
 enum class EscrowPath { Release, Refund, Ruling };
+
+// Who gets what when `total` piconero leave the escrow. The network fee still comes off the first entry.
+//  - The arbiter fee is the agreed amount, worked out from the order and not from what arrived. It comes out
+//    of the escrow: the side that gets the money receives that much less.
+//  - Paid too much: the fee stays the same and the buyer gets the rest back.
+//  - Paid in parts: only the sum counts.
+//  - Paid too little: the order never took place. All of it goes back to the buyer, without an arbiter fee.
+std::vector<Payout> escrow_payouts(const EscrowTerms& terms, EscrowPath path, EscrowRole winner, uint64_t total, bool arbiter_fee_always = true);
 
 enum class EscrowPhase {
     New, KeyExchange, AddressCheck, AwaitingDeposit, PartlyFunded, DepositMissing, Funded, Disputed,

@@ -16,7 +16,7 @@ stagenet or mainnet.
 | Scenario | What has to hold |
 | --- | --- |
 | `two_of_two` | buyer and seller release the funds, every balance is right to the piconero |
-| `two_of_three` | all three pairs of signers: release, refund and ruling, the last two minus 0.5 % for the arbiter |
+| `two_of_three` | all three pairs of signers: release, refund and ruling, each minus 0.5 % for the arbiter |
 | `restarts_2of2`, `restarts_2of3` | every party dies before and after saving each setup round, and during the payout |
 | `one_signature_2of2`, `one_signature_2of3` | nobody can send a payout with one signature; of two payouts from the same export only one gets signed, also after a restart |
 | `changed_payout` | another address, amount or number of outputs is visible before signing; damaged data and unseen payouts are not signed |

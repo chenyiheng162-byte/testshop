@@ -164,7 +164,11 @@ public:
         uint64_t total = tx.at("fee").get<uint64_t>() + tx.at("change").get<uint64_t>();
         for(const auto& output : tx.at("outputs")) total += output.at(1).get<uint64_t>();
         if(tx.at("signers").size() != 2 || chain.balance(from) < total) fail("double spend");
-        for(auto& coin : chain.coins[from]) coin.spent = true; // enough for these tests: leftovers come back as one coin
+        std::vector<FakeChain::Coin *> coins; // the same choice as create_payout(), the others stay where they are
+        for(auto& coin : chain.coins[from]) if(!coin.spent) coins.push_back(&coin);
+        std::sort(coins.begin(), coins.end(), [](auto a, auto b) { return a->amount > b->amount; });
+        uint64_t taken = 0;
+        for(auto coin : coins) if(taken < total) { taken += coin->amount; coin->spent = true; }
         chain.coins[from].push_back({ tx.at("change").get<uint64_t>(), false });
         for(const auto& output : tx.at("outputs")) chain.paid[output.at(0)] += output.at(1).get<uint64_t>();
         chain.reveal(hex);

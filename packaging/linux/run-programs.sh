@@ -5,7 +5,9 @@ mode=$1
 cd "$HOME"
 
 fail() { echo "FAIL: $*"; exit 1; }
-listening() { (exec 3<>/dev/tcp/127.0.0.1/50880) 2>/dev/null; }
+# Look at the socket table instead of connecting: neroshopd exits when its first
+# local client disconnects. 50880 is C6C0, state 0A is LISTEN.
+listening() { grep -q ':C6C0 00000000:0000 0A' /proc/net/tcp; }
 
 if [[ $mode == offscreen ]]; then
     # Line-buffered, so the log survives if the daemon dies.

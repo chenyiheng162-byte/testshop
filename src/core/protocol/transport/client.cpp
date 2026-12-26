@@ -330,6 +330,7 @@ void Client::clear(std::vector<uint8_t>& reply) {
 
 void Client::close() {
 	::close(sockfd);
+	received.clear(); // a half received reply must not be glued to the next connection
 }
 
 //-----------------------------------------------------------------------------

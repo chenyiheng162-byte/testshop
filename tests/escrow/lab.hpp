@@ -10,6 +10,7 @@
 #include "core/crypto/rsa.hpp"
 
 #include <openssl/evp.h>
+#include <openssl/rsa.h>
 
 #include <cstdio>
 #include <iostream>
@@ -88,7 +89,7 @@ inline const std::pair<std::string, std::string>& keys_of(const std::string& nam
     static std::map<std::string, std::pair<std::string, std::string>> all;
     auto& pair = all[name];
     if(pair.first.empty()) {
-        EVP_PKEY * key = crypto::rsa_generate_keys_get();
+        EVP_PKEY * key = EVP_RSA_gen(2048); // neroshop uses 4096, that would make the tests five times slower
         pair = { crypto::rsa_get_public_key(key), crypto::rsa_get_private_key(key) };
         EVP_PKEY_free(key);
     }
@@ -140,7 +141,7 @@ struct Party {
         sqlite3_prepare_v2(database, "PRAGMA synchronous;", -1, &statement, nullptr);
         if(sqlite3_step(statement) != SQLITE_ROW || sqlite3_column_int(statement, 0) != 3) throw std::runtime_error("commits may get lost");
         sqlite3_finalize(statement);
-        sqlite3_exec(database, "PRAGMA synchronous = OFF; PRAGMA fullfsync = OFF;", nullptr, nullptr, nullptr); // ...but not thousands of times here
+        sqlite3_exec(database, "PRAGMA synchronous = OFF; PRAGMA fullfsync = OFF; PRAGMA journal_mode = MEMORY;", nullptr, nullptr, nullptr); // ...but not thousands of times here
     }
     void restart() { stop(); power.restore(); ++restarts; start(); }
 

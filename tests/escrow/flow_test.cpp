@@ -1,6 +1,6 @@
 // Whole orders, from the offer to the payout, between three complete clients (see lab.hpp).
 // SIMULATED: wallets and chain (fake_multisig_wallet.hpp). No Monero, no network, no real funds.
-//   escrow_flow_test [quick]
+//   escrow_flow_test [quick | <part>/<parts>]
 
 #include "lab.hpp"
 #include "../fake_multisig_wallet.hpp"
@@ -163,6 +163,9 @@ static void play_once(const Case& test, int party, int cut_at, std::vector<int> 
 int main(int argc, char ** argv) {
     std::cout << std::unitbuf;
     const bool quick = argc > 1 && std::string(argv[1]) == "quick";
+    int part = 1, parts = 1, runs = 0;
+    if(argc > 1 && !quick && (std::sscanf(argv[1], "%d/%d", &part, &parts) != 2 || parts < 1)) return 2;
+    const auto mine = [&] { return ++runs % parts == part % parts; };
 
     std::cout << "every way an order can end\n";
     std::vector<std::vector<int>> events(std::size(cases));
@@ -171,7 +174,9 @@ int main(int argc, char ** argv) {
     std::cout << "power cut before every single database commit, wallet file write, broadcast and DHT put\n";
     int cuts = 0;
     for(size_t i = 0; i < std::size(cases); ++i) for(int party = 0; party < 3; ++party) {
-        for(int cut = 1; cut <= events[i][party]; cut += quick ? 7 : 1, ++cuts) {
+        for(int cut = 1; cut <= events[i][party]; cut += quick ? 7 : 1) {
+            if(!mine()) continue;
+            ++cuts;
             context = std::string(cases[i].name) + ", party " + std::to_string(party) + ", event " + std::to_string(cut) + "/" + std::to_string(events[i][party]);
             play_once(cases[i], party, cut);
         }
@@ -181,6 +186,7 @@ int main(int argc, char ** argv) {
     std::cout << "messages lost, repeated and out of order\n";
     int lost = 0, doubled = 0;
     for(unsigned seed = 1; seed <= (quick ? 3u : 20u); ++seed) for(const Case& test : cases) {
+        if(!mine()) continue;
         context = std::string(test.name) + ", seed " + std::to_string(seed);
         World world;
         world.dht.random.seed(seed);

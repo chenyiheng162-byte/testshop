@@ -110,7 +110,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [two_of_two, two_of_three, restarts_2of2, restarts_2of3, one_signature_2of2, one_signature_2of3, changed_payout, two_deposits, extra_deposit, short_deposit, old_payout, send_twice, lost_file, bad_setup, files, cost]
+        scenario: [two_of_two, two_of_three, restarts_2of2, restarts_2of3, one_signature_2of2, one_signature_2of3, changed_payout, two_deposits, extra_deposit, short_deposit, old_payout, send_twice, lost_file, bad_setup, files, wrong_password, cost]
     steps:
       - uses: actions/download-artifact@v4
         with: { name: bin }

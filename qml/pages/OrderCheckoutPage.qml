@@ -82,8 +82,8 @@ Page {
 			Layout.fillWidth: true
 			wrapMode: Text.Wrap
 			color: checkoutPage.textColor
-			text: qsTr("Escrow is experimental, do not use it with real funds.")
-				+ (checkoutPage.option === 0 ? " " + qsTr("The arbiter gets 0.5% of every order, also when there is no dispute. It is taken from the money in escrow: the seller receives that much less, and so do you if you get a refund.") : "")
+			text: qsTr("Escrow is experimental, do not use it with real funds. The network fee comes out of the payout or refund.")
+				+ (checkoutPage.option === 0 ? " " + qsTr("The arbiter gets 0.5% of each fully funded order from the payout or refund, even without a dispute.") : "")
 		}
 		Label {
 			visible: checkoutPage.option === 1 || checkoutPage.option === 2

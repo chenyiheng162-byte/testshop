@@ -119,15 +119,15 @@ Page {
         confirmDialog.open()
     }
     function describe(escrow) {
-        return "\n\n" + qsTr("Order %1, %2 XMR, %3").arg(escrow.title).arg(escrow.amount.toFixed(12)).arg(escrow.mode)
+        return "\n\n" + qsTr("Order %1, %2 XMR, %3").arg(escrow.title).arg(escrow.amount).arg(escrow.mode)
             + (escrow.arbiter_id ? "\n" + money(escrow) : "")
     }
     // Who gets how much. The numbers come from the code that builds and checks the payout
     function money(escrow) {
-        return qsTr("If released, the seller receives %1 XMR. If refunded, the buyer receives %2 XMR.").arg(escrow.release_amount).arg(escrow.refund_amount) + " "
-            + (escrow.arbiter_fee_always ? qsTr("The arbiter receives %1 XMR in any case.").arg(escrow.arbiter_fee)
+        return qsTr("With the exact deposit, the seller receives %1 XMR on release or the buyer receives %2 XMR on refund.").arg(escrow.release_amount).arg(escrow.refund_amount) + " "
+            + (escrow.arbiter_fee_always ? qsTr("The arbiter receives %1 XMR even without a dispute.").arg(escrow.arbiter_fee)
                 : qsTr("After a ruling the winner receives %1 XMR and the arbiter %2 XMR.").arg(escrow.ruling_amount).arg(escrow.arbiter_fee)) + " "
-            + qsTr("The network fee still comes off what the seller or the buyer receives.")
+            + qsTr("Short deposits pay no arbiter fee. Excess may stay locked. The network fee reduces the buyer's or seller's payout.")
     }
 
     Dialog {
@@ -200,7 +200,7 @@ Page {
                     width: parent.width
                     wrapMode: Text.Wrap
                     color: ordersPage.textColor
-                    text: modelData.total.toFixed(12) + " XMR  |  " + modelData.payment_option + "  |  " + modelData.status + "  |  " + modelData.created_at
+                    text: modelData.total + " XMR  |  " + modelData.payment_option + "  |  " + modelData.status + "  |  " + modelData.created_at
                         + (modelData.signed ? "" : qsTr("  |  unsigned (old format)"))
                 }
                 TextEdit {
@@ -282,8 +282,8 @@ Page {
                     width: parent.width
                     wrapMode: Text.Wrap
                     color: ordersPage.textColor
-                    text: modelData.title + "  |  " + modelData.mode + "  |  " + modelData.role + "  |  " + modelData.amount.toFixed(12) + " XMR"
-                        + (modelData.arbiter_id ? qsTr("  |  arbiter fee %1 XMR, arbiter %2").arg(modelData.arbiter_fee).arg(modelData.arbiter_id.substring(0, 8)) : "")
+                    text: modelData.title + "  |  " + modelData.mode + "  |  " + modelData.role + "  |  " + modelData.amount + " XMR"
+                        + (modelData.arbiter_id ? qsTr("  |  agreed arbiter fee %1 XMR, arbiter %2").arg(modelData.arbiter_fee).arg(modelData.arbiter_id.substring(0, 8)) : "")
                 }
                 Label {
                     textFormat: Text.PlainText
@@ -309,9 +309,9 @@ Page {
                     text: {
                         if (modelData.role !== "buyer") return qsTr("Escrow address:")
                         if (modelData.phase === "awaiting_deposit")
-                            return qsTr("Send exactly %1 XMR to this escrow address:").arg(modelData.amount.toFixed(12))
+                            return qsTr("Send exactly %1 XMR to this escrow address only once.").arg(modelData.amount)
                         if (modelData.phase === "partly_funded")
-                            return qsTr("Less than %1 XMR has arrived. Send only the missing part to this escrow address:").arg(modelData.amount.toFixed(12))
+                            return qsTr("Less than %1 XMR has arrived. Check your wallet first. Send only the missing part to this escrow address.").arg(modelData.amount)
                         return qsTr("Escrow address. Do not send more money to it.")
                     }
                 }
@@ -391,7 +391,7 @@ Page {
                         enabled: ordersPage.allowed(modelData, ["partly_funded", "deposit_missing", "funded", "releasing", "refunding", "signed_away", "broadcasting"])
                         onClicked: {
                             const id = modelData.order_id
-                            ordersPage.confirm(qsTr("Open a dispute? The arbiter decides who gets the money. The arbiter fee and the network fee are taken from that payout. A dispute cannot be withdrawn.") + ordersPage.describe(modelData),
+                            ordersPage.confirm(qsTr("Open a dispute? The arbiter decides who gets the money. A dispute cannot be withdrawn.") + ordersPage.describe(modelData),
                                 function() { ordersPage.run(User.escrowOpenDispute(id)) })
                         }
                     }

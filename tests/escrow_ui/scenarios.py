@@ -11,7 +11,7 @@ WARNING_22 = ("2-of-2: buyer and seller must both sign. If either side disappear
               "the money is locked forever and nobody can recover it.")
 
 
-def order(role="buyer", option="Escrow", order_id=ORDER_ID, total=1.25, **extra):
+def order(role="buyer", option="Escrow", order_id=ORDER_ID, total="1.250000000000", **extra):
     record = {"id": order_id, "role": role, "status": "New", "created_at": "2026-12-26 16:00:00",
             "total": total, "payment_option": option, "signed": True,
             "shipping_address": "Jane Doe, 12 Long Example Street, 12345 Springfield" if role == "seller" else ""}
@@ -22,7 +22,7 @@ def order(role="buyer", option="Escrow", order_id=ORDER_ID, total=1.25, **extra)
 def escrow(role="buyer", mode="2-of-3", stage="active", state="", **extra):
     buyer = role == "buyer"
     record = {"order_id": ORDER_ID if buyer else ORDER_ID + "@" + BUYER,
-              "title": ORDER_ID if buyer else ORDER_ID + "  |  buyer " + BUYER[:8], "role": role, "mode": mode, "amount": 1.25,
+              "title": ORDER_ID if buyer else ORDER_ID + "  |  buyer " + BUYER[:8], "role": role, "mode": mode, "amount": "1.250000000000",
               "arbiter_id": ARBITER if mode == "2-of-3" else "",
               "arbiter_fee": "0.006250000000" if mode == "2-of-3" else "0.000000000000", "arbiter_fee_always": True,
               "release_amount": "1.243750000000" if mode == "2-of-3" else "1.250000000000",
@@ -44,7 +44,7 @@ def funded(role, state, **extra):
 
 
 def one(record):
-    return {"orders": [order(record["role"] if record["role"] != "arbiter" else "seller")],
+    return {"orders": [order(record["role"] if record["role"] != "arbiter" else "seller", total=record["amount"])],
             "escrows": [record]}
 
 
@@ -57,7 +57,10 @@ SCENARIOS = {
     "03_seller_has_offer": one(escrow(role="seller", stage="offered")),
     "04_waiting_for_arbiter": one(escrow(stage="waiting")),
     "05_setup_do_not_pay": one(escrow(state="Creating the shared wallet, waiting for the seller and the arbiter. Do not pay yet.")),
-    "06_ready_to_pay": one(ready("buyer", "Waiting for the deposit")),
+    # Multiplying the signed piconero amount by 1e-12 would lose the last digit.
+    "06_ready_to_pay": one(ready("buyer", "Waiting for the deposit", amount="5000.000000000006",
+                                 arbiter_fee="25.000000000000", release_amount="4975.000000000006",
+                                 refund_amount="4975.000000000006", ruling_amount="4975.000000000006")),
     "07_deposit_too_small": one(ready("buyer", "The deposit is too small so far")),
     "08_paid_buyer_can_release": one(funded("buyer", PAID)),
     "09_paid_seller": one(funded("seller", PAID_SELLER)),
@@ -81,12 +84,12 @@ SCENARIOS = {
                               "escrows": [funded("seller", "Refunding the buyer, waiting for the buyer. No progress for a long time. "
                                                  "Without the other side the money cannot be moved.",
                                                  mode="2-of-2", notice=WARNING_22)]},
-    "21_long_text": {"orders": [dict(order(total=184467.440737095516), signed=False), order("seller", order_id=ORDER_ID[::-1])],
+    "21_long_text": {"orders": [dict(order(total="184467.440737095516"), signed=False), order("seller", order_id=ORDER_ID[::-1])],
                      "escrows": [funded("seller", PAID_SELLER,
                                         notice="; ".join(["conflicting_message (arbiter)"] * 6),
                                         error="std::runtime_error: " + "x" * 300)]},
-    "31_direct_buyer": {"orders": [order(option="Finalize", pay_amount=PAY_AMOUNT, pay_address=SELLER)], "escrows": []},
-    "32_direct_seller": {"orders": [order("seller", option="Finalize", pay_amount=PAY_AMOUNT)], "escrows": []},
+    "31_direct_buyer": {"orders": [order(option="Finalize", total=PAY_AMOUNT, pay_amount=PAY_AMOUNT, pay_address=SELLER)], "escrows": []},
+    "32_direct_seller": {"orders": [order("seller", option="Finalize", total=PAY_AMOUNT, pay_amount=PAY_AMOUNT)], "escrows": []},
     "33_fee_only_for_rulings": one(escrow(role="seller", stage="offered", arbiter_fee_always=False,
                                           release_amount="1.250000000000", refund_amount="1.250000000000")),
     "22_empty": {"orders": [], "escrows": []},

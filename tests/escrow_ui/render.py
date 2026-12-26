@@ -234,11 +234,16 @@ def main():
             asked = page.shows("Send exactly") or page.shows("Send only the missing part")
             report["backup_" + name + suffix].update(address_before=before, address_after=page.shows(ADDRESS),
                                                       asked_to_pay=asked, should_pay=not name.startswith("27"))
+            if name.startswith("06"):
+                texts = ["5000.000000000006 XMR  |  Escrow", "Send exactly 5000.000000000006 XMR"]
+                report["backup_" + name + suffix + "_saved"].update(should_show=texts, missing=[t for t in texts if not page.shows(t)])
             page.close()
 
     for suffix, size in sizes.items():
         page = Page(CHECKOUT, size)
         record("checkout_2of3" + suffix, page)
+        texts = ["0.5% of each fully funded order", "network fee"]
+        report["checkout_2of3" + suffix].update(should_show=texts, missing=[t for t in texts if not page.shows(t)])
         page.click(MULTISIG)
         record("checkout_2of2" + suffix, page)
         page.click("Place order")
@@ -302,8 +307,12 @@ def main():
         report["checkout_failed" + suffix].update(should_show=["The order could not"], missing=[] if page.shows("The order could not") else ["the reason"])
         page.close()
 
-        for name, texts in {"31_direct_buyer": [SELLER, "Send exactly " + PAY_AMOUNT], "32_direct_seller": [PAY_AMOUNT, "check your wallet"],
-                            "33_fee_only_for_rulings": ["After a ruling", "receives 1.250000000000"], "03_seller_has_offer": ["receives 1.243750000000", "in any case"]}.items():
+        for name, texts in {"31_direct_buyer": [SELLER, "Send exactly " + PAY_AMOUNT, PAY_AMOUNT + " XMR  |  Finalize"],
+                            "32_direct_seller": [PAY_AMOUNT, "check your wallet"],
+                            "33_fee_only_for_rulings": ["After a ruling", "receives 1.250000000000"],
+                            "03_seller_has_offer": ["receives 1.243750000000", "0.006250000000 XMR even without a dispute"],
+                            "07_deposit_too_small": ["With the exact deposit", "Short deposits pay no arbiter fee"],
+                            "13_dispute_arbiter": ["With the exact deposit", "Excess may stay locked", "network fee"]}.items():
             page = Page(ORDERS, size, **SCENARIOS[name])
             missing = [t for t in texts if not page.shows(t)] + (["no escrow button"] if name[0:2] in ("31", "32") and page.button("Open escrow (experimental)") else [])
             report["orders_" + name + suffix].update(should_show=texts, missing=missing)

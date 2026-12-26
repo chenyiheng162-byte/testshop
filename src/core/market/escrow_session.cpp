@@ -465,7 +465,7 @@ template <typename F> bool EscrowSession::try_wallet(const char * code, F&& call
 
 void EscrowSession::refresh_balance() {
     uint64_t balance = 0;
-    if(!try_wallet("unlocked_balance", [&] { balance = wallet.unlocked_balance(); }) || balance == state.balance) return;
+    if(!try_wallet("unlocked_balance", [&] { balance = wallet.unlocked_balance(); locked = wallet.locked_balance(); }) || balance == state.balance) return;
     state.balance = balance;
     if(balance >= terms.amount) state.funded = true;
     progress();
@@ -729,7 +729,7 @@ bool EscrowSession::advance_cosigner() {
                 refresh_balance();
                 if(a.total == 0 || (short_deposit && a.winner == EscrowRole::Seller)) { alert("bad_total", other); refuse("bad_total", true); return true; }
                 if(state.last_error == "unlocked_balance" || state.balance < a.total) return false; // our wallet is behind, poll() tries again
-                const bool leaves_surplus = a.winner == EscrowRole::Buyer && state.balance >= min_surplus && state.balance - min_surplus >= a.total;
+                const bool leaves_surplus = a.winner == EscrowRole::Buyer && state.balance + locked >= min_surplus && state.balance + locked - min_surplus >= a.total;
                 if(a.total != terms.amount && a.total != state.balance) { alert("bad_total", other); refuse("bad_total", true); return true; }
                 // Refusing for good would let anybody who sends dust lock the money, so the user decides
                 if(leaves_surplus && a.surplus == 0) { a.surplus = 1; a.step = Step::NeedConfirm; progress(); return true; }
@@ -967,6 +967,9 @@ void EscrowSession::begin(EscrowPath path, EscrowRole winner, bool leave_surplus
     refresh_balance();
     if(state.last_error == "unlocked_balance") throw EscrowError("wallet_not_available");
     if(state.balance == 0 || (state.balance < terms.amount && winner == EscrowRole::Seller)) throw EscrowError("not_funded");
+    // Nothing can be paid out once this is settled, so wait for it. Not for a ruling: the losing side could
+    // go on sending small amounts. A refund asks the buyer, see advance_cosigner().
+    if(path == EscrowPath::Release && !leave_surplus && locked >= min_surplus) throw EscrowError("deposit_still_arriving");
     Attempt a;
     a.path = path;
     const Slot * last = mine(type_of(path, "open"));
@@ -1163,7 +1166,9 @@ EscrowStatus EscrowSession::status() const {
         s.text = a.path == EscrowPath::Release ? "Releasing the money to the seller" : a.path == EscrowPath::Refund ? "Refunding the buyer"
             : std::string("The arbiter ruled for the ") + role_name(a.winner);
         s.needs_confirmation = a.step == Step::NeedConfirm;
-        if(s.needs_confirmation && a.surplus == 1) s.text += ", but part of the money would stay behind for good. Confirm to accept that.";
+        if(s.needs_confirmation && a.surplus == 1) s.text += locked >= min_surplus
+            ? ", but a payment is still arriving and would stay behind for good. Cancel and ask for a new payout in 20 minutes, or confirm to accept that."
+            : ", but part of the money would stay behind for good. Confirm to accept that.";
         else if(s.needs_confirmation) s.text += ", but no dispute was opened here. Confirm to accept the arbiter fee.";
         if(a.step == Step::WaitPeer || a.step == Step::WaitDone) {
             s.waiting_on = { is_opener() ? cosigner_of(a) : opener_of(a.path) };

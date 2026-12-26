@@ -62,6 +62,7 @@ struct Handle : MultisigWallet {
     std::string export_info() override { return w.export_info(); }
     void import_info(const std::vector<std::string>& p) override { w.import_info(p); }
     uint64_t unlocked_balance() override { return w.unlocked_balance(); }
+    uint64_t locked_balance() override { return w.locked_balance(); }
     std::string create_payout(const std::vector<Payout>& p, bool s) override { return w.create_payout(p, s); }
     TxSummary describe(const std::string& h) override { return w.describe(h); }
     SignResult sign(const std::string& h) override { return w.sign(h); }

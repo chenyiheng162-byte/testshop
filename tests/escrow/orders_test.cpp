@@ -47,6 +47,7 @@ public:
     std::string export_info() override { return "export"; }
     void import_info(const std::vector<std::string>&) override {}
     uint64_t unlocked_balance() override { return chain.balance[multisig_address]; }
+    uint64_t locked_balance() override { return 0; }
     std::string create_payout(const std::vector<Payout>& outputs, bool) override {
         return json{ {"to", outputs.at(0).address}, {"amount", outputs.at(0).amount}, {"signatures", 0} }.dump();
     }

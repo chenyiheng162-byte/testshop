@@ -157,6 +157,7 @@ private:
     std::string hash;
     State state;
     bool dirty = false, broken = false;
+    uint64_t locked = 0; // deposits without 10 confirmations, as of the last refresh_balance()
     bool not_accepted = false; // a node we can reach refused our signed payout
     EscrowReceipt receipt = EscrowReceipt::Accepted;
     std::vector<EscrowMessage> out;

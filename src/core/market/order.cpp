@@ -284,7 +284,8 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     }    
     // Display order details
     nlohmann::json json = nlohmann::json::parse(neroshop::load_json(), nullptr, false); // allow_exceptions set to false
-    std::string your_currency = (json.is_discarded()) ? "USD" : json["preferred_currency"].get<std::string>();
+    const auto preferred = json.find("preferred_currency");
+    std::string your_currency = preferred != json.end() && preferred->is_string() ? preferred->get<std::string>() : "USD";
     if(your_currency.empty() || !neroshop::Converter::is_supported_currency(your_currency)) your_currency = "USD"; // default //neroshop::Converter::from_xmr(neroshop::Converter::to_xmr(, currency), your_currency);
     neroshop::log_info("Sit tight as we notify the seller(s) about your order.");
     auto from = Converter::get_currency_enum(currency);

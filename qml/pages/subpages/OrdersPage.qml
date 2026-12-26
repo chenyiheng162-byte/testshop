@@ -334,7 +334,7 @@ Page {
                         enabled: ordersPage.allowed(modelData, ["funded", "refunding", "disputed", "ruling", "signed_away"])
                         onClicked: {
                             const id = modelData.order_id
-                            ordersPage.confirm(qsTr("Release the money to the seller? Only do this after the order has arrived. It cannot be undone.") + ordersPage.describe(modelData),
+                            ordersPage.confirm(qsTr("Release the money to the seller? Only do this after the order has arrived. The network fee is taken from the payout. It cannot be undone.") + ordersPage.describe(modelData),
                                 function() { ordersPage.run(User.escrowApproveRelease(id)) })
                         }
                     }
@@ -344,7 +344,7 @@ Page {
                         enabled: ordersPage.allowed(modelData, ["partly_funded", "deposit_missing", "funded", "releasing", "disputed", "ruling", "signed_away"])
                         onClicked: {
                             const id = modelData.order_id
-                            ordersPage.confirm(qsTr("Send the money back to the buyer? It cannot be undone. Do not ship afterwards.") + ordersPage.describe(modelData),
+                            ordersPage.confirm(qsTr("Send the money back to the buyer? The network fee is taken from the refund. It cannot be undone. Do not ship afterwards.") + ordersPage.describe(modelData),
                                 function() { ordersPage.run(User.escrowRequestRefund(id)) })
                         }
                     }
@@ -354,7 +354,7 @@ Page {
                         enabled: ordersPage.allowed(modelData, ["partly_funded", "deposit_missing", "funded", "releasing", "refunding", "signed_away", "broadcasting"])
                         onClicked: {
                             const id = modelData.order_id
-                            ordersPage.confirm(qsTr("Open a dispute? The arbiter decides who gets the money and charges the dispute fee. A dispute cannot be withdrawn.") + ordersPage.describe(modelData),
+                            ordersPage.confirm(qsTr("Open a dispute? The arbiter decides who gets the money. The dispute fee and the network fee are taken from the payout of the side that wins. A dispute cannot be withdrawn.") + ordersPage.describe(modelData),
                                 function() { ordersPage.run(User.escrowOpenDispute(id)) })
                         }
                     }

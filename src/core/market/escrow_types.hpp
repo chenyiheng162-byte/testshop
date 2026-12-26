@@ -13,7 +13,10 @@ struct Payout { std::string address; uint64_t amount; }; // piconero
 
 struct TxSummary { std::vector<Payout> outputs; uint64_t fee; uint64_t change; bool change_is_ours; };
 
-struct SignResult { std::string hex; bool complete; };
+struct SignResult { std::string hex; bool complete; std::vector<std::string> txids; }; // txids: known once complete
+
+// Missing: neither in the pool nor in the chain. Final: at least 10 confirmations.
+enum class PayoutState { Missing, Pending, Final };
 
 class MultisigWallet {
 public:
@@ -30,6 +33,7 @@ public:
     virtual TxSummary describe(const std::string& hex) = 0;
     virtual SignResult sign(const std::string& hex) = 0;
     virtual std::vector<std::string> submit(const std::string& hex) = 0;
+    virtual PayoutState payout_state(const std::vector<std::string>& txids) = 0; // throws if the node cannot be asked
     virtual void save() = 0;
 };
 

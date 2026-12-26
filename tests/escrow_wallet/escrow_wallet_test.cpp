@@ -17,6 +17,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <thread>
 
 namespace fs = std::filesystem;
 using namespace neroshop;
@@ -59,7 +60,8 @@ struct Party {
     MultisigWalletConfig config;
     std::unique_ptr<MoneroMultisigWallet> escrow;
     MainWallet personal; // where this party gets paid
-    std::string paid_to() const { return personal->get_primary_address(); }
+    uint32_t subaddress = 0;
+    std::string paid_to() const { return personal->get_address(0, subaddress); }
 };
 using Parties = std::vector<Party>;
 
@@ -91,8 +93,18 @@ struct Lab {
         for(; blocks > 0; blocks -= std::min<uint64_t>(blocks, 10)) daemon->generate_blocks(miner->get_primary_address(), std::min<uint64_t>(blocks, 10));
     }
 
+    // sync() of an ordinary wallet may skip without an error, see MoneroMultisigWallet::sync()
+    void sync(monero::monero_wallet_full& wallet) const {
+        const uint64_t height = daemon->get_height();
+        for(int i = 0; i < 3; ++i) {
+            wallet.sync();
+            if(wallet.get_height() >= height) return;
+        }
+        throw std::runtime_error("an ordinary wallet does not sync");
+    }
+
     void pay(const std::string& address, uint64_t amount) const {
-        miner->sync();
+        sync(*miner);
         monero::monero_tx_config config;
         config.m_account_index = 0;
         config.m_address = address;
@@ -110,7 +122,7 @@ struct Lab {
         // The wallet remembers the height of the daemon for 30 seconds, and monero-cpp skips
         // sync() without an error while that is still 1. A new connection makes it ask again.
         miner->set_daemon_connection(connection());
-        miner->sync();
+        sync(*miner);
         check(miner->get_unlocked_balance() > 2 * AMOUNT, "the miner has coins to spend");
     }
 
@@ -218,12 +230,12 @@ std::string problem(const TxSummary& tx, std::vector<Payout> expected) {
     return "";
 }
 
-uint64_t personal_balance(Party& p) { p.personal->sync(); return p.personal->get_balance(); }
+uint64_t personal_balance(Lab& lab, Party& p) { lab.sync(*p.personal); return p.personal->get_balance(); }
 
 // propose, review, sign, send, and compare every balance to the piconero
 void settle(Lab& lab, Parties& all, int proposer, int signer, const std::vector<Payout>& payouts, bool crash = false, uint64_t left_over = 0) {
     std::map<std::string, uint64_t> before;
-    for(Party& p : all) before[p.paid_to()] = personal_balance(p);
+    for(Party& p : all) before[p.paid_to()] = personal_balance(lab, p);
     const auto maybe_restart = [&] { if(crash) for(Party& p : all) restart(p); };
 
     exchange_info(all, proposer, signer);
@@ -238,13 +250,18 @@ void settle(Lab& lab, Parties& all, int proposer, int signer, const std::vector<
     maybe_restart();
     check(lab.daemon->get_tx_pool().empty(), "sign does not send anything");
     check(problem(all[proposer].escrow->describe(full.hex), payouts).empty(), "the signed payout is still the agreed one");
-    check(all[signer].escrow->submit(full.hex).size() == 1, "one transaction was sent");
+    check(all[signer].escrow->payout_state(full.txids) == PayoutState::Missing, "nobody has seen the payout yet");
+    check(all[signer].escrow->submit(full.hex) == full.txids && full.txids.size() == 1, "one transaction was sent, with the id known since signing");
     maybe_restart();
-    lab.mine(11);
+    check(all[signer].escrow->payout_state(full.txids) == PayoutState::Pending, "sent is not final");
+    lab.mine(5);
+    for(const int i : { proposer, signer }) check(all[i].escrow->payout_state(full.txids) == PayoutState::Pending, all[i].role + ": 5 blocks are not final");
+    lab.mine(6);
+    for(const int i : { proposer, signer }) check(all[i].escrow->payout_state(full.txids) == PayoutState::Final, all[i].role + ": 11 blocks are final");
     for(Party& p : all) {
         uint64_t expected = before[p.paid_to()];
         for(size_t i = 0; i < payouts.size(); ++i) if(payouts[i].address == p.paid_to()) expected += payouts[i].amount - (i == 0 ? summary.fee : 0);
-        check(personal_balance(p) == expected, p.role + " was paid to the piconero");
+        check(personal_balance(lab, p) == expected, p.role + " was paid to the piconero");
     }
     check(all[signer].escrow->unlocked_balance() == left_over, "the escrow holds " + std::to_string(left_over) + " piconero");
     std::cout << "  note: network fee " << summary.fee << " piconero, " << half.size() << " hex digits" << std::endl;
@@ -280,6 +297,32 @@ void two_of_three(Lab& lab) {
     }
 }
 
+// What wallets hand out today is a subaddress. Exchanges like integrated addresses.
+void subaddresses(Lab& lab) {
+    const auto integrated = lab.miner->get_integrated_address("", "1122334455667788").m_integrated_address;
+    check(MoneroMultisigWallet::is_payout_address(lab.miner->get_primary_address(), NETWORK), "a primary address is fine");
+    check(MoneroMultisigWallet::is_payout_address(lab.miner->get_address(0, 1), NETWORK), "a subaddress is fine");
+    check(!MoneroMultisigWallet::is_payout_address(integrated, NETWORK), "an integrated address is not");
+    check(!MoneroMultisigWallet::is_payout_address("", NETWORK) && !MoneroMultisigWallet::is_payout_address("somewhere", NETWORK), "nor is something else");
+    {
+        std::cout << " one subaddress" << std::endl;
+        Parties all = lab.parties(2, "one-");
+        all[SELLER].subaddress = 1;
+        fund(lab, all, setup(lab, all));
+        exchange_info(all, BUYER, SELLER);
+        fails("bad_payout_address", "no payout to an integrated address", [&] { all[BUYER].escrow->create_payout({ { integrated, AMOUNT } }, true); });
+        settle(lab, all, BUYER, SELLER, { { all[SELLER].paid_to(), AMOUNT } });
+    }
+    for(const uint32_t arbiter : { 0u, 2u }) {
+        std::cout << (arbiter ? " two subaddresses" : " a subaddress and a primary address") << std::endl;
+        Parties all = lab.parties(3, "two-" + std::to_string(arbiter) + "-");
+        all[SELLER].subaddress = 1;
+        all[ARBITER].subaddress = arbiter;
+        fund(lab, all, setup(lab, all));
+        settle(lab, all, ARBITER, SELLER, { { all[SELLER].paid_to(), AMOUNT - ARBITER_FEE }, { all[ARBITER].paid_to(), ARBITER_FEE } });
+    }
+}
+
 void restarts(Lab& lab, int count) {
     Parties all = lab.parties(count);
     fund(lab, all, setup(lab, all, true));
@@ -289,7 +332,7 @@ void restarts(Lab& lab, int count) {
 void nobody_was_paid(Lab& lab, Parties& all) {
     check(lab.daemon->get_tx_pool().empty(), "nothing waits in the transaction pool");
     lab.mine(2);
-    for(Party& p : all) check(personal_balance(p) == 0, p.role + " received nothing");
+    for(Party& p : all) check(personal_balance(lab, p) == 0, p.role + " received nothing");
 }
 
 void one_signature(Lab& lab, int count) {
@@ -303,14 +346,22 @@ void one_signature(Lab& lab, int count) {
     for(Party& p : all) refused(p.role + " cannot send a payout with one signature", [&] { p.escrow->submit(half); });
     all[BUYER].escrow->describe(half);
     fails("already_signed", "the proposer cannot give the second signature", [&] { all[BUYER].escrow->sign(half); });
-    // The nonces were used, on disk too: neither this program nor a restarted one can sign with them again
-    for(int i = 0; i < 2; ++i) {
-        refused(i == 0 ? "no second payout from the same nonces" : "not after a restart without save() either",
-            [&] { all[BUYER].escrow->create_payout({ { all[SELLER].paid_to(), AMOUNT } }, true); });
-        restart(all[BUYER]);
-    }
     nobody_was_paid(lab, all);
-    settle(lab, all, BUYER, SELLER, { { all[SELLER].paid_to(), AMOUNT } }); // the attempts did not lock the funds
+
+    // Two payouts from the same export_info(). The seller has nonces for one signature only.
+    const std::vector<Payout> fair { { all[SELLER].paid_to(), AMOUNT } };
+    const std::string other = all[BUYER].escrow->create_payout(fair, true);
+    const uint64_t fee = all[SELLER].escrow->describe(other).fee;
+    const SignResult full = all[SELLER].escrow->sign(other);
+    check(full.complete, "the seller signs one of two payouts");
+    for(int i = 0; i < 2; ++i) {
+        all[SELLER].escrow->describe(half);
+        fails("export_needed", i == 0 ? "but not the other one" : "not after a restart without save() either", [&] { all[SELLER].escrow->sign(half); });
+        restart(all[SELLER]);
+    }
+    check(all[SELLER].escrow->submit(full.hex) == full.txids, "the signed payout goes out");
+    lab.mine(11);
+    check(personal_balance(lab, all[SELLER]) == AMOUNT - fee && personal_balance(lab, all[BUYER]) == 0, "only the seller was paid");
 }
 
 void changed_payout(Lab& lab) {
@@ -385,6 +436,84 @@ void extra_deposit(Lab& lab) {
     settle(lab, all, BUYER, SELLER, { { all[SELLER].paid_to(), AMOUNT } }, false, extra);
 }
 
+// Many tiny deposits must not make the payout too large or too expensive
+void dust(Lab& lab) {
+    constexpr int count = 30;
+    constexpr uint64_t speck = 1000000;
+    Parties all = lab.parties(2);
+    const std::string address = setup(lab, all);
+    fund(lab, all, address);
+    lab.mine(40); // the miner needs as many unlocked coins
+    for(int i = 0; i < count; ++i) lab.pay(address, speck);
+    lab.mine(11);
+    check(all[SELLER].escrow->unlocked_balance() == AMOUNT + count * speck, "all the dust arrived");
+    settle(lab, all, BUYER, SELLER, { { all[SELLER].paid_to(), AMOUNT } }, false, count * speck);
+}
+
+// More than 30 seconds after the last look at the target height of the daemon, monero-cpp
+// takes a daemon with a new block for one that is not synced
+void stale_height(Lab& lab) {
+    Parties all = lab.parties(2);
+    const std::string address = setup(lab, all);
+    fund(lab, all, address);
+    Party& p = all[SELLER];
+    restart(p);
+    const auto start = std::chrono::steady_clock::now();
+    check(p.escrow->unlocked_balance() == AMOUNT, "the balance right after opening");
+    std::this_thread::sleep_until(start + std::chrono::seconds(20));
+    lab.mine(1);
+    check(p.escrow->unlocked_balance() == AMOUNT, "20 seconds and one block later");
+    lab.pay(address, AMOUNT / 4);
+    lab.mine(11);
+    std::this_thread::sleep_until(start + std::chrono::seconds(33));
+    check(p.escrow->unlocked_balance() == AMOUNT + AMOUNT / 4, "the first call after 33 seconds sees the new deposit");
+}
+
+// The node loses a payout that was already sent. The wallet stays open all the time and has to notice.
+void dropped(Lab& lab) {
+    Parties all = lab.parties(2);
+    fund(lab, all, setup(lab, all));
+    exchange_info(all, BUYER, SELLER);
+    const std::string half = all[BUYER].escrow->create_payout({ { all[SELLER].paid_to(), AMOUNT } }, true);
+    const uint64_t fee = all[SELLER].escrow->describe(half).fee;
+    const SignResult full = all[SELLER].escrow->sign(half);
+    MoneroMultisigWallet& wallet = *all[SELLER].escrow;
+    wallet.submit(full.hex);
+    check(wallet.payout_state(full.txids) == PayoutState::Pending, "the payout is in the pool");
+    lab.daemon->flush_tx_pool();
+    check(lab.daemon->get_tx_pool().empty(), "the node forgot it");
+    const auto start = std::chrono::steady_clock::now();
+    PayoutState state = PayoutState::Pending;
+    while(state == PayoutState::Pending && std::chrono::steady_clock::now() - start < std::chrono::minutes(13)) {
+        std::this_thread::sleep_for(std::chrono::seconds(15));
+        state = wallet.payout_state(full.txids);
+    }
+    std::cout << "  note: noticed after " << std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count() << " s" << std::endl;
+    check(state == PayoutState::Missing, "the open wallet notices the loss");
+    check(wallet.unlocked_balance() == AMOUNT, "and counts the funds again");
+    check(wallet.submit(full.hex) == full.txids, "the same payout can be sent again");
+    check(wallet.payout_state(full.txids) == PayoutState::Pending, "it is on its way");
+    lab.mine(11);
+    check(wallet.payout_state(full.txids) == PayoutState::Final, "and final");
+    check(personal_balance(lab, all[SELLER]) == AMOUNT - fee, "the seller was paid once");
+}
+
+// Useless data from the other side is refused, or ignored, and does no lasting harm
+void bad_export(Lab& lab) {
+    Parties all = lab.parties(3), strangers = lab.parties(2, "stranger-");
+    fund(lab, all, setup(lab, all));
+    setup(lab, strangers);
+    MoneroMultisigWallet& buyer = *all[BUYER].escrow;
+    const std::string own = buyer.export_info(), good = all[SELLER].escrow->export_info();
+    refused("nothing at all", [&] { buyer.import_info({}); });
+    refused("something that is not an export", [&] { buyer.import_info({ "hello" }); });
+    refused("half an export", [&] { buyer.import_info({ good.substr(0, good.size() / 2) }); });
+    refused("the export of another escrow", [&] { buyer.import_info({ strangers[SELLER].escrow->export_info() }); });
+    refused("our own export", [&] { buyer.import_info({ own }); });
+    refused("no payout after all that", [&] { buyer.create_payout({ { all[SELLER].paid_to(), AMOUNT } }, true); });
+    settle(lab, all, BUYER, SELLER, { { all[SELLER].paid_to(), AMOUNT } });
+}
+
 // A payout with both signatures can be sent until its inputs are spent, whatever is agreed later
 void old_payout(Lab& lab) {
     Parties all = lab.parties(3);
@@ -400,7 +529,7 @@ void old_payout(Lab& lab) {
     check(all[SELLER].escrow->submit(release).size() == 1, "the older release still goes out");
     refused("the later refund comes too late", [&] { all[ARBITER].escrow->submit(refund); });
     lab.mine(11);
-    check(personal_balance(all[BUYER]) == 0 && personal_balance(all[SELLER]) > 0, "only the seller was paid");
+    check(personal_balance(lab, all[BUYER]) == 0 && personal_balance(lab, all[SELLER]) > 0, "only the seller was paid");
 }
 
 // Time and memory of one escrow wallet on a longer chain. Prints numbers, sets no limits for them.
@@ -418,7 +547,7 @@ void cost(Lab& lab) {
     const uint64_t height = lab.daemon->get_height();
     Parties all;
     timed("create 2 escrow and 2 ordinary wallets", [&] { all = lab.parties(2); });
-    for(Party& p : all) check(p.escrow->scan_height() + 1 >= height, p.role + "'s new escrow wallet does not scan the old chain");
+    for(Party& p : all) check(p.escrow->restore_height() + 1 >= height, p.role + "'s new escrow wallet does not scan the old chain");
     std::string address;
     timed("key exchange, both sides", [&] { address = setup(lab, all); });
     fund(lab, all, address);
@@ -467,7 +596,7 @@ void send_twice(Lab& lab) {
         check(all[BUYER].escrow->submit(full.hex) == ids, "the buyer can send it too");
         lab.mine(11);
     }
-    check(personal_balance(all[SELLER]) == AMOUNT - fee, "the seller was paid once");
+    check(personal_balance(lab, all[SELLER]) == AMOUNT - fee, "the seller was paid once");
 }
 
 void lost_file(Lab& lab) {
@@ -476,11 +605,12 @@ void lost_file(Lab& lab) {
     fund(lab, all, address);
     Party& p = all[BUYER];
     const std::string seed = p.escrow->backup_seed();
+    const uint64_t height = p.escrow->restore_height();
     fails("file_in_use", "restoring over a wallet that is open", [&] { MoneroMultisigWallet::restore(p.config, seed, 0); });
     p.escrow.reset();
     fails("file_exists", "restoring over an existing file", [&] { MoneroMultisigWallet::restore(p.config, seed, 0); });
     fs::remove(p.config.path);
-    p.escrow = MoneroMultisigWallet::restore(p.config, seed, 0);
+    p.escrow = MoneroMultisigWallet::restore(p.config, seed, height);
     check(p.escrow->address() == address, "the backup seed gives the same address");
     check(p.escrow->unlocked_balance() == AMOUNT, "and finds the funds");
     settle(lab, all, BUYER, SELLER, { { all[SELLER].paid_to(), AMOUNT } });
@@ -612,6 +742,11 @@ int main(int argc, char** argv) {
         { "extra_deposit", extra_deposit },
         { "short_deposit", short_deposit },
         { "old_payout", old_payout },
+        { "subaddresses", subaddresses },
+        { "dust", dust },
+        { "stale_height", stale_height },
+        { "dropped", dropped },
+        { "bad_export", bad_export },
         { "send_twice", send_twice },
         { "lost_file", lost_file },
         { "bad_setup", bad_setup },

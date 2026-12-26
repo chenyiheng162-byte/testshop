@@ -546,6 +546,20 @@ static void newer_version() {
     }
 }
 
+// Keys without a value in the mailbox, each of them costs a timeout
+static void dead_keys() {
+    context = "dead keys";
+    World world;
+    world.dht.timeout = 5;
+    for(int i = 0; i < 200; ++i) world.dht.mail[escrow_mailbox("seller")].push_back("dead " + std::to_string(i));
+    world.dht.orders["order-1"] = { { "buyer", "seller", AMOUNT } };
+    check(world.buyer().escrow->offer("order-1", AMOUNT, EscrowMode::TwoOfTwo, "seller", world.buyer().trusted, 1).empty(), "offered");
+    int polls = 0;
+    while(!world.seller().escrow->find("order-1@buyer") && polls < 200) { world.seller().escrow->poll(); ++polls; }
+    std::cout << "an offer behind 200 dead keys arrives with poll " << polls << "\n";
+    check(polls <= 2, "the offer does not wait for all of them");
+}
+
 int main() {
     std::cout << std::unitbuf;
     files = "escrow-review-"; // flow_test may run at the same time
@@ -561,6 +575,7 @@ int main() {
     click_and_quit();
     private_file();
     newer_version();
+    dead_keys();
     std::cout << checks << " checks, " << failures << " failed\n";
     return failures ? 1 : 0;
 }

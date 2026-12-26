@@ -761,6 +761,9 @@ bool EscrowController::fetch(const std::function<bool()>& interrupted) {
         if(found == missing.end()) fresh.push_back(key);
         else if(found->second.first <= clock()) retry.push_back(key);
     }
+    // Anybody can fill the mailbox with keys that lead nowhere and take seconds to fail. The newest
+    // come first, so such a pile does not delay what arrives after it
+    std::reverse(fresh.begin(), fresh.end());
     fresh.insert(fresh.end(), retry.begin(), retry.end());
     bool ok = true;
     std::map<std::string, std::string> secrets; // of the known escrows

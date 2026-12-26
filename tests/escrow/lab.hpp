@@ -44,6 +44,7 @@ struct Dht {
     std::map<std::string, std::vector<EscrowOrderInfo>> orders;
     std::mt19937 random { 1 };
     int lost = 0, doubled = 0, drop_percent = 0; // of all messages
+    int timeout = 0; // seconds it takes to find out that a value is not there
 
     bool chance(int percent) { return percent > 0 && static_cast<int>(random() % 100) < percent; }
     void store(const std::string& value) {
@@ -77,7 +78,11 @@ public:
         if(dht.drop_percent) std::shuffle(keys.begin(), keys.end(), dht.random);
         return keys;
     }
-    std::string get(const std::string& key) override { return dht.chance(dht.drop_percent) ? "" : dht.values[key]; }
+    std::string get(const std::string& key) override {
+        if(dht.chance(dht.drop_percent)) return "";
+        if(!dht.values.count(key)) now += dht.timeout;
+        return dht.values[key];
+    }
     std::string key_for(const std::string& value) override { return escrow_hash(value); }
     std::vector<EscrowOrderInfo> lookup_order(const std::string& id) override { return dht.orders[id]; }
     std::string lookup_public_key(const std::string& id) override { return dht.public_keys[id]; }

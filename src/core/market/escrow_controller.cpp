@@ -503,7 +503,14 @@ std::string EscrowController::accept(const std::string& ref) {
             && (trusted.id != row->terms.arbiter_id || trusted.fee_address != row->terms.arbiter_fee_address)) {
             return "the arbiter or fee address in this offer is not the one configured here";
         }
-        if(row->role == EscrowRole::Seller) row->terms.seller_payout = payout_address(row->terms);
+        if(row->role == EscrowRole::Seller) {
+            // The seller may have seen the other one and ship for less than its total
+            for(const auto& order : transport.lookup_order(row->terms.order_id)) {
+                if(order.customer_id == row->terms.buyer_id && order.seller_id == identity.id() && order.total != row->terms.amount)
+                    return "the buyer signed two orders with this id and different totals, decline this offer and ask for a new order";
+            }
+            row->terms.seller_payout = payout_address(row->terms);
+        }
     } catch(const std::exception& e) {
         return e.what();
     }

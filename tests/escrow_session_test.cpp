@@ -210,9 +210,12 @@ static void test_full_flows() {
         CHECK(w.play(end));
         check_money(w, end);
         CHECK(w.all([](const EscrowStatus& s) { return s.phase == EscrowPhase::Settled && s.alerts.empty() && s.last_error.empty() && s.txids.size() == 1; }));
-        // Nobody keeps talking once it is over: a repeated "done" gets no answer
+        // Nobody keeps talking once it is over. After a restart it is repeated how it ended, and that dies down
+        int ended = 0;
+        for(auto& party : w.parties) for(const auto& m : party->session->resend()) ended += m.type.substr(m.type.size() - 4) == "done";
+        CHECK(ended == 1);
         w.resend();
-        w.pump();
+        w.pump(100);
         w.poll();
         CHECK(w.network.empty());
     }
@@ -560,11 +563,13 @@ static void test_someone_disappears() {
         check_money(w, End::RuleBuyer);
         w.at(S).offline = false;
         w.now += days;
+        w.poll();
+        CHECK(w[S].status().text.find("left the escrow") != std::string::npos);
         w.resend();
         w.pump();
         w.poll();
         show(w, "seller returns after a ruling", S);
-        CHECK(w[S].status().phase == EscrowPhase::Settled && w[S].status().outcome == "ruling:buyer"); // the buyer repeats how it ended
+        CHECK(w[S].status().phase == EscrowPhase::Settled && w[S].status().outcome == "ruling:buyer"); // the buyer told how it ended
         CHECK(error_of([&] { w[S].request_refund(); }) == "not_funded");
     }
     { // 2-of-3, arbiter gone: buyer and seller do not need it

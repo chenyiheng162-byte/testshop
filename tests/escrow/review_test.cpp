@@ -466,6 +466,25 @@ static void flood() {
     check(number(seller, "SELECT COUNT(*) FROM escrow_session WHERE buyer_id = 'mallory';") == 6, "nothing real was lost");
 }
 
+// A click in the middle of a round: what was not looked at yet does not count as waiting for its order
+static void click_while_reading() {
+    context = "click while reading";
+    World world;
+    Party& seller = world.seller();
+    const int count = static_cast<int>(seller.limits.waiting_per_sender) + 3;
+    for(int i = 0; i < count; ++i) {
+        const std::string id = "click-" + std::to_string(i);
+        world.dht.orders[id] = { { "buyer", "seller", AMOUNT } };
+        check(world.buyer().escrow->offer(id, AMOUNT, EscrowMode::TwoOfTwo, "seller", world.buyer().trusted, 1).empty(), "offered");
+    }
+    world.buyer().escrow->poll();
+    seller.escrow->poll([&] { return !seller.escrow->list().empty(); });
+    check(seller.escrow->list().size() == 1, "interrupted after the first offer");
+    now += 1;
+    seller.escrow->poll();
+    check(static_cast<int>(seller.escrow->list().size()) == count, "the next round reads all the others: " + std::to_string(seller.escrow->list().size()));
+}
+
 // `days` pass. The parties in `online` keep polling, and the DHT drops what is older than 30 days.
 static void pass_days(World& world, int days, const std::vector<Party *>& online) {
     static std::map<std::string, int64_t> born;
@@ -744,6 +763,7 @@ int main() {
     payout_addresses();
     broken_messages();
     flood();
+    click_while_reading();
     long_absence();
     signature_kinds();
     switched_off();

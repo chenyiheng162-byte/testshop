@@ -891,10 +891,11 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
         }
     }
     // Messages can arrive in any order, so go again as long as something was consumed
+    bool all = true;
     for(bool progress = true; progress;) {
         progress = false;
         for(auto it = incoming.begin(); it != incoming.end();) {
-            if(interrupted && interrupted()) { progress = false; break; } // the chunks are stored, so the next poll goes on
+            if(interrupted && interrupted()) { all = progress = false; break; } // the chunks are stored, so the next poll goes on
             bool consumed = false;
             try {
                 consumed = receive(it->envelope, it->keys);
@@ -911,8 +912,8 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
             progress = true;
         }
     }
-    // Everything had its chance, now make room
-    transaction([&] {
+    // Everything had its chance, now make room. After an interruption some messages were not even tried
+    if(all) transaction([&] {
         std::map<std::string, size_t> waiting;
         size_t total = 0;
         for(auto& [envelope, keys] : incoming) {

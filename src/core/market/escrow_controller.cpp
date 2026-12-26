@@ -332,12 +332,13 @@ bool EscrowController::flush(const std::function<bool()>& interrupted) {
     bool ok = true;
     int failures = 0;
     std::vector<std::vector<std::string>> sent, failed;
-    for(const auto& row : query("SELECT id, value, delay FROM escrow_outbox WHERE user_id = ?1 AND acked = 0 AND next_try <= ?2 "
-            "AND expires > ?2 ORDER BY fails, id;", { identity.id(), std::to_string(now) })) {
+    for(const auto& row : query("SELECT id, value, delay, next_try FROM escrow_outbox WHERE user_id = ?1 AND acked = 0 AND next_try <= ?2 "
+            "AND expires > ?2 ORDER BY fails, delay = 0, next_try, id;" /* new messages first, repeats and acknowledgements later */, { identity.id(), std::to_string(now) })) {
         if(failures >= 3 || (deadline && clock() >= deadline) || (interrupted && interrupted())) break;
         if(transport.publish(row[1])) { // same bytes, same DHT key: safe to repeat
             sent.push_back(row);
             failures = 0;
+            if(row[3] == "0") ++moved; // not a repeat
         } else {
             failed.push_back(row);
             failures++;
@@ -828,6 +829,7 @@ bool EscrowController::fetch(const std::function<bool()>& interrupted) {
         if(!chunk || (owner.empty() && chunk->count > limits.offer_chunks)) junk.push_back(key);
         else items.push_back({ key, value, chunk->id, owner });
     }
+    if(!items.empty()) ++moved;
     transaction([&] {
         for(const auto& [key, value, message, owner] : items) execute("INSERT OR IGNORE INTO escrow_chunk(user_id, dht_key, value, message, owner, received) VALUES(?1, ?2, ?3, ?4, ?5, ?6);",
             { user, key, value, message, owner, std::to_string(clock()) });

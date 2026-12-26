@@ -1,9 +1,9 @@
-name: x2-restart-check
+name: x2-restart-verify
 # fork only: the seller is restarted. main, and main + #369 (base) with #371 (new), #370 (base370) or both (new370), built and run on the same machine (monero is built with -march=native)
 on:
   push:
-    branches: [nf/x2-i2p-check]
-    paths: [lab/restart.py, 'lab/*.patch', .github/workflows/x2-restart-check.yml]
+    branches: [nf/x2-i2p-verify]
+    paths: [lab/restart.py, 'lab/*.patch', .github/workflows/x2-restart-verify.yml]
 permissions: { contents: read }
 env: { BASE: 39982ad177c8ac42b8b67c7a6ba71b12d6750f9e, MAIN: 9192c1302ae93b7efcb91ecfb3741208351eba90 }
 jobs:
@@ -15,9 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         j:
-          - { b: new, seed: base, sc: SSSSSSSSS }
-          - { b: main, seed: main, sc: SSSSSSSSS }
-          - { b: new370, seed: base, sc: SSSSSSSSS }
+          - { b: main, seed: main, sc: SSSSSSSSS, slong: "400" }
+          - { b: new, seed: base, sc: SSSSSSSSS, slong: "330,360,390,430,490,540,600,630,690" }
+          - { b: new370, seed: base, sc: SSSSSSSSS, slong: "400" }
     steps:
       - name: packages
         run: |
@@ -64,7 +64,7 @@ jobs:
       - name: run
         run: |
           sudo sysctl -qw vm.mmap_rnd_bits=28; sudo mkdir -p /opt/lab; sudo cp bin/* /opt/lab
-          sudo SLONG=330,360,390,430,490,540,600,630,690 SEED_BUILD=${{ matrix.j.seed }} python3 ci/lab/restart.py /opt/lab ${{ matrix.j.b }} ${{ matrix.j.b }} ${{ matrix.j.sc }} 900 /tmp/out
+          sudo SLONG=${{ matrix.j.slong }} SEED_BUILD=${{ matrix.j.seed }} python3 ci/lab/restart.py /opt/lab ${{ matrix.j.b }} ${{ matrix.j.b }} ${{ matrix.j.sc }} 900 /tmp/out
       - if: always()
         run: sudo chmod -R a+rX /tmp/out || true
       - if: always()

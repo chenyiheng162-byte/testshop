@@ -1,5 +1,5 @@
 diff --git a/qml/pages/subpages/WalletPage.qml b/qml/pages/subpages/WalletPage.qml
-index b5a9d17..521ae12 100644
+index b5a9d17..fee0585 100644
 --- a/qml/pages/subpages/WalletPage.qml
 +++ b/qml/pages/subpages/WalletPage.qml
 @@ -143,194 +143,204 @@ Page {
@@ -37,7 +37,7 @@ index b5a9d17..521ae12 100644
 +                        let y = contentY
 +                        let row = indexAt(0, y)
 +                        if(row < 0) { y += spacing; row = indexAt(0, y) } // between two rows
-+                        const offset = row < 0 ? 0 : contentY - itemAtIndex(row).y
++                        const offset = row < 0 ? 0 : contentY - itemAt(0, y).y
 +                        model = Wallet.transfers
 +                        if(row < 0 || count == 0) return
 +                        forceLayout()

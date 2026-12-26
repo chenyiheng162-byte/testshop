@@ -23,9 +23,15 @@ if [[ $mode == offscreen ]]; then
     sleep 5
     kill -0 "$daemon" || { cat /out/neroshopd.log; fail "neroshopd exited"; }
     echo "neroshopd is running and listens on 127.0.0.1:50880"
-    kill "$daemon"; wait "$daemon" || true
+    # Ctrl+C is what neroshopd handles, it stops its tor process then.
+    kill -INT "$daemon"
+    for _ in $(seq 30); do kill -0 "$daemon" 2>/dev/null || break; sleep 1; done
+    if kill -0 "$daemon" 2>/dev/null; then echo "neroshopd ignored SIGINT for 30 s"; kill -KILL "$daemon"; fi
+    wait "$daemon" || true
+    pkill -x tor && echo "tor was still running after neroshopd ended" || true
     for _ in $(seq 30); do listening || break; sleep 1; done
-    export QT_QPA_PLATFORM=offscreen
+    # The offscreen platform has no OpenGL, so use Qt's software renderer here.
+    export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
 else
     Xvfb :99 -screen 0 1280x800x24 -nolisten tcp > /out/xvfb.log 2>&1 &
     export DISPLAY=:99

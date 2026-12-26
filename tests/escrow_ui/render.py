@@ -7,10 +7,12 @@ with 1 if a check in check() fails.
 """
 
 import argparse
+import http.server
 import json
 import os
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -24,7 +26,7 @@ from PyQt5.QtTest import QTest
 
 sys.path.insert(0, str(Path(__file__).parent))
 from fake_backend import Settings, User
-from scenarios import ADDRESS, ENABLED, MONEY_BUTTONS, SCENARIOS
+from scenarios import ADDRESS, ENABLED, MONEY_BUTTONS, SCENARIOS, escrow, order
 
 ROOT = Path(__file__).resolve().parents[2]
 ORDERS = ROOT / "qml/pages/subpages/OrdersPage.qml"
@@ -252,7 +254,29 @@ def main():
         report["cancelled_release" + suffix]["calls"] = expect_nothing
         page.close()
 
+    # Text of strangers is never rendered as markup: an <img> would call home, past Tor
+    calls = []
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            calls.append(self.path)
+            self.send_error(404)
+        def log_message(self, *args):
+            pass
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    def markup(name):
+        return 'x <img src="http://127.0.0.1:%d/%s">' % (server.server_port, name)
+    sale = dict(order("seller"), **{f: markup("order_" + f) for f in ("id", "status", "created_at", "shipping_address")})
+    offer = escrow("seller", stage="offered", **{f: markup(f) for f in ("title", "state", "error", "notice", "arbiter_id")})
+    page = Page(ORDERS, (1024, 600), orders=[sale], escrows=[offer, dict(offer, alarm=markup("alarm"))])
+    wait(400)
+    page.click("Decline")
+    wait(400)
+    page.close()
+    server.shutdown()
+
     failures = check(report)
+    failures += ["markup loaded " + path for path in calls]
     failures += [name + ": Go back still acted" for name, result in report.items()
                  if name.startswith("cancelled_") and result["calls"]]
     report["failed_checks"] = failures

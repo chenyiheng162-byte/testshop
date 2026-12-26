@@ -4,6 +4,9 @@ import QtQuick.Layouts 1.12
 
 import "../../components" as NeroshopComponents
 
+// Orders and escrow terms are written by strangers. Every Label here is plain text: with the default
+// format Qt would render markup in them and load <img> from any server, past Tor.
+
 Page {
     id: ordersPage
     background: Rectangle {
@@ -43,6 +46,7 @@ Page {
             width: parent.width
             spacing: 10
             Label {
+                textFormat: Text.PlainText
                 width: parent.width
                 wrapMode: Text.WordWrap
                 text: qsTr("Write this down and keep it secret. The seed of your main wallet does not restore this escrow wallet. If its file is lost without this backup, your share of the escrow is lost. Never put back an older copy of the file, use this seed.")
@@ -126,6 +130,7 @@ Page {
         title: qsTr("Please confirm")
         onClosed: ordersPage.pendingAction = null
         Label {
+            textFormat: Text.PlainText
             id: confirmText
             width: parent.width
             wrapMode: Text.Wrap
@@ -158,6 +163,7 @@ Page {
             onClicked: ordersPage.refresh()
         }
         Label {
+            textFormat: Text.PlainText
             visible: ordersPage.escrowMessage.length > 0
             Layout.fillWidth: true
             wrapMode: Text.Wrap
@@ -174,6 +180,7 @@ Page {
             delegate: Column {
                 width: ListView.view.width
                 Label {
+                    textFormat: Text.PlainText
                     width: parent.width
                     wrapMode: Text.Wrap
                     color: ordersPage.textColor
@@ -181,6 +188,7 @@ Page {
                     font.bold: true
                 }
                 Label {
+                    textFormat: Text.PlainText
                     width: parent.width
                     wrapMode: Text.Wrap
                     color: ordersPage.textColor
@@ -198,6 +206,7 @@ Page {
                     text: modelData.shipping_address || ""
                 }
                 Label {
+                    textFormat: Text.PlainText
                     width: parent.width
                     wrapMode: Text.Wrap
                     visible: text.length > 0
@@ -222,6 +231,7 @@ Page {
         }
 
         Label {
+            textFormat: Text.PlainText
             visible: ordersPage.escrowEnabled
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
@@ -239,6 +249,7 @@ Page {
             delegate: Column {
                 width: ListView.view.width
                 Label {
+                    textFormat: Text.PlainText
                     width: parent.width
                     wrapMode: Text.Wrap
                     color: ordersPage.textColor
@@ -246,12 +257,14 @@ Page {
                         + (modelData.arbiter_id ? qsTr("  |  dispute fee %1 XMR, arbiter %2").arg(modelData.arbiter_fee.toFixed(12)).arg(modelData.arbiter_id.substring(0, 8)) : "")
                 }
                 Label {
+                    textFormat: Text.PlainText
                     width: parent.width
                     wrapMode: Text.Wrap
                     color: ordersPage.textColor
                     text: ordersPage.statusText(modelData) + (modelData.pending ? "  |  " + qsTr("Processing...") : "")
                 }
                 Label {
+                    textFormat: Text.PlainText
                     visible: ordersPage.addressShown(modelData)
                     width: parent.width
                     wrapMode: Text.Wrap
@@ -275,6 +288,7 @@ Page {
                     text: modelData.address
                 }
                 Label {
+                    textFormat: Text.PlainText
                     visible: text.length > 0
                     width: parent.width
                     wrapMode: Text.Wrap

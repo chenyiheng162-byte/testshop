@@ -23,7 +23,6 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-        with: { persist-credentials: false }
       - run: sudo apt-get update -q && sudo apt-get install -yq musl-tools build-essential binutils perl pkg-config cmake gnupg qtbase5-dev qtdeclarative5-dev qt5-qmake > /dev/null
       - name: upstream signatures and recorded digests
         run: contrib/tor/verify-sources.sh
@@ -51,7 +50,7 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0, persist-credentials: false }
+        with: { fetch-depth: 0 }
       - run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES > /dev/null
       - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
       - id: mc

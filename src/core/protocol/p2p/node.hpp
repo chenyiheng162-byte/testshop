@@ -199,7 +199,7 @@ private:
     std::deque<std::string> unconfirmed; // Keys that were sent without a reply
     size_t announce_retries = 0;
     int announce_misses = 0; // Consecutive
-    std::atomic<bool> announce_retry{false}; // Set by heartbeat()
+    std::atomic<bool> announce_retry{false}; // Set by heartbeat() and send_put()
     // Connection pool
     std::unordered_map<std::string, std::unique_ptr<Socks5Client>> tor_peers;
     std::unordered_map<std::string, std::vector<uint8_t>> tor_buffers; // Received bytes that are not a full message yet. Guarded by tor_peers_mutex

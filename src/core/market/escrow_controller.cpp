@@ -29,6 +29,7 @@ struct EscrowController::Row {
     std::string offer;   // the buyer's signed offer envelope
     std::string blob;    // session state, base64
     std::string state, address, alarm, error, notice;
+    std::string warning; // like notice, but it stays
     bool confirm = false, done = false;
     bool finished() const { return done || !alarm.empty() || stage == "declined"; }
 };
@@ -45,7 +46,7 @@ EscrowController::EscrowController(sqlite3 * database, EscrowIdentity& identity,
     execute("CREATE TABLE IF NOT EXISTS escrow_session(order_id TEXT NOT NULL, user_id TEXT NOT NULL, role INTEGER NOT NULL, "
         "stage TEXT NOT NULL, terms TEXT NOT NULL, keys TEXT NOT NULL, offer TEXT NOT NULL, session TEXT NOT NULL, "
         "state TEXT NOT NULL, address TEXT NOT NULL, alarm TEXT NOT NULL, error TEXT NOT NULL, notice TEXT NOT NULL, confirm INTEGER NOT NULL, "
-        "done INTEGER NOT NULL, PRIMARY KEY(order_id, user_id));");
+        "done INTEGER NOT NULL, warning TEXT NOT NULL, PRIMARY KEY(order_id, user_id));");
     // One row per chunk. `slot` names the message so that a repeat is not queued twice.
     // delay 0: sent once (acknowledgements). Otherwise repeated until acknowledged or expired.
     execute("CREATE TABLE IF NOT EXISTS escrow_outbox(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, slot TEXT NOT NULL, "
@@ -99,7 +100,7 @@ bool EscrowController::transaction(const std::function<void()>& work, std::strin
 }
 
 std::optional<EscrowController::Row> EscrowController::load(const std::string& order_id) {
-    auto rows = query("SELECT role, stage, terms, keys, offer, session, state, address, alarm, error, notice, confirm, done FROM escrow_session "
+    auto rows = query("SELECT role, stage, terms, keys, offer, session, state, address, alarm, error, notice, confirm, done, warning FROM escrow_session "
         "WHERE order_id = ?1 AND user_id = ?2;", { order_id, identity.id() });
     if(rows.empty()) return std::nullopt;
     const auto& c = rows[0];
@@ -109,15 +110,15 @@ std::optional<EscrowController::Row> EscrowController::load(const std::string& o
     row.terms = escrow_terms_from_json(nlohmann::json::parse(c[2]));
     row.keys = nlohmann::json::parse(c[3]);
     row.offer = c[4]; row.blob = c[5]; row.state = c[6]; row.address = c[7]; row.alarm = c[8]; row.error = c[9];
-    row.notice = c[10]; row.confirm = (c[11] == "1"); row.done = (c[12] == "1");
+    row.notice = c[10]; row.confirm = (c[11] == "1"); row.done = (c[12] == "1"); row.warning = c[13];
     return row;
 }
 
 void EscrowController::save(const Row& row) {
-    execute("INSERT OR REPLACE INTO escrow_session(order_id, user_id, role, stage, terms, keys, offer, session, state, address, alarm, error, notice, confirm, done) "
-        "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15);",
+    execute("INSERT OR REPLACE INTO escrow_session(order_id, user_id, role, stage, terms, keys, offer, session, state, address, alarm, error, notice, confirm, done, warning) "
+        "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16);",
         { row.terms.order_id, identity.id(), std::to_string(static_cast<int>(row.role)), row.stage,
-          escrow_terms_to_json(row.terms).dump(), row.keys.dump(), row.offer, row.blob, row.state, row.address, row.alarm, row.error, row.notice, row.confirm ? "1" : "0", row.done ? "1" : "0" });
+          escrow_terms_to_json(row.terms).dump(), row.keys.dump(), row.offer, row.blob, row.state, row.address, row.alarm, row.error, row.notice, row.confirm ? "1" : "0", row.done ? "1" : "0", row.warning });
 }
 
 static std::vector<std::string> participants(const EscrowTerms& terms) {
@@ -476,7 +477,11 @@ bool EscrowController::receive_accept(const EscrowEnvelope& e) {
     }
     if(row->role != EscrowRole::Buyer || row->stage == "declined") return true;
     if(!row->terms.seller_payout.empty()) { // already accepted
-        if(escrow_negotiation_hash(row->terms) != escrow_negotiation_hash(terms)) { row->alarm = "the seller sent two different sets of terms"; save(*row); }
+        if(escrow_negotiation_hash(row->terms) == escrow_negotiation_hash(terms)) return true;
+        // Once the session runs there may be money in escrow. An alarm would lock it, so keep the agreed terms.
+        if(row->stage == "active") row->warning = "the seller sent different terms later, they are ignored";
+        else row->alarm = "the seller sent two different sets of terms";
+        save(*row);
         return true;
     }
     if(escrow_negotiation_hash(row->terms) != escrow_negotiation_hash(proposed)) return true;
@@ -672,7 +677,8 @@ std::vector<std::string> EscrowController::order_ids() {
 std::optional<EscrowRecord> EscrowController::find(const std::string& order_id) {
     auto row = load(order_id);
     if(!row) return std::nullopt;
-    return EscrowRecord{ row->terms, row->role, row->stage, { row->state, row->address, row->alarm, row->notice, row->confirm, row->done },
+    return EscrowRecord{ row->terms, row->role, row->stage, { row->state, row->address, row->alarm,
+        row->warning + (row->warning.empty() || row->notice.empty() ? "" : "; ") + row->notice, row->confirm, row->done },
         row->error, row->finished() };
 }
 

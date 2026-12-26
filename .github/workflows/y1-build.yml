@@ -1,0 +1,71 @@
+name: y1-build
+on: { push: { branches: [nf/y1-ci-build] } }
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: { image: "ubuntu:24.04", options: --privileged }
+    timeout-minutes: 300
+    defaults: { run: { shell: bash } }
+    steps:
+      - run: apt-get update -q >/dev/null && apt-get install -yq git ca-certificates iproute2 python3-protobuf >/dev/null
+      - uses: actions/checkout@v4
+        with: { path: ci }
+      - run: mkdir -p /tmp/lab /tmp/labp3 && cp -r ci/lab/* /tmp/lab/ && cp ci/lab-p3/* /tmp/labp3/
+      - run: bash /tmp/lab/packages-all.sh
+      - uses: actions/checkout@v4
+        with: { path: ns, fetch-depth: 0 }
+      - name: submodules
+        working-directory: ns
+        run: git config --global --add safe.directory '*' && git checkout -qf origin/main && { git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp; } && git submodule update --init external/fmt external/json external/cxxopts external/subprocess.h external/stduuid external/QR-Code-generator
+      - uses: actions/cache/restore@v4
+        with: { path: ns/.ccache, key: "y1-ccache-${{ github.run_id }}", restore-keys: y1-ccache- }
+      - name: monero, external libs
+        working-directory: ns
+        run: CCACHE_DIR=$PWD/.ccache CCACHE_MAXSIZE=900M PATH=/usr/lib/ccache:$PATH bash /tmp/lab/deps.sh
+      - name: variants
+        working-directory: ns
+        run: CCACHE_DIR=$PWD/.ccache CCACHE_MAXSIZE=900M PATH=/usr/lib/ccache:$PATH bash /tmp/lab/variants.sh
+      - if: always()
+        uses: actions/cache/save@v4
+        with: { path: ns/.ccache, key: "y1-ccache-${{ github.run_id }}" }
+      - uses: actions/upload-artifact@v4
+        with: { name: bins, path: "/tmp/bin/neroshopd-*" }
+      - name: known peers
+        if: always()
+        working-directory: ns
+        run: bash /tmp/lab/loop.sh
+      - name: fake peers and torrc (windows branch on Linux)
+        if: always()
+        working-directory: ns
+        run: bash /tmp/lab/torrc.sh
+      - name: haveno
+        if: always()
+        working-directory: ns
+        run: bash /tmp/lab/haveno.sh
+      - name: debounce in the real GUI
+        if: always()
+        working-directory: ns
+        run: CCACHE_DIR=$PWD/.ccache PATH=/usr/lib/ccache:$PATH bash /tmp/lab/gui.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: logs, path: "ns/logs/**/*\nns/logs/*\n/tmp/out/*\n/tmp/*.txt" }
+  net:
+    needs: build
+    if: always()
+    strategy: { fail-fast: false, matrix: { j: [ {m: run, v: main}, {m: run, v: peers}, {m: run, v: chainpeers}, {m: merge, v: chainpeers} ] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: bins, path: bin }
+      - run: |
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq libcurl4 libzmq5 libunbound8 libsodium23 libunwind8 libpgm-5.3-0t64 libprotobuf32t64 libhidapi-libusb0 libusb-1.0-0 libboost-all-dev libssl3 libreadline8t64 >/dev/null
+          chmod +x bin/*; ldd bin/neroshopd-${{ matrix.j.v }} | grep 'not found' && exit 1; sudo mkdir -p /opt/lab; sudo cp bin/* /opt/lab; sudo sysctl -qw vm.mmap_rnd_bits=28
+          sudo timeout 5400 python3 lab/netlab.py ${{ matrix.j.m }} /opt/lab/neroshopd-${{ matrix.j.v }} ${{ matrix.j.v }} /tmp/out/${{ matrix.j.m }}
+      - if: always()
+        run: sudo chmod -R a+rX /tmp/out
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "net-${{ matrix.j.m }}-${{ matrix.j.v }}", path: /tmp/out }

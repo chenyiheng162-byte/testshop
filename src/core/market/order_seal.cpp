@@ -61,7 +61,7 @@ std::string seal(nlohmann::json& order, const std::string& seller_public_key, co
     if(notes.size() > NOTES_BLOCK * NOTES_MAX_BLOCKS) return "the shipping note is too long";
     sealed["notes"] = ""; // old nodes require the field
     sealed["notes_encrypted"] = nlohmann::json::array();
-    if(!notes.empty() && seller_public_key.empty()) return "the seller has no public key, or several";
+    if(!notes.empty() && seller_public_key.empty()) return "the public key of the seller could not be read just now, or there are several. Try again in a minute";
     for(size_t offset = 0; offset < notes.size(); offset += NOTES_BLOCK) {
         const std::string encrypted = neroshop::crypto::rsa_public_encrypt(seller_public_key, notes.substr(offset, NOTES_BLOCK));
         if(encrypted.empty()) return "could not encrypt the shipping note";

@@ -556,6 +556,24 @@ static void L30_early_done_silences_the_arbiter() {
     w.fund();
     SAFE(!w.status(A).finished);
 }
+// The same lie, told early, must not count later either: the wallet may see no money for a while (reorganization)
+static void L31_claimed_ruling_while_the_deposit_is_away() {
+    for(EscrowRole victim : { A, B }) {
+        World w(EscrowMode::TwoOfThree);
+        w.start();
+        EscrowMessage lie { 1, "order-1", escrow_terms_hash(w.terms), "ruling.done", w.terms.seller_id, 1, json { { "txids", json::array({ std::string(64, 'a') }) } }.dump() };
+        w.at(victim).session->on_message(lie, w.terms.seller_id);
+        w.fund();
+        const std::string address = w.at(B).wallet->address();
+        const auto coins = w.chain.coins[address];
+        w.chain.coins[address].clear();
+        w.poll();
+        SAFE(!w.status(victim).finished); // finished is final, the controller never opens the wallet again
+        w.chain.coins[address] = coins;
+        w.poll();
+        SAFE(!w.status(victim).finished && w.status(victim).phase == EscrowPhase::Funded);
+    }
+}
 // Controls: the honest paths have to work in this very setup, or the checks above mean nothing
 static void C01_honest_paths() {
     for(EscrowMode mode : { EscrowMode::TwoOfTwo, EscrowMode::TwoOfThree }) {
@@ -684,6 +702,7 @@ int main(int argc, char ** argv) {
         CASE(L22_address_shown_when_paying_is_wrong), CASE(L23_network_fee_outgrows_the_old_limit), CASE(L24_worthless_release_blocks_the_ruling),
         CASE(L25_fee_rises_before_the_seller_is_back), CASE(L26_settled_while_money_is_still_locked), CASE(L27_crash_swallows_the_last_message),
         CASE(L28_settled_by_the_older_payout), CASE(L29_signed_release_cannot_be_replaced), CASE(L30_early_done_silences_the_arbiter),
+        CASE(L31_claimed_ruling_while_the_deposit_is_away),
 #ifdef OPEN_PROBLEMS
         CASE(N01_dropped_payout_with_a_low_fee),
 #endif

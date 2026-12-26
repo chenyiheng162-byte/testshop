@@ -8,6 +8,15 @@ $Out = (Resolve-Path $Out).Path
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\neroshop'
 $failures = @()
 function Note($text) { Write-Host $text; Add-Content "$Out\result.txt" $text }
+Add-Type -Namespace Win32 -Name User -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+public static extern int GetClassName(System.IntPtr window, System.Text.StringBuilder name, int size);
+'@
+function Window-Class($handle) {
+    $name = New-Object System.Text.StringBuilder 256
+    [Win32.User]::GetClassName($handle, $name, 256) | Out-Null
+    $name.ToString()
+}
 function Screenshot($name) {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -39,9 +48,11 @@ function Start-Client($label) {
     $daemon = Get-Process neroshopd -ErrorAction SilentlyContinue
     $tor = Get-Process tor -ErrorAction SilentlyContinue
     $ipc = [bool](Get-NetTCPConnection -LocalPort 50880 -ErrorAction SilentlyContinue)
-    Note "${label}: client running=$(!$client.HasExited) window='$($client.MainWindowTitle)' neroshopd=$([bool]$daemon) tor=$([bool]$tor) port50880=$ipc"
+    $class = if ($client.HasExited) { '' } else { Window-Class $client.MainWindowHandle }
+    Note "${label}: client running=$(!$client.HasExited) window='$($client.MainWindowTitle)' class=$class neroshopd=$([bool]$daemon) tor=$([bool]$tor) port50880=$ipc"
     Screenshot "first-page-$label"
-    $result = !$client.HasExited -and $client.MainWindowTitle -like 'neroshop*' -and $daemon -and $ipc
+    # An error box also carries the program's name. Only a Qt window means the interface came up.
+    $result = !$client.HasExited -and $class -like 'Qt5*' -and $daemon -and $ipc
     if (!$client.HasExited) {
         $client.CloseMainWindow() | Out-Null
         if (!$client.WaitForExit(20000)) { Note "${label}: client did not close within 20 s"; Stop-Process -Id $client.Id -Force }

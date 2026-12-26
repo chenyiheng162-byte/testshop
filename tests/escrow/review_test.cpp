@@ -522,6 +522,30 @@ static void private_file() {
 #endif
 }
 
+// A message of a later version waits, unanswered, until this side is updated
+static void newer_version() {
+    for(const std::string type : { "accept", "release.open", "ack", "something.new" }) {
+        context = "newer version, " + type;
+        World world;
+        funded(world, EscrowMode::TwoOfTwo);
+        Party& buyer = world.buyer(), & seller = world.seller();
+        rounds(world, 3);
+        const int seen = number(seller, "SELECT COUNT(*) FROM escrow_seen;"), sent = number(seller, "SELECT seq FROM sqlite_sequence WHERE name = 'escrow_outbox';");
+        EscrowMessage message;
+        message.version = 2; message.order_id = "order-1"; message.type = type; message.payload = "{}";
+        deliver(world.dht, *buyer.identity, *seller.identity, message);
+        for(int i = 0; i < 3; ++i) seller.escrow->poll();
+        check(number(seller, "SELECT COUNT(*) FROM escrow_seen;") == seen, "not marked as read");
+        check(number(seller, "SELECT COUNT(*) FROM escrow_chunk;") > 0, "kept");
+        check(number(seller, "SELECT seq FROM sqlite_sequence WHERE name = 'escrow_outbox';") == sent, "not acknowledged");
+        check(contains(seller.record("order-1").error, "newer version"), "the user is told");
+        // and does not disturb the rest
+        check(buyer.escrow->approve_release("order-1").empty(), "release");
+        rounds(world, 12);
+        check(buyer.record("order-1").finished && seller.record("order-1").finished, "the escrow goes on");
+    }
+}
+
 int main() {
     std::cout << std::unitbuf;
     files = "escrow-review-"; // flow_test may run at the same time
@@ -536,6 +560,7 @@ int main() {
     switched_off();
     click_and_quit();
     private_file();
+    newer_version();
     std::cout << checks << " checks, " << failures << " failed\n";
     return failures ? 1 : 0;
 }

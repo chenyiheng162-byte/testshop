@@ -696,6 +696,8 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
     const std::vector<std::string> keys(parts.begin(), parts.end() - 1);
     const std::string& digest = parts.back();
     const std::string& type = e.message.type;
+    // Sent by a newer version of neroshop. Not acknowledged and not marked as read, so that it is still there after an update
+    if(e.message.version != 1) return false;
     const bool negotiation = type == TYPE_OFFER || type == TYPE_ACCEPT || type == TYPE_JOIN || type == TYPE_DECLINE;
     if(type == TYPE_ACK) {
         execute("UPDATE escrow_outbox SET acked = 1, text = '' WHERE user_id = ?1 AND recipient = ?2 AND digest = ?3;",
@@ -708,8 +710,7 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
         std::string error;
         std::optional<Row> row;
         transaction([&] {
-            if(e.message.version != 1) consumed = true;
-            else try {
+            try {
                 if(type == TYPE_OFFER) consumed = receive_offer(e);
                 else if(type == TYPE_ACCEPT) consumed = receive_accept(e);
                 else if(type == TYPE_JOIN) consumed = receive_join(e);
@@ -865,6 +866,11 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
             ok = false;
             set_error(ref, e.what());
         }
+    }
+    for(const auto& item : incoming) {
+        if(item.envelope.message.version == 1) continue;
+        const auto row = row_for(item.envelope.message);
+        if(row && !row->finished()) set_error(ref_of(row->terms), "another participant uses a newer version of neroshop, update to go on");
     }
     deadline = clock() + limits.round_budget;
     ok = flush(interrupted) && ok;

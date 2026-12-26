@@ -16,6 +16,7 @@ Page {
             Layout.fillWidth: true
             padding: 12
             wrapMode: Text.WordWrap
+            color: NeroshopComponents.Style.darkTheme ? "#ffffff" : "#000000"
             text: qsTr("This order sends no delivery address. Shipping charges are not included. Confirm delivery details with each seller before ordering.")
         }
 		Button {

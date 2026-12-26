@@ -43,6 +43,7 @@ add_executable(escrow_review_test
     ${ROOT}/src/core/market/escrow_session.cpp
     ${ROOT}/src/core/market/escrow_session_adapter.cpp
     ${ROOT}/src/core/market/escrow_worker.cpp
+    ${ROOT}/src/core/market/order_seal.cpp
     ${ROOT}/src/core/crypto/rsa.cpp
     ${ROOT}/src/core/crypto/sha256.cpp
     ${ROOT}/src/core/tools/base64.cpp)

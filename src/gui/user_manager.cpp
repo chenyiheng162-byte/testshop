@@ -384,9 +384,9 @@ QVariantList neroshop::UserManager::getEscrows() const {
     if (!escrow_worker) return list;
     const EscrowSnapshot snapshot = escrow_worker->snapshot();
     for (const auto& record : snapshot.records) {
-        const auto error = snapshot.errors.find(record.terms.order_id);
+        const auto error = snapshot.errors.find(record.ref);
         QVariantMap object;
-        object.insert("order_id", QString::fromStdString(record.terms.order_id));
+        object.insert("order_id", QString::fromStdString(record.ref)); // what the escrow functions take, names the buyer too
         object.insert("role", record.role == EscrowRole::Buyer ? "buyer" : (record.role == EscrowRole::Seller ? "seller" : "arbiter"));
         object.insert("mode", record.terms.mode == EscrowMode::TwoOfTwo ? "2-of-2" : "2-of-3");
         object.insert("amount", record.terms.amount * 1e-12);
@@ -400,7 +400,7 @@ QVariantList neroshop::UserManager::getEscrows() const {
         object.insert("notice", QString::fromStdString(record.status.notice));
         object.insert("needs_confirmation", record.status.needs_confirmation);
         object.insert("finished", record.finished);
-        object.insert("pending", snapshot.pending.count(record.terms.order_id) > 0);
+        object.insert("pending", snapshot.pending.count(record.ref) > 0);
         list.append(object);
     }
     return list;
@@ -442,9 +442,8 @@ QString neroshop::UserManager::escrowOpen(const QString& order_id) {
     try {
         const std::string option = order.at("payment_option").get<std::string>();
         if (option != "Escrow" && option != "Multisig") return "this order does not use escrow";
-        // Orders placed before signing only have the double
-        const uint64_t amount = order.contains("total_piconero") ? order.at("total_piconero").get<uint64_t>()
-            : order_seal::to_piconero(order.at("total").get<double>()).value_or(0);
+        if (!order.contains("signature")) return "this order was placed before orders were signed, escrow needs a new order";
+        const uint64_t amount = order.at("total_piconero").get<uint64_t>();
         if (amount == 0) return "the order has no total";
         const std::string seller_id = order.at("items").at(0).at("seller_id").get<std::string>();
         const EscrowMode mode = option == "Escrow" ? EscrowMode::TwoOfThree : EscrowMode::TwoOfTwo;

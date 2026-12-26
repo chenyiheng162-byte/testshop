@@ -34,7 +34,7 @@ public:
     virtual std::vector<std::string> mailbox_keys(const std::string& mailbox) = 0; // local lookup, no network
     virtual std::string get(const std::string& key) = 0; // network; empty if it could not be read
     virtual std::string key_for(const std::string& value) = 0; // the DHT key publish() uses
-    virtual std::vector<EscrowOrderInfo> lookup_order(const std::string& order_id) = 0; // every record with this id
+    virtual std::vector<EscrowOrderInfo> lookup_order(const std::string& order_id) = 0; // records signed by their customer only
     virtual std::string lookup_public_key(const std::string& user_id) = 0; // NOT authenticated
     virtual std::string now() = 0;
     virtual std::string expiration() = 0;
@@ -42,6 +42,9 @@ public:
 
 struct EscrowArbiter { std::string id, fee_address; uint64_t fee_basis_points = 50; };
 
+// An order id is public and anybody can use it again, so an escrow is named by order and buyer.
+// `ref` is what the actions below take: the order id for the user's own purchases, "order@buyer"
+// for everybody else's. A plain order id also works while only one buyer uses it.
 struct EscrowRecord {
     EscrowTerms terms;
     EscrowRole role = EscrowRole::Buyer;
@@ -49,6 +52,7 @@ struct EscrowRecord {
     EscrowSessionStatus status;
     std::string error;
     bool finished = false; // declined, stopped or paid out: not polled any more
+    std::string ref;
 };
 
 using EscrowClock = std::function<int64_t()>; // seconds
@@ -72,33 +76,38 @@ public:
     // All actions return an empty string on success, otherwise the reason
     std::string offer(const std::string& order_id, uint64_t amount, EscrowMode mode,
         const std::string& seller_id, const EscrowArbiter& arbiter, int64_t created_at); // buyer
-    std::string accept(const std::string& order_id);  // seller, then arbiter for 2-of-3
-    std::string decline(const std::string& order_id); // seller or arbiter, before accepting
-    std::string approve_release(const std::string& order_id);
-    std::string request_refund(const std::string& order_id);
-    std::string open_dispute(const std::string& order_id);
-    std::string rule_dispute(const std::string& order_id, EscrowRole winner); // arbiter
-    std::string confirm_ruling(const std::string& order_id);
-    std::string cancel_attempt(const std::string& order_id);
+    std::string accept(const std::string& ref);  // seller, then arbiter for 2-of-3
+    std::string decline(const std::string& ref); // seller or arbiter, before accepting
+    std::string approve_release(const std::string& ref);
+    std::string request_refund(const std::string& ref);
+    std::string open_dispute(const std::string& ref);
+    std::string rule_dispute(const std::string& ref, EscrowRole winner); // arbiter
+    std::string confirm_ruling(const std::string& ref);
+    std::string cancel_attempt(const std::string& ref);
     // Secret: only ever show it to the user. Not stored, not logged.
-    std::string backup_seed(const std::string& order_id, std::string& seed);
+    std::string backup_seed(const std::string& ref, std::string& seed);
     // Sends what is due and reads new messages. False if the network or a wallet failed.
     bool poll(const std::function<bool()>& interrupted = {});
     bool has_ongoing(); // anything that is still waiting for somebody
 
     std::vector<EscrowRecord> list();
-    std::optional<EscrowRecord> find(const std::string& order_id);
+    std::optional<EscrowRecord> find(const std::string& ref);
 private:
     struct Row;
-    std::optional<Row> load(const std::string& order_id);
-    std::vector<std::string> order_ids();
+    std::string ref_of(const std::string& order_id, const std::string& buyer_id) const;
+    std::string ref_of(const EscrowTerms& terms) const { return ref_of(terms.order_id, terms.buyer_id); }
+    std::vector<std::string> split(const std::string& ref); // { order id, buyer id }, empty if unknown or ambiguous
+    std::optional<Row> load(const std::string& ref);
+    std::optional<Row> row_for(const EscrowMessage& message); // the escrow a participant means
+    std::vector<std::string> refs();
     void save(const Row& row);
     void queue(const Row& row, const EscrowMessage& message, const std::string& only_recipient = "");
     void acknowledge(const Row& row, const std::string& sender, const std::string& digest);
     bool flush(const std::function<bool()>& interrupted = {});
     bool fetch(const std::function<bool()>& interrupted);
     void try_flush();
-    void set_error(const std::string& order_id, const std::string& error);
+    void set_error(const std::string& ref, const std::string& error);
+    void close(const std::string& ref); // the session, it is read from the database again when needed
     void finish(const std::vector<std::string>& keys); // handled: never read these again
     bool receive(const EscrowEnvelope& envelope, const std::vector<std::string>& keys); // false: try again later
     bool receive_offer(const EscrowEnvelope& envelope);
@@ -107,11 +116,11 @@ private:
     EscrowSessionPort& session(const Row& row);
     // Calls into the session outside of any transaction (it stores its own state), then
     // stores the messages it wants to send together with the new status
-    void drive(const std::string& order_id, const std::function<std::vector<EscrowMessage>(EscrowSessionPort&)>& action,
+    void drive(const std::string& ref, const std::function<std::vector<EscrowMessage>(EscrowSessionPort&)>& action,
         const std::vector<std::string>& seen = {}, const std::function<void()>& also = {});
     void activate_if_ready(Row& row); // negotiation is complete once everybody's key is known
-    void start_session(const std::string& order_id);
-    std::string act(const std::string& order_id, const std::function<std::vector<EscrowMessage>(EscrowSessionPort&)>& action);
+    void start_session(const std::string& ref);
+    std::string act(const std::string& ref, const std::function<std::vector<EscrowMessage>(EscrowSessionPort&)>& action);
     bool transaction(const std::function<void()>& work, std::string * error = nullptr);
     void execute(const std::string& sql, const std::vector<std::string>& args = {});
     std::vector<std::vector<std::string>> query(const std::string& sql, const std::vector<std::string>& args = {});

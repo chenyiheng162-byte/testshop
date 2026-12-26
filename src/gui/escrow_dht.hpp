@@ -43,6 +43,7 @@ private:
     std::vector<std::string> mapped_keys(const std::string& search_term, const std::string& content);
     sqlite3 * mappings = nullptr;
     order_seal::Verifier verify_order;
+    std::map<std::string, std::optional<order_seal::Parties>> known_orders; // DHT key -> what a signed order says
 };
 
 // Off unless settings.json has "experimental_escrow": true

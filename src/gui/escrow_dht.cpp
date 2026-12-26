@@ -93,14 +93,19 @@ std::vector<std::string> DhtEscrowTransport::mailbox_keys(const std::string& mai
 
 std::vector<EscrowOrderInfo> DhtEscrowTransport::lookup_order(const std::string& order_id) {
     std::vector<EscrowOrderInfo> orders;
+    if(known_orders.size() > 10000) known_orders.clear();
+    // Anybody can store records under this id. Each is downloaded and checked once, and a
+    // flood of them only takes a few seconds of every round until the right one is reached
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     for(const auto& key : mapped_keys(order_id, "order")) {
-        const auto order = nlohmann::json::parse(get(key), nullptr, false);
-        try {
-            if(!order.is_object() || order.at("id") != order_id) continue;
-            if(order_seal::check(order, verify_order) != order_seal::Status::Signed) continue; // altered, forged or old
-            orders.push_back({ order.at("customer_id").get<std::string>(), order.at("items").at(0).at("seller_id").get<std::string>(),
-                order.at("total_piconero").get<uint64_t>() });
-        } catch(const std::exception&) {} // malformed order from the network
+        auto known = known_orders.find(key);
+        if(known == known_orders.end()) {
+            if(std::chrono::steady_clock::now() > until) continue;
+            const std::string value = get(key);
+            if(value.empty() || key_for(value) != key) continue; // not there yet
+            known = known_orders.emplace(key, order_seal::read_signed(value, order_id, verify_order)).first;
+        }
+        if(known->second) orders.push_back({ known->second->customer_id, known->second->seller_id, known->second->total });
     }
     return orders;
 }

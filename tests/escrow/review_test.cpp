@@ -6,6 +6,8 @@
 #include "flow_test.cpp"
 #undef main
 
+#include "core/market/order_seal.hpp"
+
 static const uint64_t FEE = AMOUNT / 200;
 
 // Signs with `from`'s key and puts the message into `to`'s mailbox
@@ -129,10 +131,79 @@ static void bad_terms() {
     check(world.buyer().record("fair").stage == "offered", "a payout address that is the buyer's own");
 }
 
+// The order as it is on the DHT, signed by `signer`
+static std::string order_record(EscrowIdentity& signer, const std::string& id, const std::string& customer, const std::vector<std::string>& sellers = { "seller" }) {
+    json order { {"id", id}, {"metadata", "order"}, {"customer_id", customer}, {"subtotal", AMOUNT * 1e-12}, {"discount", 0.0}, {"shipping_cost", 0.0},
+        {"total", AMOUNT * 1e-12}, {"notes", "an address"}, {"items", json::array()} };
+    for(const auto& seller : sellers) order["items"].push_back({ {"seller_id", seller} });
+    const std::string error = order_seal::seal(order, keys_of("seller").first, [&](const std::string& text) { return signer.sign(text); });
+    if(!error.empty()) throw std::runtime_error(error);
+    return order.dump();
+}
+
+// Anybody can use the id of an order again: with a forged order, or with a real one of their own
+static void same_order_id() {
+    context = "same order id";
+    World world({ "buyer", "seller", "arbiter", "mallory" });
+    Party& mallory = *world.parties[3];
+    EscrowController& seller = *world.seller().escrow;
+    const std::string id = "order-1", real = id + "@buyer", other = id + "@mallory";
+    const auto store = [&](const std::string& record) { // what DhtEscrowTransport::lookup_order does
+        const auto parties = order_seal::read_signed(record, id, [&](const std::string& text, const std::string& address, const std::string& signature) {
+            return mallory.identity->verify(text, address, signature); });
+        if(parties) world.dht.orders[id].push_back({ parties->customer_id, parties->seller_id, parties->total });
+        return parties.has_value();
+    };
+    json unsigned_order = json::parse(order_record(*mallory.identity, id, "buyer"));
+    for(const char * name : { "signature", "notes_encrypted", "subtotal_piconero", "discount_piconero", "shipping_cost_piconero", "total_piconero" }) unsigned_order.erase(name);
+    check(!store(unsigned_order.dump()), "an order without a signature says nothing");
+    check(!store(order_record(*mallory.identity, id, "buyer")), "an order somebody else signed says nothing");
+    check(!store(order_record(*world.buyer().identity, "order-2", "buyer")), "nor does one with another id");
+    check(!store(order_record(*world.buyer().identity, id, "buyer", { "seller", "mallory" })), "nor one with two sellers");
+    check(!store("{") && !store("[]") && !store("{\"id\":\"order-1\"}"), "nor does junk");
+
+    // Mallory is first, with an order of her own under the same id
+    check(store(order_record(*mallory.identity, id, "mallory")), "her own order is a real one");
+    check(mallory.escrow->offer(id, AMOUNT, EscrowMode::TwoOfThree, "seller", mallory.trusted, 1).empty(), "her offer");
+    seller.poll();
+    check(world.seller().record(id).terms.buyer_id == "mallory", "is offered");
+    check(world.buyer().escrow->offer(id, AMOUNT, EscrowMode::TwoOfThree, "seller", mallory.trusted, 1).empty(), "the buyer's offer");
+    seller.poll();
+    check(!seller.find(real), "waits for the order");
+    check(store(order_record(*world.buyer().identity, id, "buyer")), "which arrives last");
+    rounds(world, 1);
+    check(seller.find(real) && seller.find(real)->stage == "offered", "and is offered too");
+    check(seller.list().size() == 2, "both are shown");
+    check(!seller.find(id) && !seller.accept(id).empty(), "the id alone could mean either");
+
+    // The same seller and arbiter in both escrows at once: nothing gets mixed up
+    for(const auto& ref : { real, other }) check(seller.accept(ref).empty(), "accept " + ref);
+    rounds(world, 2);
+    for(const auto& ref : { real, other }) check(world.arbiter().escrow->accept(ref).empty(), "join " + ref);
+    rounds(world);
+    std::set<std::string> addresses;
+    for(Party * party : { &world.buyer(), &mallory }) {
+        const std::string address = party->record(id).status.address;
+        check(!address.empty() && address == party->escrow->find(id)->status.address, "an address for " + party->file);
+        check(seller.find(id + "@" + party->identity->id())->status.address == address, "the same for the seller");
+        addresses.insert(address);
+        world.chain.deposit(address, AMOUNT);
+    }
+    check(addresses.size() == 2, "two wallets");
+    rounds(world, 3);
+    check(world.buyer().escrow->approve_release(id).empty(), "the buyer releases");
+    check(seller.request_refund(other).empty(), "Mallory is refunded");
+    rounds(world, 12);
+    check(world.chain.paid == std::map<std::string, uint64_t> { { "payout-seller", AMOUNT - world.chain.fee }, { "payout-mallory", AMOUNT - world.chain.fee } }, "each escrow paid the right party");
+    for(auto& party : world.parties) for(const auto& r : party->escrow->list()) check(r.finished && r.status.alarm.empty() && r.error.empty(), party->file + ": " + r.ref + " " + r.status.alarm + r.error);
+    check(!world.chain.nonce_reused(), "no nonce was used twice");
+}
+
 int main() {
     std::cout << std::unitbuf;
     second_accept();
     bad_terms();
+    same_order_id();
     std::cout << checks << " checks, " << failures << " failed\n";
     return failures ? 1 : 0;
 }

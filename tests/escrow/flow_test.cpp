@@ -77,18 +77,19 @@ struct World {
     std::map<std::string, std::unique_ptr<Wallet>> disk; // wallet files
     std::vector<std::unique_ptr<Party>> parties;
 
-    World() {
+    explicit World(const std::vector<std::string>& names = { "buyer", "seller", "arbiter" }) {
         const EscrowArbiter market { "arbiter", "payout-arbiter", 50 };
-        for(const std::string name : { "buyer", "seller", "arbiter" }) {
+        for(const std::string& name : names) {
             const size_t index = parties.size();
             EscrowWalletSource source;
             source.open = [this, name, index](const EscrowTerms& terms, EscrowRole, bool is_new) -> std::unique_ptr<MultisigWallet> {
                 Party& p = *parties.at(index);
-                auto& wallet = disk[name + "-" + escrow_negotiation_hash(terms).substr(0, 8)];
+                const std::string file = name + "-" + escrow_negotiation_hash(terms).substr(0, 8);
+                auto& wallet = disk[file];
                 if(!wallet) {
                     if(!is_new) throw EscrowError("escrow_wallet_file_missing");
                     if(!p.power.on()) throw std::runtime_error("power cut");
-                    wallet = std::make_unique<Wallet>(chain, name + "-" + terms.order_id, p.power, p.database, p.transport.stored_first);
+                    wallet = std::make_unique<Wallet>(chain, file, p.power, p.database, p.transport.stored_first);
                 }
                 wallet->reload();
                 return std::make_unique<Handle>(*wallet, open_wallets);

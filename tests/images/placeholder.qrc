@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/assets/images">
+        <file alias="image_gallery.png">../../assets/images/image_gallery.png</file>
+    </qresource>
+</RCC>

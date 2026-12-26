@@ -16,10 +16,15 @@ Image {
     fillMode: Image.PreserveAspectFit
     mipmap: true
 
-    Image {
+    Rectangle {
         visible: view.status !== Image.Ready
         anchors.fill: parent
-        fillMode: Image.PreserveAspectFit
-        source: "qrc:/assets/images/image_gallery.png"
+        color: "#808080" // the icon is white, and so are many of the tiles behind it
+        Image {
+            anchors.fill: parent
+            anchors.margins: parent.width / 8
+            fillMode: Image.PreserveAspectFit
+            source: "qrc:/assets/images/image_gallery.png"
+        }
     }
 }

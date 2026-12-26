@@ -32,6 +32,11 @@ if(IMAGE_TEST_QT)
         ${ROOT}/src/gui/image_provider.cpp)
     target_link_libraries(provider_test PRIVATE image_protocol Qt5::Quick Qt5::Qml)
     add_test(NAME provider COMMAND provider_test)
+    qt5_add_resources(placeholder_res placeholder.qrc)
+    add_executable(placeholder_test ../image_placeholder_qt.cpp ${placeholder_res})
+    target_compile_definitions(placeholder_test PRIVATE LISTING_IMAGE="${ROOT}/qml/components/ListingImage.qml")
+    target_link_libraries(placeholder_test PRIVATE Qt5::Quick)
+    add_test(NAME placeholder COMMAND placeholder_test)
     add_executable(model_test ../image_model_qt.cpp
         ${ROOT}/src/core/network/image_stream.cpp
         ${ROOT}/src/gui/image_loader.cpp

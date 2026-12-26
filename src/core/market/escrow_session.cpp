@@ -631,6 +631,11 @@ bool EscrowSession::settled_by_peer() {
             : static_cast<EscrowRole>(state.ruled_for);
         const Slot * done = got(type_of(path, "done"), winner);
         if(!done || done->round != tx->round) continue;
+        if(state.attempt.path != path) { // not the attempt we were in: that one can never be paid now
+            state.attempt = Attempt();
+            state.attempt.path = path;
+            state.attempt.winner = winner;
+        }
         settle(path, winner, parse_done(done->payload));
         return true;
     }

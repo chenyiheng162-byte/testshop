@@ -98,7 +98,7 @@ Page {
     }
     function run(reason) {
         escrowMessage = reason
-        refresh()
+        escrows = escrowEnabled ? User.getEscrows() : [] // the orders did not change, reading them blocks on the network
     }
 
     // Buttons are enabled only where EscrowSession can act (see EscrowPhase). The address is no

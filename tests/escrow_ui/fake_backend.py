@@ -26,6 +26,7 @@ class User(QObject):
         super().__init__()
         self.orders, self.escrows = list(orders), list(escrows)
         self.enabled, self.failure = enabled, failure
+        self.order_reads = 0  # each one asks the network for every sale
         self.calls = []  # every state-changing call made by the page
 
     @pyqtProperty(bool, constant=True)
@@ -42,6 +43,7 @@ class User(QObject):
 
     @pyqtSlot(result="QVariantList")
     def getOrders(self):
+        self.order_reads += 1
         return self.orders
 
     @pyqtSlot(result="QVariantList")

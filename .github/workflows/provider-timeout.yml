@@ -58,7 +58,7 @@ jobs:
           for v in before after; do
             git checkout -q -f --detach $BASE
             for p in $P370 $P371 $P375; do git merge -q --no-edit $p; done
-            if [ $v = after ]; then git apply --3way --verbose ../ci/lab/provider.patch; python3 ../ci/test/run.py . /tmp/unit-after; else ! python3 ../ci/test/run.py . /tmp/unit-before; fi
+            if [ $v = after ]; then git apply --3way --verbose ../ci/lab/provider.patch; python3 ../ci/test/run.py . /tmp/unit-after; elif python3 ../ci/test/run.py . /tmp/unit-before; then echo "the test should fail without the change"; exit 1; fi
             echo "== $v tree $(git rev-parse HEAD^{tree})"; git diff --stat $BASE
             (cd build && cmake .. -DNEROSHOP_BUILD_GUI=OFF -DNEROSHOP_BUILD_TESTS=OFF > cmake.log 2>&1 || { tail -30 cmake.log; exit 1; }
              make -j4 neroshopd > make.log 2>&1 || { grep -n 'error' make.log | head -30; tail -30 make.log; exit 1; })

@@ -219,6 +219,22 @@ ListingsLoader * ListingsLoader::instance() {
 
 //-----------------------------------------------------------------------------
 
+quint64 ListingsLoader::loadFresh(const QString& key) {
+    return loader.loadFresh(key.toStdString(),
+        [this](uint64_t ticket, const std::string& key, const std::string& value, ValueLoader::Result result) {
+            emit freshLoaded(ticket, QString::fromStdString(key), QByteArray::fromStdString(value),
+                             result == ValueLoader::Result::NotFound);
+        });
+}
+
+//-----------------------------------------------------------------------------
+
+void ListingsLoader::cancelFresh(quint64 ticket) {
+    loader.cancelFresh(ticket);
+}
+
+//-----------------------------------------------------------------------------
+
 QByteArray ListingsLoader::load(const QString& key) {
     return QByteArray::fromStdString(loader.load(key.toStdString()));
 }

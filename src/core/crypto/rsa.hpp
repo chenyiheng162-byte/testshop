@@ -11,6 +11,7 @@ namespace neroshop {
 namespace crypto {
     EVP_PKEY * rsa_generate_keys_get();
     bool rsa_generate_keys(std::string public_key_filename = "public.pem", std::string private_key_filename = "private.pem");
+    std::pair<std::string, std::string> rsa_load_or_create_keys(const std::string& public_file, const std::string& private_file, bool *generation_failed = nullptr);
     bool rsa_generate_keys_ex(); // requires openssl 3.0 // the _ex suffix is for extended versions of existing functions
     
     bool rsa_save_public_key(const EVP_PKEY * pkey, std::string filename = "public.pem");

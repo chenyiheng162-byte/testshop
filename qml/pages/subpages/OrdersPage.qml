@@ -221,7 +221,7 @@ Page {
                     visible: !!modelData.pay_amount
                     color: ordersPage.textColor
                     text: !visible ? "" : modelData.role === "buyer"
-                        ? qsTr("Direct payment without any protection. Send exactly %1 XMR, once, to the seller's address. neroshop does not track this payment:").arg(modelData.pay_amount)
+                        ? qsTr("Direct payment without any protection. Send exactly %1 XMR, once, to the seller's address. neroshop does not track this payment and cannot tell whether the seller has the order yet, so ask the seller before you pay:").arg(modelData.pay_amount)
                         : qsTr("Direct payment. The buyer sends %1 XMR to your main address. neroshop does not track this payment, so check your wallet before you ship.").arg(modelData.pay_amount)
                 }
                 TextEdit {

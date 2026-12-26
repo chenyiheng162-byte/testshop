@@ -22,7 +22,21 @@ struct EscrowSnapshot {
 };
 
 struct EscrowSchedule {
-    std::chrono::milliseconds active{20000}, idle{120000}, retry{1000}, retry_max{300000};
+    std::chrono::milliseconds active{20000}, idle{20000}, retry{1000}, retry_max{300000}, soon{2000};
+};
+
+// How long to wait for the next poll. Looking into the mailbox is a local lookup, the daemon is told
+// about new messages, so a short wait costs no DHT request. After something was sent or received the
+// answer is expected `soon`; then the wait grows to `active`, or `idle` without an order under way.
+class EscrowPace {
+public:
+    explicit EscrowPace(const EscrowSchedule& schedule) : schedule(schedule), retry(schedule.retry) {}
+    std::chrono::milliseconds after_poll(bool ok, EscrowController& controller);
+    std::chrono::milliseconds after_failure();
+private:
+    EscrowSchedule schedule;
+    std::chrono::milliseconds retry, quiet{0}; // quiet: waited since something happened
+    uint64_t activity = 0;
 };
 
 class EscrowWorker {

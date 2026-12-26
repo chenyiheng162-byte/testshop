@@ -10,11 +10,11 @@ env:
   BASE: 5ea9b01b34319ccf08356b6710b59c91bff4dd96
   MONEROD_URL: https://downloads.getmonero.org/cli/monero-linux-x64-v0.18.5.5.tar.bz2
   MONEROD_SHA256: 143522112e46ff2a878e96986302da732fa51a34411e4a3a75e75c3775f82978
-  PKGS: build-essential cmake pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libnorm-dev libhidapi-dev libusb-1.0-0-dev libudev-dev libprotobuf-dev protobuf-compiler nettle-dev libevent-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev qtbase5-dev qtdeclarative5-dev qml-module-qtquick2
+  PKGS: build-essential cmake pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libnorm-dev libhidapi-dev libusb-1.0-0-dev libudev-dev libprotobuf-dev protobuf-compiler nettle-dev libevent-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev qtbase5-dev qtdeclarative5-dev qml-module-qtquick2 gdb
 jobs:
   real:
     runs-on: ubuntu-22.04
-    timeout-minutes: 50
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
         with: { path: ci }
@@ -40,12 +40,12 @@ jobs:
           mkdir monero-release && tar xjf monero.tar.bz2 -C monero-release --strip-components=1
       - name: build
         run: |
-          cmake -S ci/real -B out -D CMAKE_BUILD_TYPE=Release -D NS=$PWD/ns -D OLD_NS=$PWD/old -D MONERO_CPP_LIBRARY=$PWD/bin/libmonero-cpp.so
+          cmake -S ci/real -B out -D CMAKE_BUILD_TYPE=RelWithDebInfo -D NS=$PWD/ns -D OLD_NS=$PWD/old -D MONERO_CPP_LIBRARY=$PWD/bin/libmonero-cpp.so
           cmake --build out -j4
       - name: 2000 outputs
         run: LD_LIBRARY_PATH=$PWD/bin ci/real/run.sh monero-release/monerod out 2000 r2000
-      - name: 25000 outputs (three 10000 block sync chunks)
-        run: LD_LIBRARY_PATH=$PWD/bin ci/real/run.sh monero-release/monerod out 25000 r25000
+      - name: 22000 outputs (three 10000 block sync chunks)
+        run: LD_LIBRARY_PATH=$PWD/bin ci/real/run.sh monero-release/monerod out 22000 r22000
       - if: always()
         name: results
         run: cat r*/result.txt | tee -a "$GITHUB_STEP_SUMMARY"

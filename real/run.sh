@@ -10,7 +10,14 @@ daemon=$!
 trap 'kill "$daemon" 2>/dev/null || true; wait "$daemon" 2>/dev/null || true' EXIT
 for _ in $(seq 60); do curl -fs --noproxy '*' "http://127.0.0.1:$port/get_height" > /dev/null && break; sleep 1; done
 export QT_QPA_PLATFORM=offscreen
-r() { timeout 1500 "$@" 2>"$out/stderr.txt" | grep --line-buffered '^RESULT' | tee -a "$out/result.txt" || { echo "RESULT FAILED: $*" | tee -a "$out/result.txt"; tail -n 20 "$out/stderr.txt"; exit 1; }; }
+r() {
+    local status=0
+    timeout 1500 "$@" 2>"$out/stderr.txt" | grep --line-buffered '^RESULT' | tee -a "$out/result.txt" || status=$?
+    [ "$status" = 0 ] && return 0
+    echo "RESULT FAILED ($status): $*" | tee -a "$out/result.txt"; tail -n 20 "$out/stderr.txt"
+    timeout 600 gdb -batch -ex run -ex 'thread apply all bt 25' --args "$@" 2>&1 | grep -v '^\[' | tail -n 150
+    exit 1
+}
 start=$(date +%s)
 r "$bin/real_new" mine "http://127.0.0.1:$port" "$out/seed" "$blocks"
 echo "mining took $(($(date +%s) - start)) s"

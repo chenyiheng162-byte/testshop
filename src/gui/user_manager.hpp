@@ -65,7 +65,8 @@ public:
     Q_INVOKABLE QVariantList getOrders() const; // own purchases and incoming sales
 
     // Experimental escrow. The action methods return an empty string or the reason for the failure
-    Q_INVOKABLE bool isEscrowEnabled() const;
+    Q_INVOKABLE bool isEscrowEnabled() const; // new escrows can be opened
+    Q_INVOKABLE bool isEscrowActive() const;  // enabled, or escrows from before have to be finished
     // These never wait for the network: they read the worker's snapshot or queue a job
     Q_INVOKABLE QVariantList getEscrows() const;
     Q_INVOKABLE bool isEscrowPending(const QString& order_id) const;

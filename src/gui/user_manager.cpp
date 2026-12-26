@@ -338,15 +338,18 @@ QVariantList neroshop::UserManager::getOrders() const {
 //----------------------------------------------------------------
 void neroshop::UserManager::startEscrow() {
     stopEscrow(); // another account may have logged in
-    if (!isEscrowEnabled()) return;
+    if (!_user) return;
     try {
+        // Switched off or with a broken settings file, escrows that exist still have to be finished
+        const std::string path = neroshop::get_default_database_path() + "/escrow.db"; // its own file and connection
+        const bool enabled = experimental_escrow_enabled();
+        if (!enabled && !has_stored_escrows(path, _user->get_id())) return;
         auto identity = std::make_shared<UserEscrowIdentity>(*_user);
         const EscrowArbiter arbiter = configured_escrow_arbiter();
-        const std::string path = neroshop::get_default_database_path() + "/escrow.db"; // its own file and connection
         const monero::monero_wallet_full * wallet = _user->get_wallet()->get_monero_wallet();
         if(!wallet) throw std::runtime_error("no wallet is open");
         const EscrowSessionFactory sessions = default_escrow_session_factory(*wallet, neroshop::get_default_config_path() + "/escrow");
-        const auto build = [identity, arbiter, path, sessions]() -> std::shared_ptr<EscrowController> {
+        const auto build = [identity, arbiter, path, sessions, enabled]() -> std::shared_ptr<EscrowController> {
             struct State {
                 std::shared_ptr<UserEscrowIdentity> identity;
                 DhtEscrowTransport transport;
@@ -361,7 +364,7 @@ void neroshop::UserManager::startEscrow() {
             });
             if(sqlite3_open(path.c_str(), &state->database) != SQLITE_OK) throw std::runtime_error("cannot open the escrow database");
             state->controller = std::make_unique<EscrowController>(state->database, *state->identity, state->transport,
-                sessions, true, arbiter);
+                sessions, enabled, arbiter);
             return std::shared_ptr<EscrowController>(state, state->controller.get());
         };
         escrow_worker = std::make_unique<EscrowWorker>(build, [this] {
@@ -378,6 +381,10 @@ void neroshop::UserManager::stopEscrow() {
 //----------------------------------------------------------------
 bool neroshop::UserManager::isEscrowEnabled() const {
     return _user && experimental_escrow_enabled();
+}
+//----------------------------------------------------------------
+bool neroshop::UserManager::isEscrowActive() const {
+    return static_cast<bool>(escrow_worker);
 }
 //----------------------------------------------------------------
 QVariantList neroshop::UserManager::getEscrows() const {

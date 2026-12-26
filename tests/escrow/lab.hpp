@@ -119,6 +119,7 @@ struct Party {
     EscrowSessionFactory factory;
     EscrowArbiter trusted;
     EscrowLimits limits;
+    bool enabled = true;
     std::unique_ptr<EscrowController> escrow;
     int restarts = 0;
 
@@ -136,7 +137,7 @@ struct Party {
     void start() {
         if(sqlite3_open(file.c_str(), &database) != SQLITE_OK) throw std::runtime_error("cannot open the database");
         sqlite3_commit_hook(database, [](void * power) { return static_cast<Power *>(power)->on() ? 0 : 1; }, &power);
-        escrow = std::make_unique<EscrowController>(database, *identity, transport, factory, true, trusted, [] { return now; }, limits);
+        escrow = std::make_unique<EscrowController>(database, *identity, transport, factory, enabled, trusted, [] { return now; }, limits);
         sqlite3_stmt * statement = nullptr; // the controller must ask for a real write to the disk...
         sqlite3_prepare_v2(database, "PRAGMA synchronous;", -1, &statement, nullptr);
         if(sqlite3_step(statement) != SQLITE_ROW || sqlite3_column_int(statement, 0) != 3) throw std::runtime_error("commits may get lost");

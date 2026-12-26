@@ -9,6 +9,9 @@
 #include "core/market/order_seal.hpp"
 #include "core/wallet/monero/signature.hpp"
 
+#include <filesystem>
+#include <fstream>
+
 static const uint64_t FEE = AMOUNT / 200;
 
 // Signs with `from`'s key and puts the message into `to`'s mailbox
@@ -425,6 +428,50 @@ static void signature_kinds() {
     check(!is_spend_key_signature(Result {}), "not a signature");
 }
 
+// The user turns escrow off, or the settings file is damaged, while money is in escrow
+static void switched_off() {
+    for(const Case& test : cases) {
+        context = std::string("switched off, ") + test.name;
+        World world;
+        Order order = funded(world, test.mode);
+        order.goal = test.goal;
+        for(auto& party : world.parties) { party->enabled = false; party->restart(); }
+        check(world.buyer().escrow->list().size() == 1 && world.buyer().escrow->has_ongoing(), "it is still shown");
+        const std::string problem = world.play(order);
+        check(problem.empty(), problem);
+        if(problem.empty()) world.check_money(test.goal);
+    }
+    context = "switched off, new escrows";
+    World world;
+    Party& buyer = world.buyer(), & seller = world.seller();
+    const auto offer = [&](const std::string& id) {
+        world.dht.orders[id] = { { "buyer", "seller", AMOUNT } };
+        return buyer.escrow->offer(id, AMOUNT, EscrowMode::TwoOfTwo, "seller", buyer.trusted, 1);
+    };
+    check(offer("o1").empty() && offer("o2").empty(), "two offers");
+    rounds(world, 1);
+    seller.enabled = false; seller.restart();
+    check(!seller.escrow->accept("o1").empty() && seller.record("o1").stage == "offered", "no new one is accepted");
+    check(seller.escrow->decline("o2").empty(), "but declined");
+    check(offer("o3").empty(), "a third offer");
+    rounds(world, 2);
+    check(seller.record("o3").stage.empty(), "is not taken in");
+    buyer.enabled = false; buyer.restart();
+    check(!offer("o4").empty() && buyer.record("o4").stage.empty(), "none is opened");
+    seller.enabled = true; seller.restart();
+    rounds(world, 2);
+    check(seller.record("o3").stage == "offered", "switched on again, it is there");
+
+    const std::string path = "escrow-review-stored.sqlite3";
+    std::remove(path.c_str());
+    check(!has_stored_escrows(path, "buyer"), "no file");
+    check(!std::filesystem::exists(path), "and none is made");
+    check(has_stored_escrows(buyer.file, "buyer") && !has_stored_escrows(buyer.file, "somebody"), "only for the user who has some");
+    std::ofstream(path) << std::string(5000, 'x');
+    check(has_stored_escrows(path, "buyer"), "a damaged file is not taken for an empty one");
+    std::remove(path.c_str());
+}
+
 int main() {
     std::cout << std::unitbuf;
     second_accept();
@@ -435,6 +482,7 @@ int main() {
     flood();
     long_absence();
     signature_kinds();
+    switched_off();
     std::cout << checks << " checks, " << failures << " failed\n";
     return failures ? 1 : 0;
 }

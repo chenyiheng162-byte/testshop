@@ -80,7 +80,9 @@ public:
         EscrowSessionFactory factory, bool enabled, const EscrowArbiter& trusted_arbiter = {},
         EscrowClock clock = {}, const EscrowLimits& limits = {});
 
-    bool available() const; // switched on and a session implementation is linked in
+    // Switched on and a session implementation is linked in. Switched off, nothing new can be opened or
+    // accepted, but escrows that exist go on: there may be money in them.
+    bool available() const;
 
     // All actions return an empty string on success, otherwise the reason.
     // Offering again with the same terms sends the offer once more.
@@ -153,5 +155,8 @@ private:
     std::map<std::string, std::pair<int64_t, int64_t>> missing; // key -> (retry at, delay)
     std::map<std::string, std::unique_ptr<EscrowSessionPort>> sessions;
 };
+
+// Whether this user has escrows in the database file. Does not create it. True if in doubt.
+bool has_stored_escrows(const std::string& path, const std::string& user_id);
 
 }

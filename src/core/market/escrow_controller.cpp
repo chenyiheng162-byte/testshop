@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <ctime>
+#include <filesystem>
 #include <stdexcept>
 
 namespace neroshop {
@@ -66,6 +67,20 @@ EscrowController::EscrowController(sqlite3 * database, EscrowIdentity& identity,
 }
 
 bool EscrowController::available() const { return enabled && static_cast<bool>(factory); }
+
+bool has_stored_escrows(const std::string& path, const std::string& user_id) {
+    std::error_code error;
+    if(!std::filesystem::exists(path, error)) return static_cast<bool>(error);
+    sqlite3 * database = nullptr;
+    sqlite3_stmt * statement = nullptr;
+    int code = sqlite3_open_v2(path.c_str(), &database, SQLITE_OPEN_READONLY, nullptr);
+    if(code == SQLITE_OK) code = sqlite3_prepare_v2(database, "SELECT 1 FROM escrow_session WHERE user_id = ?1 LIMIT 1;", -1, &statement, nullptr);
+    if(code == SQLITE_OK) code = sqlite3_bind_text(statement, 1, user_id.data(), user_id.size(), SQLITE_TRANSIENT);
+    if(code == SQLITE_OK) code = sqlite3_step(statement);
+    sqlite3_finalize(statement);
+    sqlite3_close(database);
+    return code != SQLITE_DONE;
+}
 
 std::vector<std::vector<std::string>> EscrowController::query(const std::string& sql, const std::vector<std::string>& args) {
     sqlite3_stmt * raw = nullptr;
@@ -498,7 +513,7 @@ std::string EscrowController::accept(const std::string& ref) {
 }
 
 std::string EscrowController::decline(const std::string& ref) {
-    if(!available()) return "escrow is switched off or not available in this build";
+    if(!factory) return "escrow is not available in this build";
     std::string error;
     transaction([&] {
         auto row = load(ref);
@@ -526,7 +541,7 @@ void EscrowController::start_session(const std::string& ref) {
 }
 
 std::string EscrowController::act(const std::string& ref, const std::function<std::vector<EscrowMessage>(EscrowSessionPort&)>& action) {
-    if(!available()) return "escrow is switched off or not available in this build";
+    if(!factory) return "escrow is not available in this build";
     try {
         start_session(ref);
         drive(ref, action);
@@ -560,7 +575,7 @@ std::string EscrowController::cancel_attempt(const std::string& ref) {
 }
 
 std::string EscrowController::backup_seed(const std::string& ref, std::string& seed) {
-    if(!available()) return "escrow is switched off or not available in this build";
+    if(!factory) return "escrow is not available in this build";
     try {
         const auto row = load(ref);
         if(!row || row->stage != "active" || row->finished() || row->address.empty()) return "there is no escrow wallet to back up";
@@ -583,7 +598,7 @@ bool EscrowController::receive_offer(const EscrowEnvelope& e) {
     const auto orders = transport.lookup_order(terms.order_id);
     if(std::none_of(orders.begin(), orders.end(), [&](const EscrowOrderInfo& order) {
         return order.customer_id == terms.buyer_id && order.seller_id == terms.seller_id && order.total == terms.amount; })) return false;
-    if(!room_for_offer(terms)) return false;
+    if(!enabled || !room_for_offer(terms)) return false;
     Row row;
     row.terms = terms;
     row.role = EscrowRole::Seller;
@@ -612,7 +627,7 @@ bool EscrowController::receive_accept(const EscrowEnvelope& e) {
     auto row = load(terms.order_id + "@" + terms.buyer_id);
     if(!row) {
         if(terms.mode != EscrowMode::TwoOfThree || terms.arbiter_id != identity.id() || !usable_key(offer.sender_key)) return true;
-        if(!room_for_offer(terms)) return false;
+        if(!enabled || !room_for_offer(terms)) return false;
         Row joined;
         joined.terms = terms;
         joined.role = EscrowRole::Arbiter;
@@ -756,7 +771,7 @@ bool EscrowController::fetch(const std::function<bool()>& interrupted) {
 }
 
 bool EscrowController::poll(const std::function<bool()>& interrupted) {
-    if(!available()) return true;
+    if(!factory) return true;
     const std::string now = std::to_string(clock()), old = std::to_string(clock() - limits.message_ttl);
     renew();
     transaction([&] {

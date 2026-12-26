@@ -21,6 +21,6 @@ for failure in ("", "not sent"):
     page = Page(CHECKOUT, (1024, 600), failure=failure)
     page.click("Place order")
     assert page.user.calls, "no order was placed"
-    assert page.shows("The order was not placed") == bool(failure), "a failed order is not reported"
+    assert page.shows("Not everything was ordered") == bool(failure), "a failed order is not reported"
     page.close()
 print("clicks_test: ok")

@@ -23,6 +23,7 @@ jobs:
             qml-module-qtquick-controls2 qml-module-qtquick-templates2 qml-module-qtquick-layouts \
             qml-module-qtgraphicaleffects fonts-dejavu-core
       - run: /usr/bin/python3 tests/escrow_ui/render.py --out screenshots
+      - run: cd tests/escrow_ui && QT_QPA_PLATFORM=offscreen /usr/bin/python3 settings_test.py && QT_QPA_PLATFORM=offscreen /usr/bin/python3 clicks_test.py
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: escrow-ui-screenshots, path: screenshots, if-no-files-found: error }

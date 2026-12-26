@@ -81,7 +81,7 @@ Page {
 			Layout.fillWidth: true
 			wrapMode: Text.Wrap
 			color: "#e05050"
-			text: qsTr("The order was not placed, your cart is unchanged. The log says why.")
+			text: qsTr("Not everything was ordered. What is missing is still in your cart, the log says why. Look at your orders before you try again.")
 		}
 	}
 }

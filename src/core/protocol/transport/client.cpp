@@ -296,7 +296,7 @@ void Client::request(const std::string& method, const std::vector<std::pair<std:
 //-----------------------------------------------------------------------------
 
 void Client::put(const std::string& key, const std::string& value, std::vector<uint8_t>& reply) {
-    request("put", {{"key", key}, {"value", value}}, reply, 60000);
+    request("put", {{"key", key}, {"value", value}}, reply, 60000, write_timeout);
 }
 
 //-----------------------------------------------------------------------------
@@ -320,13 +320,13 @@ void Client::get(const std::string& key, std::vector<uint8_t>& reply, int timeou
 //-----------------------------------------------------------------------------
 
 void Client::set(const std::string& key, const std::string& value, std::vector<uint8_t>& reply) {
-    request("set", {{"key", key}, {"value", value}}, reply, 60000);
+    request("set", {{"key", key}, {"value", value}}, reply, 60000, write_timeout);
 }
 
 //-----------------------------------------------------------------------------
 
 void Client::remove(const std::string& key, std::vector<uint8_t>& reply) {
-    request("remove", {{"key", key}}, reply, 60000);
+    request("remove", {{"key", key}}, reply, 60000, write_timeout);
 }
 
 //-----------------------------------------------------------------------------

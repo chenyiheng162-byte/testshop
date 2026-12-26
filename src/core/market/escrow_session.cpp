@@ -1161,8 +1161,12 @@ EscrowStatus EscrowSession::status() const {
         can_stall = false;
     } else if(!state.outcome.empty() || (!observed.empty() && (a.step != Step::NeedSubmit || state.last_error == "submit"))) {
         s.phase = EscrowPhase::Settled;
-        if(state.outcome.empty()) { s.outcome = observed; s.text = "Settled, as reported by the other participants"; }
-        else if(is_opener() || state.final) s.text = "Settled";
+        if(state.outcome.empty()) {
+            s.outcome = observed;
+            s.text = only_a_claim ? "One participant reports a payout. This wallet has not verified it."
+                : "Settled, as reported by the other participants. This wallet does not track confirmations.";
+        } else if(is_opener()) s.text = "Settled locally. The recipient reports submitting the payout. This wallet does not track confirmations.";
+        else if(state.final) s.text = "Settled on chain";
         else s.text = "Paid out, waiting for 10 confirmations";
         s.finished = state.outcome.empty() ? a.step != Step::NeedSubmit && !only_a_claim : is_opener() || state.final; // keep trying to send ours
         s.deposit_address.clear();

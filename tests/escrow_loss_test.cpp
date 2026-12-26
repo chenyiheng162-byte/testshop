@@ -365,9 +365,23 @@ static void L17_settled_before_it_is_confirmed() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund(); w.release();
     SAFE(says(w.status(S), "confirm")); // only relayed so far
+    SAFE(says(w.status(B), "recipient reports") && says(w.status(B), "does not track confirmations"));
     w.chain.confirmed = true;
     w.poll();
     SAFE(w.status(S).phase == EscrowPhase::Settled && !says(w.status(S), "confirm"));
+    SAFE(says(w.status(S), "Settled on chain"));
+    // A "done" message can arrive before a refund drops out of the pool.
+    for(EscrowMode mode : { EscrowMode::TwoOfTwo, EscrowMode::TwoOfThree }) {
+        World refund(mode);
+        refund.start(); refund.fund(); refund.refund();
+        refund.chain.coins[refund.at(B).wallet->address()] = { { amount, false } };
+        refund.chain.paid.clear(); refund.chain.relayed.clear();
+        refund.chain.min_fee = 2 * refund.chain.fee;
+        refund.settle_down();
+        SAFE(refund.chain.paid["buyer-refund"] == 0 && says(refund.status(B), "not been paid"));
+        SAFE(says(refund.status(S), "recipient reports") && says(refund.status(S), "does not track confirmations"));
+        if(mode == EscrowMode::TwoOfThree) SAFE(says(refund.status(A), "reported by the other participants"));
+    }
 }
 static void L18_relayed_payout_is_replaced() {
     World w(EscrowMode::TwoOfTwo);

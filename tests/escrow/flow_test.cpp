@@ -164,6 +164,16 @@ static bool play_once(const Case& test, int party, int cut_at, std::vector<int> 
     Order order = world.order("order-1", test.mode, test.goal);
     const std::string problem = world.play(order);
     check(problem.empty(), problem);
+    if(party < 0 && problem.empty()) {
+        const char * outcome = test.goal == Goal::Release ? "Release to the seller" :
+            test.goal == Goal::Refund ? "Refund to the buyer" :
+            test.goal == Goal::RuleForBuyer ? "Ruling for the buyer" : "Ruling for the seller";
+        for(const auto& p : world.parties) {
+            if(p.get() == &world.arbiter() && test.mode == EscrowMode::TwoOfTwo) continue;
+            const auto shown = p->record(order.id).status.state;
+            check(contains(shown, outcome), p->file + " should show " + outcome + ", saw " + shown);
+        }
+    }
     if(problem.empty()) world.check_money(test.goal, test.mode);
     if(events) for(size_t i = 0; i < before.size(); ++i) events->push_back(world.parties[i]->power.events - before[i]);
     if(party < 0) std::cout << "  " << test.name << ": " << order.rounds << " rounds, " << world.dht.values.size() << " DHT values\n";

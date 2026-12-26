@@ -38,7 +38,7 @@ void EscrowWorker::publish(EscrowController& controller) {
     std::vector<EscrowRecord> records = controller.list();
     std::string print;
     for(const auto& r : records) {
-        for(const std::string& field : { r.terms.order_id, r.stage, r.status.state, r.status.address, r.status.alarm,
+        for(const std::string& field : { r.ref, r.stage, r.status.state, r.status.address, r.status.alarm,
             r.status.notice, r.status.phase, r.error }) print += std::to_string(field.size()) + ":" + field;
         print += r.status.needs_confirmation ? '1' : '0';
         print += r.finished ? '1' : '0';
@@ -62,23 +62,25 @@ void EscrowWorker::run() {
         std::lock_guard<std::mutex> lock(mutex);
         return !actions.empty();
     };
-    while(!stopping) {
+    for(;;) {
         std::pair<std::string, Action> action;
         {
             std::unique_lock<std::mutex> lock(mutex);
             wake.wait_until(lock, next_poll, [this] { return stopping || !actions.empty(); });
-            if(stopping) break;
-            if(!actions.empty()) {
+            if(!actions.empty()) { // also when stopping: the user was told that these are being processed
                 action = std::move(actions.front());
                 actions.pop_front();
-            }
+            } else if(stopping) break;
         }
         bool ok = false;
         std::string error;
         try {
             if(!controller) {
                 controller = build();
-                if(controller) publish(*controller);
+                if(controller) {
+                    controller->set_interrupt([this] { return stopping.load(); });
+                    publish(*controller);
+                }
             }
             if(!controller) throw std::runtime_error("escrow is not ready");
             if(action.second) {

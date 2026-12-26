@@ -24,7 +24,7 @@ from PyQt5.QtTest import QTest
 
 sys.path.insert(0, str(Path(__file__).parent))
 from fake_backend import Settings, User
-from scenarios import ENABLED, MONEY_BUTTONS, SCENARIOS
+from scenarios import ADDRESS, ENABLED, MONEY_BUTTONS, SCENARIOS
 
 ROOT = Path(__file__).resolve().parents[2]
 ORDERS = ROOT / "qml/pages/subpages/OrdersPage.qml"
@@ -91,6 +91,9 @@ class Page:
                 return item
         return None
 
+    def shows(self, text):
+        return any(text in item.property("text") for item in self.items() if isinstance(item.property("text"), str))
+
     def click(self, text):
         item = self.button(text)
         if item is None:
@@ -141,6 +144,10 @@ def check(report):
         if name.startswith("orders_") and name[7:9] in ENABLED:
             enabled = sorted(text for text, on in result["buttons"] if on and text in MONEY_BUTTONS)
             expect(enabled == sorted(ENABLED[name[7:9]]), "%s: enabled %s" % (name, enabled))
+        if "address_before" in result:
+            expect(not result["address_before"], name + ": address shown before the backup")
+            expect(result["address_after"], name + ": no address after the backup")
+            expect(result["asked_to_pay"] == result["should_pay"], name + ": wrong request to pay")
         if name.startswith("click_"):
             if name.endswith("_confirmed"):
                 expect(len(result["calls"]) == 1, "%s: calls %s" % (name, result["calls"]))
@@ -187,7 +194,8 @@ def main():
         "refund": ("09_paid_seller", "Request refund"),
         "dispute": ("08_paid_buyer_can_release", "Open dispute"),
         "rule_buyer": ("13_dispute_arbiter", "Rule for buyer"),
-        "confirm_ruling": ("14_ruling_needs_confirm", "Confirm ruling"),
+        "confirm_ruling": ("14_ruling_needs_confirm", "Confirm"),
+        "accept_loss": ("26_money_stays_behind", "Confirm"),
         "decline": ("03_seller_has_offer", "Decline"),
         "failed_action": ("18_errors", "Approve release"),
     }
@@ -201,6 +209,20 @@ def main():
                 page.click("Yes, do it")
                 record("click_" + name + suffix + "_confirmed", page)
                 report["click_" + name + suffix + "_confirmed"]["calls"] = list(page.user.calls)
+            page.close()
+
+    # The address to pay is shown only after the escrow wallet was backed up
+    for suffix, size in sizes.items():
+        for name in ("06_ready_to_pay", "07_deposit_too_small", "27_deposit_gone", "19_two_of_two_warning"):
+            page = Page(ORDERS, size, **SCENARIOS[name])
+            before = page.shows(ADDRESS)
+            page.click("Back up to see the address")
+            record("backup_" + name + suffix, page)
+            page.click("I saved it")
+            record("backup_" + name + suffix + "_saved", page)
+            asked = page.shows("Send exactly") or page.shows("Send only the missing part")
+            report["backup_" + name + suffix].update(address_before=before, address_after=page.shows(ADDRESS),
+                                                      asked_to_pay=asked, should_pay=not name.startswith("27"))
             page.close()
 
     for suffix, size in sizes.items():

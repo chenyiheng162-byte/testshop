@@ -33,7 +33,7 @@ public:
 
     EscrowWorker(Build build, std::function<void()> changed, const EscrowSchedule& schedule = {});
     ~EscrowWorker() { stop(); }
-    void stop(); // waits for the call in progress, then joins
+    void stop(); // finishes the call in progress and the clicks that wait, without sending anything more, then joins
 
     bool submit(const std::string& order_id, Action action); // returns at once; false: already busy
     EscrowSnapshot snapshot() const;

@@ -40,6 +40,10 @@ std::string seal(nlohmann::json& order, const std::string& seller_public_key, co
 
 Status check(const nlohmann::json& order, const Verifier& verifier);
 
+struct Parties { std::string customer_id, seller_id; uint64_t total = 0; }; // piconero
+// Who buys what from whom, but only if the customer signed the order `order_id` and all items have one seller
+std::optional<Parties> read_signed(const std::string& value, const std::string& order_id, const Verifier& verifier);
+
 // The note of an order: decrypted with the seller's private key, or as is for an old order.
 // Nothing if it cannot be decrypted
 std::optional<std::string> open_notes(const nlohmann::json& order, const std::string& private_key);

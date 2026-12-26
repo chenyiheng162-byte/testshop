@@ -113,6 +113,19 @@ Status check(const nlohmann::json& order, const Verifier& verifier) {
     }
 }
 
+std::optional<Parties> read_signed(const std::string& value, const std::string& order_id, const Verifier& verifier) {
+    const auto order = nlohmann::json::parse(value, nullptr, false);
+    try {
+        if(!order.is_object() || order.at("id") != order_id || check(order, verifier) != Status::Signed) return std::nullopt;
+        Parties parties { order.at("customer_id").get<std::string>(), order.at("items").at(0).at("seller_id").get<std::string>(),
+            order.at("total_piconero").get<uint64_t>() };
+        for(const auto& item : order.at("items")) if(item.at("seller_id") != parties.seller_id) return std::nullopt;
+        return parties;
+    } catch(const nlohmann::json::exception&) { // malformed order from the network
+        return std::nullopt;
+    }
+}
+
 std::optional<std::string> open_notes(const nlohmann::json& order, const std::string& private_key) {
     if(!order.is_object()) return std::nullopt;
     if(!order.contains("notes_encrypted")) { // old order

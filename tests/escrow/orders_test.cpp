@@ -214,6 +214,8 @@ public:
     std::string payout_address() override { return "payout-" + name; }
 };
 
+static EscrowLimits small_amounts() { EscrowLimits limits; limits.policy.max_network_fee = 1000; return limits; }
+
 struct Party { // one local client: its own database file, restartable
     FakeIdentity identity; FakeTransport transport; std::string file; sqlite3 * db = nullptr;
     std::unique_ptr<EscrowController> escrow;
@@ -230,7 +232,7 @@ struct Party { // one local client: its own database file, restartable
         if(db) sqlite3_close(db);
         sqlite3_open(file.c_str(), &db);
         escrow = std::make_unique<EscrowController>(db, identity, transport, fake_factory(), enabled,
-            EscrowArbiter{ "arbiter", "payout-arbiter", 50 }, [] { return fake_time; });
+            EscrowArbiter{ "arbiter", "payout-arbiter", 50 }, [] { return fake_time; }, small_amounts());
     }
     int count(const char * sql) {
         sqlite3_stmt * s = nullptr; sqlite3_prepare_v2(db, sql, -1, &s, nullptr);
@@ -505,7 +507,7 @@ int main() {
         EscrowSchedule fast{ milliseconds(50), milliseconds(100), milliseconds(10), milliseconds(100) };
         timed([&] { worker = std::make_unique<EscrowWorker>([state] {
             sqlite3_open(":memory:", &state->db);
-            state->controller = std::make_unique<EscrowController>(state->db, state->identity, state->transport, fake_factory(), true);
+            state->controller = std::make_unique<EscrowController>(state->db, state->identity, state->transport, fake_factory(), true, EscrowArbiter{}, EscrowClock{}, small_amounts());
             return std::shared_ptr<EscrowController>(state, state->controller.get());
         }, [&] { changes++; }, fast); });
         const auto offer = [](EscrowController& c) { return c.offer("w1", 1000000, EscrowMode::TwoOfTwo, "seller", {}, 1); };

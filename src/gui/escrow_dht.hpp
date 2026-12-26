@@ -9,7 +9,7 @@
 
 namespace neroshop {
 
-// Construct on the GUI thread: everything that changes the wallet happens there
+// Used by the escrow thread only. Must not outlive the user or the wallet
 class UserEscrowIdentity : public EscrowIdentity {
 public:
     explicit UserEscrowIdentity(const User& user);
@@ -21,7 +21,7 @@ public:
     std::string payout_address() override;
 private:
     const User& user;
-    std::string user_id, public_pem, private_pem, payout;
+    std::string user_id, public_pem, private_pem;
 };
 
 // Uses the GUI's daemon connection (the daemon accepts only one, requests are serialized
@@ -43,6 +43,7 @@ private:
     std::vector<std::string> mapped_keys(const std::string& search_term, const std::string& content);
     sqlite3 * mappings = nullptr;
     order_seal::Verifier verify_order;
+    std::map<std::string, std::optional<order_seal::Parties>> known_orders; // DHT key -> what a signed order says
 };
 
 // Off unless settings.json has "experimental_escrow": true

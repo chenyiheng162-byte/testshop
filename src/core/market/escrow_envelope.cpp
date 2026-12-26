@@ -48,9 +48,9 @@ EscrowTerms escrow_terms_from_json(const nlohmann::json& j) {
     EscrowTerms t;
     t.order_id = j.at("order_id").get<std::string>();
     const std::string mode = j.at("mode").get<std::string>();
-    if(mode != "2of2" && mode != "2of3") throw std::runtime_error("unknown escrow mode");
+    if(mode != "2of2" && mode != "2of3") throw std::invalid_argument("unknown escrow mode");
     t.mode = (mode == "2of2") ? EscrowMode::TwoOfTwo : EscrowMode::TwoOfThree;
-    if(!j.at("amount").is_number_unsigned() || !j.at("arbiter_fee").is_number_unsigned()) throw std::runtime_error("amounts must be unsigned integers");
+    if(!j.at("amount").is_number_unsigned() || !j.at("arbiter_fee").is_number_unsigned()) throw std::invalid_argument("amounts must be unsigned integers");
     t.amount = j.at("amount").get<uint64_t>();
     t.buyer_id = j.at("buyer_id").get<std::string>();
     t.seller_id = j.at("seller_id").get<std::string>();
@@ -140,8 +140,16 @@ std::optional<std::string> escrow_open(const std::string& private_key, const std
 
 std::string escrow_mailbox(const std::string& user_id) { return "escrow:" + user_id; }
 
+std::string escrow_secret(const EscrowTerms& terms) {
+    EscrowTerms offered = terms;
+    offered.seller_payout.clear(); // not known from the start
+    return short_hash("S" + escrow_negotiation_hash(offered));
+}
+
+std::string escrow_tag(const std::string& secret, const std::string& message_id) { return short_hash("T" + secret + message_id); }
+
 std::vector<std::string> escrow_split(const std::string& blob, const std::string& mailbox,
-    const std::string& timestamp, const std::string& expiration_date) {
+    const std::string& timestamp, const std::string& expiration_date, const std::string& secret) {
     std::vector<std::string> chunks;
     for(size_t pos = 0; pos < blob.size(); pos += ESCROW_CHUNK_SIZE) chunks.push_back(blob.substr(pos, ESCROW_CHUNK_SIZE));
     if(chunks.empty() || chunks.size() > ESCROW_MAX_CHUNKS) throw std::runtime_error("escrow message is too large");
@@ -164,37 +172,46 @@ std::vector<std::string> escrow_split(const std::string& blob, const std::string
             {"recipient_id", mailbox}, {"content", chunks[i]},
             {"escrow", { {"id", id}, {"part", i}, {"of", chunks.size()}, {"proof", proof} }},
             {"timestamp", timestamp}, {"expiration_date", expiration_date} };
+        if(!secret.empty()) value["escrow"]["tag"] = escrow_tag(secret, id);
         values.push_back(value.dump());
     }
     return values;
 }
 
-void EscrowReassembler::add(const std::string& dht_key, const std::string& value) {
+std::optional<EscrowChunk> escrow_chunk(const std::string& value) {
     try {
         const auto j = nlohmann::json::parse(value);
-        const std::string content = j.at("content").get<std::string>();
         const auto& header = j.at("escrow");
-        const std::string id = header.at("id").get<std::string>();
+        EscrowChunk chunk { header.at("id").get<std::string>(), header.value("tag", ""), j.at("content").get<std::string>(),
+            header.at("part").get<size_t>(), header.at("of").get<size_t>() };
+        const std::string& content = chunk.content;
+        const size_t part = chunk.part, count = chunk.count;
         const std::string proof = header.at("proof").get<std::string>();
-        const size_t part = header.at("part").get<size_t>();
-        const size_t count = header.at("of").get<size_t>();
-        if(count == 0 || count > ESCROW_MAX_CHUNKS || part >= count) return;
-        if(content.empty() || content.size() > ESCROW_CHUNK_SIZE || proof.size() % 32 != 0) return;
+        if(count == 0 || count > ESCROW_MAX_CHUNKS || part >= count) return std::nullopt;
+        if(content.empty() || content.size() > ESCROW_CHUNK_SIZE || proof.size() % 32 != 0) return std::nullopt;
         std::string hash = short_hash("L" + content);
         size_t used = 0;
         for(size_t at = part, width = count; width > 1; at /= 2, width = (width + 1) / 2) {
             if((at ^ 1) >= width) continue;
-            if(used + 32 > proof.size()) return;
+            if(used + 32 > proof.size()) return std::nullopt;
             const std::string sibling = proof.substr(used, 32);
             used += 32;
             hash = (at & 1) ? node_hash(sibling, hash) : node_hash(hash, sibling);
         }
-        if(used != proof.size() || message_id(count, hash) != id) return;
-        Partial& partial = partials[id];
-        partial.count = count;
-        partial.data[part] = content;
-        partial.keys.push_back(dht_key);
-    } catch(const std::exception&) {}
+        if(used != proof.size() || message_id(count, hash) != chunk.id) return std::nullopt;
+        return chunk;
+    } catch(const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+void EscrowReassembler::add(const std::string& dht_key, const std::string& value) {
+    const auto chunk = escrow_chunk(value);
+    if(!chunk) return;
+    Partial& partial = partials[chunk->id];
+    partial.count = chunk->count;
+    partial.data[chunk->part] = chunk->content;
+    partial.keys.push_back(dht_key);
 }
 
 std::vector<std::pair<std::string, std::vector<std::string>>> EscrowReassembler::complete() const {

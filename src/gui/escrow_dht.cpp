@@ -7,6 +7,7 @@
 #include "../core/protocol/transport/client.hpp"
 #include "../core/settings.hpp"
 #include "../core/tools/timestamp.hpp"
+#include "../core/wallet/monero/signature.hpp"
 #include "../core/wallet/wallet.hpp"
 
 #include <nlohmann/json.hpp>
@@ -18,8 +19,7 @@
 namespace neroshop {
 
 UserEscrowIdentity::UserEscrowIdentity(const User& user) : user(user), user_id(user.get_id()),
-    public_pem(user.get_public_key()), private_pem(user.get_private_key()),
-    payout(user.get_wallet()->create_subaddress(0, "neroshop escrow").m_address.get()) {}
+    public_pem(user.get_public_key()), private_pem(user.get_private_key()) {}
 
 std::string UserEscrowIdentity::id() const { return user_id; }
 
@@ -29,7 +29,7 @@ std::string UserEscrowIdentity::sign(const std::string& text) {
 
 bool UserEscrowIdentity::verify(const std::string& text, const std::string& address, const std::string& signature) {
     try {
-        return user.get_wallet()->get_monero_wallet()->verify_message(text, address, signature).m_is_good;
+        return is_spend_key_signature(user.get_wallet()->get_monero_wallet()->verify_message(text, address, signature));
     } catch(const std::exception&) {
         return false;
     }
@@ -39,7 +39,10 @@ std::string UserEscrowIdentity::public_key() const { return public_pem; }
 
 std::string UserEscrowIdentity::private_key() const { return private_pem; }
 
-std::string UserEscrowIdentity::payout_address() { return payout; }
+// Called on the worker's thread, monero-cpp pauses its background sync meanwhile
+std::string UserEscrowIdentity::payout_address() {
+    return user.get_wallet()->create_subaddress(0, "neroshop escrow").m_address.get();
+}
 
 DhtEscrowTransport::DhtEscrowTransport() {
     const std::string path = neroshop::get_default_database_path() + "/" + NEROSHOP_DATABASE_FILENAME;
@@ -93,14 +96,19 @@ std::vector<std::string> DhtEscrowTransport::mailbox_keys(const std::string& mai
 
 std::vector<EscrowOrderInfo> DhtEscrowTransport::lookup_order(const std::string& order_id) {
     std::vector<EscrowOrderInfo> orders;
+    if(known_orders.size() > 10000) known_orders.clear();
+    // Anybody can store records under this id. Each is downloaded and checked once, and a
+    // flood of them only takes a few seconds of every round until the right one is reached
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     for(const auto& key : mapped_keys(order_id, "order")) {
-        const auto order = nlohmann::json::parse(get(key), nullptr, false);
-        try {
-            if(!order.is_object() || order.at("id") != order_id) continue;
-            if(order_seal::check(order, verify_order) != order_seal::Status::Signed) continue; // altered, forged or old
-            orders.push_back({ order.at("customer_id").get<std::string>(), order.at("items").at(0).at("seller_id").get<std::string>(),
-                order.at("total_piconero").get<uint64_t>() });
-        } catch(const std::exception&) {} // malformed order from the network
+        auto known = known_orders.find(key);
+        if(known == known_orders.end()) {
+            if(std::chrono::steady_clock::now() > until) continue;
+            const std::string value = get(key);
+            if(value.empty() || key_for(value) != key) continue; // not there yet
+            known = known_orders.emplace(key, order_seal::read_signed(value, order_id, verify_order)).first;
+        }
+        if(known->second) orders.push_back({ known->second->customer_id, known->second->seller_id, known->second->total });
     }
     return orders;
 }

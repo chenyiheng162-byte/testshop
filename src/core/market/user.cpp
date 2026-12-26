@@ -15,6 +15,7 @@
 #include "../tools/string.hpp"
 #include "../wallet/wallet.hpp"
 #include "../protocol/rpc/protobuf.hpp"
+#include "../protocol/p2p/dht_rescode.hpp"
 
 #include <fstream>
 #include <regex>
@@ -479,20 +480,32 @@ void User::delete_avatar() {
 }
 ////////////////////
 ////////////////////
-void User::send_message(const std::string& recipient_id, const std::string& content, const std::string& public_key) {
-    if(recipient_id == this->id) {
-        neroshop::log_error("You cannot message yourself");
-        return;
-    }
-    
-    // Construct message
+int User::max_message_bytes() {
+    // The existing RSA-OAEP format uses 42 bytes of overhead with the default key.
+    return (NEROSHOP_RSA_DEFAULT_BITS / 8) - 42;
+}
+
+#if defined(NEROSHOP_USE_PROTOBUF)
+// The local daemon also answers StorePartial and StoreToSelf as errors, although it
+// has the value by then and keeps publishing it. Any small network gives these.
+static bool is_stored(const neroshop::DhtMessage& reply) {
+    if (reply.has_response()) return true;
+    if (!reply.has_error()) return false;
+    const auto code = reply.error().code();
+    return code == static_cast<int>(neroshop::DhtResultCode::StorePartial) ||
+           code == static_cast<int>(neroshop::DhtResultCode::StoreToSelf);
+}
+#endif
+
+bool User::send_message(const std::string& recipient_id, const std::string& content, const std::string& public_key) try {
+    if (!wallet || id.empty() || recipient_id.empty() || recipient_id == id || public_key.empty() ||
+        content.empty() || content.size() > max_message_bytes()) return false;
+
     Message message;
-    //----------------------------------------------------
-    int padding_overhead = 42; // only an estimate - probably accurate since I tested it once
-    int MAX_DATA_LENGTH_BYTES = (NEROSHOP_RSA_DEFAULT_BITS / 8) - padding_overhead; // RSA-OAEP padding reduces the max data size by 41 to 66 bytes :(
     // Encrypt sender
     std::string sender_encrypted = neroshop::crypto::rsa_public_encrypt(public_key, this->id);//std::cout << "sender (encrypted): " << sender_encrypted << std::endl;
     
+    if (sender_encrypted.empty()) return false;
     // Convert to base64 (for transmission)
     std::string sender_encoded = neroshop::base64_encode(sender_encrypted);
     message.sender_id = sender_encoded;
@@ -507,7 +520,7 @@ void User::send_message(const std::string& recipient_id, const std::string& cont
     std::string message_encrypted = neroshop::crypto::rsa_public_encrypt(public_key, content);//std::cout << "message (encrypted): " << message_encrypted << std::endl;
     if(message_encrypted.empty()) {
         neroshop::log_error("Error encrypting message");
-        return;
+        return false;
     }
     
     // Convert to base64 (for transmission)
@@ -523,26 +536,20 @@ void User::send_message(const std::string& recipient_id, const std::string& cont
     message.recipient_id = recipient_id;
     message.signature = wallet->sign_message(content, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
     
-    auto data = Serializer::serialize(message);
-    std::string key = data.first;
-    std::string value = data.second;//std::cout << "key: " << key << "\nvalue: " << value << "\n";
-    
-    // Send put request to neighboring nodes (and your node too JIC)
-    Client * client = Client::get_main_client();
+    if (message.signature.empty()) return false;
+    const auto data = Serializer::serialize(message);
     std::vector<uint8_t> response;
-    client->put(key, value, response);
+    Client::get_main_client()->put(data.first, data.second, response);
     #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return;
-    }
-
-    if (resp_msg.has_error()) {
-        log_trace("Received error (put): {}", resp_msg.error().DebugString());
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (put): {}", resp_msg.response().DebugString());
-    }
+    DhtMessage reply;
+    return !response.empty() && reply.ParseFromArray(response.data(), static_cast<int>(response.size())) &&
+           is_stored(reply);
+    #else
+    return false;
     #endif
+} catch (const std::exception&) {
+    log_error("Could not submit message");
+    return false;
 }
 ////////////////////
 std::pair<std::string, std::string> User::decrypt_message(const std::string& content_encoded, const std::string& sender_encoded) {

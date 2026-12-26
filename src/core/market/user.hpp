@@ -43,7 +43,8 @@ public:
     void upload_avatar(const std::string& filename);
     void delete_avatar();
     // private messages
-    void send_message(const std::string& recipient_id, const std::string& content, const std::string& recipient_public_key);
+    static int max_message_bytes();
+    bool send_message(const std::string& recipient_id, const std::string& content, const std::string& recipient_public_key);
     std::pair<std::string, std::string> decrypt_message(const std::string& content_encoded, const std::string& sender_encoded);
     // setters
     void set_public_key(const std::string& public_key);

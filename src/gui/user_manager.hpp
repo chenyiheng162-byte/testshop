@@ -77,7 +77,9 @@ public:
     
     Q_INVOKABLE void uploadAvatar(const QString& filename);
     
-    Q_INVOKABLE void sendMessage(const QString& recipient_id, const QString& content, const QString& recipient_public_key);
+    Q_INVOKABLE int messageByteCount(const QString& content) const;
+    Q_INVOKABLE int maxMessageBytes() const;
+    Q_INVOKABLE bool sendMessage(const QString& recipient_id, const QString& content, const QString& recipient_public_key);
     Q_INVOKABLE QVariantMap decryptMessage(const QString& content_encoded, const QString& sender_encoded);
         
     Q_INVOKABLE QString getId() const;//Q_INVOKABLE neroshop::WalletManager * getWallet() const;

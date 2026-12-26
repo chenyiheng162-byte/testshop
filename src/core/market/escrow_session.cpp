@@ -1113,7 +1113,7 @@ EscrowStatus EscrowSession::status() const {
 
     // Payouts between the other two participants, as they report them
     std::string observed;
-    bool ruled_against_us = false;
+    bool ruled_against_us = false, only_a_claim = false;
     for(EscrowPath path : all_paths) {
         const Slot * open = got(type_of(path, "open"), opener_of(path));
         if(!open) continue;
@@ -1138,6 +1138,7 @@ EscrowStatus EscrowSession::status() const {
         if(!done) continue;
         observed = std::string("ruling:") + role_name(winner);
         s.txids = parse_done(done->payload);
+        only_a_claim = true; // nobody else confirms it, and the money may come back: keep watching
     }
 
     if(state.halted) {
@@ -1157,7 +1158,7 @@ EscrowStatus EscrowSession::status() const {
         if(state.outcome.empty()) { s.outcome = observed; s.text = "Settled, as reported by the other participants"; }
         else if(is_opener() || state.final) s.text = "Settled";
         else s.text = "Paid out, waiting for 10 confirmations";
-        s.finished = state.outcome.empty() ? a.step != Step::NeedSubmit : is_opener() || state.final; // keep trying to send ours
+        s.finished = state.outcome.empty() ? a.step != Step::NeedSubmit && !only_a_claim : is_opener() || state.final; // keep trying to send ours
         s.deposit_address.clear();
         can_stall = false;
     } else if(!state.setup_done) {

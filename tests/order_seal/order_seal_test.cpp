@@ -55,7 +55,7 @@ static nlohmann::json sealed_order() {
 // Which payment options a cart allows
 static void test_payment_choice() {
     const auto listing = [](const std::string& seller, nlohmann::json options) {
-        nlohmann::json object = { {"id", "listing-" + seller}, {"seller_id", seller}, {"metadata", "listing"}, {"product", { {"name", "Mug"} }},
+        nlohmann::json object = { {"id", "listing-" + seller}, {"seller_id", seller}, {"metadata", "listing"}, {"product", { {"name", "Mug"} }}, {"price", 12.5}, {"currency", "USD"},
             {"signature", signer_of(seller)("listing-" + seller)} };
         if(!options.is_null()) object["payment_options"] = options;
         return CartListing { seller, object };
@@ -92,12 +92,22 @@ static void test_payment_choice() {
         [](CartListing& l) { l.listing["payment_options"] = "Finalize"; l.listing.erase("product"); },
         [](CartListing& l) { l.listing["metadata"] = 7; },
         [](CartListing& l) { l.listing = nlohmann::json::array(); },
+        [](CartListing& l) { l.listing["price"] = 0; },                     // "send exactly 0 XMR"
+        [](CartListing& l) { l.listing["price"] = -1.0; },
+        [](CartListing& l) { l.listing["price"] = "12.5"; },
+        [](CartListing& l) { l.listing.erase("currency"); },
     };
     for(const auto& change : damage) {
         auto bad = listing("seller", all);
         change(bad);
         CHECK(allowed(payment_choice({ listing("other", all), bad }, verify, true)) == "");
     }
+    // One order adds up its prices in one currency, so the total of a mixed one would be wrong
+    auto euro = listing("seller", all);
+    euro.listing["currency"] = "EUR";
+    CHECK(allowed(payment_choice({ listing("seller", all), euro }, verify, true)) == "");
+    CHECK(allowed(payment_choice({ listing("other", all), euro }, verify, true)) == "EMF"); // two orders
+    CHECK(allowed(payment_choice({ listing("seller", all), listing("seller", all) }, verify, true)) == "EMF");
     const auto throws = [](const std::string&, const std::string&, const std::string&) -> bool { throw std::runtime_error("not an address"); };
     CHECK(allowed(payment_choice({ listing("seller", all) }, throws, true)) == "");
 }

@@ -45,6 +45,7 @@ struct Dht {
     std::mt19937 random { 1 };
     int lost = 0, doubled = 0, drop_percent = 0; // of all messages
     int timeout = 0; // seconds it takes to find out that a value is not there
+    std::function<void()> on_request = [] {}; // before every get, put and lookup
 
     void wait(int seconds) { now += seconds; }
     bool chance(int percent) { return percent > 0 && static_cast<int>(random() % 100) < percent; }
@@ -71,6 +72,7 @@ public:
     bool publish(const std::string& value) override {
         if(!sqlite3_get_autocommit(database)) stored_first = false; // sent from inside an open transaction
         if(!power.on()) return false;
+        dht.on_request();
         dht.put(value);
         return true;
     }
@@ -80,23 +82,26 @@ public:
         return keys;
     }
     std::string get(const std::string& key) override {
+        dht.on_request();
         if(dht.chance(dht.drop_percent)) return "";
         if(!dht.values.count(key)) dht.wait(dht.timeout);
         return dht.values[key];
     }
     std::string key_for(const std::string& value) override { return escrow_hash(value); }
-    std::vector<EscrowOrderInfo> lookup_order(const std::string& id) override { return dht.orders[id]; }
-    std::string lookup_public_key(const std::string& id) override { return dht.public_keys[id]; }
+    std::vector<EscrowOrderInfo> lookup_order(const std::string& id) override { dht.on_request(); return dht.orders[id]; }
+    std::string lookup_public_key(const std::string& id) override { dht.on_request(); return dht.public_keys[id]; }
     std::string now() override { return "2026-12-26T00:00:00Z"; }
     std::string expiration() override { return "2027-01-26T00:00:00Z"; }
 };
+
+inline int key_bits = 2048; // neroshop uses 4096, that would make the tests five times slower
 
 // One RSA key pair per name for the whole program: making them takes long
 inline const std::pair<std::string, std::string>& keys_of(const std::string& name) {
     static std::map<std::string, std::pair<std::string, std::string>> all;
     auto& pair = all[name];
     if(pair.first.empty()) {
-        EVP_PKEY * key = EVP_RSA_gen(2048); // neroshop uses 4096, that would make the tests five times slower
+        EVP_PKEY * key = EVP_RSA_gen(key_bits);
         pair = { crypto::rsa_get_public_key(key), crypto::rsa_get_private_key(key) };
         EVP_PKEY_free(key);
     }

@@ -40,7 +40,7 @@ public:
     virtual std::string expiration() = 0;
 };
 
-struct EscrowArbiter { std::string id, fee_address; uint64_t fee_basis_points = 50; };
+struct EscrowArbiter { std::string id, fee_address; uint32_t fee_basis_points = 50; };
 
 // An order id is public and anybody can use it again, so an escrow is named by order and buyer.
 // `ref` is what the actions below take: the order id for the user's own purchases, "order@buyer"

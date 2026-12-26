@@ -1,0 +1,55 @@
+name: y1-misc
+on: { push: { branches: [nf/y1-ci-misc] } }
+permissions: { contents: read }
+jobs:
+  reservation:
+    strategy: { fail-fast: false, matrix: { ref: [nf/y1-b-reservation, nf/y1-resv-chain] } }
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - run: |
+          sudo apt-get update -q >/dev/null
+          sudo apt-get install -yq libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev libprotobuf-dev protobuf-compiler libudev-dev libboost-all-dev qtbase5-dev >/dev/null
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}" }
+      - run: git submodule update --init --depth 1 external/monero-cpp || git submodule update --init external/monero-cpp
+      - run: cd external && cmake . > /tmp/ext.log 2>&1 || { tail -30 /tmp/ext.log; exit 1; }; make sqlite3 fmt 2>&1 | tail -4
+      - run: mkdir -p build && cd build && cmake .. -DNEROSHOP_BUILD_GUI=OFF -DNEROSHOP_BUILD_TESTS=ON > cmake.log 2>&1 || { tail -40 cmake.log; exit 1; }
+      - name: build and run 10 times
+        run: |
+          cd build && make reservation_test reservation_demo 2>&1 | grep -v "^/usr" | tail -30
+          cd "$(dirname "$(find . -name reservation_test -type f -perm -u+x | head -1)")"
+          for i in $(seq 10); do timeout 500 ./reservation_test 20 || exit 1; echo "RUN $i ok"; done
+          ./reservation_demo; echo; ./reservation_demo late
+      - name: sanitizers 5 times each
+        run: |
+          sudo sysctl -qw vm.mmap_rnd_bits=28
+          I="-Isrc -Iexternal/sqlite -Iexternal/json/single_include -Iexternal/fmt/include"
+          for s in thread address,undefined; do F="-g -O1 -fsanitize=$s"; rm -rf o; mkdir -p o; gcc $F -DSQLITE_THREADSAFE=1 -w -c external/sqlite/sqlite3.c -o o/lib.o; g++ -std=c++17 $F $I -w -c external/fmt/src/format.cc -o o/fmt.o; g++ -std=c++17 $F $I -w -c src/core/database/sqlite3/sqlite3.cpp -o o/wrap.o
+            g++ -std=c++17 $F $I -Wall src/core/market/reservation.cpp tests/reservation_test.cpp o/*.o -ldl -lpthread -o t; for i in $(seq 5); do timeout 600 ./t 5 || exit 1; echo "SAN $s $i ok"; done; done
+      - uses: actions/checkout@v4
+        with: { path: ci }
+      - name: break the module on purpose
+        run: |
+          I="-Isrc -Iexternal/sqlite -Iexternal/json/single_include -Iexternal/fmt/include"; rm -rf o; mkdir -p o
+          gcc -O1 -DSQLITE_THREADSAFE=1 -w -c external/sqlite/sqlite3.c -o o/lib.o && g++ -std=c++17 -O1 $I -w -c external/fmt/src/format.cc -o o/fmt.o && g++ -std=c++17 -O1 $I -w -c src/core/database/sqlite3/sqlite3.cpp -o o/wrap.o
+          python3 ci/s5-mutate.py
+  readme:
+    runs-on: ${{ matrix.j.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        j:
+          - { os: ubuntu-24.04, v: "24.04", a: amd64 }
+          - { os: ubuntu-24.04, v: "26.04", a: amd64 }
+          - { os: ubuntu-24.04-arm, v: "24.04", a: aarch64 }
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: nf/y1-b-readme }
+      - uses: actions/checkout@v4
+        with: { path: ci }
+      - run: bash ci/lab-s3/clean.sh ${{ matrix.j.v }} ${{ matrix.j.a }} 5
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "app-${{ matrix.j.v }}-${{ matrix.j.a }}", path: /tmp/out }

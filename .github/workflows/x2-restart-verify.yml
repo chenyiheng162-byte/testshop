@@ -15,9 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         j:
-          - { b: main, seed: main, sc: SSSSSSSSS, slong: "400" }
-          - { b: new, seed: base, sc: SSSSSSSSS, slong: "330,360,390,430,490,540,600,630,690" }
-          - { b: new370, seed: base, sc: SSSSSSSSS, slong: "400" }
+          - { b: main, seed: main, sc: SSSSSSSSS, slong: "300" }
+          - { b: new, seed: base, sc: SSSSSSSSS, slong: "300" }
+          - { b: new370, seed: base, sc: SSSSSSSSS, slong: "300" }
     steps:
       - name: packages
         run: |

@@ -11,7 +11,7 @@ Qt nor Monero.
 | --- | --- | --- |
 | [OpenSSL 3.5.10](https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz) (LTS, supported until 2030-04-08) | `809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03` | OpenSSL release key `B146 647E ... 6169 2D40` |
 | [libevent 2.1.13-stable](https://github.com/libevent/libevent/releases/download/release-2.1.13-stable/libevent-2.1.13-stable.tar.gz) | `f7e9383b8c0baa81b687e5b5eecc01beefaf1b19b64151d95ed61647fe7a315c` | Nick Mathewson `2133 BC60 ... 4607 B1FB` |
-| [zlib 1.4](https://zlib.net/fossils/zlib-1.4.tar.gz) | `02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584` | Mark Adler `5ED4 6A67 ... 58BC AFBA` |
+| [zlib 1.4](https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz) | `02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584` | Mark Adler `5ED4 6A67 ... 58BC AFBA` |
 | [Tor 0.4.9.18](https://archive.torproject.org/tor-package-archive/tor-0.4.9.18.tar.gz) | `d40321e3b9fadd8783e2c9d1606586592f2c65184b1c6e81d1fbe3fd586cdc59` | Tor release keys (signed checksum file) |
 
 The digests are recorded in `pins.env`. An environment variable with the same

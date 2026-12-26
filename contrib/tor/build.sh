@@ -37,7 +37,7 @@ fetch() {
 
 fetch openssl https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz "$OPENSSL_SHA256"
 fetch libevent https://github.com/libevent/libevent/releases/download/release-2.1.13-stable/libevent-2.1.13-stable.tar.gz "$LIBEVENT_SHA256"
-fetch zlib https://zlib.net/fossils/zlib-1.4.tar.gz "$ZLIB_SHA256"
+fetch zlib https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz "$ZLIB_SHA256"
 fetch tor https://archive.torproject.org/tor-package-archive/tor-0.4.9.18.tar.gz "$TOR_SHA256"
 
 # Do not unpack or execute anything until all four archives have passed.

@@ -42,19 +42,19 @@ Page {
     ///////////////////////////
     Connections {
         target: Backend
-        onFileLoginFinished: {
+        function onFileLoginFinished(owner, loginError, messageCount) {
             if (owner === mainPage) loginButton.finishFileLogin(loginError, messageCount)
         }
-        onSeedLoginFinished: {
+        function onSeedLoginFinished(owner, loginError) {
             if (owner === mainPage) loginButton.finishSeedLogin(loginError)
         }
-        onGenerationFinished: {
+        function onGenerationFinished(owner, walletError, path, seedWords) {
             if (owner === mainPage) mainPage.finishGeneration(walletError, path, seedWords)
         }
-        onRegistrationFinished: {
+        function onRegistrationFinished(owner, registerResult) {
             if (owner === mainPage) mainPage.finishRegistration(registerResult)
         }
-        onWalletSyncStarted: {
+        function onWalletSyncStarted(owner, missingPath, connected, nodeAddress) {
             if (owner === mainPage) mainPage.finishWalletSync(missingPath, connected, nodeAddress)
         }
     }

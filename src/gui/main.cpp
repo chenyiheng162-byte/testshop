@@ -8,6 +8,7 @@
 ////#include <QQuickView> // we're not using QQuickView for now//#include <QQmlComponent>
 #include <QStandardPaths>
 #include <QFile>
+#include <QThread>
 #endif
 
 #include "currency_rate_provider.hpp"
@@ -136,6 +137,11 @@ int main(int argc, char *argv[])
     // Create an instance of DaemonManager and expose it to QML
     DaemonManager * daemonManager = new DaemonManager(&engine);
     daemonManager->startDaemonProcessDetached();
+    // The GUI opens data.sqlite3 read-only and cannot create it, so on a first start wait for neroshopd to do it
+    const QString databaseFile = QString::fromStdString(neroshop::get_default_database_path() + "/" + NEROSHOP_DATABASE_FILENAME);
+    for (int i = 0; i < 300 && !QFile::exists(databaseFile); i++) { // up to 30 seconds
+        QThread::msleep(100);
+    }
     engine.rootContext()->setContextProperty("DaemonManager", daemonManager);
     ProxyManager * proxyManager = new ProxyManager(&engine);
     engine.rootContext()->setContextProperty("ProxyManager", proxyManager);

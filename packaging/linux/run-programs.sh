@@ -75,6 +75,10 @@ if [[ $mode == xvfb ]]; then
     sleep 15
     import -window root /out/keys-page.png
     kill -0 "$client" || fail "the client exited while creating a wallet"
+    # The arrow next to the seed words leads to the registration page.
+    xdotool mousemove 973 340 click 1
+    sleep 5
+    import -window root /out/account-page.png
 fi
 kill "$client"
 pkill -x neroshopd || true

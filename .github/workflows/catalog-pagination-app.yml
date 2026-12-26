@@ -1,8 +1,8 @@
-name: catalog-pagination
-# fork only: builds the daemon and the GUI with the whole stack, and runs the tests
+name: catalog-pagination-app
+# fork only: pages through the catalog in the real app, with a real daemon (private: the seed node is unreachable)
 on:
   push:
-    branches: [nf/catalog-pagination]
+    branches: [nf/catalog-pagination-app]
 permissions:
   contents: read
 env:
@@ -10,24 +10,7 @@ env:
   PKGS: libcurl4-openssl-dev tor pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev python3 ccache bison flex libnorm-dev
   QT: qtbase5-dev qtdeclarative5-dev qttools5-dev-tools libsqlite3-dev qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtgraphicaleffects xvfb
 jobs:
-  test: # quick: real Qt 5 and real sources, fake daemon; the QML test uses Python stand-ins for the C++ objects
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with: { path: ci }
-      - uses: actions/checkout@v4
-        with: { repository: layters/testshop, ref: "${{ env.BASE }}", path: ns }
-      - run: sudo apt-get update -q && sudo apt-get install -yq $QT qtbase5-dev-tools python3-pyqt5 python3-pyqt5.qtquick pyqt5-dev-tools >/dev/null
-      - run: cd ns && git apply --verbose ../ci/stack.patch
-      - name: "model, real Qt and QAbstractItemModelTester"
-        run: python3 ci/test/build.py ns w/qt qtmodel address && QT_QPA_PLATFORM=offscreen w/qt/qtmodel
-      - name: CatalogPage and PaginationBar
-        run: mkdir rc && (cd ns && pyrcc5 qml.qrc -o ../rc/qml_rc.py) && QT_QPA_PLATFORM=offscreen timeout 200 python3 ci/test/qml_paging_test.py ns shots rc
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: screenshots, path: shots }
-  build:
+  app:
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
@@ -37,6 +20,13 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: layters/testshop, ref: "${{ env.BASE }}", path: ns }
       - run: cd ns && git apply --verbose ../ci/stack.patch # before external/, which generates build/pb from proto/
+      - name: "test only: unreachable seed node, so that nothing is published to the real network"
+        run: |
+          cd ns; sed -i -E "s/[a-z2-7]{56}\.onion/$(printf 'a%.0s' $(seq 56)).onion/" src/neroshop_config.hpp
+          grep -n 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.onion' src/neroshop_config.hpp
+          ! grep -nE '[b-z2-7][a-z2-7]{55}\.onion' src/neroshop_config.hpp
+      - name: "test only: probe that opens the catalog page and prints its state"
+        run: python3 ci/app/probe.py ns/qml/main.qml
       - name: submodules
         working-directory: ns
         run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
@@ -66,7 +56,9 @@ jobs:
           cmake .. -DNEROSHOP_BUILD_GUI=ON -DNEROSHOP_BUILD_TESTS=OFF > cmake.log 2>&1 || { tail -30 cmake.log; exit 1; }
           make -j4 neroshopd neroshop > make.log 2>&1 || { grep -n 'error' make.log | head -40; tail -30 make.log; exit 1; }
           ls -la $(find . -type f -perm -u+x \( -name neroshop -o -name neroshopd \))
-      - name: the GUI starts and loads its QML
-        run: |
-          cd ns/build; (timeout 25 xvfb-run -a "$(find . -name neroshop -type f -perm -u+x | head -1)" > gui.log 2>&1 || true); tail -60 gui.log
-          ! grep -E "is not a type|not installed|Cannot assign|Binding loop|ListingsModel.*(Error|error)|(CatalogPage|PaginationBar).*Error|Segmentation" gui.log
+      - run: sudo apt-get install -yq xvfb xdotool imagemagick >/dev/null
+      - name: page through 30 listings in the real app
+        run: timeout 900 python3 ci/app/drive.py "$(dirname "$(find ns/build -name neroshop -type f -perm -u+x | head -1)")" out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: app, path: out }

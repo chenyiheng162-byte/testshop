@@ -60,7 +60,16 @@ using EscrowClock = std::function<int64_t()>; // seconds
 struct EscrowLimits {
     int64_t round_budget = 20;                       // seconds of network calls per poll()
     int64_t message_ttl = 31 * 24 * 60 * 60;         // local bookkeeping older than this is dropped
+    int64_t renew_before = 5 * 24 * 60 * 60;         // not acknowledged and about to expire: sent as a new message
+    int renewals = 24;                               // about two years
     int64_t republish = 60, republish_max = 6 * 3600; // until the recipient acknowledges
+    // Anybody can write to a mailbox. What does not fit is left on the DHT and tried again after `later`
+    size_t stranger_chunks = 2000;                   // stored chunks that belong to no known escrow
+    size_t escrow_chunks = 4096;                     // stored chunks of one escrow
+    size_t offer_chunks = 16;                        // longest first message of somebody unknown
+    size_t waiting = 200, waiting_per_sender = 5;    // offers whose order has not arrived yet
+    size_t open_offers = 500, open_per_buyer = 20;   // offers the user has not answered yet
+    int64_t later = 6 * 3600;
     EscrowPolicy policy;                             // must be the one of the session factory
 };
 
@@ -71,9 +80,12 @@ public:
         EscrowSessionFactory factory, bool enabled, const EscrowArbiter& trusted_arbiter = {},
         EscrowClock clock = {}, const EscrowLimits& limits = {});
 
-    bool available() const; // switched on and a session implementation is linked in
+    // Switched on and a session implementation is linked in. Switched off, nothing new can be opened or
+    // accepted, but escrows that exist go on: there may be money in them.
+    bool available() const;
 
-    // All actions return an empty string on success, otherwise the reason
+    // All actions return an empty string on success, otherwise the reason.
+    // Offering again with the same terms sends the offer once more.
     std::string offer(const std::string& order_id, uint64_t amount, EscrowMode mode,
         const std::string& seller_id, const EscrowArbiter& arbiter, int64_t created_at); // buyer
     std::string accept(const std::string& ref);  // seller, then arbiter for 2-of-3
@@ -88,6 +100,8 @@ public:
     std::string backup_seed(const std::string& ref, std::string& seed);
     // Sends what is due and reads new messages. False if the network or a wallet failed.
     bool poll(const std::function<bool()>& interrupted = {});
+    // After an action, while this returns true, its messages are only stored. The next start sends them.
+    void set_interrupt(std::function<bool()> check) { interrupt = std::move(check); }
     bool has_ongoing(); // anything that is still waiting for somebody
 
     std::vector<EscrowRecord> list();
@@ -103,6 +117,8 @@ private:
     void save(const Row& row);
     std::string payout_address(const EscrowTerms& terms); // this user's own, one per escrow
     void queue(const Row& row, const EscrowMessage& message, const std::string& only_recipient = "");
+    void seal(const std::string& slot, const std::string& recipient, const std::string& text, int64_t delay, int renewals);
+    void renew();
     void acknowledge(const Row& row, const std::string& sender, const std::string& digest);
     bool flush(const std::function<bool()>& interrupted = {});
     bool fetch(const std::function<bool()>& interrupted);
@@ -110,6 +126,9 @@ private:
     void set_error(const std::string& ref, const std::string& error);
     void close(const std::string& ref); // the session, it is read from the database again when needed
     void finish(const std::vector<std::string>& keys); // handled: never read these again
+    void postpone(const std::vector<std::string>& keys); // drops them here, reads them again later
+    void trim(const std::string& owner, size_t limit); // postpones the oldest messages above the limit
+    bool room_for_offer(const EscrowTerms& terms);
     bool receive(const EscrowEnvelope& envelope, const std::vector<std::string>& keys); // false: try again later
     bool receive_offer(const EscrowEnvelope& envelope);
     bool receive_accept(const EscrowEnvelope& envelope);
@@ -135,8 +154,15 @@ private:
     EscrowClock clock;
     EscrowLimits limits;
     int64_t deadline = 0;
+    std::function<bool()> interrupt;
     std::map<std::string, std::pair<int64_t, int64_t>> missing; // key -> (retry at, delay)
     std::map<std::string, std::unique_ptr<EscrowSessionPort>> sessions;
 };
+
+// The database holds multisig setup data, so only the owner of the file can read it. Throws
+sqlite3 * open_escrow_database(const std::string& path);
+
+// Whether this user has escrows in the database file. Does not create it. True if in doubt.
+bool has_stored_escrows(const std::string& path, const std::string& user_id);
 
 }

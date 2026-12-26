@@ -5,8 +5,16 @@
 #include <openssl/evp.h>
 
 #include <algorithm>
+#include <array>
 #include <ctime>
+#include <filesystem>
 #include <stdexcept>
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace neroshop {
 
@@ -53,16 +61,48 @@ EscrowController::EscrowController(sqlite3 * database, EscrowIdentity& identity,
     // delay 0: sent once (acknowledgements). Otherwise repeated until acknowledged or expired.
     execute("CREATE TABLE IF NOT EXISTS escrow_outbox(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, slot TEXT NOT NULL, "
         "recipient TEXT NOT NULL, digest TEXT NOT NULL, value TEXT NOT NULL, next_try INTEGER NOT NULL, delay INTEGER NOT NULL, "
-        "fails INTEGER NOT NULL, acked INTEGER NOT NULL, expires INTEGER NOT NULL);");
+        "fails INTEGER NOT NULL, acked INTEGER NOT NULL, expires INTEGER NOT NULL, "
+        "renewals INTEGER NOT NULL, text TEXT NOT NULL);"); // text: on the first chunk, what is needed to seal the message again
     execute("CREATE INDEX IF NOT EXISTS escrow_outbox_due ON escrow_outbox(user_id, acked, next_try);");
     execute("CREATE INDEX IF NOT EXISTS escrow_outbox_slot ON escrow_outbox(user_id, slot);");
     execute("CREATE TABLE IF NOT EXISTS escrow_seen(user_id TEXT NOT NULL, dht_key TEXT NOT NULL, received INTEGER NOT NULL, "
         "PRIMARY KEY(user_id, dht_key));");
     execute("CREATE TABLE IF NOT EXISTS escrow_chunk(user_id TEXT NOT NULL, dht_key TEXT NOT NULL, value TEXT NOT NULL, "
+        "message TEXT NOT NULL, owner TEXT NOT NULL, " // owner: the escrow it is tagged for, empty for strangers
         "received INTEGER NOT NULL, PRIMARY KEY(user_id, dht_key));");
 }
 
 bool EscrowController::available() const { return enabled && static_cast<bool>(factory); }
+
+sqlite3 * open_escrow_database(const std::string& path) {
+#ifndef _WIN32 // there the user's profile directory is private already
+    // SQLite gives its journal the permissions of the database
+    const int file = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    const bool ok = file >= 0 && ::fchmod(file, 0600) == 0;
+    if(file >= 0) ::close(file);
+    if(!ok) throw std::runtime_error("cannot open the escrow database");
+#endif
+    sqlite3 * database = nullptr;
+    if(sqlite3_open(path.c_str(), &database) != SQLITE_OK) {
+        sqlite3_close(database);
+        throw std::runtime_error("cannot open the escrow database");
+    }
+    return database;
+}
+
+bool has_stored_escrows(const std::string& path, const std::string& user_id) {
+    std::error_code error;
+    if(!std::filesystem::exists(path, error)) return static_cast<bool>(error);
+    sqlite3 * database = nullptr;
+    sqlite3_stmt * statement = nullptr;
+    int code = sqlite3_open_v2(path.c_str(), &database, SQLITE_OPEN_READONLY, nullptr);
+    if(code == SQLITE_OK) code = sqlite3_prepare_v2(database, "SELECT 1 FROM escrow_session WHERE user_id = ?1 LIMIT 1;", -1, &statement, nullptr);
+    if(code == SQLITE_OK) code = sqlite3_bind_text(statement, 1, user_id.data(), user_id.size(), SQLITE_TRANSIENT);
+    if(code == SQLITE_OK) code = sqlite3_step(statement);
+    sqlite3_finalize(statement);
+    sqlite3_close(database);
+    return code != SQLITE_DONE;
+}
 
 std::vector<std::vector<std::string>> EscrowController::query(const std::string& sql, const std::vector<std::string>& args) {
     sqlite3_stmt * raw = nullptr;
@@ -168,8 +208,10 @@ static bool is_participant(const EscrowTerms& terms, const std::string& id) {
 std::optional<EscrowController::Row> EscrowController::row_for(const EscrowMessage& message) {
     std::vector<Row> rows;
     for(const auto& found : query("SELECT buyer_id FROM escrow_session WHERE order_id = ?1 AND user_id = ?2;", { message.order_id, identity.id() })) {
-        auto row = load(message.order_id + "@" + found[0]);
-        if(row && is_participant(row->terms, message.sender_id)) rows.push_back(std::move(*row));
+        try {
+            auto row = load(message.order_id + "@" + found[0]);
+            if(row && is_participant(row->terms, message.sender_id)) rows.push_back(std::move(*row));
+        } catch(const nlohmann::json::exception&) {} // a damaged row
     }
     if(rows.size() == 1) return rows[0];
     for(const auto& row : rows) { // one arbiter or seller in several escrows with this order id: the terms decide
@@ -202,12 +244,42 @@ static bool usable_key(const std::string& public_key) {
 }
 static const char * const BAD_TERMS = "escrow is not possible for this order: the amount is too small, or the arbiter fee or an address is not allowed";
 
+static std::string slot_of(const EscrowTerms& terms, const EscrowMessage& message, const std::string& recipient) {
+    return escrow_digest(nlohmann::json{ terms.order_id, terms.buyer_id, recipient, message.type, message.round, message.payload }.dump());
+}
+
+// Encrypts a signed message and stores its chunks for flush()
+void EscrowController::seal(const std::string& slot, const std::string& recipient, const std::string& text, int64_t delay, int renewals) {
+    const auto parts = nlohmann::json::parse(text);
+    const std::string blob = escrow_seal(parts.at("key").get<std::string>(), recipient, parts.at("envelope").get<std::string>());
+    bool first = delay > 0; // acknowledgements are never renewed
+    for(const auto& value : escrow_split(blob, escrow_mailbox(recipient), transport.now(), transport.expiration(), parts.at("secret").get<std::string>())) {
+        execute("INSERT INTO escrow_outbox(user_id, slot, recipient, digest, value, next_try, delay, fails, acked, expires, renewals, text) "
+            "VALUES(?1, ?2, ?3, ?4, ?5, 0, ?6, 0, 0, ?7, ?8, ?9);", { identity.id(), slot, recipient, escrow_digest(blob), value,
+            std::to_string(delay), std::to_string(clock() + limits.message_ttl), std::to_string(renewals), first ? text : "" });
+        first = false;
+    }
+}
+
+// DHT values expire. Whoever was away for longer than that still has to get the message, so it is
+// sealed again with a new date: other bytes, other keys, same content.
+void EscrowController::renew() {
+    for(const auto& row : query("SELECT slot, recipient, text, delay, renewals FROM escrow_outbox WHERE user_id = ?1 AND acked = 0 AND text != '' AND expires <= ?2;",
+            { identity.id(), std::to_string(clock() + limits.renew_before) })) {
+        if(std::stoi(row[4]) >= limits.renewals) continue;
+        transaction([&] {
+            execute("DELETE FROM escrow_outbox WHERE user_id = ?1 AND slot = ?2;", { identity.id(), row[0] });
+            seal(row[0], row[1], row[2], limits.republish, std::stoi(row[4]) + 1);
+        });
+    }
+}
+
 // Signs, encrypts and stores the message for every recipient; flush() sends it
 void EscrowController::queue(const Row& row, const EscrowMessage& message, const std::string& only_recipient) {
     for(const auto& recipient : participants(row.terms)) {
         if(recipient == identity.id() || (!only_recipient.empty() && recipient != only_recipient)) continue;
         const bool ack = message.type == TYPE_ACK;
-        const std::string slot = escrow_digest(nlohmann::json{ row.terms.order_id, row.terms.buyer_id, recipient, message.type, message.round, message.payload }.dump());
+        const std::string slot = slot_of(row.terms, message, recipient);
         if(!query("SELECT 1 FROM escrow_outbox WHERE user_id = ?1 AND slot = ?2 LIMIT 1;", { identity.id(), slot }).empty()) continue;
         std::string key = row.keys.value(recipient, "");
         if(key.empty() && message.type == TYPE_OFFER) key = transport.lookup_public_key(recipient);
@@ -223,17 +295,13 @@ void EscrowController::queue(const Row& row, const EscrowMessage& message, const
         envelope.recipient_id = recipient;
         if(!ack) envelope.sender_key = identity.public_key(); // the RSA key would double an ack
         envelope.signature = identity.sign(escrow_signing_text(envelope));
-        const std::string blob = escrow_seal(key, recipient, escrow_envelope_to_json(envelope).dump());
-        for(const auto& value : escrow_split(blob, escrow_mailbox(recipient), transport.now(), transport.expiration())) {
-            execute("INSERT INTO escrow_outbox(user_id, slot, recipient, digest, value, next_try, delay, fails, acked, expires) "
-                "VALUES(?1, ?2, ?3, ?4, ?5, 0, ?6, 0, 0, ?7);", { identity.id(), slot, recipient, escrow_digest(blob), value,
-                std::to_string(ack ? 0 : limits.republish), std::to_string(clock() + limits.message_ttl) });
-        }
+        seal(slot, recipient, nlohmann::json{ {"key", key}, {"secret", escrow_secret(row.terms)}, {"envelope", escrow_envelope_to_json(envelope).dump()} }.dump(),
+            ack ? 0 : limits.republish, 0);
     }
 }
 
 // Tells a participant to stop repeating. Never repeated itself: if it is lost, the sender
-// goes on repeating (ever more slowly) until the message expires.
+// goes on repeating, ever more slowly.
 void EscrowController::acknowledge(const Row& row, const std::string& sender, const std::string& digest) {
     if(sender == identity.id() || !is_participant(row.terms, sender)) return;
     EscrowMessage message;
@@ -273,7 +341,7 @@ bool EscrowController::flush(const std::function<bool()>& interrupted) {
 }
 
 void EscrowController::try_flush() {
-    try { flush(); } catch(const std::exception&) {} // already stored, poll() sends it
+    try { flush(interrupt); } catch(const std::exception&) {} // already stored, poll() sends it
 }
 
 void EscrowController::activate_if_ready(Row& row) {
@@ -303,6 +371,30 @@ void EscrowController::finish(const std::vector<std::string>& keys) {
         execute("INSERT OR IGNORE INTO escrow_seen(user_id, dht_key, received) VALUES(?1, ?2, ?3);", { identity.id(), key, std::to_string(clock()) });
         execute("DELETE FROM escrow_chunk WHERE user_id = ?1 AND dht_key = ?2;", { identity.id(), key });
     }
+}
+
+void EscrowController::postpone(const std::vector<std::string>& keys) {
+    for(const auto& key : keys) {
+        execute("DELETE FROM escrow_chunk WHERE user_id = ?1 AND dht_key = ?2;", { identity.id(), key });
+        missing[key] = { clock() + limits.later, limits.later };
+    }
+}
+
+void EscrowController::trim(const std::string& owner, size_t limit) {
+    size_t total = 0;
+    for(const auto& row : query("SELECT message, COUNT(*) FROM escrow_chunk WHERE user_id = ?1 AND owner = ?2 GROUP BY message ORDER BY MIN(received) DESC;", { identity.id(), owner })) {
+        total += std::stoul(row[1]);
+        if(total <= limit) continue;
+        std::vector<std::string> keys;
+        for(const auto& chunk : query("SELECT dht_key FROM escrow_chunk WHERE user_id = ?1 AND owner = ?2 AND message = ?3;", { identity.id(), owner, row[0] })) keys.push_back(chunk[0]);
+        postpone(keys);
+    }
+}
+
+bool EscrowController::room_for_offer(const EscrowTerms& terms) {
+    const std::string open = "SELECT COUNT(*) FROM escrow_session WHERE user_id = ?1 AND stage = 'offered' AND role != " + std::to_string(static_cast<int>(EscrowRole::Buyer));
+    return std::stoul(query(open + ";", { identity.id() })[0][0]) < limits.open_offers
+        && std::stoul(query(open + " AND buyer_id = ?2;", { identity.id(), terms.buyer_id })[0][0]) < limits.open_per_buyer;
 }
 
 void EscrowController::drive(const std::string& ref, const std::function<std::vector<EscrowMessage>(EscrowSessionPort&)>& action,
@@ -360,7 +452,19 @@ std::string EscrowController::offer(const std::string& order_id, uint64_t amount
     }
     if(!acceptable(row.terms, limits.policy)) return BAD_TERMS;
     try {
-        if(load(order_id + "@" + identity.id())) return "escrow already exists for this order";
+        if(auto old = load(order_id + "@" + identity.id())) {
+            EscrowTerms same = old->terms;
+            same.buyer_refund = row.terms.buyer_refund;
+            same.created_at = row.terms.created_at;
+            if(old->stage != "offered" || escrow_negotiation_hash(same) != escrow_negotiation_hash(row.terms)) return "escrow already exists for this order";
+            const EscrowMessage message = escrow_envelope_from_json(nlohmann::json::parse(old->offer)).message;
+            std::string error;
+            if(transaction([&] {
+                execute("DELETE FROM escrow_outbox WHERE user_id = ?1 AND slot = ?2;", { identity.id(), slot_of(old->terms, message, seller_id) });
+                queue(*old, message, seller_id);
+            }, &error)) try_flush();
+            return error;
+        }
         row.terms.buyer_refund = payout_address(row.terms);
     } catch(const std::exception& e) {
         return e.what();
@@ -432,7 +536,7 @@ std::string EscrowController::accept(const std::string& ref) {
 }
 
 std::string EscrowController::decline(const std::string& ref) {
-    if(!available()) return "escrow is switched off or not available in this build";
+    if(!factory) return "escrow is not available in this build";
     std::string error;
     transaction([&] {
         auto row = load(ref);
@@ -460,7 +564,7 @@ void EscrowController::start_session(const std::string& ref) {
 }
 
 std::string EscrowController::act(const std::string& ref, const std::function<std::vector<EscrowMessage>(EscrowSessionPort&)>& action) {
-    if(!available()) return "escrow is switched off or not available in this build";
+    if(!factory) return "escrow is not available in this build";
     try {
         start_session(ref);
         drive(ref, action);
@@ -494,7 +598,7 @@ std::string EscrowController::cancel_attempt(const std::string& ref) {
 }
 
 std::string EscrowController::backup_seed(const std::string& ref, std::string& seed) {
-    if(!available()) return "escrow is switched off or not available in this build";
+    if(!factory) return "escrow is not available in this build";
     try {
         const auto row = load(ref);
         if(!row || row->stage != "active" || row->finished() || row->blob.empty()) return "there is no escrow wallet to back up";
@@ -517,6 +621,7 @@ bool EscrowController::receive_offer(const EscrowEnvelope& e) {
     const auto orders = transport.lookup_order(terms.order_id);
     if(std::none_of(orders.begin(), orders.end(), [&](const EscrowOrderInfo& order) {
         return order.customer_id == terms.buyer_id && order.seller_id == terms.seller_id && order.total == terms.amount; })) return false;
+    if(!enabled || !room_for_offer(terms)) return false;
     Row row;
     row.terms = terms;
     row.role = EscrowRole::Seller;
@@ -545,6 +650,7 @@ bool EscrowController::receive_accept(const EscrowEnvelope& e) {
     auto row = load(terms.order_id + "@" + terms.buyer_id);
     if(!row) {
         if(terms.mode != EscrowMode::TwoOfThree || terms.arbiter_id != identity.id() || !usable_key(offer.sender_key)) return true;
+        if(!enabled || !room_for_offer(terms)) return false;
         Row joined;
         joined.terms = terms;
         joined.role = EscrowRole::Arbiter;
@@ -574,7 +680,7 @@ bool EscrowController::receive_accept(const EscrowEnvelope& e) {
 
 bool EscrowController::receive_join(const EscrowEnvelope& e) {
     auto row = row_for(e.message);
-    if(!row) return false;
+    if(!row) return true; // only participants join, and they come after the offer and the accept
     if(e.message.sender_id != row->terms.arbiter_id) return true;
     if(row->terms.seller_payout.empty()) return false; // buyer still waits for the seller
     if(e.message.terms_hash != escrow_negotiation_hash(row->terms)) return true;
@@ -592,7 +698,7 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
     const std::string& type = e.message.type;
     const bool negotiation = type == TYPE_OFFER || type == TYPE_ACCEPT || type == TYPE_JOIN || type == TYPE_DECLINE;
     if(type == TYPE_ACK) {
-        execute("UPDATE escrow_outbox SET acked = 1 WHERE user_id = ?1 AND recipient = ?2 AND digest = ?3;",
+        execute("UPDATE escrow_outbox SET acked = 1, text = '' WHERE user_id = ?1 AND recipient = ?2 AND digest = ?3;",
             { identity.id(), e.message.sender_id, e.message.payload });
         finish(keys);
         return true;
@@ -609,7 +715,7 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
                 else if(type == TYPE_JOIN) consumed = receive_join(e);
                 else {
                     auto row = row_for(e.message);
-                    consumed = static_cast<bool>(row);
+                    consumed = true;
                     if(row && row->stage != "active"
                         && e.message.sender_id != row->terms.buyer_id) { row->stage = "declined"; save(*row); }
                 }
@@ -628,7 +734,7 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
         return consumed;
     }
     const auto row = row_for(e.message);
-    if(!row) return false;
+    if(!row) { finish(keys); return true; } // from a stranger: nobody sends these before the escrow is known here
     const std::string ref = ref_of(row->terms);
     if(row->finished()) { // no wallet needed, just stop the sender repeating
         std::string error;
@@ -656,7 +762,12 @@ bool EscrowController::fetch(const std::function<bool()>& interrupted) {
     }
     fresh.insert(fresh.end(), retry.begin(), retry.end());
     bool ok = true;
-    std::vector<std::pair<std::string, std::string>> items;
+    std::map<std::string, std::string> secrets; // of the known escrows
+    if(!fresh.empty()) for(const auto& ref : refs()) {
+        try { secrets[ref] = escrow_secret(load(ref)->terms); } catch(const std::exception&) {} // a damaged row
+    }
+    std::vector<std::array<std::string, 4>> items; // key, value, message, owner
+    std::vector<std::string> junk;
     for(const auto& key : fresh) {
         if(clock() >= deadline || (interrupted && interrupted())) break;
         const std::string value = transport.get(key);
@@ -668,18 +779,24 @@ bool EscrowController::fetch(const std::function<bool()>& interrupted) {
             continue;
         }
         missing.erase(key);
-        items.emplace_back(key, value);
+        const auto chunk = escrow_chunk(value);
+        std::string owner;
+        if(chunk) for(const auto& [ref, secret] : secrets) if(chunk->tag == escrow_tag(secret, chunk->id)) owner = ref;
+        if(!chunk || (owner.empty() && chunk->count > limits.offer_chunks)) junk.push_back(key);
+        else items.push_back({ key, value, chunk->id, owner });
     }
     transaction([&] {
-        for(const auto& [key, value] : items) execute("INSERT OR IGNORE INTO escrow_chunk(user_id, dht_key, value, received) VALUES(?1, ?2, ?3, ?4);",
-            { user, key, value, std::to_string(clock()) });
+        for(const auto& [key, value, message, owner] : items) execute("INSERT OR IGNORE INTO escrow_chunk(user_id, dht_key, value, message, owner, received) VALUES(?1, ?2, ?3, ?4, ?5, ?6);",
+            { user, key, value, message, owner, std::to_string(clock()) });
+        finish(junk);
     });
     return ok;
 }
 
 bool EscrowController::poll(const std::function<bool()>& interrupted) {
-    if(!available()) return true;
+    if(!factory) return true;
     const std::string now = std::to_string(clock()), old = std::to_string(clock() - limits.message_ttl);
+    renew();
     transaction([&] {
         execute("DELETE FROM escrow_outbox WHERE user_id = ?1 AND expires <= ?2;", { identity.id(), now });
         execute("DELETE FROM escrow_seen WHERE user_id = ?1 AND received < ?2;", { identity.id(), old });
@@ -725,6 +842,18 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
             if(consumed) { it = incoming.erase(it); progress = true; } else ++it;
         }
     }
+    // Everything had its chance, now make room
+    transaction([&] {
+        std::map<std::string, size_t> waiting;
+        size_t total = 0;
+        for(auto& [envelope, keys] : incoming) {
+            keys.pop_back(); // the digest
+            if(row_for(envelope.message)) continue;
+            if(++waiting[envelope.message.sender_id] > limits.waiting_per_sender || ++total > limits.waiting) postpone(keys);
+        }
+        trim("", limits.stranger_chunks);
+        for(const auto& row : query("SELECT DISTINCT owner FROM escrow_chunk WHERE user_id = ?1 AND owner != '';", { identity.id() })) trim(row[0], limits.escrow_chunks);
+    });
     for(const auto& ref : refs()) {
         if(interrupted && interrupted()) break;
         try {

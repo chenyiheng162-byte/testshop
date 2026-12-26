@@ -10,7 +10,7 @@ Page {
         color: "transparent"
     }
     property var orders: User.logged ? User.getOrders() : []
-    property bool escrowEnabled: User.logged && User.isEscrowEnabled()
+    property bool escrowEnabled: User.logged && User.isEscrowActive()
     property var escrows: escrowEnabled ? User.getEscrows() : []
     property string escrowMessage: ""
     property int escrowTick: 0 // bumped when the background worker reports a change
@@ -207,7 +207,7 @@ Page {
                 Button {
                     property bool busy: ordersPage.escrowTick >= 0 && ordersPage.escrowEnabled && User.isEscrowPending(modelData.id)
                     enabled: !busy
-                    visible: ordersPage.escrowEnabled && modelData.role === "buyer"
+                    visible: ordersPage.escrowEnabled && User.isEscrowEnabled() && modelData.role === "buyer"
                         && !ordersPage.escrows.some(function(e) { return e.order_id === modelData.id })
                     text: busy ? qsTr("Processing...") : qsTr("Open escrow (experimental)")
                     onClicked: {

@@ -7,6 +7,7 @@
 #include "../core/protocol/transport/client.hpp"
 #include "../core/settings.hpp"
 #include "../core/tools/timestamp.hpp"
+#include "../core/wallet/monero/signature.hpp"
 #include "../core/wallet/wallet.hpp"
 
 #include <nlohmann/json.hpp>
@@ -28,7 +29,7 @@ std::string UserEscrowIdentity::sign(const std::string& text) {
 
 bool UserEscrowIdentity::verify(const std::string& text, const std::string& address, const std::string& signature) {
     try {
-        return user.get_wallet()->get_monero_wallet()->verify_message(text, address, signature).m_is_good;
+        return is_spend_key_signature(user.get_wallet()->get_monero_wallet()->verify_message(text, address, signature));
     } catch(const std::exception&) {
         return false;
     }

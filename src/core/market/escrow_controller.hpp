@@ -159,6 +159,9 @@ private:
     std::map<std::string, std::unique_ptr<EscrowSessionPort>> sessions;
 };
 
+// The database holds multisig setup data, so only the owner of the file can read it. Throws
+sqlite3 * open_escrow_database(const std::string& path);
+
 // Whether this user has escrows in the database file. Does not create it. True if in doubt.
 bool has_stored_escrows(const std::string& path, const std::string& user_id);
 

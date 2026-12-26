@@ -495,6 +495,33 @@ static void click_and_quit() {
     check(world.seller().record("o1").stage == "offered" && world.seller().record("o2").stage == "offered", "the next start sends them");
 }
 
+static void private_file() {
+    context = "database file";
+#ifndef _WIN32
+    const std::string path = "escrow-review-private.sqlite3";
+    const auto mode = [](const std::string& file) { return static_cast<unsigned>(std::filesystem::status(file).permissions()); };
+    for(const bool existing : { false, true }) {
+        std::remove(path.c_str());
+        if(existing) { // made by an older version
+            std::ofstream(path).put('\n');
+            std::ofstream(path, std::ios::trunc);
+            std::filesystem::permissions(path, std::filesystem::perms(0644));
+        }
+        sqlite3 * database = open_escrow_database(path);
+        check(mode(path) == 0600, "only the owner can read it");
+        sqlite3_exec(database, "CREATE TABLE t(x); BEGIN; INSERT INTO t VALUES(1);", nullptr, nullptr, nullptr);
+        check(mode(path + "-journal") == 0600, "nor its journal");
+        sqlite3_exec(database, "COMMIT;", nullptr, nullptr, nullptr);
+        sqlite3_close(database);
+        check(mode(path) == 0600, "later neither");
+    }
+    std::remove(path.c_str());
+    bool thrown = false;
+    try { open_escrow_database("no such directory/x"); } catch(const std::exception&) { thrown = true; }
+    check(thrown, "an error is reported");
+#endif
+}
+
 int main() {
     std::cout << std::unitbuf;
     second_accept();
@@ -507,6 +534,7 @@ int main() {
     signature_kinds();
     switched_off();
     click_and_quit();
+    private_file();
     std::cout << checks << " checks, " << failures << " failed\n";
     return failures ? 1 : 0;
 }

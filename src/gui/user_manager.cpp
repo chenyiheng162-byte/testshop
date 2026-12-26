@@ -362,7 +362,7 @@ void neroshop::UserManager::startEscrow() {
             state->transport.set_order_verifier([identity](const std::string& message, const std::string& address, const std::string& signature) {
                 return identity->verify(message, address, signature);
             });
-            if(sqlite3_open(path.c_str(), &state->database) != SQLITE_OK) throw std::runtime_error("cannot open the escrow database");
+            state->database = open_escrow_database(path);
             state->controller = std::make_unique<EscrowController>(state->database, *state->identity, state->transport,
                 sessions, enabled, arbiter);
             return std::shared_ptr<EscrowController>(state, state->controller.get());

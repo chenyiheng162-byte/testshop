@@ -10,6 +10,12 @@
 #include <filesystem>
 #include <stdexcept>
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 namespace neroshop {
 
 // Negotiation types handled here; every other type goes to the session
@@ -67,6 +73,22 @@ EscrowController::EscrowController(sqlite3 * database, EscrowIdentity& identity,
 }
 
 bool EscrowController::available() const { return enabled && static_cast<bool>(factory); }
+
+sqlite3 * open_escrow_database(const std::string& path) {
+#ifndef _WIN32 // there the user's profile directory is private already
+    // SQLite gives its journal the permissions of the database
+    const int file = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    const bool ok = file >= 0 && ::fchmod(file, 0600) == 0;
+    if(file >= 0) ::close(file);
+    if(!ok) throw std::runtime_error("cannot open the escrow database");
+#endif
+    sqlite3 * database = nullptr;
+    if(sqlite3_open(path.c_str(), &database) != SQLITE_OK) {
+        sqlite3_close(database);
+        throw std::runtime_error("cannot open the escrow database");
+    }
+    return database;
+}
 
 bool has_stored_escrows(const std::string& path, const std::string& user_id) {
     std::error_code error;

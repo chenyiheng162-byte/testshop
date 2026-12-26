@@ -52,11 +52,12 @@ start_gui() { # <tag>
     tag=$1
     tcpdump -i lo -U -s 0 -w $O/$tag-lo.pcap 'tcp' >/dev/null 2>&1 & dump=$!
     sleep 1
-    (cd /opt/nero && exec sudo -u nero env HOME=$H DISPLAY=:99 QT_QUICK_BACKEND=software XDG_RUNTIME_DIR= ./neroshop) > $O/$tag-gui.log 2>&1 &
+    (cd /opt/nero && exec sudo -u nero env -i PATH=$PATH HOME=$H DISPLAY=:99 QT_QUICK_BACKEND=software ./neroshop) > $O/$tag-gui.log 2>&1 &
     sleep 3
     gui=$(gui_pid)
 }
 snapshot() { # <tag>
+    check "the GUI is still running ($1)" '[ -n "$(gui_pid)" ]'
     procs > $O/$tag-procs.txt; ss -tnap > $O/$tag-ss.txt
     import -window root $O/$tag.png 2>/dev/null
     kill $dump 2>/dev/null; wait $dump 2>/dev/null
@@ -118,6 +119,7 @@ close_window; check "no process left" 'wait_gone 120'; kill $busy
 
 note "== 3. the GUI is killed, not closed"
 reset; install_app $NEW; start_gui crash; sleep 45
+check "the GUI is running (crash)" '[ -n "$gui" ]'
 note "  tor processes before: $(tors | wc -l)"; kill $dump; kill -9 $gui
 check "no process left after kill -9 of the GUI" 'wait_gone 150'
 

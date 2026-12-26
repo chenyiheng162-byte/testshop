@@ -1,0 +1,141 @@
+#include "escrow_dht.hpp"
+
+#include "../neroshop_config.hpp"
+#include "../core/crypto/sha3.hpp"
+#include "../core/database/database.hpp"
+#include "../core/protocol/rpc/protobuf.hpp"
+#include "../core/protocol/transport/client.hpp"
+#include "../core/settings.hpp"
+#include "../core/tools/timestamp.hpp"
+#include "../core/wallet/wallet.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <cmath> // std::llround
+#include <stdexcept>
+#include <thread>
+
+namespace neroshop {
+
+UserEscrowIdentity::UserEscrowIdentity(const User& user) : user(user), user_id(user.get_id()),
+    public_pem(user.get_public_key()), private_pem(user.get_private_key()),
+    payout(user.get_wallet()->create_subaddress(0, "neroshop escrow").m_address.get()) {}
+
+std::string UserEscrowIdentity::id() const { return user_id; }
+
+std::string UserEscrowIdentity::sign(const std::string& text) {
+    return user.get_wallet()->sign_message(text, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
+}
+
+bool UserEscrowIdentity::verify(const std::string& text, const std::string& address, const std::string& signature) {
+    try {
+        return user.get_wallet()->get_monero_wallet()->verify_message(text, address, signature).m_is_good;
+    } catch(const std::exception&) {
+        return false;
+    }
+}
+
+std::string UserEscrowIdentity::public_key() const { return public_pem; }
+
+std::string UserEscrowIdentity::private_key() const { return private_pem; }
+
+std::string UserEscrowIdentity::payout_address() { return payout; }
+
+DhtEscrowTransport::DhtEscrowTransport() {
+    const std::string path = neroshop::get_default_database_path() + "/" + NEROSHOP_DATABASE_FILENAME;
+    if(sqlite3_open_v2(path.c_str(), &mappings, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
+        sqlite3_close(mappings);
+        throw std::runtime_error("cannot open the database");
+    }
+    sqlite3_busy_timeout(mappings, 2000);
+}
+
+DhtEscrowTransport::~DhtEscrowTransport() { sqlite3_close(mappings); }
+
+// Values of the DHT mappings stored by the local daemon for a search term
+std::vector<std::string> DhtEscrowTransport::mapped_keys(const std::string& search_term, const std::string& content) {
+    std::vector<std::string> keys;
+    sqlite3_stmt * stmt = nullptr;
+    if(sqlite3_prepare_v2(mappings, "SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = ?2;", -1, &stmt, nullptr) == SQLITE_OK) {
+        sqlite3_bind_text(stmt, 1, search_term.c_str(), search_term.length(), SQLITE_STATIC);
+        sqlite3_bind_text(stmt, 2, content.c_str(), content.length(), SQLITE_STATIC);
+        while(sqlite3_step(stmt) == SQLITE_ROW) keys.emplace_back(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0)));
+    }
+    sqlite3_finalize(stmt);
+    return keys;
+}
+
+// The GUI thread shares the connection, so leave it a gap between two requests
+static void breathe() { std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+
+std::string DhtEscrowTransport::get(const std::string& key) {
+    breathe();
+    std::vector<uint8_t> response;
+    Client::get_main_client()->get(key, response);
+    neroshop::DhtMessage message;
+    if(response.empty() || !message.ParseFromArray(response.data(), static_cast<int>(response.size())) || message.has_error()) return "";
+    const auto& data = message.response().response().data();
+    const auto it = data.find("value");
+    return (it != data.end()) ? it->second : "";
+}
+
+std::string DhtEscrowTransport::key_for(const std::string& value) { return neroshop::crypto::sha3_256(value); }
+
+bool DhtEscrowTransport::publish(const std::string& value) {
+    breathe();
+    std::vector<uint8_t> response;
+    Client::get_main_client()->put(key_for(value), value, response);
+    neroshop::DhtMessage message;
+    return !response.empty() && message.ParseFromArray(response.data(), static_cast<int>(response.size())) && !message.has_error();
+}
+
+std::vector<std::string> DhtEscrowTransport::mailbox_keys(const std::string& mailbox) { return mapped_keys(mailbox, "message"); }
+
+std::vector<EscrowOrderInfo> DhtEscrowTransport::lookup_order(const std::string& order_id) {
+    std::vector<EscrowOrderInfo> orders;
+    for(const auto& key : mapped_keys(order_id, "order")) {
+        const auto order = nlohmann::json::parse(get(key), nullptr, false);
+        try {
+            if(!order.is_object() || order.at("id") != order_id) continue;
+            orders.push_back({ order.at("customer_id").get<std::string>(), order.at("items").at(0).at("seller_id").get<std::string>(),
+                static_cast<uint64_t>(std::llround(order.at("total").get<double>() * 1e12)) });
+        } catch(const std::exception&) {} // malformed order from the network
+    }
+    return orders;
+}
+
+std::string DhtEscrowTransport::lookup_public_key(const std::string& user_id) {
+    for(const auto& key : mapped_keys(user_id, "user")) {
+        const auto user = nlohmann::json::parse(get(key), nullptr, false);
+        if(user.is_object() && user.value("monero_address", "") == user_id) return user.value("public_key", "");
+    }
+    return "";
+}
+
+std::string DhtEscrowTransport::now() { return neroshop::timestamp::get_current_utc_timestamp(); }
+
+std::string DhtEscrowTransport::expiration() { return neroshop::timestamp::get_utc_timestamp_after_duration(30, "days"); }
+
+static nlohmann::json settings() {
+    const auto json = nlohmann::json::parse(neroshop::load_json(), nullptr, false);
+    return json.is_object() ? json : nlohmann::json::object();
+}
+
+bool experimental_escrow_enabled() {
+    const auto json = settings();
+    return json.contains("experimental_escrow") && json["experimental_escrow"] == true;
+}
+
+EscrowArbiter configured_escrow_arbiter() {
+    EscrowArbiter arbiter;
+    const auto json = settings();
+    if(json.contains("escrow_arbiter") && json["escrow_arbiter"].is_object()) {
+        const auto& entry = json["escrow_arbiter"];
+        if(entry.contains("id") && entry["id"].is_string()) arbiter.id = entry["id"].get<std::string>();
+        if(entry.contains("fee_address") && entry["fee_address"].is_string()) arbiter.fee_address = entry["fee_address"].get<std::string>();
+    }
+    return arbiter;
+}
+
+}

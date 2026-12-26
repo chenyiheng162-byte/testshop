@@ -2101,6 +2101,7 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     // Note: Multiple users can have the same display_name as long as the id is unique!
     // initialize user obj
     std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
+    user_manager->stopEscrow(); // its thread uses the wallet of the last user
     user_manager->_user = std::move(seller);
     if (user_manager->getUser() == nullptr) {
         return {false, "user is NULL"};
@@ -2229,6 +2230,7 @@ int neroshop::Backend::loginWithWalletFile(WalletManager* wallet_manager, const 
     // Save user information in memory
     std::string display_name = database->get_text_params("SELECT search_term FROM mappings WHERE key = ?1 AND LENGTH(search_term) <= 30 AND content = 'user'", { user_key });
     std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
+    user_manager->stopEscrow(); // its thread uses the wallet of the last user
     user_manager->_user = std::move(seller);
     if(user_manager->getUser() == nullptr) {
         return static_cast<int>(EnumWrapper::LoginError::UserIsNullPointer);
@@ -2314,6 +2316,7 @@ int neroshop::Backend::loginWithMnemonic(WalletManager* wallet_manager, const QS
     // Save user information in memory
     std::string display_name = database->get_text_params("SELECT search_term FROM mappings WHERE key = ?1 AND LENGTH(search_term) <= 30 AND content = 'user'", { user_key });
     std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
+    user_manager->stopEscrow(); // its thread uses the wallet of the last user
     user_manager->_user = std::move(seller);
     if(user_manager->getUser() == nullptr) {
         return static_cast<int>(EnumWrapper::LoginError::UserIsNullPointer);

@@ -1,0 +1,50 @@
+#pragma once
+
+// Connects EscrowWorker to the logged in user: wallet signatures, the user's
+// RSA keys and the DHT through the local daemon.
+
+#include "../core/market/escrow_worker.hpp"
+#include "../core/market/user.hpp"
+
+namespace neroshop {
+
+// Construct on the GUI thread: everything that changes the wallet happens there
+class UserEscrowIdentity : public EscrowIdentity {
+public:
+    explicit UserEscrowIdentity(const User& user);
+    std::string id() const override;
+    std::string sign(const std::string& text) override;
+    bool verify(const std::string& text, const std::string& address, const std::string& signature) override;
+    std::string public_key() const override;
+    std::string private_key() const override;
+    std::string payout_address() override;
+private:
+    const User& user;
+    std::string user_id, public_pem, private_pem, payout;
+};
+
+// Uses the GUI's daemon connection (the daemon accepts only one, requests are serialized
+// inside Client) and its own read-only database handle
+class DhtEscrowTransport : public EscrowTransport {
+public:
+    DhtEscrowTransport();
+    ~DhtEscrowTransport() override;
+    bool publish(const std::string& value) override;
+    std::vector<std::string> mailbox_keys(const std::string& mailbox) override;
+    std::string get(const std::string& key) override;
+    std::string key_for(const std::string& value) override;
+    std::vector<EscrowOrderInfo> lookup_order(const std::string& order_id) override;
+    std::string lookup_public_key(const std::string& user_id) override;
+    std::string now() override;
+    std::string expiration() override;
+private:
+    std::vector<std::string> mapped_keys(const std::string& search_term, const std::string& content);
+    sqlite3 * mappings = nullptr;
+};
+
+// Off unless settings.json has "experimental_escrow": true
+bool experimental_escrow_enabled();
+// Optional settings.json entry: "escrow_arbiter": { "id": "...", "fee_address": "..." }
+EscrowArbiter configured_escrow_arbiter();
+
+}

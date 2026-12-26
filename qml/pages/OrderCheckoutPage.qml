@@ -9,10 +9,16 @@ Page {
     background: Rectangle {
         color: "transparent"
     }
-    RowLayout {
+    ColumnLayout {
 	    width: parent.width
+		ComboBox {
+			id: paymentOptionBox
+			visible: User.isEscrowEnabled()
+			Layout.fillWidth: true
+			model: [qsTr("Escrow, 2-of-3 with an arbiter (experimental)"), qsTr("Multisig, 2-of-2 (experimental): if either side disappears, the funds stay locked forever")]
+		}
 		Button {
-			implicitWidth: parent.width
+			Layout.fillWidth: true
 			implicitHeight: 50
 			text: "Place order"
 			font.pixelSize: 16
@@ -34,7 +40,7 @@ Page {
 		            //notes: "" // any additional notes like delivery instructions or contact information
 			    };
 				const json = JSON.stringify(shipping_obj);
-				User.createOrder(json)
+				User.createOrder(json, paymentOptionBox.visible ? paymentOptionBox.currentIndex : 0)
 			}
 		}
 	}

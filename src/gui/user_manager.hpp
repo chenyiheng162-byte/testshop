@@ -11,6 +11,7 @@
 #include <memory> // std::unique_ptr
 
 #include "wallet_manager.hpp"
+#include "escrow_dht.hpp"
 
 #include "../core/market/seller.hpp"////"../core/market/user.hpp"
 
@@ -60,7 +61,25 @@ public:
     Q_INVOKABLE void delistProducts(const QStringList& listing_keys);
     Q_INVOKABLE int addToCart(const QString& listing_key, int quantity);
     //Q_INVOKABLE void removeFromCart(const QString& listing_key, int quantity);
-    Q_INVOKABLE void createOrder(const QString& shipping_address);
+    Q_INVOKABLE void createOrder(const QString& shipping_address, int payment_option = 0); // PaymentOption
+    Q_INVOKABLE QVariantList getOrders() const; // own purchases and incoming sales
+
+    // Experimental escrow. The action methods return an empty string or the reason for the failure
+    Q_INVOKABLE bool isEscrowEnabled() const;
+    // These never wait for the network: they read the worker's snapshot or queue a job
+    Q_INVOKABLE QVariantList getEscrows() const;
+    Q_INVOKABLE bool isEscrowPending(const QString& order_id) const;
+    Q_INVOKABLE QString escrowError(const QString& order_id) const; // why the last action failed
+    Q_INVOKABLE QString escrowOpen(const QString& order_id);
+    Q_INVOKABLE QString escrowAccept(const QString& order_id);
+    Q_INVOKABLE QString escrowDecline(const QString& order_id);
+    Q_INVOKABLE QString escrowApproveRelease(const QString& order_id);
+    Q_INVOKABLE QString escrowRequestRefund(const QString& order_id);
+    Q_INVOKABLE QString escrowOpenDispute(const QString& order_id);
+    Q_INVOKABLE QString escrowRuleDispute(const QString& order_id, bool buyer_wins); // arbiter
+    Q_INVOKABLE QString escrowConfirmRuling(const QString& order_id);
+    Q_INVOKABLE QString escrowCancelAttempt(const QString& order_id);
+    Q_INVOKABLE QString escrowBackup(const QString& order_id); // answers with escrowBackupReady
     Q_INVOKABLE void rateItem(const QString& product_id, int stars, const QString& comments);//, const QString& signature);
     Q_INVOKABLE void rateSeller(const QString& seller_id, int score, const QString& comments);//, const QString& signature);
     
@@ -106,8 +125,14 @@ signals:
     void productsCountChanged();
     void cartQuantityChanged();
     void messagesCountChanged();
+    void escrowsChanged();
+    void escrowBackupReady(const QString& order_id, const QString& seed); // secret
 private:
     std::unique_ptr<neroshop::User> _user;
+    void startEscrow(); // after login
+    void stopEscrow();
+    QString submitEscrow(const QString& order_id, EscrowWorker::Action action);
+    std::unique_ptr<EscrowWorker> escrow_worker; // after _user: stopped before the user goes away
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;
 };
 

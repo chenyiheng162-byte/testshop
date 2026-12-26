@@ -1,0 +1,219 @@
+#pragma once
+
+// Buyer, seller and arbiter on one computer: three EscrowControllers with their own database
+// files, talking through an in-memory DHT. Which wallet they use is up to the test.
+// Real code: controller, envelope (RSA, AES-GCM, chunks), sqlite storage, adapter, EscrowSession.
+// SIMULATED: the DHT, and time. Identities are simulated too unless a test brings its own.
+
+#include "core/market/escrow_controller.hpp"
+#include "core/market/escrow_session_adapter.hpp"
+#include "core/crypto/rsa.hpp"
+
+#include <openssl/evp.h>
+
+#include <cstdio>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <random>
+
+namespace lab {
+
+using namespace neroshop;
+using nlohmann::json;
+
+inline int64_t now = 1790000000; // seconds, shared by all parties
+
+// Everything that outlives the program asks here first. From event number `cut_at` on nothing
+// gets through any more: the power is off until restore().
+struct Power {
+    int events = 0, cut_at = 0;
+    bool off = false;
+    bool on() {
+        if(++events == cut_at) off = true;
+        return !off;
+    }
+    void restore() { off = false; cut_at = 0; }
+};
+
+struct Dht {
+    std::map<std::string, std::vector<std::string>> mail; // mailbox -> keys
+    std::map<std::string, std::string> values, public_keys, secrets;
+    std::map<std::string, std::vector<EscrowOrderInfo>> orders;
+    std::mt19937 random { 1 };
+    int lost = 0, doubled = 0, drop_percent = 0; // of all messages
+
+    bool chance(int percent) { return percent > 0 && static_cast<int>(random() % 100) < percent; }
+    void store(const std::string& value) {
+        const std::string key = escrow_hash(value);
+        if(values.emplace(key, value).second) mail[json::parse(value)["recipient_id"]].push_back(key);
+    }
+    void put(const std::string& value) {
+        if(chance(drop_percent)) { ++lost; return; }
+        store(value);
+        if(chance(drop_percent)) { // the same chunk under another key
+            json copy = json::parse(value);
+            copy["copy"] = ++doubled;
+            store(copy.dump());
+        }
+    }
+};
+
+class Transport : public EscrowTransport {
+public:
+    Dht& dht; Power& power; sqlite3 *& database;
+    bool stored_first = true;
+    Transport(Dht& dht, Power& power, sqlite3 *& database) : dht(dht), power(power), database(database) {}
+    bool publish(const std::string& value) override {
+        if(!sqlite3_get_autocommit(database)) stored_first = false; // sent from inside an open transaction
+        if(!power.on()) return false;
+        dht.put(value);
+        return true;
+    }
+    std::vector<std::string> mailbox_keys(const std::string& box) override {
+        std::vector<std::string> keys = dht.mail[box];
+        if(dht.drop_percent) std::shuffle(keys.begin(), keys.end(), dht.random);
+        return keys;
+    }
+    std::string get(const std::string& key) override { return dht.chance(dht.drop_percent) ? "" : dht.values[key]; }
+    std::string key_for(const std::string& value) override { return escrow_hash(value); }
+    std::vector<EscrowOrderInfo> lookup_order(const std::string& id) override { return dht.orders[id]; }
+    std::string lookup_public_key(const std::string& id) override { return dht.public_keys[id]; }
+    std::string now() override { return "2026-12-26T00:00:00Z"; }
+    std::string expiration() override { return "2027-01-26T00:00:00Z"; }
+};
+
+// One RSA key pair per name for the whole program: making them takes long
+inline const std::pair<std::string, std::string>& keys_of(const std::string& name) {
+    static std::map<std::string, std::pair<std::string, std::string>> all;
+    auto& pair = all[name];
+    if(pair.first.empty()) {
+        EVP_PKEY * key = crypto::rsa_generate_keys_get();
+        pair = { crypto::rsa_get_public_key(key), crypto::rsa_get_private_key(key) };
+        EVP_PKEY_free(key);
+    }
+    return pair;
+}
+
+class Identity : public EscrowIdentity {
+public:
+    Dht& dht; std::string name;
+    Identity(Dht& dht, const std::string& name) : dht(dht), name(name) { dht.secrets[name] = "secret of " + name; }
+    std::string id() const override { return name; }
+    std::string sign(const std::string& text) override { return escrow_hash(dht.secrets[name] + text); }
+    bool verify(const std::string& text, const std::string& address, const std::string& signature) override {
+        return dht.secrets.count(address) && escrow_hash(dht.secrets[address] + text) == signature;
+    }
+    std::string public_key() const override { return keys_of(name).first; }
+    std::string private_key() const override { return keys_of(name).second; }
+    std::string payout_address() override { return "payout-" + name; }
+};
+
+struct Party {
+    Dht& dht;
+    Power power;
+    std::unique_ptr<EscrowIdentity> identity;
+    sqlite3 * database = nullptr;
+    Transport transport;
+    std::string file;
+    EscrowSessionFactory factory;
+    EscrowArbiter trusted;
+    std::unique_ptr<EscrowController> escrow;
+    int restarts = 0;
+
+    Party(Dht& dht, std::unique_ptr<EscrowIdentity> who, const std::string& file, EscrowSessionFactory factory, const EscrowArbiter& trusted)
+        : dht(dht), identity(std::move(who)), transport(dht, power, database), file(file), factory(std::move(factory)), trusted(trusted) {
+        remove_files();
+        dht.public_keys[identity->id()] = identity->public_key();
+        start();
+    }
+    ~Party() { stop(); remove_files(); }
+    Party(const Party&) = delete;
+
+    void remove_files() { for(const char * end : { "", "-journal", "-wal", "-shm" }) std::remove((file + end).c_str()); }
+    void stop() { escrow.reset(); sqlite3_close(database); database = nullptr; }
+    void start() {
+        if(sqlite3_open(file.c_str(), &database) != SQLITE_OK) throw std::runtime_error("cannot open the database");
+        sqlite3_commit_hook(database, [](void * power) { return static_cast<Power *>(power)->on() ? 0 : 1; }, &power);
+        escrow = std::make_unique<EscrowController>(database, *identity, transport, factory, true, trusted, [] { return now; });
+        sqlite3_stmt * statement = nullptr; // the controller must ask for a real write to the disk...
+        sqlite3_prepare_v2(database, "PRAGMA synchronous;", -1, &statement, nullptr);
+        if(sqlite3_step(statement) != SQLITE_ROW || sqlite3_column_int(statement, 0) != 3) throw std::runtime_error("commits may get lost");
+        sqlite3_finalize(statement);
+        sqlite3_exec(database, "PRAGMA synchronous = OFF; PRAGMA fullfsync = OFF;", nullptr, nullptr, nullptr); // ...but not thousands of times here
+    }
+    void restart() { stop(); power.restore(); ++restarts; start(); }
+
+    EscrowRecord record(const std::string& order) {
+        auto found = escrow->find(order);
+        return found ? *found : EscrowRecord{};
+    }
+};
+
+enum class Goal { Release, Refund, RuleForBuyer, RuleForSeller };
+
+struct Order {
+    std::string id;
+    EscrowMode mode;
+    Goal goal;
+    uint64_t amount;
+    std::function<void(const std::string& address, uint64_t amount)> deposit;
+    std::function<void()> after_round = {}; // for example: mine a block
+    std::string address = {};
+    int rounds = 0;
+};
+
+inline bool contains(const std::string& text, const char * part) { return text.find(part) != std::string::npos; }
+
+// What the user of this client would click next, going by nothing but what it shows
+inline void click(Order& order, Party& me, Party& buyer, Party& seller, Party& arbiter) {
+    EscrowController& c = *me.escrow;
+    const EscrowRecord r = me.record(order.id);
+    const std::string& state = r.status.state;
+    if(&me == &buyer && r.stage.empty()) {
+        c.offer(order.id, order.amount, order.mode, seller.identity->id(), arbiter.trusted, 1790000000);
+    } else if(&me != &buyer && r.stage == "offered") c.accept(order.id);
+    else if(&me == &buyer && !r.status.address.empty() && order.address.empty()) {
+        order.address = r.status.address;
+        order.deposit(order.address, order.amount);
+    } else if(r.status.needs_confirmation) c.confirm_ruling(order.id);
+    else if(&me == &buyer && order.goal == Goal::Release && contains(state, "Paid into escrow")) c.approve_release(order.id);
+    else if(&me == &seller && order.goal == Goal::Refund && contains(state, "Paid into escrow")) c.request_refund(order.id);
+    else if(&me == &buyer && order.goal >= Goal::RuleForBuyer && contains(state, "Paid into escrow")) c.open_dispute(order.id);
+    else if(&me == &arbiter && contains(state, "your decision")) {
+        c.rule_dispute(order.id, order.goal == Goal::RuleForBuyer ? EscrowRole::Buyer : EscrowRole::Seller);
+    }
+}
+
+// Runs an order until nobody has anything left to do. Empty on success, otherwise what everybody shows.
+inline std::string run(Order& order, Party& buyer, Party& seller, Party& arbiter, int max_rounds = 60, int64_t seconds = 61) {
+    std::vector<Party *> all { &buyer, &seller };
+    if(order.mode == EscrowMode::TwoOfThree) all.push_back(&arbiter);
+    buyer.dht.orders[order.id] = { { buyer.identity->id(), seller.identity->id(), order.amount } };
+    for(order.rounds = 1; order.rounds <= max_rounds; ++order.rounds) {
+        bool finished = true;
+        for(Party * p : all) {
+            const auto step = [&](const std::function<void()>& action) {
+                try { action(); } catch(const std::exception&) { if(!p->power.off) throw; } // the program is gone
+                if(p->power.off) p->restart();
+            };
+            step([&] { p->escrow->poll(); });
+            step([&] { click(order, *p, buyer, seller, arbiter); });
+            const EscrowRecord r = p->record(order.id);
+            if(!r.status.alarm.empty()) return p->file + " stopped: " + r.status.alarm + " " + r.status.notice;
+            if(!r.status.address.empty() && !order.address.empty() && r.status.address != order.address) return "different addresses";
+            finished = finished && r.finished;
+        }
+        if(finished) return "";
+        now += seconds;
+        if(order.after_round) order.after_round();
+    }
+    std::string text = "not finished after " + std::to_string(max_rounds) + " rounds";
+    for(Party * p : all) {
+        const EscrowRecord r = p->record(order.id);
+        text += "\n    " + p->file + ": " + r.stage + " | " + r.status.state + " | " + r.status.notice + " | " + r.error;
+    }
+    return text;
+}
+
+}

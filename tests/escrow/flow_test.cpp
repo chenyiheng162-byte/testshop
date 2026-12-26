@@ -404,7 +404,7 @@ int main(int argc, char ** argv) {
     int cuts = 0;
     for(size_t i = 0; i < std::size(cases); ++i) for(int party = 0; party < 3; ++party) {
         for(int cut = 1; cut <= events[i][party]; cut += quick ? 7 : 1) {
-            if(!mine()) continue;
+            if(cut % parts != part % parts) continue; // not mine(): the number of events is a bit random, and each part has to count the same
             ++cuts;
             context = std::string(cases[i].name) + ", party " + std::to_string(party) + ", event " + std::to_string(cut) + "/" + std::to_string(events[i][party]);
             // Keys and nonces are random, so an order takes an event more or less each time. If this one was
@@ -469,6 +469,27 @@ int main(int argc, char ** argv) {
         doubled += world.dht.doubled;
     }
     std::cout << "  " << lost << " lost, " << doubled << " repeated\n";
+
+    std::cout << "two orders of the same people at the same time\n";
+    for(const Case& first : cases) for(const Case& second : cases) {
+        if(!mine()) continue;
+        context = std::string(first.name) + " next to " + second.name;
+        World world;
+        Order one = world.order("order-1", first.mode, first.goal), two = world.order("order-2", second.mode, second.goal);
+        two.amount = AMOUNT / 3;
+        one.after_round = [&] { if(one.rounds % 5 == 0) for(auto& p : world.parties) p->restart(); };
+        const std::string problem = run({ &one, &two }, world.buyer(), world.seller(), world.arbiter());
+        check(problem.empty(), problem);
+        std::map<std::string, uint64_t> expected;
+        for(const Order * order : { &one, &two }) {
+            const uint64_t fee = order->mode == EscrowMode::TwoOfThree ? order->amount / 200 : 0;
+            expected[order->goal == Goal::Release || order->goal == Goal::RuleForSeller ? "payout-seller" : "payout-buyer"] += order->amount - fee - world.chain.fee;
+            if(fee) expected["payout-arbiter"] += fee;
+        }
+        check(one.address != two.address, "each order has its own escrow");
+        check(world.chain.paid == expected && world.chain.relayed.size() == 2, "each order is paid once and to the right side");
+        check(world.open_wallets == 0, "no escrow wallet stays open after the end");
+    }
 
     context = "failed transaction";
     {

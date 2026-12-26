@@ -38,9 +38,12 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES > /dev/null
       - run: cp -r .github/gui-bg /tmp/gbg
       - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      # Runners have different CPUs and parts of the tree build for the host CPU, so caches are kept per CPU
+      - id: cpu
+        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | sha1sum | cut -c1-12)" >> $GITHUB_OUTPUT
       - id: mc
         uses: actions/cache/restore@v4
-        with: { path: external/monero-cpp/external/monero-project/build, key: gbg-monero-v1 }
+        with: { path: external/monero-cpp/external/monero-project/build, key: "gbg-monero-v2-${{ steps.cpu.outputs.id }}" }
       - name: monero (only when not cached)
         if: steps.mc.outputs.cache-hit != 'true'
         run: |
@@ -54,9 +57,9 @@ jobs:
           make release-static -j4 > /tmp/monero.log 2>&1 || { grep -n 'error\|Error' /tmp/monero.log | head -40; tail -40 /tmp/monero.log; exit 1; }
       - if: steps.mc.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
-        with: { path: external/monero-cpp/external/monero-project/build, key: gbg-monero-v1 }
+        with: { path: external/monero-cpp/external/monero-project/build, key: "gbg-monero-v2-${{ steps.cpu.outputs.id }}" }
       - uses: actions/cache/restore@v4
-        with: { path: ~/.cache/ccache, key: "cc-gbg-${{ github.run_id }}", restore-keys: cc-gbg- }
+        with: { path: ~/.cache/ccache, key: "cc2-gbg-${{ steps.cpu.outputs.id }}-${{ github.run_id }}", restore-keys: "cc2-gbg-${{ steps.cpu.outputs.id }}-" }
       - name: external libraries
         run: |
           export PATH=/usr/lib/ccache:$PATH
@@ -65,7 +68,7 @@ jobs:
         run: bash /tmp/gbg/build.sh
       - if: always()
         uses: actions/cache/save@v4
-        with: { path: ~/.cache/ccache, key: "cc-gbg-${{ github.run_id }}" }
+        with: { path: ~/.cache/ccache, key: "cc2-gbg-${{ steps.cpu.outputs.id }}-${{ github.run_id }}" }
       - name: the GUI starts and loads its QML
         run: |
           for k in base new; do

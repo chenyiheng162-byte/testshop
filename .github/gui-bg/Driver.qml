@@ -23,8 +23,8 @@ Item {
     Connections {
         target: User
         ignoreUnknownSignals: true
-        function onListingSubmitted(ok, imageError) { driver.events.listed = ok }
-        function onMessageSubmitted(ok) { driver.events.sent = ok }
+        function onListingSubmitted(ok, imageError) { driver.events.listed = ok; Bench.log("reply listing ok=" + ok + " after_ms=" + (Bench.now() - driver.started)) }
+        function onMessageSubmitted(ok) { driver.events.sent = ok; Bench.log("reply message ok=" + ok + " after_ms=" + (Bench.now() - driver.started)) }
     }
 
     // row counts of every list, grid and repeater under an item, and the longest conversation

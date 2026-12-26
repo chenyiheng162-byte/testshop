@@ -520,7 +520,7 @@ static void click_and_quit() {
         }
     }
     check(buyer.record("o1").stage == "offered" && buyer.record("o2").stage == "offered", "both are done");
-    check(world.dht.mail.empty(), "nothing was sent while the program waits to end");
+    check(world.dht.values.empty(), "nothing was sent while the program waits to end");
     buyer.restart();
     rounds(world, 1);
     check(world.seller().record("o1").stage == "offered" && world.seller().record("o2").stage == "offered", "the next start sends them");

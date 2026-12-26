@@ -59,7 +59,8 @@ std::string get_current_utc_timestamp() {
     auto now = std::chrono::system_clock::now();
     auto in_time_t = std::chrono::system_clock::to_time_t(now); // current time
     std::stringstream datetime;
-    datetime << std::put_time(std::gmtime(&in_time_t), "%Y-%m-%dT%H:%M:%SZ");
+    const std::tm utc = unix_timestamp_to_utc(in_time_t);
+    datetime << std::put_time(&utc, "%Y-%m-%dT%H:%M:%SZ");
     std::string utc_timestamp = datetime.str();
     return utc_timestamp;
 }
@@ -67,7 +68,7 @@ std::string get_current_utc_timestamp() {
 bool is_expired(const std::string& expiration_date) {
     // Get the current UTC time
     std::time_t current_time = std::time(nullptr);
-    std::tm* current_tm = std::gmtime(&current_time);
+    std::tm current_tm = unix_timestamp_to_utc(current_time);
 
     // Parse the expiration date string
     std::tm expiration_tm{};
@@ -75,7 +76,7 @@ bool is_expired(const std::string& expiration_date) {
     ss >> std::get_time(&expiration_tm, "%Y-%m-%dT%H:%M:%SZ");
 
     // Compare the expiration time with the current time
-    return (std::mktime(&expiration_tm) <= std::mktime(current_tm));
+    return (std::mktime(&expiration_tm) <= std::mktime(&current_tm));
 }
 
 std::string get_most_recent_timestamp(const std::string& timestamp1, const std::string& timestamp2) {
@@ -123,7 +124,7 @@ std::string get_duration_from_now(const std::string& timestamp) { // WARNING: no
     
     // Calculate months and years manually
     auto now_time_t = std::chrono::system_clock::to_time_t(now);
-    std::tm now_tm = *std::gmtime(&now_time_t);
+    std::tm now_tm = unix_timestamp_to_utc(now_time_t);
     int years = tm.tm_year - now_tm.tm_year;
     int months = tm.tm_mon - now_tm.tm_mon;
 
@@ -143,8 +144,12 @@ std::string get_duration_from_now(const std::string& timestamp) { // WARNING: no
 
 // Convert Unix timestamp to UTC time
 std::tm unix_timestamp_to_utc(time_t unix_timestamp) {
-    std::tm utc_time;
+    std::tm utc_time{};
+#if defined(_WIN32)
+    gmtime_s(&utc_time, &unix_timestamp);
+#else
     gmtime_r(&unix_timestamp, &utc_time);
+#endif
     return utc_time;
 }
 

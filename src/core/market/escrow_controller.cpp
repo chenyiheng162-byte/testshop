@@ -826,6 +826,12 @@ bool EscrowController::fetch(const std::function<bool()>& interrupted) {
     if(!fresh.empty()) for(const auto& ref : refs()) {
         try { secrets[ref] = escrow_secret(load(ref)->terms); } catch(const std::exception&) {} // a damaged row
     }
+    // Anybody can copy a part of a message, tag included, under any number of other keys. One copy is enough,
+    // more would count against the limit of the escrow until the real message has to go
+    std::set<std::tuple<std::string, std::string, size_t>> parts; // message, owner, part
+    if(!fresh.empty()) for(const auto& row : query("SELECT value, message, owner FROM escrow_chunk WHERE user_id = ?1;", { user })) {
+        if(const auto chunk = escrow_chunk(row[0])) parts.emplace(row[1], row[2], chunk->part);
+    }
     std::vector<std::array<std::string, 4>> items; // key, value, message, owner
     std::vector<std::string> junk;
     for(const auto& key : fresh) {
@@ -846,7 +852,7 @@ bool EscrowController::fetch(const std::function<bool()>& interrupted) {
         const auto chunk = escrow_chunk(value);
         std::string owner;
         if(chunk) for(const auto& [ref, secret] : secrets) if(chunk->tag == escrow_tag(secret, chunk->id)) owner = ref;
-        if(!chunk || (owner.empty() && chunk->count > limits.offer_chunks)) junk.push_back(arrived);
+        if(!chunk || (owner.empty() && chunk->count > limits.offer_chunks) || !parts.emplace(chunk->id, owner, chunk->part).second) junk.push_back(arrived);
         else items.push_back({ arrived, value, chunk->id, owner });
     }
     if(!items.empty()) ++moved;

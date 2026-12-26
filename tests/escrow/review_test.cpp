@@ -389,7 +389,7 @@ static void flood() {
     World world({ "buyer", "seller", "arbiter", "mallory" });
     Party& buyer = world.buyer(), & seller = world.seller();
     EscrowIdentity& mallory = *world.parties[3]->identity;
-    seller.limits.stranger_chunks = 40; seller.limits.waiting = 8; seller.limits.open_per_buyer = 3;
+    seller.limits.stranger_chunks = 40; seller.limits.escrow_chunks = 30; seller.limits.waiting = 8; seller.limits.open_per_buyer = 3;
     seller.restart();
     Dht& dht = world.dht;
     const std::string box = escrow_mailbox("seller");
@@ -433,6 +433,13 @@ static void flood() {
     }
     check(stored("owner = ''") <= 40, "a limited part of the flood is kept");
     check(stored("owner = 'order-1@buyer'") == half, "and all of the real message");
+    for(int i = 0; i < 60; ++i) { // the tag is public, so copies of a real part count as this order's
+        json copy = json::parse(parts[0]);
+        copy["copy"] = i;
+        dht.store(copy.dump());
+        if(i % 20 == 19) seller.escrow->poll();
+    }
+    check(stored("owner = 'order-1@buyer'") == half, "copies of a part are not kept and do not push the message out");
     dht.mail[box].push_back(last);
     seller.escrow->poll();
     check(stored("owner = 'order-1@buyer'") == 0, "the message is read once it is complete");

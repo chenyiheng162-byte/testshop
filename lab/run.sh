@@ -5,6 +5,6 @@ for i in $(seq ${N:-3}); do
   python3 $LAB/mkdb.py; : > /tmp/fake.log; rm -rf /root/.config/neroshop/tor
   timeout -k 5 400 ./neroshop > out-$i.txt 2>&1; echo "exit $?"; cp /tmp/fake.log fake-$i.txt
   echo "== $1 run $i"; grep RIG out-$i.txt; echo "requests: $(grep -vc status fake-$i.txt) (shoes $(grep -c shoes fake-$i.txt), boots $(grep -c boots fake-$i.txt), removes $(grep -c '^[0-9.]* remove' fake-$i.txt))"
-  sleep 2
+  sleep 75
 done
 grep -v RIG out-1.txt | tail -${T:-15}

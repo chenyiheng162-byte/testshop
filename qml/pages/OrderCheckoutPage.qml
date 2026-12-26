@@ -72,8 +72,16 @@ Page {
 		            //notes: "" // any additional notes like delivery instructions or contact information
 			    };
 				const json = JSON.stringify(shipping_obj);
-				User.createOrder(json, paymentOptionBox.visible ? paymentOptionBox.currentIndex : 0)
+				orderFailed.visible = !User.createOrder(json, paymentOptionBox.visible ? paymentOptionBox.currentIndex : 0)
 			}
+		}
+		Label {
+			id: orderFailed
+			visible: false
+			Layout.fillWidth: true
+			wrapMode: Text.Wrap
+			color: "#e05050"
+			text: qsTr("The order was not placed, your cart is unchanged. The log says why.")
 		}
 	}
 }

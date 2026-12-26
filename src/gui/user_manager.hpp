@@ -62,7 +62,7 @@ public:
     Q_INVOKABLE void delistProducts(const QStringList& listing_keys);
     Q_INVOKABLE int addToCart(const QString& listing_key, int quantity);
     //Q_INVOKABLE void removeFromCart(const QString& listing_key, int quantity);
-    Q_INVOKABLE void createOrder(const QString& shipping_address, int payment_option = 0); // PaymentOption
+    Q_INVOKABLE bool createOrder(const QString& shipping_address, int payment_option = 0); // PaymentOption, false if it was not sent
     Q_INVOKABLE QVariantList getOrders() const; // own purchases and incoming sales
 
     void stopEscrow(); // before the user or the wallet goes away

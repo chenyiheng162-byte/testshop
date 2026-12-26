@@ -5,7 +5,7 @@ import sys
 
 from PyQt5.QtGui import QGuiApplication
 
-from render import ORDERS, SCENARIOS, Page
+from render import CHECKOUT, ORDERS, SCENARIOS, Page
 
 app = QGuiApplication(sys.argv[:1])
 
@@ -16,4 +16,11 @@ page.click("Yes, do it")
 assert page.user.calls, "the click did nothing"
 assert page.user.order_reads == reads, "an escrow click reads all orders from the network again"
 page.close()
+
+for failure in ("", "not sent"):
+    page = Page(CHECKOUT, (1024, 600), failure=failure)
+    page.click("Place order")
+    assert page.user.calls, "no order was placed"
+    assert page.shows("The order was not placed") == bool(failure), "a failed order is not reported"
+    page.close()
 print("clicks_test: ok")

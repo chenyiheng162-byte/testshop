@@ -518,10 +518,12 @@ QString neroshop::UserManager::escrowRuleDispute(const QString& order_id, bool b
     return submitEscrow(order_id, [id = order_id.toStdString(), winner](EscrowController& c) { return c.rule_dispute(id, winner); });
 }
 //----------------------------------------------------------------
-Q_INVOKABLE void neroshop::UserManager::createOrder(const QString& shipping_address, int payment_option) {
+Q_INVOKABLE bool neroshop::UserManager::createOrder(const QString& shipping_address, int payment_option) {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
+    if (_user->get_cart()->is_empty()) return false;
     _user->create_order(shipping_address.toStdString(), static_cast<PaymentOption>(payment_option));
     emit cartQuantityChanged();
+    return _user->get_cart()->is_empty(); // only emptied once the order was sent
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------

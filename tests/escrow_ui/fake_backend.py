@@ -68,9 +68,9 @@ class User(QObject):
         self.calls.append(list(call))
         return self.failure
 
-    @pyqtSlot(str, int)
+    @pyqtSlot(str, int, result=bool)
     def createOrder(self, shipping, option):
-        self._call("createOrder", option)
+        return not self._call("createOrder", option)
 
     @pyqtSlot(str, result=str)
     def escrowOpen(self, order_id):

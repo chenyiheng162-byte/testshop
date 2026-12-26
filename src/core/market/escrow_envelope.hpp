@@ -21,6 +21,7 @@ struct EscrowEnvelope {
 };
 
 nlohmann::json escrow_terms_to_json(const EscrowTerms& terms);
+// Throws nlohmann::json::exception or std::invalid_argument
 EscrowTerms escrow_terms_from_json(const nlohmann::json& json);
 // Binds offer, accept and join. Session messages carry the session's own terms hash
 std::string escrow_negotiation_hash(const EscrowTerms& terms);

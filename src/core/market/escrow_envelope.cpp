@@ -48,9 +48,9 @@ EscrowTerms escrow_terms_from_json(const nlohmann::json& j) {
     EscrowTerms t;
     t.order_id = j.at("order_id").get<std::string>();
     const std::string mode = j.at("mode").get<std::string>();
-    if(mode != "2of2" && mode != "2of3") throw std::runtime_error("unknown escrow mode");
+    if(mode != "2of2" && mode != "2of3") throw std::invalid_argument("unknown escrow mode");
     t.mode = (mode == "2of2") ? EscrowMode::TwoOfTwo : EscrowMode::TwoOfThree;
-    if(!j.at("amount").is_number_unsigned() || !j.at("arbiter_fee").is_number_unsigned()) throw std::runtime_error("amounts must be unsigned integers");
+    if(!j.at("amount").is_number_unsigned() || !j.at("arbiter_fee").is_number_unsigned()) throw std::invalid_argument("amounts must be unsigned integers");
     t.amount = j.at("amount").get<uint64_t>();
     t.buyer_id = j.at("buyer_id").get<std::string>();
     t.seller_id = j.at("seller_id").get<std::string>();

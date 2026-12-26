@@ -3,6 +3,7 @@ ones produced by EscrowSession::status()."""
 
 ORDER_ID = "6f1c2a9e-3b7d-4c55-9a1e-8d2f4b6c7e90"
 ARBITER = "888tNkZrPN6JsEgekjMnABU4TBzc2Dt29EPAvkRxbANsAnjyPbb3iQ1YBRk1UXcdRsiKc9dhwMVgN5S9cQUiyoogDavup3H"
+BUYER = "46" + "BuyerExampleAddress" * 4 + "abcdefghijklmnopq"
 ADDRESS = "5B8s3obCY2ETeQB3GNAGPK2zRGen5UeW1WzegSizVsmf6z5NvM2GLoN6zzk1vHyzGAAfA8pGhuYAeCFZjHAp59jRVQkunGS"
 WARNING_22 = ("2-of-2: buyer and seller must both sign. If either side disappears or refuses, "
               "the money is locked forever and nobody can recover it.")
@@ -15,7 +16,9 @@ def order(role="buyer", option="Escrow", order_id=ORDER_ID, total=1.25):
 
 
 def escrow(role="buyer", mode="2-of-3", stage="active", state="", **extra):
-    record = {"order_id": ORDER_ID, "role": role, "mode": mode, "amount": 1.25,
+    buyer = role == "buyer"
+    record = {"order_id": ORDER_ID if buyer else ORDER_ID + "@" + BUYER,
+              "title": ORDER_ID if buyer else ORDER_ID + "  |  buyer " + BUYER[:8], "role": role, "mode": mode, "amount": 1.25,
               "arbiter_id": ARBITER if mode == "2-of-3" else "",
               "arbiter_fee": 0.00625 if mode == "2-of-3" else 0.0,
               "stage": stage, "state": state, "address": "", "alarm": "", "error": "",

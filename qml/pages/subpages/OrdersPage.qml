@@ -115,7 +115,7 @@ Page {
         confirmDialog.open()
     }
     function describe(escrow) {
-        return "\n\n" + qsTr("Order %1, %2 XMR, %3").arg(escrow.order_id).arg(escrow.amount.toFixed(12)).arg(escrow.mode)
+        return "\n\n" + qsTr("Order %1, %2 XMR, %3").arg(escrow.title).arg(escrow.amount.toFixed(12)).arg(escrow.mode)
     }
 
     Dialog {
@@ -242,7 +242,7 @@ Page {
                     width: parent.width
                     wrapMode: Text.Wrap
                     color: ordersPage.textColor
-                    text: modelData.order_id + "  |  " + modelData.mode + "  |  " + modelData.role + "  |  " + modelData.amount.toFixed(12) + " XMR"
+                    text: modelData.title + "  |  " + modelData.mode + "  |  " + modelData.role + "  |  " + modelData.amount.toFixed(12) + " XMR"
                         + (modelData.arbiter_id ? qsTr("  |  dispute fee %1 XMR, arbiter %2").arg(modelData.arbiter_fee.toFixed(12)).arg(modelData.arbiter_id.substring(0, 8)) : "")
                 }
                 Label {

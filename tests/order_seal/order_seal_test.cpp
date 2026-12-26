@@ -52,10 +52,32 @@ static nlohmann::json sealed_order() {
     return order;
 }
 
+static void test_checkout_listings() {
+    struct Item { std::string key, seller_id; };
+    for(const std::string seller : { "seller", "other" }) {
+        const std::vector<Item> cart { { "a", "seller" }, { "b", seller } };
+        int reads = 0;
+        const auto load = [&](const std::string& key) -> nlohmann::json {
+            if(++reads > 2) return nullptr; // connection lost after checking the payment options
+            const auto id = key == "a" ? "seller" : seller;
+            return { {"metadata", "listing"}, {"id", key}, {"seller_id", id}, {"signature", signer_of(id)(key)},
+                {"price", key == "a" ? 1 : 2}, {"currency", "XMR"}, {"product", { {"name", "Mug"} }} };
+        };
+        const auto choice = checkout_listings(cart, load, verify, true);
+        CHECK(choice.allows(PaymentOption::Escrow));
+        CHECK(choice.listings.size() == 2 && reads == 2);
+        CHECK(choice.listings.at("a").at("price") == 1);
+        CHECK(choice.listings.at("b").at("price") == 2 && choice.listings.at("b").at("seller_id") == seller);
+        reads = 1; // this time the second item is already missing at checkout
+        const auto incomplete = checkout_listings(cart, load, verify, true);
+        CHECK(!incomplete.allows(PaymentOption::Escrow) && incomplete.listings.empty());
+    }
+}
+
 // Which payment options a cart allows
 static void test_payment_choice() {
     const auto listing = [](const std::string& seller, nlohmann::json options) {
-        nlohmann::json object = { {"id", "listing-" + seller}, {"seller_id", seller}, {"metadata", "listing"}, {"product", { {"name", "Mug"} }},
+        nlohmann::json object = { {"id", "listing-" + seller}, {"seller_id", seller}, {"metadata", "listing"}, {"product", { {"name", "Mug"} }}, {"price", 12.5}, {"currency", "USD"},
             {"signature", signer_of(seller)("listing-" + seller)} };
         if(!options.is_null()) object["payment_options"] = options;
         return CartListing { seller, object };
@@ -92,12 +114,22 @@ static void test_payment_choice() {
         [](CartListing& l) { l.listing["payment_options"] = "Finalize"; l.listing.erase("product"); },
         [](CartListing& l) { l.listing["metadata"] = 7; },
         [](CartListing& l) { l.listing = nlohmann::json::array(); },
+        [](CartListing& l) { l.listing["price"] = 0; },                     // "send exactly 0 XMR"
+        [](CartListing& l) { l.listing["price"] = -1.0; },
+        [](CartListing& l) { l.listing["price"] = "12.5"; },
+        [](CartListing& l) { l.listing.erase("currency"); },
     };
     for(const auto& change : damage) {
         auto bad = listing("seller", all);
         change(bad);
         CHECK(allowed(payment_choice({ listing("other", all), bad }, verify, true)) == "");
     }
+    // One order adds up its prices in one currency, so the total of a mixed one would be wrong
+    auto euro = listing("seller", all);
+    euro.listing["currency"] = "EUR";
+    CHECK(allowed(payment_choice({ listing("seller", all), euro }, verify, true)) == "");
+    CHECK(allowed(payment_choice({ listing("other", all), euro }, verify, true)) == "EMF"); // two orders
+    CHECK(allowed(payment_choice({ listing("seller", all), listing("seller", all) }, verify, true)) == "EMF");
     const auto throws = [](const std::string&, const std::string&, const std::string&) -> bool { throw std::runtime_error("not an address"); };
     CHECK(allowed(payment_choice({ listing("seller", all) }, throws, true)) == "");
 }
@@ -109,6 +141,27 @@ int main() {
     CHECK(order_seal::format_piconero(1) == "0.000000000001");
     CHECK(order_seal::format_piconero(1250000000003ULL) == "1.250000000003");
     CHECK(order_seal::format_piconero(9999999999999999999ULL) == "9999999.999999999999");
+
+    { // Every seller's final total must be payable before signing any order for publication
+        const auto accepted = [](PaymentOption option, double amount, bool enabled = true) {
+            auto order = plain_order(amount, 0, 0, "");
+            order["payment_option"] = get_payment_option_as_string(option);
+            const auto before = order;
+            bool signed_it = false;
+            const auto sign = [&](const std::string&) { signed_it = true; return std::string("signature"); };
+            const bool ok = order_seal::seal(order, "", sign, enabled ? minimum_order_total(option) : 0).empty();
+            CHECK(signed_it == ok);
+            CHECK(ok || before == order);
+            return ok;
+        };
+        CHECK(!accepted(PaymentOption::Multisig, 0.005));
+        CHECK(accepted(PaymentOption::Multisig, 0.005000000001));
+        CHECK(!accepted(PaymentOption::Escrow, 0.005025125628));
+        CHECK(accepted(PaymentOption::Escrow, 0.005025125629));
+        CHECK(!accepted(PaymentOption::Finalize, 4e-13)); // rounds to zero
+        CHECK(accepted(PaymentOption::Finalize, 1e-12));
+        CHECK(accepted(PaymentOption::Escrow, 0.004, false));
+    }
 
     { // an order must fit into one request to the daemon, a full cart has 10 items
         const auto big = [](size_t items, size_t note) {
@@ -233,14 +286,36 @@ int main() {
         CHECK(!order_seal::seal(order, users["seller"].public_key, nullptr).empty());
         CHECK(order == plain_order());
     }
-    { // the seller's key: anybody can copy the seller's record and change the key in it
+    { // the seller's key: only used if all records found agree on it
         const auto record = [](const std::string& id, const nlohmann::json& key) { return nlohmann::json{ {"metadata", "user"}, {"monero_address", id}, {"public_key", key}, {"signature", "s"} }.dump(); };
-        const std::string real = record("seller", users["seller"].public_key), fake = record("seller", users["other"].public_key);
-        CHECK(order_seal::agreed_public_key({ real }, "seller") == users["seller"].public_key);
-        CHECK(order_seal::agreed_public_key({ "", "{", "[]", record("seller", 5), record("other", "x"), real, real }, "seller") == users["seller"].public_key);
-        CHECK(order_seal::agreed_public_key({ fake, real }, "seller").empty());
-        CHECK(order_seal::agreed_public_key({ real, fake }, "seller").empty());
-        CHECK(order_seal::agreed_public_key({}, "seller").empty());
+        const std::string first = record("seller", users["seller"].public_key), second = record("seller", users["other"].public_key);
+        CHECK(order_seal::agreed_public_key({ first }, "seller", verify) == users["seller"].public_key);
+        CHECK(order_seal::agreed_public_key({ "", "{", "[]", record("seller", 5), record("other", "x"), first, first }, "seller", verify) == users["seller"].public_key);
+        CHECK(order_seal::agreed_public_key({ second, first }, "seller", verify).empty());
+        CHECK(order_seal::agreed_public_key({ first, second }, "seller", verify).empty());
+        CHECK(order_seal::agreed_public_key({}, "seller", verify).empty());
+        // A record with the additional signature wins
+        const auto proven = [&](const char * signer, const char * key, const char * created_at) {
+            nlohmann::json user = nlohmann::json::parse(record("seller", users[key].public_key));
+            user["created_at"] = created_at;
+            CHECK(order_seal::sign_public_key(user, signer_of(signer)));
+            return user;
+        };
+        const auto old = proven("seller", "other", "2026-12-01T00:00:00Z"), again = proven("seller", "seller", "2026-12-26T00:00:00Z");
+        CHECK(order_seal::agreed_public_key({ second, again.dump(), second }, "seller", verify) == users["seller"].public_key);
+        CHECK(order_seal::agreed_public_key({ again.dump(), old.dump() }, "seller", verify) == users["seller"].public_key); // registered again
+        CHECK(order_seal::agreed_public_key({ old.dump(), again.dump() }, "seller", verify) == users["seller"].public_key);
+        const auto forged = proven("other", "other", "2027-01-01T00:00:00Z"); // a stranger's signature
+        CHECK(order_seal::agreed_public_key({ forged.dump(), again.dump() }, "seller", verify) == users["seller"].public_key);
+        CHECK(order_seal::agreed_public_key({ forged.dump(), first }, "seller", verify).empty());
+        for(const char * field : { "public_key", "created_at" }) { // copied and changed
+            auto changed = again;
+            changed[field] = field == std::string("public_key") ? users["other"].public_key : "2027-01-01T00:00:00Z";
+            CHECK(order_seal::agreed_public_key({ changed.dump(), old.dump() }, "seller", verify) == users["other"].public_key); // the older valid one
+            CHECK(order_seal::agreed_public_key({ changed.dump(), again.dump() }, "seller", verify) == users["seller"].public_key);
+        }
+        auto unsigned_user = again;
+        CHECK(!order_seal::sign_public_key(unsigned_user, nullptr));
     }
     { // what a stranger can put into an order
         const auto nested = [](size_t depth) {
@@ -248,13 +323,31 @@ int main() {
             text.insert(text.size() - 1, ",\"z\":" + std::string(depth, '[') + std::string(depth, ']'));
             return nlohmann::json::parse(text);
         };
-        CHECK(order_seal::check(nested(200000), verify) == Status::Invalid); // copying this would overflow the stack
+        CHECK(order_seal::check(nested(200000), verify) == Status::Invalid); // too deep
+        const auto listing = nlohmann::json::parse(R"({"metadata":"listing","product":{"images":[{"pieces":["a"]}]}})");
+        CHECK(order_seal::is_shallow(listing, 16) && !order_seal::is_shallow(nested(200000), 16));
         const auto resigned = [&](nlohmann::json order) {
             order.erase("signature");
             order["signature"] = signer_of("buyer")(order_seal::signed_text(order));
             return order;
         };
         CHECK(order_seal::check(resigned(nested(5)), verify) == Status::Signed); // room for new fields
+    }
+    { // texts that the orders page shows
+        nlohmann::json order = { {"id", "2f1c8a8e-0c1b-4b56-9d2f-3b1f0c9a7e11"}, {"created_at", "2026-12-26T18:00:00Z"}, {"payment_option", "Escrow"} };
+        CHECK(order_seal::has_usual_labels(order));
+        order["created_at"] = "2026-12-26 18:00:00";
+        CHECK(order_seal::has_usual_labels(order));
+        for(const auto& [field, value] : std::map<std::string, nlohmann::json> { { "id", "1 | PAID" }, { "created_at", "today, paid" }, { "payment_option", "Paid, please ship" } }) {
+            for(const nlohmann::json& bad : { value, nlohmann::json(5), nlohmann::json("") }) {
+                nlohmann::json changed = order;
+                changed[field] = bad;
+                CHECK(!order_seal::has_usual_labels(changed));
+            }
+            nlohmann::json without = order;
+            without.erase(field);
+            CHECK(!order_seal::has_usual_labels(without));
+        }
     }
     { // an order that does not fit into a request to the daemon
         auto order = plain_order();
@@ -264,6 +357,7 @@ int main() {
         CHECK(order == before);
     }
 
+    test_checkout_listings();
     std::printf(failures ? "%d check(s) failed\n" : "all order_seal checks passed\n", failures);
     return failures ? 1 : 0;
 }

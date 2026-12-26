@@ -161,7 +161,7 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
             code = static_cast<int>(DhtResultCode::ParseError);
         } else {
             std::string key = it->second;
-            if (!ipc_mode) {
+            if (!ipc_mode || args_map.count("local") > 0) { // Only what this node has, without asking other nodes
                 std::string value;
                 if (!node.has_key(key)) {
                     if (node.has_key_cached(key)) {
@@ -297,10 +297,6 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
         auto it_key = args_map.find("key");
         if (it_key == args_map.end()) {
             code = static_cast<int>(DhtResultCode::ParseError);
-        } else if (!node.has_key(it_key->second) && !node.has_key_cached(it_key->second) && !node.is_lost(it_key->second)) {
-            // The client asks for this after every failed "get", but the peer that has the value may only be offline.
-            // It would not send us the key again, so keep it in our index
-            code = static_cast<int>(DhtResultCode::RemoveFailed);
         } else {
             std::string key = it_key->second;
             if (node.has_key(key)) {

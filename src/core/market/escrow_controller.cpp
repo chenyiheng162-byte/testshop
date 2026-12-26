@@ -739,7 +739,7 @@ bool EscrowController::receive_join(const EscrowEnvelope& e) {
     if(e.message.sender_id != row->terms.arbiter_id) return true;
     if(row->terms.seller_payout.empty()) return false; // buyer still waits for the seller
     if(e.message.terms_hash != escrow_negotiation_hash(row->terms)) return true;
-    if(row->stage == "active" || !usable_key(e.sender_key)) return true;
+    if(row->stage != "waiting" || !usable_key(e.sender_key)) return true; // running, or declined for good
     row->keys[row->terms.arbiter_id] = e.sender_key;
     activate_if_ready(*row);
     save(*row);

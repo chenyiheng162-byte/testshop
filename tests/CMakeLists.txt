@@ -15,7 +15,6 @@ set(neroshop_crypto_src
     ${NEROSHOP_CORE_SRC_DIR}/crypto/rsa.cpp
     ${NEROSHOP_CORE_SRC_DIR}/crypto/sha256.cpp
     ${NEROSHOP_CORE_SRC_DIR}/crypto/sha3.cpp
-    ${NEROSHOP_CORE_SRC_DIR}/market/order_seal.cpp
 )
 
 set(neroshop_database_src 
@@ -28,6 +27,7 @@ set(neroshop_market_src
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/listing.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/order.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/order_seal.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/product.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/seller.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/user.cpp

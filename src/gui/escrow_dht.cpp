@@ -15,7 +15,6 @@
 
 #include <chrono>
 #include <stdexcept>
-#include <thread>
 
 namespace neroshop {
 
@@ -29,11 +28,7 @@ std::string UserEscrowIdentity::sign(const std::string& text) {
 }
 
 bool UserEscrowIdentity::verify(const std::string& text, const std::string& address, const std::string& signature) {
-    try {
-        return is_spend_key_signature(user.get_wallet()->get_monero_wallet()->verify_message(text, address, signature));
-    } catch(const std::exception&) {
-        return false;
-    }
+    return is_signed_by(*user.get_wallet()->get_monero_wallet(), monero_utils::is_valid_address, text, address, signature);
 }
 
 std::string UserEscrowIdentity::public_key() const { return public_pem; }
@@ -69,13 +64,30 @@ std::vector<std::string> DhtEscrowTransport::mapped_keys(const std::string& sear
     return keys;
 }
 
-// The GUI thread shares the connection, so leave it a gap between two requests
-static void breathe() { std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+// Connects when needed, also after the daemon was restarted. Null if it does not run
+static Client * connected(std::unique_ptr<Client>& client) {
+    if(client && !client->is_connected()) client.reset();
+    if(!client) {
+        auto fresh = std::make_unique<Client>();
+        if(fresh->connect(NEROSHOP_IPC_DEFAULT_PORT, "127.0.0.1")) client = std::move(fresh);
+    }
+    return client.get();
+}
 
+// Orders and messages never change, so an answer that came late is as good as a new one
 std::string DhtEscrowTransport::get(const std::string& key) {
-    breathe();
+    if(Client * client = connected(reader)) {
+        const std::string late = client->take_late_value(key);
+        if(!late.empty()) return late;
+    }
+    return ask(key);
+}
+
+std::string DhtEscrowTransport::ask(const std::string& key) {
+    Client * client = connected(reader);
+    if(!client) return "";
     std::vector<uint8_t> response;
-    Client::get_main_client()->get(key, response);
+    client->get(key, response);
     neroshop::DhtMessage message;
     if(response.empty() || !message.ParseFromArray(response.data(), static_cast<int>(response.size())) || message.has_error()) return "";
     const auto& data = message.response().response().data();
@@ -86,9 +98,10 @@ std::string DhtEscrowTransport::get(const std::string& key) {
 std::string DhtEscrowTransport::key_for(const std::string& value) { return neroshop::crypto::sha3_256(value); }
 
 bool DhtEscrowTransport::publish(const std::string& value) {
-    breathe();
+    Client * client = connected(writer);
+    if(!client) return false;
     std::vector<uint8_t> response;
-    Client::get_main_client()->put(key_for(value), value, response);
+    client->put(key_for(value), value, response, 5000); // not a minute: this thread has other work
     return put_result(response) == PutResult::Sent;
 }
 
@@ -111,7 +124,7 @@ std::vector<EscrowOrderInfo> DhtEscrowTransport::lookup_order(const std::string&
 
 std::string DhtEscrowTransport::lookup_public_key(const std::string& user_id) {
     std::vector<std::string> records;
-    for(const auto& key : mapped_keys(user_id, "user")) records.push_back(get(key));
+    for(const auto& key : mapped_keys(user_id, "user")) records.push_back(ask(key)); // these do change
     return order_seal::agreed_public_key(records, user_id, verify_order);
 }
 

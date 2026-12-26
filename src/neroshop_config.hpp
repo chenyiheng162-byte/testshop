@@ -28,6 +28,8 @@ inline constexpr uint16_t RETICULUM_UDP_PORT        = 4242;
 inline constexpr const char* NEROSHOP_LOOPBACK_ADDRESS = "127.0.0.1";
 inline constexpr const char* NEROSHOP_ANY_ADDRESS      = "0.0.0.0";
 
+inline constexpr int NEROSHOP_IPC_MAX_CONNECTIONS      = 16; // The GUI uses several connections to load listings at once
+
 // Buffer size
 inline constexpr size_t NEROSHOP_RECV_BUFFER_SIZE      = 4096;//8192// no IP packet can be above 64000 (64 KB), not even with fragmentation, thus recv on an UDP socket can at most return 64 KB (and what is not returned is discarded for the current packet!)
 
@@ -43,11 +45,8 @@ inline constexpr int NEROSHOP_DHT_NODES_PER_BUCKET        = 20;   // Each bucket
 inline constexpr int NEROSHOP_DHT_MAX_ROUTING_TABLE_NODES = 
     NEROSHOP_DHT_ROUTING_TABLE_BUCKETS * NEROSHOP_DHT_NODES_PER_BUCKET; // = 5120
 inline constexpr int NEROSHOP_DHT_MAX_HEALTH_CHECKS       = 3;    // Maximum number of consecutive failed checks before marking the node as dead
-inline constexpr int NEROSHOP_DHT_MAX_FAILED_GETS         = 20;   // Maximum number of failed attempts to get a value (over about 7 hours) before its key can be removed from the index
 
 // DHT intervals
-inline constexpr std::chrono::minutes NEROSHOP_DHT_MAX_GET_DELAY{32};             // Longest wait before a failed "get" is tried again
-inline constexpr std::chrono::seconds NEROSHOP_DHT_PROVIDER_GRACE_PERIOD{600};     // How long a provider may stay silent before it is removed
 inline constexpr std::chrono::seconds NEROSHOP_DHT_NODE_HEARTBEAT_INTERVAL{300};  // Number of seconds between each node health check
 inline constexpr std::chrono::seconds NEROSHOP_DHT_BUCKET_REFRESH_INTERVAL{3600}; // Number of seconds between each find_node query to neighboring nodes
 inline constexpr std::chrono::seconds NEROSHOP_DHT_DATA_REPUBLISH_INTERVAL{3600}; // Number of seconds between each republishing of in-memory hash table data

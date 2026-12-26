@@ -563,7 +563,7 @@ static void long_absence() {
     }
 }
 
-// The fields of monero::monero_message_signature_result. With real wallets: escrow_wallet/escrow_order_test.cpp
+// The fields of monero::monero_message_signature_result. With real wallets: real_flow_test.cpp
 static void signature_kinds() {
     context = "signatures";
     enum Type { SIGN_WITH_SPEND_KEY, SIGN_WITH_VIEW_KEY };
@@ -573,6 +573,23 @@ static void signature_kinds() {
     check(!is_spend_key_signature(Result { true, 1, true, SIGN_WITH_SPEND_KEY }), "old format");
     check(!is_spend_key_signature(Result { false, 2, false, SIGN_WITH_SPEND_KEY }), "wrong");
     check(!is_spend_key_signature(Result {}), "not a signature");
+
+    // SIMULATED: a wallet that counts how often it is asked, and what counts as an address
+    struct FakeWallet {
+        mutable int asked = 0;
+        int get_network_type() const { return 0; }
+        Result verify_message(const std::string&, const std::string&, const std::string& signature) const {
+            ++asked;
+            if(signature == "throws") throw std::runtime_error("bad signature");
+            return { true, 2, false, SIGN_WITH_SPEND_KEY };
+        }
+    } wallet;
+    const auto is_address = [](const std::string& text, int) { return text == "4address"; };
+    for(const std::string name : { "name.example.com", "user@example.com", "" })
+        check(!is_signed_by(wallet, is_address, "text", name, "s"), "not an address: " + name);
+    check(wallet.asked == 0, "names are never looked up");
+    check(is_signed_by(wallet, is_address, "text", "4address", "s"), "signed by the address");
+    check(!is_signed_by(wallet, is_address, "text", "4address", "throws"), "an error is not a signature");
 }
 
 // The user turns escrow off, or the settings file is damaged, while money is in escrow
@@ -614,7 +631,7 @@ static void switched_off() {
     rounds(world, 2);
     check(seller.record("o3").stage == "offered", "switched on again, it is there");
 
-    const std::string path = "escrow-review-stored.sqlite3";
+    const std::string path = "escrow-adversarial-stored.sqlite3";
     std::remove(path.c_str());
     check(!has_stored_escrows(path, "buyer"), "no file");
     check(!std::filesystem::exists(path), "and none is made");
@@ -649,7 +666,7 @@ static void click_and_quit() {
 static void private_file() {
     context = "database file";
 #ifndef _WIN32
-    const std::string path = "escrow-review-private.sqlite3";
+    const std::string path = "escrow-adversarial-private.sqlite3";
     const auto mode = [](const std::string& file) { return static_cast<unsigned>(std::filesystem::status(file).permissions()); };
     for(const bool existing : { false, true }) {
         std::remove(path.c_str());
@@ -701,6 +718,28 @@ static void newer_version() {
         check(buyer.escrow->approve_release("order-1").empty(), "release");
         rounds(world, 12);
         check(buyer.record("order-1").finished && seller.record("order-1").finished, "the escrow goes on");
+    }
+}
+
+// Buyer and seller may have settled in another way after a refusal, it must not come back to life
+static void join_after_decline() {
+    context = "join after decline";
+    World world;
+    world.dht.orders["order-1"] = { { "buyer", "seller", AMOUNT } };
+    Party& buyer = world.buyer(), & seller = world.seller(), & arbiter = world.arbiter();
+    check(buyer.escrow->offer("order-1", AMOUNT, EscrowMode::TwoOfThree, "seller", buyer.trusted, 1).empty(), "offered");
+    rounds(world, 2);
+    check(seller.escrow->accept("order-1").empty(), "accepted");
+    rounds(world, 2);
+    check(arbiter.escrow->decline("order-1").empty(), "the arbiter declines");
+    rounds(world, 2);
+    check(buyer.record("order-1").stage == "declined" && seller.record("order-1").stage == "declined", "both know");
+    for(Party * party : { &buyer, &seller }) {
+        EscrowMessage join;
+        join.order_id = "order-1"; join.type = "join"; join.terms_hash = escrow_negotiation_hash(party->record("order-1").terms);
+        deliver(world.dht, *arbiter.identity, *party->identity, join);
+        party->escrow->poll();
+        check(party->record("order-1").stage == "declined", party->identity->id() + " stays declined");
     }
 }
 
@@ -880,7 +919,7 @@ static void lost_payout() {
 
 int main() {
     std::cout << std::unitbuf;
-    files = "escrow-review-"; // flow_test may run at the same time
+    files = "escrow-adversarial-"; // flow_test may run at the same time
     deposit_in_progress();
     second_accept();
     bad_terms();
@@ -895,6 +934,7 @@ int main() {
     click_and_quit();
     private_file();
     newer_version();
+    join_after_decline();
     dead_keys();
     one_unreachable();
     two_totals();

@@ -2,7 +2,7 @@ name: escrow-tor
 # Fork only. Whole escrow orders over the real Tor network, see tests/escrow_tor/lab.py. Throw-away wallets on a private chain.
 on:
   push:
-    branches: [nf/escrow-tor]
+    branches: [release_2of3, dispute_2of3, refund_2of2, cut_buyer, restart_seller, freeze_seller]
 permissions:
   contents: read
   actions: read
@@ -52,20 +52,6 @@ jobs:
           tar cf lab.tar lab
       - uses: actions/upload-artifact@v4
         with: { name: tor-lab-bin, path: lab.tar, retention-days: 3 }
-  offline: # the new test fails without the fix and passes with it
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - run: git submodule update --init --depth 1 external/json external/fmt || true
-      - run: sudo apt-get update -q && sudo apt-get install -yq libsqlite3-dev libssl-dev
-      - run: |
-          cmake -S tests/escrow -B b -DCMAKE_BUILD_TYPE=Release && cmake --build b -j4
-          mkdir -p r && cd r && for t in review_test orders_test session_test loss_test; do echo "== $t"; ../b/escrow_$t > $t.log 2>&1 && tail -2 $t.log || { grep -a FAIL $t.log | head; tail -3 $t.log; touch red; }; done; cd ..
-          ctest --test-dir b -R 'latency|chaos' --output-on-failure -j4 | tail -30 || touch r/red
-          sed -i '/its own time: slow puts/d' src/core/market/escrow_controller.cpp && git diff --stat
-          cmake --build b -j4 --target escrow_review_test > /dev/null && (cd r && ../b/escrow_review_test | tee old.log | grep -a 'FAIL\|checks'); grep -aq 'the buyer knows that the seller accepted' r/old.log
-          test ! -e r/red
   order:
     name: "${{ matrix.s }} r${{ matrix.r }}"
     needs: build
@@ -75,8 +61,8 @@ jobs:
       fail-fast: false
       max-parallel: 6 # leaves room for the other workflows of the account
       matrix:
-        r: [1, 2, 3]
-        s: [release_2of3, cut_buyer]
+        r: [1, 2]
+        s: [release_2of3, dispute_2of3, refund_2of2, cut_buyer, restart_seller, freeze_seller]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

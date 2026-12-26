@@ -89,7 +89,8 @@ static bool publish_order(const Order& order, const std::string& key, const std:
     #if defined(NEROSHOP_USE_PROTOBUF)
     const PutResult result = put_with_retry([&] {
         response.clear();
-        Client::get_main_client()->put(key, value, response);
+        // Over Tor the daemon takes longer than usual if one of its peers is gone. A repeated put waits for the same answer
+        Client::get_main_client()->put(key, value, response, 15000);
         return put_result(response);
     });
     if(result == PutResult::Sent || result == PutResult::OnlyHere) return true;
@@ -417,7 +418,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         auto data = sealed[next++];
         std::string key = data.first;
         std::string value = data.second;
-        
+
         if(!send_order(order, key, value)) continue; // stays in the cart
         for(const auto& item : order.get_items()) sent.push_back(item.key);
         //----------------------------------------------------------------------------
@@ -444,7 +445,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
     }
     //----------------------------------------------------------------------------
     // Only what was ordered leaves the cart
-    for(const auto& key : sent) const_cast<neroshop::Cart&>(cart).remove(key);    
+    for(const auto& key : sent) const_cast<neroshop::Cart&>(cart).remove(key);
 }
 ////////////////////
 PaymentChoice Order::get_payment_choice(const neroshop::Cart& cart, const order_seal::Verifier& verify, bool has_arbiter) {

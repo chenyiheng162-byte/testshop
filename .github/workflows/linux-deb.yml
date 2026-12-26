@@ -2,6 +2,9 @@ name: Ubuntu 22.04 package
 
 "on":
   workflow_dispatch:
+  push:
+    branches: [nf/pkg]
+    paths: [packaging/linux/**, .github/workflows/linux-deb.yml]
 
 permissions:
   contents: read

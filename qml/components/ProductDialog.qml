@@ -165,7 +165,9 @@ Popup {
                                 radius: productDialog.inputRadius
                             }
                             function adjustPriceDecimals() {
-                                productPriceField.text = Number(productPriceField.text).toFixed(Backend.getCurrencyDecimals(currencyBox.currentText))
+                                const price = Number(productPriceField.text)
+                                if (!productPriceField.text.trim() || !isFinite(price) || price < 0) return
+                                productPriceField.text = price.toFixed(Backend.getCurrencyDecimals(currencyBox.currentText))
                             }
                             onEditingFinished: adjustPriceDecimals() // does not update when switching from crypto to fiat :(
                         }
@@ -1696,6 +1698,12 @@ Popup {
                                     return; // exit function
                                 }
                                 //---------------------------------------
+                                const price = Number(productPriceField.text)
+                                if (!productPriceField.text.trim() || !isFinite(price) || price < 0) {
+                                    messageBox.text = qsTr("Enter a price of zero or more.")
+                                    messageBox.open()
+                                    return
+                                }
                                 let subcategory_ids = []//let subcategories = []
                                 for (let i = 0; i < subCategoryRepeater.count; i++) {
                                     subcategory_ids.push(Backend.getSubCategoryIdByName(subCategoryRepeater.itemAt(i).children[0].currentText))//subcategories.push(subCategoryRepeater.itemAt(i).children[0].currentText)//console.log("Added subcategory: ", subcategories[i])
@@ -1812,7 +1820,7 @@ Popup {
                                     productImages,
                                     
                                     productQuantityField.text, 
-                                    productPriceField.text, 
+                                    price,
                                     currencyBox.currentText, 
                                     productConditionBox.currentText, 
                                     productLocationBox.currentText,

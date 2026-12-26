@@ -99,7 +99,7 @@ inline std::string get_default_config_path() {
     return "/home/" + neroshop::device::get_user() + "/.config/neroshop"; // or "/etc/xdg/neroshop" or "/home/" + neroshop::device::get_user() + "/.local/share/neroshop";
     #endif
     #if defined(__APPLE__) && defined(__MACH__)
-    return "~/Library/Preferences/neroshop";
+    return "/Users/" + neroshop::device::get_user() + "/Library/Preferences/neroshop"; // same as QStandardPaths::AppConfigLocation in the GUI
     #endif
     #if defined(__ANDROID__)
     return "<APPROOT>/files/settings";
@@ -134,6 +134,9 @@ inline std::string get_default_wallet_path() {
     #endif
     #if defined(__linux__) && !defined(__ANDROID__)
     return "/home/" + neroshop::device::get_user() + "/neroshop/wallet";
+    #endif
+    #if defined(__APPLE__) && defined(__MACH__)
+    return "/Users/" + neroshop::device::get_user() + "/neroshop/wallet";
     #endif
     #endif
 }

@@ -1,9 +1,9 @@
 // Keys that strangers add to a seller's list must not keep real orders away. The clock is simulated.
 
 #include "core/market/order_inbox.hpp"
+#include "core/crypto/sha3.hpp"
 
 #include <cstdio>
-#include <set>
 
 using namespace neroshop;
 using std::chrono::seconds;
@@ -14,17 +14,22 @@ static int failures = 0;
 int main() {
     OrderInbox::Time now {};
     int calls = 0;
-    std::set<std::string> there { "real" };
+    const std::string first = R"({"id":"first","metadata":"order","notes":"old format"})";
+    const std::string second = R"({"id":"second","metadata":"order","signature":"example"})";
+    const auto real = crypto::sha3_256(first), late = crypto::sha3_256(second);
+    CHECK(!real.empty() && !late.empty() && real != late);
+    bool ready = false;
     const auto get = [&](const std::string& key) -> std::string {
         ++calls;
-        if(there.count(key)) return "value of " + key;
+        if(key == real) return first;
+        if(key == late && ready) return second;
         now += seconds(5); // the timeout of the daemon connection
         return "";
     };
     OrderInbox inbox([&] { return now; });
     std::vector<std::string> keys;
     for(int i = 0; i < 100; i++) keys.push_back("dead " + std::to_string(i)); // all of them before the real one
-    keys.push_back("real");
+    keys.push_back(real);
 
     int rounds = 0;
     bool found = false;
@@ -40,16 +45,24 @@ int main() {
 
     calls = 0;
     for(int i = 0; i < 3; i++) {
-        const auto orders = inbox.collect({ "real" }, get, seconds(10));
-        CHECK(orders.size() == 1 && orders[0].first == "real" && orders[0].second == "value of real");
+        const auto orders = inbox.collect({ real }, get, seconds(10));
+        CHECK(orders.size() == 1 && orders[0].first == real && orders[0].second == first);
     }
     CHECK(calls == 0); // downloaded once
 
-    CHECK(inbox.collect({ "late" }, get, seconds(10)).empty());
-    there.insert("late");
-    CHECK(inbox.collect({ "late" }, get, seconds(10)).empty()); // waits
+    CHECK(inbox.collect({ late }, get, seconds(10)).empty());
+    ready = true;
+    CHECK(inbox.collect({ late }, get, seconds(10)).empty()); // waits
     now += seconds(15);
-    CHECK(inbox.collect({ "late" }, get, seconds(10)).size() == 1);
+    CHECK(inbox.collect({ late }, get, seconds(10)).size() == 1);
+
+    // A timed-out request can leave its reply for the next one on the same connection.
+    OrderInbox seller([&] { return now; });
+    CHECK(seller.collect({ real }, [](const auto&) { return ""; }, seconds(2)).empty());
+    CHECK(seller.collect({ late }, [&](const auto&) { return first; }, seconds(2)).empty());
+    now += seconds(15);
+    const auto refreshed = seller.collect({ real, late }, get, seconds(2));
+    CHECK(refreshed.size() == 2 && refreshed[0].second == first && refreshed[1].second == second);
 
     std::printf(failures ? "%d check(s) failed\n" : "all order_inbox checks passed\n", failures);
     return failures ? 1 : 0;

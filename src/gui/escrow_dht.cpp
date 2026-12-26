@@ -99,10 +99,7 @@ std::vector<EscrowOrderInfo> DhtEscrowTransport::lookup_order(const std::string&
     if(known_orders.size() > 10000) known_orders.clear();
     // Anybody can store records under this id. Each is downloaded and checked once, and a
     // flood of them only takes a few seconds of every round until the right one is reached
-    const auto fetch = [this](const std::string& key) {
-        const std::string value = get(key);
-        return key_for(value) == key ? value : std::string(); // empty: not there yet
-    };
+    const auto fetch = [this](const std::string& key) { return get(key); };
     for(const auto& [key, value] : inbox.collect(mapped_keys(order_id, "order"), fetch, std::chrono::seconds(10))) {
         // The same key can be mapped to other ids too, where it says nothing
         auto known = known_orders.find({ order_id, key });

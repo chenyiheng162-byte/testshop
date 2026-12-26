@@ -1968,8 +1968,9 @@ void Node::republish() {
         std::unique_lock<std::mutex> lock(cv_mutex);
         cv.wait_for(lock, NEROSHOP_DHT_DATA_REPUBLISH_INTERVAL);
         if (!running) break; // Exit if not running during wait
+        lock.unlock(); // Sending takes a while and the other threads wait on the same mutex
         //------------------------------------------------------------
-        if(!data.empty()) { log_info("Performing periodic data propagation"); }
+        if(get_data_count() > 0) { log_info("Performing periodic data propagation"); }
 
         republish_once();
     }
@@ -2217,6 +2218,7 @@ void Node::purge() {
         std::unique_lock<std::mutex> lock(cv_mutex);
         cv.wait_for(lock, NEROSHOP_DHT_DATA_REMOVAL_INTERVAL);
         if (!running) break; // Exit if not running during wait
+        lock.unlock();
         //------------------------------------------------------------
         if(get_data_count() > 0) { log_info("Performing periodic data removal"); }
 
@@ -2468,6 +2470,8 @@ void Node::run() {
     Node::instance = this; // Save this pointer for signal handling
     std::signal(SIGINT, Node::signal_handler); // Register signal handler - Handles Ctrl+C
 
+    std::thread republish_thread(&Node::republish, this);
+    std::thread purge_thread(&Node::purge, this);
     std::thread heartbeat_thread(&Node::heartbeat, this);
     std::thread refresh_thread(&Node::refresh, this);
 
@@ -2485,6 +2489,8 @@ void Node::run() {
             throw std::runtime_error("Unsupported network type");
     }
 
+    republish_thread.join();
+    purge_thread.join();
     heartbeat_thread.join();
     refresh_thread.join();
 }

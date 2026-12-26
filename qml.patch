@@ -1,8 +1,8 @@
 diff --git a/qml/pages/subpages/WalletPage.qml b/qml/pages/subpages/WalletPage.qml
-index b5a9d17..e97d62a 100644
+index b5a9d17..b387568 100644
 --- a/qml/pages/subpages/WalletPage.qml
 +++ b/qml/pages/subpages/WalletPage.qml
-@@ -143,21 +143,40 @@ Page {
+@@ -143,21 +143,42 @@ Page {
                  id: txsDisplay
                  // StackLayout child Items' Layout.fillWidth and Layout.fillHeight properties default to true
                              
@@ -28,6 +28,8 @@ index b5a9d17..e97d62a 100644
 +                            policy: ScrollBar.AsNeeded//AlwaysOff
 +                        }
 +                        property var expandedTxs: ({}) // rows are destroyed when scrolled away, so remember this here
++                        // a self-send is listed twice under one tx_id
++                        function rowKey(transfer) { return transfer.tx_id + (transfer.is_incoming ? "+" : "-") }
 +                        function reloadTransfers() {
 +                            // a new list moves the view back to the top; keep the same row at the top instead.
 +                            // Row heights differ, so go by row and not by contentY
@@ -53,7 +55,7 @@ index b5a9d17..e97d62a 100644
                          delegate: Item {
                              width: txList.width
                              height: txDetailsRect.visible ? (txRect.height + txDetailsRect.height) : txRect.height
-@@ -276,14 +295,8 @@ Page {
+@@ -276,14 +297,8 @@ Page {
                                                  onExited: parent.hovered = false
                                                  cursorShape: Qt.PointingHandCursor
                                                  onClicked: {
@@ -66,16 +68,16 @@ index b5a9d17..e97d62a 100644
 -                                                        return
 -                                                    }
 +                                                    txDetailsRect.visible = !txDetailsRect.visible
-+                                                    txList.expandedTxs[modelData.tx_id] = txDetailsRect.visible
++                                                    txList.expandedTxs[txList.rowKey(modelData)] = txDetailsRect.visible
                                                  }
                                              }
                                          }
-@@ -296,7 +309,7 @@ Page {
+@@ -296,7 +311,7 @@ Page {
                                      width: parent.width - 10
                                      height: 225
                                      color: balanceTxColumn.baseColor
 -                                    visible: false
-+                                    visible: txList.expandedTxs[modelData.tx_id] === true
++                                    visible: txList.expandedTxs[txList.rowKey(modelData)] === true
                                      Column {
                                          anchors.fill: parent
                                          anchors.margins: 20

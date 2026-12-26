@@ -135,6 +135,19 @@ for n in (0, 3, 2000, 22000):
         s.setProperty("contentY", s.property("originY") + s.property("contentHeight") - s.height()); spin(300)
         last = max(delegates(lv), key=lambda d: d.y())
         check("last row reachable", last.mapToScene(QPointF(0, last.height())).y() <= s.mapToScene(QPointF(0, s.height())).y() + 8)
+        # a self-send: two rows with one tx_id, only the opened one may come back open
+        pair = rows(5); pair[1] = dict(pair[0], is_incoming=False, is_outgoing=True)
+        wallet.data = pair; wallet.transfersChanged.emit(); spin(300)
+        s.setProperty("contentY", s.property("originY")); spin(300)
+        def heights():
+            return [int(d.height()) for d in sorted(delegates(find_list()), key=lambda d: d.y())]
+        if heights()[0] != 75: click_chevron()
+        click_chevron()
+        before = heights()
+        wallet.data = list(pair) + rows(6)[5:]; wallet.transfersChanged.emit(); spin(300)
+        print("RESULT %s self-send pair heights before=%s after=%s" % (mode, before[:2], heights()[:2]))
+        if mode == "new":
+            check("only the opened row of a self-send stays open", before[:2] == [300, 75] and heights()[:2] == [300, 75])
         wallet.data = []; wallet.transfersChanged.emit(); spin(100)
         check("cleared list is empty at the top", lv.property("count") == 0 and s.property("contentY") <= 0)
     root.setProperty("open", False); spin(300)

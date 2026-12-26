@@ -1,0 +1,31 @@
+name: y2-lab370
+on:
+  push:
+    branches: [nf/y2-lab370]
+permissions:
+  contents: read
+jobs:
+  lab370:
+    name: "lab370 ${{ matrix.v }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy: { fail-fast: false, matrix: { v: [main, m370, mall] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libprotobuf-dev protobuf-compiler libssl-dev strace >/dev/null
+      - run: |
+          v=${{ matrix.v }}; case $v in m370|mall) export X='-DJOIN=node.join_until_connected()';; esac
+          sed -i '/signal(SIGPIPE, SIG_IGN); \/\/ LAB/d' p7lab/daemon.cpp
+          HB=300 p7lab/build.sh origin/nf/y2-$v out-x 2>&1 | tail -20; ls -l out-x/labd
+      - run: |
+          for i in 1 2 3; do for s in late30 both40 seedlate sigpipe cuts; do
+            sudo timeout 400 unshare -n sh -c "ip link set lo up; exec python3 lab/lab370.py out-x/labd run/$s$i 41090 $s" > /tmp/$s$i.log 2>&1 || echo "RESULT $s run $i harness exit $?"
+            echo "== $s run $i"; grep -a RESULT /tmp/$s$i.log || tail -15 /tmp/$s$i.log; sudo mkdir -p run/$s$i; sudo cp /tmp/$s$i.log run/$s$i/lab.log
+          done; done
+        shell: bash {0}
+      - if: always()
+        run: sudo chmod -R a+rX run; sudo rm -rf run/*/*/~; tar czf logs.tgz run
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "lab370-${{ matrix.v }}", path: logs.tgz }

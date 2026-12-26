@@ -30,13 +30,14 @@ async def main():
             seed=up('seed',SEED); await asyncio.sleep(2); a=up('a',onion('a')); await until(lambda:a.peers()>=0 and 'join returned' in a.text(),30); await asyncio.sleep(3)
             t=time.time(); b=up('b',onion('b'),after=30); ok=await until(lambda:b.peers()>0,100); say(f'RESULT late30 found={ok} after={time.time()-t:.0f}s peers={b.peers()}')
         if which=='both40':
-            seed=up('seed',SEED); await asyncio.sleep(2); t=time.time(); a=up('a',onion('a'),after=40); b=up('b',onion('b'),after=40)
+            seed=up('seed',SEED); await asyncio.sleep(2); t=time.time(); a=up('a',onion('a'),after=40); await asyncio.sleep(1.5); b=up('b',onion('b'),after=40)
             ok=await until(lambda:a.peers()>0 and b.peers()>0,130); say(f'RESULT both40 found={ok} after={time.time()-t:.0f}s peers={a.peers()},{b.peers()}')
         if which=='seedlate':
-            a=up('a',onion('a')); b=up('b',onion('b')); await asyncio.sleep(25); t=time.time(); seed=up('seed',SEED)
+            import socket; hold=socket.socket(); hold.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); hold.bind(('',PORT)); hold.listen()
+            a=up('a',onion('a')); await asyncio.sleep(1.5); b=up('b',onion('b')); await asyncio.sleep(25); hold.close(); t=time.time(); seed=up('seed',SEED)
             ok=await until(lambda:a.peers()>0 and b.peers()>0,120); say(f'RESULT seedlate found={ok} after={time.time()-t:.0f}s peers={a.peers()},{b.peers()}')
         if which=='sigpipe':
-            seed=up('seed',SEED); await asyncio.sleep(2); a=up('a',onion('a')); b=up('b',onion('b'))
+            seed=up('seed',SEED); await asyncio.sleep(2); a=up('a',onion('a')); await asyncio.sleep(1.5); b=up('b',onion('b'))
             await until(lambda:a.peers()>0 and b.peers()>0 and n.pings,60)
             port=int(re.findall(r'LAB up \S+:(\d+)',b.text())[-1]); q=onion('q')
             f=n.pings[0]; L=int.from_bytes(f[:4],'big'); f=f[:4]+b'q'*56+f[60:4+L]
@@ -44,16 +45,21 @@ async def main():
                 try: await r.read(1)
                 except OSError: pass
                 w.transport.abort()
+                for c in n.conns:
+                    if c[0]==q: c[1].transport.abort()
             srv=await asyncio.start_server(rude,'127.0.0.1',0); fp=srv.sockets[0].getsockname()[1]
             n.up[q]=time.time(); n.where[q]=lambda: fp
             rounds=0
             for i in range(10):
                 if not alive(b): break
-                r,w=await asyncio.open_connection('127.0.0.1',port); w.write(f*20); await w.drain(); w.close(); rounds+=1; await asyncio.sleep(5)
+                r,w=await asyncio.open_connection('127.0.0.1',port); 
+                for k in range(20): w.write(f); await asyncio.sleep(.05)
+                await w.drain(); w.close(); rounds+=1; await asyncio.sleep(5)
             say(f'RESULT sigpipe rounds={rounds} alive={alive(b)} exit={b.p.poll()}')
         if which=='cuts':
             w=out/'strace.sh'; w.write_text(f'#!/bin/sh\nexec strace -D -f -qq -Z -e trace=close -o close.txt {exe} "$@"\n'); w.chmod(0o755)
-            seed=up('seed',SEED,x=str(w)); await asyncio.sleep(2); nodes=[up(c,onion(c),x=str(w)) for c in 'abcde']
+            seed=up('seed',SEED,x=str(w)); await asyncio.sleep(2); nodes=[]
+            for c in 'abcde': nodes.append(up(c,onion(c),x=str(w))); await asyncio.sleep(1.5)
             for i in range(20):
                 await asyncio.sleep(4)
                 for c in n.conns:

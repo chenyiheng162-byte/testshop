@@ -140,7 +140,7 @@ void ipc_server(Node& node) {
                         continue;
                     }
                 }
-                if (recv_size == 0) {
+                if (recv_size == 0 || (recv_size == -1 && errno == ECONNRESET)) { // Windows keeps returning ECONNRESET after the client was killed
                     // Republish data before exiting (or in case of client app crashes)
                     node.republish_once();
                     // Send signal to stop both DHT and IPC servers
@@ -187,7 +187,7 @@ void dht_server(Node& node) {
 
     // Join the DHT network
     if (!node.is_hardcoded()) {
-        node.join(); // A seed node cannot join the network
+        node.join_until_connected(); // A seed node cannot join the network
     }
     
     if(node.is_hardcoded()) {

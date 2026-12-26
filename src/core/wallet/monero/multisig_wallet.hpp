@@ -11,9 +11,9 @@
 // The wallet lives in memory. Nothing reaches the disk before save(), so the
 // caller decides when a step counts. create_payout(), sign() and submit() are
 // the exception: they save by themselves, and the first two do so before they
-// return. The one-time signing nonces have to be gone from the disk before a
-// signature made with them leaves this class. Whoever gets two signatures made
-// with the same nonce can calculate the key.
+// return. The one-time nonces behind export_info() have to be gone from the
+// disk before a signature made with them leaves this class. Whoever gets two
+// signatures made with the same nonce can calculate the key.
 //
 // For the same reason never put back an older copy of the file once the address
 // has been paid. Use restore() with the backup seed instead.
@@ -27,6 +27,7 @@
 #include <wallet/monero_wallet_full.h>
 #pragma GCC diagnostic pop
 
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -56,6 +57,9 @@ class MoneroMultisigWallet final : public MultisigWallet {
 public:
     static const char * risk_notice();
     static bool exists(const std::string& path);
+    // False for integrated addresses too: the payment ID in them cannot be compared with the
+    // terms before signing. Check this before accepting the terms, or the payout is stuck later.
+    static bool is_payout_address(const std::string& address, monero::monero_network_type network);
     // Refuses to replace an existing file. Needs a daemon, which tells where the scan has to start.
     static std::unique_ptr<MoneroMultisigWallet> create(const MultisigWalletConfig& config);
     static std::unique_ptr<MoneroMultisigWallet> open(const MultisigWalletConfig& config);
@@ -75,19 +79,26 @@ public:
     void import_info(const std::vector<std::string>& peers) override;
     uint64_t unlocked_balance() override;
 
+    // One export_info() is good for one signature of its author. Of several payouts
+    // made from it the author can sign only one, the others end with "export_needed".
     std::string create_payout(const std::vector<Payout>& payouts, bool subtract_fee_from_first) override;
-    // Throws for anything a TxSummary cannot show: several transactions, a time lock, a payment ID
+    // Throws for anything a TxSummary cannot show: several transactions, a time lock, a payment ID,
+    // surplus empty outputs, or an extra field so long that no node would relay the payout
     TxSummary describe(const std::string& hex) override;
     // Only signs what describe() was called for last, so nothing gets signed unseen.
     // The caller compares that summary with the terms of the order.
     SignResult sign(const std::string& hex) override;
     std::vector<std::string> submit(const std::string& hex) override; // sending the same payout again is harmless
+    // For a party that signed or sent the payout, and only as far as its node knows. A payout sent
+    // by somebody else shows up once it is mined. One that the node dropped from its pool is
+    // Pending for at least 500 seconds after it was sent (monero's own limit), then Missing.
+    PayoutState payout_state(const std::vector<std::string>& txids) override;
     void save() override;
 
     void set_daemon(const std::shared_ptr<monero::monero_rpc_connection>& connection);
     // Secret. The seed of the user's own wallet cannot bring back an escrow wallet, this one can.
     std::string backup_seed() const;
-    uint64_t scan_height() const;
+    uint64_t restore_height() const; // belongs to the backup: restore() then skips the older blocks
 private:
     MoneroMultisigWallet(const MultisigWalletConfig& config, std::unique_ptr<MultisigFile> file);
 
@@ -102,6 +113,7 @@ private:
     std::unique_ptr<MultisigFile> file;
     std::unique_ptr<monero::monero_wallet_full> wallet;
     std::string reviewed; // the last transaction describe() accepted
+    std::chrono::steady_clock::time_point loaded_at = std::chrono::steady_clock::now();
     mutable std::recursive_mutex mutex;
 };
 

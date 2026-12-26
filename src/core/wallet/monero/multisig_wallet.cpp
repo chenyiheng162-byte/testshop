@@ -16,6 +16,10 @@ namespace neroshop {
 namespace {
 
 constexpr size_t max_tx_hex_size = 8 * 1024 * 1024;
+constexpr size_t max_tx_extra_size = 1060; // MAX_TX_EXTRA_SIZE of monero: nodes do not relay more
+constexpr size_t integrated_address_size = 106;
+constexpr uint64_t final_confirmations = 10;
+constexpr auto pool_recheck_interval = std::chrono::minutes(10);
 
 void wipe(std::string& secret) {
     if(!secret.empty()) OPENSSL_cleanse(&secret[0], secret.size());
@@ -72,6 +76,10 @@ const char * MoneroMultisigWallet::risk_notice() {
 }
 //-----------------------------------------------------------------------------
 bool MoneroMultisigWallet::exists(const std::string& path) { return MultisigFile::exists(path); }
+//-----------------------------------------------------------------------------
+bool MoneroMultisigWallet::is_payout_address(const std::string& address, monero::monero_network_type network) {
+    return address.size() != integrated_address_size && monero_utils::is_valid_address(address, network);
+}
 //-----------------------------------------------------------------------------
 MoneroMultisigWallet::MoneroMultisigWallet(const MultisigWalletConfig& config, std::unique_ptr<MultisigFile> file)
     : config(config), file(std::move(file)) {}
@@ -142,6 +150,7 @@ void MoneroMultisigWallet::load(const MultisigFile::Contents& contents) {
         config.network, contents.keys, contents.cache, config.daemon, nullptr, config.regtest));
     if(wallet) wallet->close(false);
     wallet = std::move(loaded);
+    loaded_at = std::chrono::steady_clock::now();
     reviewed.clear();
 }
 //-----------------------------------------------------------------------------
@@ -157,12 +166,19 @@ void MoneroMultisigWallet::set_daemon(const std::shared_ptr<monero::monero_rpc_c
     });
 }
 //-----------------------------------------------------------------------------
-// monero-cpp quietly skips the sync if the daemon is still catching up. The
-// balance would then look final although it is old.
+// monero-cpp quietly skips the sync if it thinks that the daemon is still catching
+// up. The balance would then look final although it is old. It also thinks so by
+// mistake: it remembers the height and the target height of the daemon for 30
+// seconds each, but not for the same 30 seconds, and compares an old height with a
+// newer target. By then both are fresh, so the next try gets it right.
 void MoneroMultisigWallet::sync() {
     if(!wallet->is_connected_to_daemon()) throw MultisigError("no_daemon");
-    if(!wallet->is_daemon_synced()) throw MultisigError("daemon_not_synced");
-    wallet->sync();
+    for(int attempt = 0; attempt < 3; ++attempt) {
+        if(!wallet->is_daemon_synced()) continue;
+        wallet->sync();
+        if(wallet->get_height() >= wallet->get_daemon_height()) return;
+    }
+    throw MultisigError("daemon_not_synced");
 }
 //-----------------------------------------------------------------------------
 void MoneroMultisigWallet::require_ready() const {
@@ -221,8 +237,8 @@ std::string MoneroMultisigWallet::backup_seed() const {
     return guarded("backup_seed", [&] { require_ready(); return wallet->get_seed(); });
 }
 //-----------------------------------------------------------------------------
-uint64_t MoneroMultisigWallet::scan_height() const {
-    return guarded("scan_height", [&] { return wallet->get_height(); });
+uint64_t MoneroMultisigWallet::restore_height() const {
+    return guarded("restore_height", [&] { return wallet->get_restore_height(); });
 }
 //-----------------------------------------------------------------------------
 std::string MoneroMultisigWallet::export_info() {
@@ -261,7 +277,7 @@ std::string MoneroMultisigWallet::create_payout(const std::vector<Payout>& payou
         std::set<std::string> addresses;
         uint64_t total = 0;
         for(const Payout& payout : payouts) {
-            if(!monero_utils::is_valid_address(payout.address, config.network)) throw MultisigError("bad_payout_address");
+            if(!is_payout_address(payout.address, config.network)) throw MultisigError("bad_payout_address");
             if(!addresses.insert(payout.address).second) throw MultisigError("duplicate_payout_address");
             if(payout.amount == 0 || payout.amount > std::numeric_limits<uint64_t>::max() - total) throw MultisigError("bad_payout_amount");
             total += payout.amount;
@@ -271,7 +287,7 @@ std::string MoneroMultisigWallet::create_payout(const std::vector<Payout>& payou
         TxReleaser release { { tx } };
         std::string hex;
         if(tx && tx->m_tx_set && tx->m_tx_set->m_multisig_tx_hex) hex = *tx->m_tx_set->m_multisig_tx_hex;
-        file->write(snapshot()); // our signature is in there: forget the nonces before anybody sees it
+        file->write(snapshot()); // monero dropped the nonces of our last export_info(), the file has to follow
         if(hex.empty()) throw MultisigError("create_payout_failed");
 
         const TxSummary made = summarize(hex);
@@ -300,10 +316,11 @@ TxSummary MoneroMultisigWallet::summarize(const std::string& hex) const {
     TxReleaser release { set.m_txs };
     if(set.m_txs.size() != 1 || !set.m_txs[0]) throw MultisigError("unexpected_tx");
     const monero::monero_tx_wallet& tx = *set.m_txs[0];
-    if(!tx.m_input_sum || !tx.m_output_sum || !tx.m_outgoing_transfer) throw MultisigError("unreadable_tx");
+    if(!tx.m_input_sum || !tx.m_output_sum || !tx.m_outgoing_transfer || !tx.m_extra_hex) throw MultisigError("unreadable_tx");
     if(*tx.m_output_sum > *tx.m_input_sum) throw MultisigError("unexpected_tx");
     if(tx.m_unlock_time && *tx.m_unlock_time != 0) throw MultisigError("time_locked_tx");
     if(tx.m_payment_id && tx.m_payment_id->find_first_not_of('0') != std::string::npos) throw MultisigError("payment_id_in_tx");
+    if(tx.m_extra_hex->size() > 2 * max_tx_extra_size) throw MultisigError("tx_extra_too_long"); // could be signed but never sent
 
     TxSummary summary;
     summary.fee = *tx.m_input_sum - *tx.m_output_sum;
@@ -316,6 +333,9 @@ TxSummary MoneroMultisigWallet::summarize(const std::string& hex) const {
         listed += *destination->m_amount;
     }
     if(listed != *tx.m_output_sum) throw MultisigError("unexpected_tx"); // something would be hidden from the caller
+    // monero adds one empty output if there would be only one output otherwise
+    const size_t visible = summary.outputs.size() + (summary.change > 0 ? 1 : 0);
+    if(tx.m_num_dummy_outputs && *tx.m_num_dummy_outputs > (visible < 2 ? 2 - visible : 0)) throw MultisigError("unexpected_tx");
     return summary;
 }
 //-----------------------------------------------------------------------------
@@ -337,7 +357,7 @@ SignResult MoneroMultisigWallet::sign(const std::string& hex) {
         file->write(snapshot()); // forget the nonces before anybody sees the signature
         reviewed.clear();
         if(!result.m_signed_multisig_tx_hex || result.m_signed_multisig_tx_hex->empty()) throw MultisigError("sign_failed");
-        return SignResult { *result.m_signed_multisig_tx_hex, !result.m_tx_hashes.empty() };
+        return SignResult { *result.m_signed_multisig_tx_hex, !result.m_tx_hashes.empty(), result.m_tx_hashes };
     });
 }
 //-----------------------------------------------------------------------------
@@ -350,6 +370,28 @@ std::vector<std::string> MoneroMultisigWallet::submit(const std::string& hex) {
         // The payout is out. A full disk must not make that look like a failure.
         try { file->write(snapshot()); } catch(const std::exception&) {}
         return ids;
+    });
+}
+//-----------------------------------------------------------------------------
+PayoutState MoneroMultisigWallet::payout_state(const std::vector<std::string>& txids) {
+    return guarded("payout_state", [&] {
+        require_ready();
+        if(txids.empty()) throw MultisigError("unreadable_tx");
+        // An open monero wallet only asks for additions to the pool and never notices that a
+        // payout was dropped from it. A wallet that was just loaded reads the whole pool.
+        if(std::chrono::steady_clock::now() - loaded_at > pool_recheck_interval) load(snapshot());
+        sync();
+        monero::monero_tx_query query;
+        query.m_hashes = txids;
+        TxReleaser found;
+        found.txs = wallet->get_txs(query);
+        if(found.txs.size() != txids.size()) return PayoutState::Missing;
+        PayoutState state = PayoutState::Final;
+        for(const auto& tx : found.txs) {
+            if(!tx || (tx->m_is_failed && *tx->m_is_failed)) return PayoutState::Missing;
+            if(!tx->m_is_confirmed || !*tx->m_is_confirmed || !tx->m_num_confirmations || *tx->m_num_confirmations < final_confirmations) state = PayoutState::Pending;
+        }
+        return state;
     });
 }
 //-----------------------------------------------------------------------------

@@ -253,6 +253,31 @@ static int test_crash_everywhere() {
     return total;
 }
 
+// Same, with a wallet that stores itself before the session knows the result. In the key exchange
+// that ends the order before anybody can pay; once there is money, every crash has to be survivable.
+static void test_crash_with_early_wallet_writes() {
+    int finished = 0, stopped = 0;
+    for(EscrowMode mode : modes) for(End end : ends_of(mode)) for(EscrowRole role : { B, S, A }) {
+        if(role == A && mode == EscrowMode::TwoOfTwo) continue;
+        for(int at = 0;; ++at) {
+            World w(mode);
+            for(auto& party : w.parties) party->wallet->writes_early = true;
+            w.crash_role = role;
+            w.crash_at = at;
+            const bool done = w.play(end, 12);
+            if(done) check_money(w, end);
+            else {
+                CHECK(!w.deposited && w[role].status().phase == EscrowPhase::Halted);
+                CHECK(w.all([](const EscrowStatus& s) { return s.deposit_address.empty(); }));
+            }
+            if(!w.crashes) break;
+            done ? finished++ : stopped++;
+        }
+    }
+    std::printf("wallet that writes early: %d crashes survived, %d ended before the deposit\n", finished, stopped);
+    CHECK(finished > 500 && stopped > 0);
+}
+
 static int test_bad_network() {
     int runs = 0;
     for(EscrowMode mode : modes) for(End end : ends_of(mode)) for(unsigned seed = 1; seed <= 60; ++seed) {
@@ -654,7 +679,10 @@ static void test_money_edge_cases() {
         w.release();
         w.pump();
         CHECK(w[B].status().last_error == "create_payout");
-        w.release(); // second try leaves the dust behind
+        w.release();
+        w.pump();
+        CHECK(w.chain.relayed.empty()); // never left behind without being asked
+        w.act(w.at(B), [](EscrowSession& s) { return s.approve_release(true); });
         w.pump();
         CHECK(w.chain.paid["seller-payout"] == amount - w.chain.fee);
     }
@@ -856,6 +884,7 @@ int main() {
     test_full_flows();                     std::printf("full flows done\n");
     test_restart_after_every_step();       std::printf("restart after every message done\n");
     int crashes = test_crash_everywhere(); std::printf("crash points tried: %d\n", crashes);
+    test_crash_with_early_wallet_writes();
     int lossy = test_bad_network();        std::printf("runs with lost, repeated and reordered messages: %d\n", lossy);
     test_wrong_senders_and_terms();        std::printf("impostors and changed terms done\n");
     test_conflicts();                      std::printf("conflicting messages done\n");

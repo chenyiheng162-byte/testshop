@@ -8,6 +8,7 @@ for spec in base:5ea9b01b34319ccf08356b6710b59c91bff4dd96 new:$H daemon:d556e569
     k=${spec%%:*}; sha=${spec#*:}
     git -C $G checkout -qf $sha || exit 1
     [ $k = daemon ] || python3 /tmp/a11y/hook.py $G || exit 1
+    if [ $k = daemon ]; then rm -rf $G/build; mkdir $G/build; git -C $G clean -fdxq src proto; fi
     cd $G/build
     cmake .. -DCMAKE_BUILD_TYPE=Release -DNEROSHOP_BUILD_TESTS=OFF > $O/build-$k.log 2>&1 && make -j4 neroshopd $([ $k = daemon ] || echo neroshop) >> $O/build-$k.log 2>&1 \
         || { grep -n 'error\|Error' $O/build-$k.log | head -40; tail -20 $O/build-$k.log; exit 1; }

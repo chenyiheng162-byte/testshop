@@ -1353,6 +1353,13 @@ std::string Node::send_get(const std::string& key) {
     if(has_key_cached(key)) {
         return get_cached(key); // Validate is slow so don't validate our cached hash table (for now)
     }
+
+    // It could not be found a moment ago, so don't make the client wait for the same timeouts again
+    {
+        std::scoped_lock lock(failed_gets_mutex);
+        auto it = failed_gets.find(key);
+        if(it != failed_gets.end() && std::chrono::steady_clock::now() < it->second.retry_at) return "";
+    }
     //-----------------------------------------------
     // Second option is to check our providers to see if any holds the key we are looking for
     auto our_providers = get_providers(key);
@@ -1426,6 +1433,8 @@ std::string Node::send_get(const std::string& key) {
                     const std::string& value = it->second;
                     if (validate(key, value)) {
                         // TODO: download file from provider's hardware then only return the value afterwards
+                        std::scoped_lock lock(failed_gets_mutex);
+                        failed_gets.erase(key);
                         return value;
                     }
                 } else {
@@ -1505,6 +1514,8 @@ std::string Node::send_get(const std::string& key) {
                     const std::string& value = it->second;
                     if (validate(key, value)) {
                         // TODO: download file from provider's hardware then only return the value afterwards
+                        std::scoped_lock lock(failed_gets_mutex);
+                        failed_gets.erase(key);
                         return value;
                     }
                 } else {
@@ -1514,6 +1525,14 @@ std::string Node::send_get(const std::string& key) {
         }
     }
     //-----------------------------------------------
+    // Without any peers we could not ask anyone, so this says nothing about the key
+    if(our_providers.empty() && get_active_peer_count() == 0) return "";
+
+    // Wait 1 minute before the next attempt, then 2, 4, 8 ...
+    std::scoped_lock lock(failed_gets_mutex);
+    auto& failed = failed_gets[key];
+    failed.retry_at = std::chrono::steady_clock::now() + std::chrono::minutes(1 << std::min(failed.count, NEROSHOP_DHT_MAX_FAILED_GETS));
+    failed.count++;
     return "";
 }
 
@@ -2482,6 +2501,9 @@ void Node::on_map(const std::vector<uint8_t>& buffer, const std::string& sender_
     if (sender_id == calculated_node_id) {
         // Save this peer as provider for the key
         add_provider(key, Peer{sender_addr, sender_port});
+        // It is back, so don't wait until the next attempt
+        std::scoped_lock lock(failed_gets_mutex);
+        failed_gets.erase(key);
     }
     #endif
 }
@@ -3562,6 +3584,15 @@ bool Node::has_key_cached(const std::string& key) const {
     if(!database->table_exists("hash_table")) { return false; }
 
     return database->get_integer_params("SELECT EXISTS(SELECT key FROM hash_table WHERE key = ?1)", { key });
+}
+
+//-----------------------------------------------------------------------------
+
+bool Node::is_lost(const std::string& key) const {
+    std::scoped_lock lock(failed_gets_mutex);
+
+    auto it = failed_gets.find(key);
+    return (it != failed_gets.end() && it->second.count >= NEROSHOP_DHT_MAX_FAILED_GETS);
 }
 
 //-----------------------------------------------------------------------------

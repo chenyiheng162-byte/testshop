@@ -44,6 +44,7 @@ inline constexpr int NEROSHOP_DHT_NODES_PER_BUCKET        = 20;   // Each bucket
 inline constexpr int NEROSHOP_DHT_MAX_ROUTING_TABLE_NODES = 
     NEROSHOP_DHT_ROUTING_TABLE_BUCKETS * NEROSHOP_DHT_NODES_PER_BUCKET; // = 5120
 inline constexpr int NEROSHOP_DHT_MAX_HEALTH_CHECKS       = 3;    // Maximum number of consecutive failed checks before marking the node as dead
+inline constexpr int NEROSHOP_DHT_MAX_FAILED_GETS         = 10;   // Maximum number of failed attempts to get a value (over about 9 hours) before its key can be removed from the index
 
 // DHT intervals
 inline constexpr std::chrono::seconds NEROSHOP_DHT_NODE_HEARTBEAT_INTERVAL{300};  // Number of seconds between each node health check

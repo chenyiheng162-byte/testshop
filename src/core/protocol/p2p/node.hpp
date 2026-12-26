@@ -134,6 +134,7 @@ public:
     static bool is_hardcoded(const std::string& address, uint16_t port);
     
     bool has_key_cached(const std::string& key) const;
+    bool is_lost(const std::string& key) const; // true if send_get() has failed too many times for this key
     bool has_value(const std::string& value) const;
     bool is_dead() const;
     static bool is_value_publishable(const std::string& value);
@@ -180,6 +181,12 @@ private:
     mutable std::shared_mutex data_mutex;
     std::unordered_map<std::string, std::deque<Peer>> providers; // maps a data's hash (key) to a vector of Peers who have the data
     mutable std::shared_mutex providers_mutex;
+    struct FailedGet {
+        int count = 0;
+        std::chrono::steady_clock::time_point retry_at;
+    };
+    std::unordered_map<std::string, FailedGet> failed_gets; // keys that send_get() could not find
+    mutable std::mutex failed_gets_mutex;
     std::unique_ptr<SamClient> sam_client;
     std::unique_ptr<Socks5Client> socks5_client;
     /*std::unique_ptr<Reticulum> reticulum_client;

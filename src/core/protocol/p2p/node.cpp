@@ -1915,6 +1915,7 @@ void Node::republish_once() {
     const auto snapshot = get_data(); // other threads change the hash table while we are sending
     int total_data = snapshot.size();
     for (const auto& [key, value] : snapshot) {
+        if(!running) { total_data = 0; break; } // shutting down: don't wait for the whole round
         int put_responses = send_put(key, value); // returns number of nodes that responded to PUT
 
         if(put_responses >= NEROSHOP_DHT_REPLICATION_FACTOR) {  // A successful PUT query is one that has been responded to by the right number of nodes
@@ -2174,7 +2175,7 @@ void Node::expire(const std::string& key, const std::string& value) {
         std::string expiration_date = json["expiration_date"].get<std::string>();
         if(neroshop::timestamp::is_expired(expiration_date)) {
             // Remove the data from hash table if it was previously stored
-            if((data.count(key) > 0)) {
+            if(has_key(key)) {
                 log_debug("expire: Data with key ({}) has expired. Removing from hash table ...", key);
                 if(remove(key) == true) {
                     int error = database->execute_params("DELETE FROM mappings WHERE key = ?1", { key });

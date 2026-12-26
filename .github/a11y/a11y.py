@@ -163,6 +163,11 @@ try:
     page('03-register-user', 'mainStack().currentIndex = 2; pageStack.currentItem.forceActiveFocus()', activation=False)
     cmd('mainStack().currentIndex = 0')
     print('login', cmd('Backend.loginWithWalletFile(Wallet, made.buyer.file, "benchpassword1", User)', 120), 'cart', cmd('User.cartQuantity'), flush=True)
+    time.sleep(2)
+    for i in (1, 2):
+        cmd('User.listProduct("Own item %d", "My own listing", 1.0, [], "", 0, [], [], [], 5, 0.5, "XMR", "New", "Worldwide", 5, [0], [0], [0], [], [], [])' % i, 120)
+    cmd('User.addToCart(made.sold[0], 1)', 120)
+    cmd('User.rateSeller(made.seller.id, 1, "quick to ship"); User.rateItem(made.sold[0], 4, "as described"); 1', 120)
     time.sleep(3)
 
     def url(p, props=None):

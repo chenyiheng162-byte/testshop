@@ -27,7 +27,7 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES > /dev/null
       - run: cp -r .github/a11y /tmp/a11y
       - id: key
-        run: echo "bins=a11y-bins-$(git rev-parse HEAD:src HEAD:qml HEAD:qml.qrc HEAD:CMakeLists.txt HEAD:.github/a11y/hook.py | sha1sum | cut -c1-16)" >> $GITHUB_OUTPUT
+        run: echo "bins=a11y-bins-$(git rev-parse HEAD:src HEAD:qml HEAD:qml.qrc HEAD:CMakeLists.txt HEAD:.github/a11y/hook.py HEAD:.github/a11y/build.sh | sha1sum | cut -c1-16)" >> $GITHUB_OUTPUT
       - id: bins
         uses: actions/cache/restore@v4
         with: { path: /tmp/bins, key: "${{ steps.key.outputs.bins }}" }

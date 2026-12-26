@@ -57,6 +57,6 @@ Item {
         return {depth: pageStack.depth, page: String(p).split("(")[0].split("_QML")[0], source: pageStack.depth > 1 ? String(pageStack.lastPushedSource) : "",
                 main: mainStack() ? mainStack().currentIndex : -1, restore: restore ? restore.currentIndex : -1,
                 settings: settingsDialog.visible, settingsIndex: settingsDialog.currentIndex, message: messageBox.visible,
-                dialogs: dialogs, tabs: tabs, combos: combos, cart: User.cartQuantity, logged: User.logged}
+                dialogs: dialogs, tabs: tabs, combos: combos, cart: User.logged ? User.cartQuantity : 0, logged: User.logged}
     }
 }

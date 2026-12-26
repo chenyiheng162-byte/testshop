@@ -22,18 +22,10 @@ Driver {
         const buyer = driver.register("buyer", "benchbuyer")
         const buyerPublic = Bench.read(Bench.env("HOME") + "/.config/neroshop/keys/" + Wallet.getPrimaryAddress() + ".pub")
         const seller = driver.register("seller", "benchseller")
-        const sellerPublic = Bench.read(Bench.env("HOME") + "/.config/neroshop/keys/" + Wallet.getPrimaryAddress() + ".pub")
         const sold = []
-        for (let i = 0; i < 20; i++) sold.push(driver.item(i))
-        for (let j = 0; j < 15; j++) User.sendMessage(buyer.id, "bench message " + j, buyerPublic)
-        Wallet.close()
-        const error = Backend.loginWithWalletFile(Wallet, buyer.file, password, User)
-        const own = []
-        for (let k = 100; k < 120; k++) own.push(driver.item(k))
-        const cart = User.addToCart(sold[0], 1)
-        const made = {buyer: buyer, seller: seller, sellerPublic: sellerPublic, sold: sold, own: own}
-        Bench.write(driver.work + "/data.json", JSON.stringify(made))
-        Bench.log("setup login=" + error + " cart=" + cart + " cartQuantity=" + User.cartQuantity + " sold=" + sold.filter(k => k).length
-                  + " own=" + own.filter(k => k).length + " publicKeys=" + (buyerPublic.length > 0 && sellerPublic.length > 0))
+        for (let i = 0; i < 5; i++) sold.push(driver.item(i))
+        for (let j = 0; j < 3; j++) User.sendMessage(buyer.id, "bench message " + j, buyerPublic)
+        Bench.write(driver.work + "/data.json", JSON.stringify({buyer: buyer, seller: seller, sold: sold}))
+        Bench.log("setup sold=" + sold.filter(k => k).length)
     }}]
 }

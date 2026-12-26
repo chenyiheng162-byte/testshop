@@ -177,7 +177,7 @@ Item {
                 // This is due to the model changing every time we emit the signal
                 // Hence the creation of User.delistProducts (notice the s) which solves the issue
             }
-            model: showOutOfStockProductsBox.checked ? User.inventory : User.getInventory(Enum.Sorting.SortByAvailability)
+            model: showOutOfStockProductsBox.checked ? User.inventory : User.inventory.filter(item => item.quantity >= 1)
             delegate: Rectangle {
                 width: listView.width
                 height: listView.cellHeight

@@ -1129,7 +1129,8 @@ EscrowStatus EscrowSession::status() const {
         if(peers().size() < 2) continue;
         const Slot * tx = got(type_of(path, "tx"), opener_of(path));
         const Slot * done = got(type_of(path, "done"), winner);
-        if(tx && done && tx->round == open->round && done->round == open->round) {
+        // The one that was paid need not be the last one proposed. Only a ruling can change its winner in between.
+        if(tx && done && done->round == tx->round && (path != EscrowPath::Ruling || tx->round == open->round)) {
             observed = path_name(path);
             if(path == EscrowPath::Ruling) observed += std::string(":") + role_name(winner);
             s.txids = parse_done(done->payload);

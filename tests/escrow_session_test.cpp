@@ -692,6 +692,54 @@ static void test_competing_attempts() {
     }
 }
 
+// The arbiter only watches a release or a refund. It has to notice the end also when the last proposal it
+// saw is not the one that was paid.
+static void test_arbiter_sees_the_end() {
+    for(EscrowPath path : { EscrowPath::Release, EscrowPath::Refund }) {
+        const bool release = path == EscrowPath::Release;
+        const EscrowRole signer = release ? S : B;
+        World w(EscrowMode::TwoOfThree);
+        w.setup();
+        w.fund();
+        const auto propose = [&] { release ? w.release() : w.refund(); };
+        propose();
+        std::string tx;
+        while(!w.network.empty()) { // the signed proposal stays under way
+            auto entry = w.network.front();
+            w.network.pop_front();
+            if(decode_escrow_message(entry.second).type == (release ? "release.tx" : "refund.tx")) tx = entry.second;
+            else w.deliver(entry.first, entry.second);
+        }
+        CHECK(!tx.empty());
+        w.at(signer).offline = true;
+        propose(); // no answer for days, so once more
+        w.pump();
+        w.at(signer).offline = false;
+        w.deliver(w.at(release ? B : S).id, tx); // the first one arrives after all
+        w.pump();
+        w.chain.confirmed = true;
+        w.poll();
+        w.pump();
+        check_money(w, release ? End::Release : End::Refund);
+        CHECK(w.all([](const EscrowStatus& s) { return s.phase == EscrowPhase::Settled && s.finished; }));
+        CHECK(w[A].status().outcome == (release ? "release" : "refund"));
+    }
+    // Nobody can end an order by saying so while the money is still on its way in, or there
+    for(const char * type : { "ruling.done", "release.done" }) for(int when : { 0, 1, 2 }) { // not paid, 10 blocks to go, paid
+        World w(EscrowMode::TwoOfThree);
+        w.setup();
+        if(when == 1) { w.chain.locked[w.at(B).wallet->address()] = amount; w.poll(); w.pump(); }
+        if(when == 2) w.fund();
+        EscrowMessage lie { 1, w.terms.order_id, escrow_terms_hash(w.terms), type, "seller-id", 1, json { { "txids", { "abc" } } }.dump() };
+        w.put("seller-id", lie);
+        w.pump();
+        w.poll();
+        CHECK(!w[B].status().finished && !w[A].status().finished);
+        if(when == 1) { w.chain.unlock(w.at(B).wallet->address()); w.poll(); w.pump(); }
+        if(when) { w.release(); w.pump(); check_money(w, End::Release); }
+    }
+}
+
 static void test_money_edge_cases() {
     { // too little: no release, but the deposit can go back, and the arbiter takes nothing
         World w(EscrowMode::TwoOfThree);
@@ -1001,6 +1049,7 @@ int main() {
     test_tampered_payouts();               std::printf("tampered payouts done\n");
     test_someone_disappears();             std::printf("disappearing participants done\n");
     test_competing_attempts();             std::printf("competing attempts done\n");
+    test_arbiter_sees_the_end();           std::printf("the arbiter sees the end done\n");
     test_money_edge_cases();               std::printf("deposit and daemon edge cases done\n");
     test_arbiter_fee_rule();               std::printf("arbiter fee rule done\n");
     test_fees_and_terms();                 std::printf("fees and terms done\n");

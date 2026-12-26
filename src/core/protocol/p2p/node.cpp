@@ -1825,9 +1825,7 @@ void Node::announce() {
                 node->announce_misses = 0;
                 node->announce_retries = node->unconfirmed.size();
             }
-            const bool try_again = node->announce_misses > 0 && std::chrono::steady_clock::now() >= node->announce_next;
-            if (node->announce_misses >= NEROSHOP_DHT_MAX_HEALTH_CHECKS && !try_again) continue; // Seems offline
-            if (try_again && node->announce_retries == 0 && !node->unconfirmed.empty()) node->announce_retries = 1;
+            if (node->announce_misses >= NEROSHOP_DHT_MAX_HEALTH_CHECKS) continue; // Seems offline, wait for the heartbeat
 
             std::string key;
             {
@@ -1853,7 +1851,6 @@ void Node::announce() {
                 try {
                     reply.get();
                     node->announce_misses = 0;
-                    node->announce_retries = node->unconfirmed.size(); // It can be reached, so repeat what got lost
                     continue;
                 } catch (const std::future_error& e) {} // Another query took over the tid, so it is not ours to erase
             } else {
@@ -1861,8 +1858,6 @@ void Node::announce() {
                 pending_requests.erase(tid);
             }
             log_warn("announce: No reply from {}", node->get_address());
-            // A lost datagram or a short outage must not delay everything until the next heartbeat (5 minutes)
-            node->announce_next = std::chrono::steady_clock::now() + std::chrono::seconds(std::min(10 << std::min(node->announce_misses, 5), 300));
             node->announce_misses++;
             node->unconfirmed.push_back(key);
         }
@@ -2546,9 +2541,6 @@ void Node::on_ping(const std::vector<uint8_t>& buffer, const std::string& sender
     if (sender_id == calculated_node_id) {
         heard_from(sender_addr); // A seller that restarted pings us before it announces again
         bool has_node = routing_table->has_node(sender_id);
-        if (has_node) {
-            if (auto node = routing_table->get_node(sender_id).lock()) node->announce_retry.store(true); // It is back
-        }
         if (!has_node && !is_hardcoded(sender_addr, sender_port)) { // Exclude seed nodes from routing table
             auto node_that_pinged = std::make_unique<Node>(sender_addr, sender_port);
             bool added = routing_table->add_node(std::move(node_that_pinged)); // Already has internal write_lock

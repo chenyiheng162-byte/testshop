@@ -5,6 +5,7 @@
 
 #include "currency_enum.hpp" // neroshop::Currency::
 
+#include <atomic>
 #include <optional>
 
 namespace neroshop {
@@ -28,7 +29,11 @@ public:
     //PriceApi() = default;
     virtual ~PriceApi() = default;
 
+    // The caller owns this flag until the synchronous price() call returns.
+    void setCancellationFlag(const std::atomic_bool *flag) { cancelled = flag; }
     virtual std::optional<double> price(neroshop::Currency from, neroshop::Currency to) const = 0;
+protected:
+    const std::atomic_bool *cancelled = nullptr;
 };
 
 }

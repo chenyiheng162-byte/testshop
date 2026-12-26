@@ -15,6 +15,7 @@ Page {
 			implicitWidth: parent.width
 			implicitHeight: 50
 			text: "Place order"
+			enabled: !User.ordering
 			font.pixelSize: 16
 			background: Rectangle {
 				color: "#8071a8"

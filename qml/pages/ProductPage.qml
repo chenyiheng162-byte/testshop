@@ -342,6 +342,7 @@ Page {
                             // Add to cart button
                             Button {
                                 id: cartButton
+                                enabled: !User.ordering
                                 anchors.horizontalCenter: parent.horizontalCenter//Layout.alignment: Qt.AlignHCenter
                                 width: 500; height: 50//Layout.preferredWidth: 500; Layout.preferredHeight: 50
                                 hoverEnabled: true

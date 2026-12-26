@@ -9,6 +9,9 @@
 #include <QVariant>
 #endif
 #include <memory> // std::unique_ptr
+#include <atomic>
+#include <optional>
+#include <set>
 
 #include "wallet_manager.hpp"
 
@@ -31,7 +34,18 @@ public:
 
     //Q_PROPERTY(QVariantList cart READ getCart NOTIFY cartQuantityChanged);
 
-    Q_INVOKABLE QString listProduct(
+    Q_PROPERTY(bool ordering READ isOrdering NOTIFY submissionsChanged)
+    Q_PROPERTY(bool publishing READ isPublishing NOTIFY submissionsChanged)
+    Q_PROPERTY(bool sendingMessage READ isSendingMessage NOTIFY submissionsChanged)
+    Q_PROPERTY(bool rating READ isRating NOTIFY submissionsChanged)
+    Q_PROPERTY(bool editingInventory READ isEditingInventory NOTIFY submissionsChanged)
+    bool isOrdering() const { return submissions.count(Submit::Order); }
+    bool isPublishing() const { return submissions.count(Submit::Listing); }
+    bool isSendingMessage() const { return submissions.count(Submit::Message); }
+    bool isRating() const { return submissions.count(Submit::Rating); }
+    bool isEditingInventory() const { return submissions.count(Submit::Inventory); }
+
+    Q_INVOKABLE bool listProduct(
         const QString& name, 
         const QString& description,
         double weight,
@@ -40,7 +54,7 @@ public:
         int category_id, 
         const QList<int>& subcategory_ids, 
         const QStringList& tags,
-        const QList<QVariantMap>& images,
+        const QStringList& imageFiles,
         
         int quantity, 
         double price, 
@@ -77,7 +91,7 @@ public:
     
     Q_INVOKABLE void uploadAvatar(const QString& filename);
     
-    Q_INVOKABLE void sendMessage(const QString& recipient_id, const QString& content, const QString& recipient_public_key);
+    Q_INVOKABLE bool sendMessage(const QString& recipient_id, const QString& content, const QString& recipient_public_key);
     Q_INVOKABLE QVariantMap decryptMessage(const QString& content_encoded, const QString& sender_encoded);
         
     Q_INVOKABLE QString getId() const;//Q_INVOKABLE neroshop::WalletManager * getWallet() const;
@@ -96,6 +110,10 @@ public:
     //Q_INVOKABLE void onLogin();
     friend class Backend;
 signals:
+    void submissionsChanged();
+    void ordersChanged();
+    void listingSubmitted(bool ok, int imageError);
+    void messageSubmitted(bool ok);
     void userChanged();
     void userLogged();
     void inventoryChanged(); // for inventory sorting
@@ -103,6 +121,14 @@ signals:
     void cartQuantityChanged();
     void messagesCountChanged();
 private:
+    enum class Submit { Order, Listing, Message, Rating, Inventory };
+    std::set<Submit> submissions;
+    quint64 submissionSession = 0;
+    std::shared_ptr<std::atomic_bool> submissionCancelled = std::make_shared<std::atomic_bool>(false);
+    bool beginSubmit(Submit kind);
+    void finishSubmit(Submit kind);
+    void editInventory(QStringList keys, std::optional<int> quantity);
+    void editNextInventoryItem(QStringList keys, std::optional<int> quantity, quint64 session);
     std::unique_ptr<neroshop::User> _user;
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;
     MessagesModel* inboxModel = nullptr;

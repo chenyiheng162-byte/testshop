@@ -55,7 +55,7 @@ std::unique_ptr<neroshop::PriceApi> Converter::make_price_source(PriceSource sou
     return nullptr;
 }
 //-------------------------------------------------------
-double Converter::get_price(neroshop::Currency from, neroshop::Currency to) {
+static double lookup_price(Currency from, Currency to, const std::atomic_bool *cancelled) {
     const std::vector<neroshop::PriceSource> SOURCES_TO_USE{
         neroshop::PriceSource::CoinMarketCap,
         neroshop::PriceSource::CoinGecko,
@@ -70,7 +70,9 @@ double Converter::get_price(neroshop::Currency from, neroshop::Currency to) {
     
     double price = 0.0;
     for (const auto &source : SOURCES_TO_USE) { 
-        auto price_source = make_price_source(source);
+        if (cancelled && *cancelled) return 0.0;
+        auto price_source = Converter::make_price_source(source);
+        price_source->setCancellationFlag(cancelled);
         auto price_opt = price_source->price(from, to);
         if(price_opt.has_value()) {
             price = price_opt.value();//std::cout << "get_price result: " << price << "\n";
@@ -78,6 +80,10 @@ double Converter::get_price(neroshop::Currency from, neroshop::Currency to) {
         }
     }
     return 0.0;
+}
+//-------------------------------------------------------
+double Converter::get_price(Currency from, Currency to) {
+    return lookup_price(from, to, nullptr);
 }
 //-------------------------------------------------------
 double Converter::convert_to_xmr(double amount, const std::string& currency) {
@@ -113,12 +119,16 @@ int Converter::get_currency_decimals(const std::string& currency) {
 }
 //-------------------------------------------------------
 double Converter::get_xmr_price(const std::string& currency) {
+    return get_xmr_price(currency, nullptr);
+}
+//-------------------------------------------------------
+double Converter::get_xmr_price(const std::string& currency, const std::atomic_bool *cancelled) {
     auto map_key = neroshop::string_tools::upper(currency);
     // Check if key exists in std::map
     if(neroshop::CurrencyMap.count(map_key) > 0) {////if(neroshop::CurrencyMap.find(map_key) != neroshop::CurrencyMap.end()) {
         auto map_value = neroshop::CurrencyMap.at(map_key);
         neroshop::Currency preferred_currency = std::get<0>(map_value);
-        return Converter::get_price(neroshop::Currency::XMR, preferred_currency);
+        return lookup_price(neroshop::Currency::XMR, preferred_currency, cancelled);
     }
     neroshop::log_error(neroshop::string_tools::upper(currency) + " is not supported");
     return 0.0;

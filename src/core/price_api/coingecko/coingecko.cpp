@@ -1,7 +1,7 @@
 #include "coingecko.hpp"
 
 #if defined(NEROSHOP_USE_QT)
-#include <QEventLoop>
+#include "../price_reply.hpp"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -50,15 +50,9 @@ std::optional<double> CoinGeckoApi::price(neroshop::Currency from, neroshop::Cur
     
     #if defined(NEROSHOP_USE_QT)
     const QString BASE_URL{QStringLiteral("https://api.coingecko.com/api/v3/simple/price?ids=%1&vs_currencies=%2")};
-    QNetworkAccessManager manager;
-    QEventLoop loop;
-    QObject::connect(&manager, &QNetworkAccessManager::finished, &loop, &QEventLoop::quit);
-
     const QUrl url(BASE_URL.arg(QString::fromStdString(idFrom), QString::fromStdString(idTo)));
-    auto reply = manager.get(QNetworkRequest(url));
-    loop.exec();
     QJsonParseError error;
-    const auto json_doc = QJsonDocument::fromJson(reply->readAll(), &error);
+    const auto json_doc = QJsonDocument::fromJson(neroshop::requestPrice(url, cancelled), &error);
     if (error.error != QJsonParseError::NoError) {
         return std::nullopt;
     }

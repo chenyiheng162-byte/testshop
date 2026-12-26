@@ -30,21 +30,24 @@ inline int64_t now = 1790000000; // seconds, shared by all parties
 // gets through any more: the power is off until restore().
 struct Power {
     int events = 0, cut_at = 0;
+    int again = 0; // the next cut comes this many events after the power is back
     bool off = false;
     bool on() {
         if(++events == cut_at) off = true;
         return !off;
     }
-    void restore() { off = false; cut_at = 0; }
+    void restore() { off = false; cut_at = again ? events + again : 0; again = 0; }
 };
 
 struct Dht {
     std::map<std::string, std::vector<std::string>> mail; // mailbox -> keys
     std::map<std::string, std::string> values, public_keys, secrets;
+    std::map<std::string, std::string> said; // everything that was ever published, also what got lost: others may have seen it
     std::map<std::string, std::vector<EscrowOrderInfo>> orders;
     std::mt19937 random { 1 };
     int lost = 0, doubled = 0, drop_percent = 0; // of all messages
     int timeout = 0; // seconds it takes to find out that a value is not there
+    std::function<void()> on_request = [] {}; // before every get, put and lookup
 
     void wait(int seconds) { now += seconds; }
     bool chance(int percent) { return percent > 0 && static_cast<int>(random() % 100) < percent; }
@@ -53,6 +56,7 @@ struct Dht {
         if(values.emplace(key, value).second) mail[json::parse(value)["recipient_id"]].push_back(key);
     }
     void put(const std::string& value) {
+        said.emplace(escrow_hash(value), value);
         if(chance(drop_percent)) { ++lost; return; }
         store(value);
         if(chance(drop_percent)) { // the same chunk under another key
@@ -67,10 +71,13 @@ class Transport : public EscrowTransport {
 public:
     Dht& dht; Power& power; sqlite3 *& database;
     bool stored_first = true;
+    std::string unreachable; // mailbox of somebody who cannot be reached: 35 seconds until that is clear, seen over Tor
     Transport(Dht& dht, Power& power, sqlite3 *& database) : dht(dht), power(power), database(database) {}
     bool publish(const std::string& value) override {
         if(!sqlite3_get_autocommit(database)) stored_first = false; // sent from inside an open transaction
         if(!power.on()) return false;
+        dht.on_request();
+        if(!unreachable.empty() && json::parse(value)["recipient_id"] == unreachable) { dht.wait(35); return false; }
         dht.put(value);
         return true;
     }
@@ -80,23 +87,26 @@ public:
         return keys;
     }
     std::string get(const std::string& key) override {
+        dht.on_request();
         if(dht.chance(dht.drop_percent)) return "";
         if(!dht.values.count(key)) dht.wait(dht.timeout);
         return dht.values[key];
     }
     std::string key_for(const std::string& value) override { return escrow_hash(value); }
-    std::vector<EscrowOrderInfo> lookup_order(const std::string& id) override { return dht.orders[id]; }
-    std::string lookup_public_key(const std::string& id) override { return dht.public_keys[id]; }
+    std::vector<EscrowOrderInfo> lookup_order(const std::string& id) override { dht.on_request(); return dht.orders[id]; }
+    std::string lookup_public_key(const std::string& id) override { dht.on_request(); return dht.public_keys[id]; }
     std::string now() override { return "2026-12-26T00:00:00Z"; }
     std::string expiration() override { return "2027-01-26T00:00:00Z"; }
 };
+
+inline int key_bits = 2048; // neroshop uses 4096, that would make the tests five times slower
 
 // One RSA key pair per name for the whole program: making them takes long
 inline const std::pair<std::string, std::string>& keys_of(const std::string& name) {
     static std::map<std::string, std::pair<std::string, std::string>> all;
     auto& pair = all[name];
     if(pair.first.empty()) {
-        EVP_PKEY * key = EVP_RSA_gen(2048); // neroshop uses 4096, that would make the tests five times slower
+        EVP_PKEY * key = EVP_RSA_gen(key_bits);
         pair = { crypto::rsa_get_public_key(key), crypto::rsa_get_private_key(key) };
         EVP_PKEY_free(key);
     }
@@ -211,12 +221,13 @@ inline bool phase_fits(const EscrowRecord& r) {
     return !phase.empty();
 }
 
-// Runs an order until nobody has anything left to do. Empty on success, otherwise what everybody shows.
-inline std::string run(Order& order, Party& buyer, Party& seller, Party& arbiter, int max_rounds = 60, int64_t seconds = 61) {
+// Runs orders side by side until nobody has anything left to do. Empty on success, otherwise what everybody shows.
+inline std::string run(const std::vector<Order *>& orders, Party& buyer, Party& seller, Party& arbiter, int max_rounds = 60, int64_t seconds = 61) {
+    const auto takes_part = [&](const Party * p, const Order * order) { return p == &buyer || p == &seller || order->mode == EscrowMode::TwoOfThree; };
     std::vector<Party *> all { &buyer, &seller };
-    if(order.mode == EscrowMode::TwoOfThree) all.push_back(&arbiter);
-    buyer.dht.orders[order.id].push_back({ buyer.identity->id(), seller.identity->id(), order.amount });
-    for(order.rounds = 1; order.rounds <= max_rounds; ++order.rounds) {
+    if(std::any_of(orders.begin(), orders.end(), [&](const Order * order) { return takes_part(&arbiter, order); })) all.push_back(&arbiter);
+    for(const Order * order : orders) buyer.dht.orders[order->id].push_back({ buyer.identity->id(), seller.identity->id(), order->amount });
+    for(int round = 1; round <= max_rounds; ++round) {
         bool finished = true;
         for(Party * p : all) {
             const auto step = [&](const std::function<void()>& action) {
@@ -224,23 +235,29 @@ inline std::string run(Order& order, Party& buyer, Party& seller, Party& arbiter
                 if(p->power.off) p->restart();
             };
             step([&] { p->escrow->poll(); });
-            step([&] { click(order, *p, buyer, seller, arbiter); });
-            const EscrowRecord r = p->record(order.id);
-            if(!r.status.alarm.empty()) return p->file + " stopped: " + r.status.alarm + " " + r.status.notice;
-            if(!phase_fits(r)) return p->file + ": phase \"" + r.status.phase + "\" does not fit \"" + r.status.state + "\"";
-            if(!r.status.address.empty() && !order.address.empty() && r.status.address != order.address) return "different addresses";
-            finished = finished && r.finished;
+            for(Order * order : orders) if(takes_part(p, order)) {
+                order->rounds = round;
+                step([&] { click(*order, *p, buyer, seller, arbiter); });
+                const EscrowRecord r = p->record(order->id);
+                if(!r.status.alarm.empty()) return p->file + " stopped: " + r.status.alarm + " " + r.status.notice;
+                if(!phase_fits(r)) return p->file + ": phase \"" + r.status.phase + "\" does not fit \"" + r.status.state + "\"";
+                if(!r.status.address.empty() && !order->address.empty() && r.status.address != order->address) return "different addresses";
+                finished = finished && r.finished;
+            }
         }
         if(finished) return "";
         now += seconds;
-        if(order.after_round) order.after_round();
+        for(Order * order : orders) if(order->after_round) order->after_round();
     }
     std::string text = "not finished after " + std::to_string(max_rounds) + " rounds";
-    for(Party * p : all) {
-        const EscrowRecord r = p->record(order.id);
-        text += "\n    " + p->file + ": " + r.stage + " | " + r.status.state + " | " + r.status.notice + " | " + r.error;
+    for(Party * p : all) for(const Order * order : orders) if(takes_part(p, order)) {
+        const EscrowRecord r = p->record(order->id);
+        text += "\n    " + p->file + " " + order->id + ": " + r.stage + " | " + r.status.state + " | " + r.status.notice + " | " + r.error;
     }
     return text;
+}
+inline std::string run(Order& order, Party& buyer, Party& seller, Party& arbiter, int max_rounds = 60, int64_t seconds = 61) {
+    return run(std::vector<Order *> { &order }, buyer, seller, arbiter, max_rounds, seconds);
 }
 
 }

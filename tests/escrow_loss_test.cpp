@@ -11,6 +11,7 @@
 #include <cstring>
 #include <deque>
 #include <random>
+#include <utility>
 
 using namespace neroshop;
 using json = nlohmann::json;
@@ -277,6 +278,7 @@ static void L09_deposit_vanishes() {
     w.poll();
     SAFE(w.status(S).phase == EscrowPhase::DepositMissing); // or the seller would ship
     SAFE(w.status(B).phase == EscrowPhase::DepositMissing); // or the buyer would be asked to pay again
+    SAFE(w.status(S).actions.empty() && w.status(B).actions.empty());
 }
 static void L10_update_changes_the_defaults() {
     const char * names[] = { "lower arbiter_fee_bps", "arbiter_fee_always", "higher max_network_fee" };
@@ -364,9 +366,23 @@ static void L17_settled_before_it_is_confirmed() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund(); w.release();
     SAFE(says(w.status(S), "confirm")); // only relayed so far
+    SAFE(says(w.status(B), "recipient reports") && says(w.status(B), "does not track confirmations"));
     w.chain.confirmed = true;
     w.poll();
     SAFE(w.status(S).phase == EscrowPhase::Settled && !says(w.status(S), "confirm"));
+    SAFE(says(w.status(S), "Settled on chain"));
+    // A "done" message can arrive before a refund drops out of the pool.
+    for(EscrowMode mode : { EscrowMode::TwoOfTwo, EscrowMode::TwoOfThree }) {
+        World refund(mode);
+        refund.start(); refund.fund(); refund.refund();
+        refund.chain.coins[refund.at(B).wallet->address()] = { { amount, false } };
+        refund.chain.paid.clear(); refund.chain.relayed.clear();
+        refund.chain.min_fee = 2 * refund.chain.fee;
+        refund.settle_down();
+        SAFE(refund.chain.paid["buyer-refund"] == 0 && says(refund.status(B), "not been paid"));
+        SAFE(says(refund.status(S), "recipient reports") && says(refund.status(S), "does not track confirmations"));
+        if(mode == EscrowMode::TwoOfThree) SAFE(says(refund.status(A), "reported by the other participants"));
+    }
 }
 static void L18_relayed_payout_is_replaced() {
     World w(EscrowMode::TwoOfTwo);
@@ -374,6 +390,7 @@ static void L18_relayed_payout_is_replaced() {
     w.chain.coins.clear(); w.chain.paid.clear(); w.chain.relayed.clear(); // reorg, another payout took the coins
     w.settle_down();
     SAFE(w.status(S).phase != EscrowPhase::Settled);
+    SAFE(w.status(S).actions.empty()); // rebroadcasting a completed attempt, nothing to cancel
 }
 static void L19_node_hiccup_loses_the_surplus() {
     World w(EscrowMode::TwoOfTwo);
@@ -530,22 +547,314 @@ static void L28_settled_by_the_older_payout() {
     SAFE(w.status(S).outcome == "refund" && !w.status(S).may_ship);
     SAFE(w.status(S).finished); // or its wallet is polled for ever, and the seller reads "Paid out"
 }
-#ifdef OPEN_PROBLEMS
+// The payout went out and everybody closed the order. Then the network dropped it and does not take it back: the fee
+// is too low by now, or a reorganization took its ring members. It stays valid all the same.
+static std::string lose_the_payout(World& w, uint64_t deposit = amount) {
+    SAFE(w.chain.relayed.size() == 1);
+    const std::string old = w.chain.relayed.at(0);
+    w.chain.coins[w.at(B).wallet->address()] = { { deposit, false } };
+    w.chain.paid.clear(); w.chain.relayed.clear();
+    w.chain.fee += 60000000; w.chain.min_fee = w.chain.fee - 10000000;
+    w.settle_down();
+    return old;
+}
+static void mine_it(World& w, const std::string& tx) { // some miner still had it
+    FakeMultisigWallet anybody(w.chain, "anybody");
+    const uint64_t fee = std::exchange(w.chain.min_fee, 0);
+    const bool online = std::exchange(w.chain.online, true);
+    anybody.submit(tx);
+    w.chain.min_fee = fee;
+    w.chain.online = online;
+}
+static std::string give_up(World& w, EscrowRole winner) {
+    const std::string error = error_of([&] { w.act(winner, [](EscrowSession& s) { return s.cancel_attempt(); }); });
+    w.pump();
+    return error;
+}
+static bool can(World& w, EscrowRole role, const char * action) {
+    const auto list = w.status(role).actions;
+    return std::find(list.begin(), list.end(), action) != list.end();
+}
+struct Way { EscrowMode mode; EscrowRole opener, winner; const char * path, * again, * address; };
+static const Way ways[] = {
+    { EscrowMode::TwoOfTwo, B, S, "release", "release", "seller-payout" }, { EscrowMode::TwoOfTwo, S, B, "refund", "refund", "buyer-refund" },
+    { EscrowMode::TwoOfThree, B, S, "release", "release", "seller-payout" }, { EscrowMode::TwoOfThree, S, B, "refund", "refund", "buyer-refund" },
+    { EscrowMode::TwoOfThree, A, S, "ruling", "rule_seller", "seller-payout" }, { EscrowMode::TwoOfThree, A, B, "ruling", "rule_buyer", "buyer-refund" },
+};
+static void pay(World& w, const Way& way) {
+    w.act(way.opener, [&](EscrowSession& s) { return way.opener == B ? s.approve_release() : way.opener == S ? s.request_refund() : s.rule_dispute(way.winner); });
+    w.pump();
+}
+static void paid(World& w, const Way& way) {
+    w.start(); w.fund();
+    if(way.opener == A) { w.act(B, [](EscrowSession& s) { return s.open_dispute("x"); }); w.pump(); }
+    pay(w, way);
+    SAFE(w.chain.paid[way.address] > 0);
+}
+static void paid_once(World& w, const Way& way) {
+    SAFE(w.chain.relayed.size() == 1 && !w.chain.nonce_reused());
+    const uint64_t fee = json::parse(w.chain.relayed.at(0)).at("fee");
+    SAFE(w.chain.paid[way.address] == amount - w.terms.arbiter_fee - fee && w.chain.paid["arbiter-fees"] == w.terms.arbiter_fee);
+    w.chain.confirmed = true;
+    w.settle_down();
+    const std::string outcome = std::string(way.path) + (way.opener == A ? way.winner == B ? ":buyer" : ":seller" : "");
+    for(auto& p : w.parties) {
+        const EscrowStatus s = w.status(p->role);
+        SAFE(s.phase == EscrowPhase::Settled && s.finished && s.outcome == outcome && s.actions.empty());
+        SAFE(s.txids == std::vector<std::string> { "txid-" + json::parse(w.chain.relayed.at(0)).at("nonces").begin()->get<std::string>() });
+    }
+}
 // Relayed, then dropped, and by now below the minimum fee
 static void N01_dropped_payout_with_a_low_fee() {
+    const Way& way = ways[0];
+    World w(way.mode);
+    paid(w, way);
+    SAFE(w.status(B).finished);
+    lose_the_payout(w);
+    SAFE(says(w.status(S), "not been paid") && !w.status(S).may_ship && can(w, S, "cancel"));
+    SAFE(error_of([&] { w.release(); }) == "already_settled"); // only the seller can say that it is lost
+    SAFE(give_up(w, S).empty());
+    SAFE(!w.status(B).finished && can(w, B, "release") && says(w.status(B), "Sign it again"));
+    w.release();
+    w.settle_down();
+    paid_once(w, way);
+}
+static void N02_every_direction_is_signed_again_the_same_way() {
+    for(const Way& way : ways) {
+        World w(way.mode);
+        paid(w, way);
+        lose_the_payout(w);
+        SAFE(w.status(way.winner).phase == EscrowPhase::Broadcasting && !w.status(way.winner).finished);
+        SAFE(give_up(w, way.winner).empty());
+        for(auto& p : w.parties) SAFE(!w.status(p->role).finished && !w.status(p->role).may_ship && w.status(p->role).deposit_address.empty());
+        // The one who gave the money up cannot take that back, the other one cannot turn it around
+        SAFE(can(w, way.opener, way.again));
+        SAFE(can(w, B, "release") == (way.winner == S) && can(w, S, "refund") == (way.winner == B));
+        if(way.winner == S) SAFE(error_of([&] { w.refund(); }) == "payout_lost");
+        else SAFE(error_of([&] { w.release(); }) == "payout_lost");
+        if(way.opener == A) SAFE(error_of([&] { w.act(A, [&](EscrowSession& s) { return s.rule_dispute(way.winner == B ? S : B); }); }) == "payout_already_sent");
+        else if(way.mode == EscrowMode::TwoOfThree) {
+            SAFE(!can(w, way.opener, "dispute") && can(w, way.winner, "dispute"));
+            SAFE(error_of([&] { w.act(way.opener, [](EscrowSession& s) { return s.open_dispute("x"); }); }) == "payout_lost");
+        }
+        pay(w, way);
+        w.settle_down();
+        paid_once(w, way);
+    }
+}
+// Both payouts are signed, and the network settles on either of them
+static void N03_the_old_payout_comes_back() {
+    enum { BeforeCancel, AfterCancel, WhileSigning, NewOneSigned, NewOneSent, Last };
+    for(const Way& way : ways) for(int moment = BeforeCancel; moment < Last; ++moment) {
+        World w(way.mode);
+        paid(w, way);
+        const std::string old = lose_the_payout(w), tx = std::string(way.path) + ".tx";
+        if(moment == BeforeCancel) { // and the winner clicks before the next poll notices
+            mine_it(w, old);
+            SAFE(give_up(w, way.winner) == "nothing_to_cancel");
+            w.settle_down();
+            paid_once(w, way);
+            continue;
+        }
+        SAFE(give_up(w, way.winner).empty());
+        if(moment == WhileSigning) w.filter = [&](World::Mail& mail) { return mail.message.type != tx; };
+        if(moment == NewOneSigned) w.at(way.winner).wallet->after_sign = [&] { w.at(way.winner).wallet->after_sign = nullptr; w.chain.online = false; };
+        if(moment != AfterCancel) pay(w, way);
+        SAFE(!w.status(S).may_ship || moment == NewOneSent);
+        w.filter = nullptr;
+        w.chain.online = true;
+        if(moment == NewOneSent) { // a miner prefers the old one
+            SAFE(w.chain.relayed.size() == 1 && w.chain.relayed[0] != old);
+            w.chain.coins[w.at(B).wallet->address()] = { { amount, false } };
+            w.chain.paid.clear(); w.chain.relayed.clear();
+        }
+        mine_it(w, old);
+        w.settle_down();
+        SAFE(w.chain.relayed.at(0) == old && !says(w.status(way.winner), "not been paid"));
+        paid_once(w, way);
+    }
+}
+// Everybody is switched off, or loses power, at every single message of it
+static void N04_restarts_in_the_middle() {
+    int played = 0;
+    for(const Way& way : ways) for(int how = 0; how < 3; ++how) for(int stop = 0;; ++stop) {
+        World w(way.mode);
+        paid(w, way);
+        lose_the_payout(w);
+        int count = 0;
+        w.filter = [&](World::Mail& mail) {
+            if(count++ != stop) return true;
+            if(how == 0) for(auto& p : w.parties) w.restart(p->role);
+            if(how == 1) { w.at(mail.to).crash_on_persist = true; w.network.push_front(mail); } // not acknowledged, so it is delivered again
+            if(how == 2) { w.restart(mail.from); return false; } // the sender dies before it is on its way
+            return true;
+        };
+        SAFE(give_up(w, way.winner).empty());
+        w.settle_down();
+        pay(w, way);
+        w.settle_down();
+        for(int i = 0; i < 3 && w.chain.relayed.empty(); ++i) { error_of([&] { pay(w, way); }); w.settle_down(); } // an attempt may break, the next one has to work
+        const bool reached = count > stop;
+        w.filter = nullptr;
+        for(auto& p : w.parties) p->crash_on_persist = false;
+        w.settle_down();
+        paid_once(w, way);
+        played++;
+        if(!reached || failed) { if(failed) std::printf("  %s, way %d, stop %d of %d\n", way.path, how, stop, count); if(failed) for(auto& p : w.parties) std::printf("    %d %s [%s] %d\n", static_cast<int>(p->role), w.status(p->role).text.c_str(), w.status(p->role).last_error.c_str(), w.status(p->role).finished); break; }
+    }
+    std::printf("  interruptions played: %d\n", played);
+}
+static void N05_the_other_side_does_not_sign_again() {
+    for(const Way& way : ways) {
+        { World w(way.mode); // nobody signs, then the fees fall: the payout we already had is as good as before
+          paid(w, way);
+          const std::string old = lose_the_payout(w);
+          SAFE(give_up(w, way.winner).empty());
+          SAFE(give_up(w, way.winner) == "nothing_to_cancel");
+          w.settle_down();
+          SAFE(w.status(way.winner).waiting_on == std::vector<EscrowRole> { way.opener } || w.status(way.winner).phase == EscrowPhase::Disputed);
+          SAFE(w.chain.paid.empty() && !w.status(way.winner).may_ship);
+          for(auto& p : w.parties) w.restart(p->role);
+          w.chain.min_fee = 0;
+          w.settle_down();
+          SAFE(w.chain.relayed.at(0) == old);
+          paid_once(w, way); }
+        if(way.mode == EscrowMode::TwoOfThree && way.opener != A) for(EscrowRole favoured : { B, S }) { // or the arbiter decides
+          World w(way.mode);
+          paid(w, way);
+          lose_the_payout(w);
+          SAFE(give_up(w, way.winner).empty());
+          w.act(way.winner, [](EscrowSession& s) { return s.open_dispute("lost"); }); w.pump();
+          SAFE(says(w.status(A), "was lost before it was confirmed")); // the arbiter knows what had been signed
+          const Way ruling { way.mode, A, favoured, "ruling", "", favoured == B ? "buyer-refund" : "seller-payout" };
+          pay(w, ruling);
+          if(w.status(favoured).needs_confirmation) { w.act(favoured, [](EscrowSession& s) { return s.confirm_ruling(); }); w.pump(); }
+          w.settle_down();
+          paid_once(w, ruling); }
+    }
+}
+// The receiving side was paid and says it was not
+static void N06_a_false_loss_opens_nothing() {
+    for(const Way& way : ways) for(bool confirmed : { true, false }) {
+        World w(way.mode);
+        paid(w, way);
+        w.chain.confirmed = confirmed;
+        w.settle_down();
+        const auto lie = [&](uint32_t serial, const char * payload = "{\"round\":1,\"txids\":[]}") {
+            w.post(way.winner, { w.forge(way.winner, std::string(way.path) + ".revised", serial, payload) });
+            w.pump();
+        };
+        const auto closed = [&] {
+            for(auto& p : w.parties) if(p->role != way.winner) SAFE(w.status(p->role).phase == EscrowPhase::Settled && w.status(p->role).actions.empty());
+            SAFE(!error_of([&] { pay(w, way); }).empty());
+        };
+        w.chain.online = false; w.chain.balance_unavailable = true; // no node to ask: nothing changes
+        lie(1);
+        if(way.opener != A || confirmed) SAFE(w.status(way.opener).phase == EscrowPhase::Settled);
+        w.chain.online = true; w.chain.balance_unavailable = false;
+        w.settle_down();
+        closed();
+        for(uint32_t serial = 2; serial < 6; ++serial) lie(serial);
+        lie(6, "{\"round\":9,\"txids\":[]}"); // a round nobody signed
+        for(auto& p : w.parties) w.restart(p->role);
+        w.settle_down();
+        closed();
+        lie(7);
+        if(confirmed) SAFE(w.status(way.opener).finished);
+        else { w.now += 4 * 24 * 3600; SAFE(w.status(way.opener).finished); } // it does not keep a wallet open for ever
+        SAFE(w.chain.relayed.size() == 1);
+    }
+    // A real wallet does not see that the pool spends its money, so it may believe the lie until the next block
     World w(EscrowMode::TwoOfTwo);
-    w.start(); w.fund(); w.release();
-    w.chain.coins[w.at(B).wallet->address()] = { { amount, false } };
+    paid(w, ways[0]);
+    const std::string address = w.at(B).wallet->address();
+    const auto spent = std::exchange(w.chain.coins[address], { { amount, false } });
+    w.post(S, { w.forge(S, "release.revised", 1, "{\"round\":1,\"txids\":[]}") });
+    w.pump();
+    SAFE(!w.status(B).finished && can(w, B, "release"));
+    w.chain.coins[address] = spent;
+    w.chain.confirmed = true;
+    w.settle_down();
+    paid_once(w, ways[0]);
+    w.chain.coins[address] = { { amount, false } }; // more than 10 blocks deep: not opened again
+    w.post(S, { w.forge(S, "release.revised", 2, "{\"round\":1,\"txids\":[]}") });
+    w.pump();
+    SAFE(w.status(B).finished && error_of([&] { w.release(); }) == "already_settled");
+}
+#ifndef NO_LEAVE_SURPLUS
+// Paid twice by mistake, and the payouts leave one deposit behind: two of them could spend different deposits
+static void N07_the_new_payout_shares_a_deposit_with_the_old_one() {
+    World w(EscrowMode::TwoOfTwo);
+    w.start(); w.fund(); w.fund();
+    w.act(B, [](EscrowSession& s) { return s.approve_release(true); }); w.pump();
+    SAFE(w.chain.paid["seller-payout"] > 0);
+    const std::string old = w.chain.relayed.at(0);
+    w.chain.coins[w.at(B).wallet->address()] = { { amount, false }, { amount, false } };
     w.chain.paid.clear(); w.chain.relayed.clear();
     w.chain.min_fee = 2 * w.chain.fee; w.chain.fee *= 3;
     w.settle_down();
-    std::printf("  seller: %s\n", w.status(S).text.c_str());
-    std::printf("  seller cancels: %s\n", error_of([&] { w.act(S, [](EscrowSession& s) { return s.cancel_attempt(); }); }).c_str());
-    std::printf("  buyer releases again: %s\n", error_of([&] { w.release(); }).c_str());
-    w.settle_down();
-    SAFE(w.chain.paid["seller-payout"] > 0);
+    SAFE(give_up(w, S).empty());
+    error_of([&] { w.act(B, [](EscrowSession& s) { return s.approve_release(true); }); }); w.pump(); w.settle_down();
+    SAFE(w.chain.relayed.empty());
+    w.release(); w.settle_down(); // spends both
+    SAFE(w.chain.relayed.size() == 1 && w.chain.paid["buyer-refund"] == amount && w.chain.paid["seller-payout"] == amount - w.chain.fee);
+    SAFE(!error_of([&] { mine_it(w, old); }).empty());
 }
 #endif
+// Lost again and again, and the arbiter's node or the opener learn of it late or in the wrong order
+static void N08_lost_more_than_once() {
+    for(const Way& way : ways) {
+        World w(way.mode);
+        paid(w, way);
+        for(int time = 0; time < 12; ++time) {
+            if(time % 3 == 1) { // this time the old one comes back in between
+                mine_it(w, lose_the_payout(w));
+                w.settle_down();
+                SAFE(w.status(way.winner).phase == EscrowPhase::Settled);
+            }
+            lose_the_payout(w);
+            std::vector<World::Mail> held;
+            w.filter = [&](World::Mail& mail) { if(mail.from != way.winner) return true; held.push_back(mail); return false; };
+            SAFE(give_up(w, way.winner).empty());
+            w.at(way.winner).session->resend();
+            w.filter = nullptr;
+            for(size_t i = held.size(); i-- > 0;) w.network.push_back(held[i]);
+            w.pump();
+            pay(w, way);
+            w.settle_down();
+            SAFE(w.chain.relayed.size() == 1);
+        }
+        paid_once(w, way);
+    }
+}
+// "done" of the winner only counts when the money is gone. Before the deposit it always looks gone.
+static void L30_early_done_silences_the_arbiter() {
+    World w(EscrowMode::TwoOfThree);
+    w.start();
+    EscrowMessage lie { 1, "order-1", escrow_terms_hash(w.terms), "ruling.done", w.terms.seller_id, 1, json { { "txids", json::array({ std::string(64, 'a') }) } }.dump() };
+    w.at(A).session->on_message(lie, w.terms.seller_id);
+    SAFE(!w.status(A).finished);
+    w.fund();
+    SAFE(!w.status(A).finished);
+}
+// The same lie, told early, must not count later either: the wallet may see no money for a while (reorganization)
+static void L31_claimed_ruling_while_the_deposit_is_away() {
+    for(EscrowRole victim : { A, B }) {
+        World w(EscrowMode::TwoOfThree);
+        w.start();
+        EscrowMessage lie { 1, "order-1", escrow_terms_hash(w.terms), "ruling.done", w.terms.seller_id, 1, json { { "txids", json::array({ std::string(64, 'a') }) } }.dump() };
+        w.at(victim).session->on_message(lie, w.terms.seller_id);
+        w.fund();
+        const std::string address = w.at(B).wallet->address();
+        const auto coins = w.chain.coins[address];
+        w.chain.coins[address].clear();
+        w.poll();
+        SAFE(!w.status(victim).finished); // finished is final, the controller never opens the wallet again
+        w.chain.coins[address] = coins;
+        w.poll();
+        SAFE(!w.status(victim).finished && w.status(victim).phase == EscrowPhase::Funded);
+    }
+}
 // Controls: the honest paths have to work in this very setup, or the checks above mean nothing
 static void C01_honest_paths() {
     for(EscrowMode mode : { EscrowMode::TwoOfTwo, EscrowMode::TwoOfThree }) {
@@ -628,6 +937,85 @@ static void R01_random_orders_never_lock() {
     }
     std::printf("  random orders played: %d\n", settled);
 }
+// The same with a network that loses payouts, raises the fee, and sometimes confirms an old one after all
+static void R02_random_losses_never_lock_or_pay_twice() {
+    int lost = 0, back = 0, again = 0;
+    const int runs = 6000;
+    for(unsigned seed = 1; seed <= static_cast<unsigned>(runs) && !failed; ++seed) {
+        std::mt19937 random(seed);
+        auto dice = [&](unsigned n) { return random() % n; };
+        World w(seed % 2 ? EscrowMode::TwoOfTwo : EscrowMode::TwoOfThree);
+        const std::string address = [&] { w.start(); return w.at(B).wallet->address(); }();
+        const uint64_t deposit = amount + (dice(3) ? 0 : amount / 7);
+        w.fund(deposit);
+        std::vector<std::string> old;
+        w.filter = [&](World::Mail&) { return dice(5) != 0; };
+        const auto over = [&] { return !w.chain.relayed.empty(); };
+        const auto lose = [&] {
+            old.push_back(w.chain.relayed.at(0));
+            w.chain.relayed.clear(); w.chain.paid.clear();
+            w.chain.coins[address] = { { deposit, false } };
+            w.chain.fee += 40000000; w.chain.min_fee = w.chain.fee - 10000000;
+            lost++;
+        };
+        const auto click = [&](Party& p) {
+            error_of([&] { w.act(p.role, [&](EscrowSession& s) -> std::vector<EscrowMessage> {
+                switch(dice(10)) {
+                    case 0: return s.approve_release();
+                    case 1: return s.request_refund();
+                    case 2: return s.open_dispute("x");
+                    case 3: return s.rule_dispute(dice(2) ? B : S);
+                    case 4: case 5: return s.cancel_attempt();
+                    case 6: return s.confirm_ruling();
+                    case 7: return s.resend();
+                    default: return s.poll();
+                } }); });
+        };
+        for(int step = 0; step < 60; ++step) {
+            Party& p = *w.parties[dice(static_cast<unsigned>(w.parties.size()))];
+            click(p);
+            if(dice(10) == 0) p.crash_on_persist = true;
+            if(dice(12) == 0) w.restart(p.role);
+            w.chain.online = dice(6) != 0;
+            if(dice(2)) w.pump();
+            if(over() && dice(4) == 0 && old.size() < 5) lose();
+            else if(!over() && !old.empty() && dice(25) == 0) { mine_it(w, old[dice(static_cast<unsigned>(old.size()))]); back++; }
+            SAFE(w.chain.relayed.size() <= 1);
+        }
+        w.chain.online = true;
+        w.filter = nullptr;
+        for(auto& p : w.parties) p->crash_on_persist = false;
+        // From here on the network behaves, and everybody wants the order to end
+        for(int turn = 0; turn < 12 && !over(); ++turn) {
+            w.settle_down();
+            for(EscrowRole role : { B, S }) if(w.status(role).needs_confirmation) w.act(role, [](EscrowSession& s) { return s.confirm_ruling(); });
+            w.pump();
+            if(over()) break;
+            if(turn % 2) for(auto& p : w.parties) give_up(w, p->role);
+            if(turn > 8) w.now += 4 * 24 * 3600;
+            error_of([&] { w.release(); });
+            if(!over()) error_of([&] { w.refund(); });
+            if(!over() && w.parties.size() == 3) for(EscrowRole winner : { S, B }) { error_of([&] { w.act(A, [&](EscrowSession& s) { return s.rule_dispute(winner); }); }); w.pump(); }
+        }
+        w.chain.confirmed = true;
+        w.settle_down();
+        SAFE(w.chain.relayed.size() == 1 && !w.chain.nonce_reused());
+        uint64_t total = w.chain.balance(address) + (over() ? json::parse(w.chain.relayed.at(0)).at("fee").get<uint64_t>() : 0);
+        for(const auto& entry : w.chain.paid) total += entry.second;
+        SAFE(total == deposit && w.chain.balance(address) == 0);
+        for(auto& p : w.parties) if(p->role != A) {
+            const EscrowStatus s = w.status(p->role);
+            const bool got_it = w.chain.paid[p->role == B ? "buyer-refund" : "seller-payout"] > (p->role == B ? deposit - amount : 0);
+            SAFE(s.phase == EscrowPhase::Settled || s.phase == EscrowPhase::Ruling || says(s, "left the escrow"));
+            if(got_it) SAFE(s.phase == EscrowPhase::Settled && !says(s, "not been paid")); // whoever was paid knows it
+            if(p->role == S && !got_it) SAFE(!s.may_ship);
+        }
+        if(old.size() && over() && std::find(old.begin(), old.end(), w.chain.relayed[0]) == old.end()) again++;
+        if(failed) { std::printf("  seed %u\n", seed); for(auto& p : w.parties) std::printf("    %d %s [%s] %s\n", static_cast<int>(p->role), w.status(p->role).text.c_str(), w.status(p->role).last_error.c_str(), w.status(p->role).outcome.c_str()); }
+    }
+    std::printf("  random orders played: %d, payouts lost %d, ended with a new one %d, old one mined after all %d\n", runs, lost, again, back);
+    SAFE(lost > 1000 && again > 500 && back > 50);
+}
 #endif
 // A known limit rather than a bug: a session cannot tell an old backup from a normal restart.
 // The backup dialog says never to put back an older copy. main() expects this one to be unsafe.
@@ -669,14 +1057,15 @@ int main(int argc, char ** argv) {
         CASE(L16_refund_beats_the_release), CASE(L17_settled_before_it_is_confirmed), CASE(L18_relayed_payout_is_replaced),
         CASE(L19_node_hiccup_loses_the_surplus), CASE(L20_dust_locks_the_ruling), CASE(L21_crash_after_create),
 #ifndef NO_LEAVE_SURPLUS
-        CASE(R01_random_orders_never_lock),
+        CASE(R01_random_orders_never_lock), CASE(R02_random_losses_never_lock_or_pay_twice), CASE(N07_the_new_payout_shares_a_deposit_with_the_old_one),
 #endif
         CASE(L22_address_shown_when_paying_is_wrong), CASE(L23_network_fee_outgrows_the_old_limit), CASE(L24_worthless_release_blocks_the_ruling),
         CASE(L25_fee_rises_before_the_seller_is_back), CASE(L26_settled_while_money_is_still_locked), CASE(L27_crash_swallows_the_last_message),
-        CASE(L28_settled_by_the_older_payout), CASE(L29_signed_release_cannot_be_replaced),
-#ifdef OPEN_PROBLEMS
-        CASE(N01_dropped_payout_with_a_low_fee),
-#endif
+        CASE(L28_settled_by_the_older_payout), CASE(L29_signed_release_cannot_be_replaced), CASE(L30_early_done_silences_the_arbiter),
+        CASE(L31_claimed_ruling_while_the_deposit_is_away),
+        CASE(N01_dropped_payout_with_a_low_fee), CASE(N02_every_direction_is_signed_again_the_same_way), CASE(N03_the_old_payout_comes_back),
+        CASE(N04_restarts_in_the_middle), CASE(N05_the_other_side_does_not_sign_again), CASE(N06_a_false_loss_opens_nothing),
+        CASE(N08_lost_more_than_once),
         CASE(K01_old_backup_reuses_nonces),
     };
     int unsafe = 0;

@@ -19,6 +19,7 @@ static void check(bool ok, const std::string& what) {
 }
 
 static const uint64_t AMOUNT = 1234567890123;
+static bool slow_blocks = false; // payouts stay without 10 confirmations
 
 // Like MoneroMultisigWallet: create_payout() and sign() save before they return
 class Wallet : public FakeMultisigWallet {
@@ -47,22 +48,29 @@ public:
     }
     PayoutState payout_state(const std::vector<std::string>& txids) override {
         const PayoutState state = FakeMultisigWallet::payout_state(txids);
-        return state == PayoutState::Pending ? PayoutState::Final : state; // a minute is a long time here
+        return state == PayoutState::Pending && !slow_blocks ? PayoutState::Final : state; // a minute is a long time here
     }
 };
+
+// Real key exchange messages and nonces fill several DHT values, so these have to as well
+static std::string padded(std::string text) { return text.empty() ? text : text + std::string(3000, '.'); }
+static std::vector<std::string> trimmed(std::vector<std::string> texts) {
+    for(auto& text : texts) text.erase(text.find_last_not_of('.') + 1);
+    return texts;
+}
 
 // The controller owns a handle, the wallet itself stays "on the disk"
 struct Handle : MultisigWallet {
     Wallet& w; int& open;
     Handle(Wallet& w, int& open) : w(w), open(open) { ++open; }
     ~Handle() override { --open; }
-    std::string prepare() override { return w.prepare(); }
-    std::string make(const std::vector<std::string>& p, int t) override { return w.make(p, t); }
-    std::string exchange(const std::vector<std::string>& p) override { return w.exchange(p); }
+    std::string prepare() override { return padded(w.prepare()); }
+    std::string make(const std::vector<std::string>& p, int t) override { return padded(w.make(trimmed(p), t)); }
+    std::string exchange(const std::vector<std::string>& p) override { return padded(w.exchange(trimmed(p))); }
     bool ready() const override { return w.ready(); }
     std::string address() const override { return w.address(); }
-    std::string export_info() override { return w.export_info(); }
-    void import_info(const std::vector<std::string>& p) override { w.import_info(p); }
+    std::string export_info() override { return padded(w.export_info()); }
+    void import_info(const std::vector<std::string>& p) override { w.import_info(trimmed(p)); }
     uint64_t unlocked_balance() override { return w.unlocked_balance(); }
     uint64_t locked_balance() override { return w.locked_balance(); }
     std::string create_payout(const std::vector<Payout>& p, bool s) override { return w.create_payout(p, s); }
@@ -76,6 +84,7 @@ struct Handle : MultisigWallet {
 struct World {
     FakeChain chain;
     Dht dht;
+    bool refresh_unavailable = false;
     int open_wallets = 0, opened = 0; // now, and how often
     std::map<std::string, std::unique_ptr<Wallet>> disk; // wallet files
     std::vector<std::unique_ptr<Party>> parties;
@@ -85,6 +94,9 @@ struct World {
         for(const std::string& name : names) {
             const size_t index = parties.size();
             EscrowWalletSource source;
+            source.refresh = [this](MultisigWallet&) {
+                if(refresh_unavailable) throw std::runtime_error("cannot reach the wallet daemon");
+            };
             source.open = [this, name, index](const EscrowTerms& terms, EscrowRole, bool is_new) -> std::unique_ptr<MultisigWallet> {
                 Party& p = *parties.at(index);
                 const std::string file = name + "-" + escrow_negotiation_hash(terms).substr(0, 8);
@@ -111,15 +123,19 @@ struct World {
         return { id, mode, goal, AMOUNT, [this](const std::string& address, uint64_t amount) { chain.deposit(address, amount); } };
     }
 
-    // Everything that was ever sent, as the recipients can read it
+    // Everything that was ever sent, as the recipients can read it, whether it arrived or not
     void reveal_all() {
+        std::map<std::string, std::string> slots; // order, sender, type and round -> what was said, receipts aside
         for(const auto& party : parties) {
             EscrowReassembler parts;
-            for(const auto& key : dht.mail[escrow_mailbox(party->identity->id())]) parts.add(key, dht.values[key]);
+            const std::string box = escrow_mailbox(party->identity->id());
+            for(const auto& [key, value] : dht.said) if(json::parse(value)["recipient_id"] == box) parts.add(key, value);
             for(const auto& [blob, keys] : parts.complete()) {
                 const auto text = escrow_open(party->identity->private_key(), party->identity->id(), blob);
                 if(!text) continue;
                 const EscrowEnvelope e = escrow_envelope_from_json(json::parse(*text));
+                const std::string slot = e.message.order_id + " " + e.message.sender_id + " " + e.message.type + " " + std::to_string(e.message.round);
+                if(e.message.type != "ack") check(slots.emplace(slot, e.message.payload).first->second == e.message.payload, "one answer per round, not two different ones: " + slot);
                 if(e.message.type.size() > 3 && e.message.type.substr(e.message.type.size() - 3) == ".tx") chain.reveal(json::parse(e.message.payload)["tx"]);
             }
         }
@@ -160,10 +176,33 @@ static bool play_once(const Case& test, int party, int cut_at, std::vector<int> 
     Order order = world.order("order-1", test.mode, test.goal);
     const std::string problem = world.play(order);
     check(problem.empty(), problem);
+    if(party < 0 && problem.empty()) {
+        const char * outcome = test.goal == Goal::Release ? "Release to the seller" :
+            test.goal == Goal::Refund ? "Refund to the buyer" :
+            test.goal == Goal::RuleForBuyer ? "Ruling for the buyer" : "Ruling for the seller";
+        for(const auto& p : world.parties) {
+            if(p.get() == &world.arbiter() && test.mode == EscrowMode::TwoOfTwo) continue;
+            const auto shown = p->record(order.id).status.state;
+            check(contains(shown, outcome), p->file + " should show " + outcome + ", saw " + shown);
+        }
+    }
     if(problem.empty()) world.check_money(test.goal, test.mode);
     if(events) for(size_t i = 0; i < before.size(); ++i) events->push_back(world.parties[i]->power.events - before[i]);
     if(party < 0) std::cout << "  " << test.name << ": " << order.rounds << " rounds, " << world.dht.values.size() << " DHT values\n";
     return party < 0 || world.parties[party]->restarts == 1;
+}
+
+// The power fails, and again just after the restart, while what the first cut swallowed is being queued.
+// A message of which only some parts were queued would count as known and never be completed.
+static void cut_twice(const Case& test, int party, int cut, int again) {
+    World world;
+    Power& power = world.parties[party]->power;
+    power.cut_at = power.events + cut;
+    power.again = again;
+    Order order = world.order("order-1", test.mode, test.goal);
+    const std::string problem = world.play(order);
+    check(problem.empty(), problem);
+    if(problem.empty()) world.check_money(test.goal, test.mode);
 }
 
 static int number(Party& party, const char * sql) {
@@ -344,6 +383,20 @@ int main(int argc, char ** argv) {
     if(argc > 1 && !quick && (std::sscanf(argv[1], "%d/%d", &part, &parts) != 2 || parts < 1)) return 2;
     const auto mine = [&] { return ++runs % parts == part % parts; };
 
+    context = "idle polls";
+    {
+        World world;
+        Order order = world.order("order-1", EscrowMode::TwoOfThree, Goal::RuleForBuyer);
+        order.deposit = [](const std::string&, uint64_t) {}; // not paid yet
+        run(order, world.buyer(), world.seller(), world.arbiter(), 12);
+        for(const auto& p : world.parties) {
+            p->escrow->poll();
+            const int rows = sqlite3_total_changes(p->database), sent = world.dht.values.size();
+            p->escrow->poll();
+            check(sqlite3_total_changes(p->database) == rows && static_cast<int>(world.dht.values.size()) == sent, p->file + " writes nothing when nothing changed");
+        }
+    }
+
     std::cout << "every way an order can end\n";
     std::vector<std::vector<int>> events(std::size(cases));
     for(size_t i = 0; i < std::size(cases); ++i) { context = cases[i].name; play_once(cases[i], -1, 0, &events[i]); }
@@ -352,7 +405,7 @@ int main(int argc, char ** argv) {
     int cuts = 0;
     for(size_t i = 0; i < std::size(cases); ++i) for(int party = 0; party < 3; ++party) {
         for(int cut = 1; cut <= events[i][party]; cut += quick ? 7 : 1) {
-            if(!mine()) continue;
+            if(cut % parts != part % parts) continue; // not mine(): the number of events is a bit random, and each part has to count the same
             ++cuts;
             context = std::string(cases[i].name) + ", party " + std::to_string(party) + ", event " + std::to_string(cut) + "/" + std::to_string(events[i][party]);
             // Keys and nonces are random, so an order takes an event more or less each time. If this one was
@@ -363,6 +416,13 @@ int main(int argc, char ** argv) {
         }
     }
     std::cout << "  " << cuts << " power cuts\n";
+
+    std::cout << "a second power cut right after the restart\n";
+    for(int party = 0; party < 2; ++party) for(int cut = 1; cut <= 60; cut += quick ? 3 : 1) for(int again = 3; again <= 12; ++again) {
+        if(!mine()) continue;
+        context = std::string(cases[0].name) + ", party " + std::to_string(party) + ", events " + std::to_string(cut) + " and " + std::to_string(again) + " later";
+        cut_twice(cases[0], party, cut, again);
+    }
 
     // One cut is repaired by the message that is read again. The next one can come before the answer is
     // stored, so everybody loses power over and over, mostly after a few steps.
@@ -410,6 +470,40 @@ int main(int argc, char ** argv) {
         doubled += world.dht.doubled;
     }
     std::cout << "  " << lost << " lost, " << doubled << " repeated\n";
+
+    std::cout << "two orders of the same people at the same time\n";
+    for(const Case& first : cases) for(const Case& second : cases) {
+        if(!mine()) continue;
+        context = std::string(first.name) + " next to " + second.name;
+        World world;
+        Order one = world.order("order-1", first.mode, first.goal), two = world.order("order-2", second.mode, second.goal);
+        two.amount = AMOUNT / 3;
+        one.after_round = [&] { if(one.rounds % 5 == 0) for(auto& p : world.parties) p->restart(); };
+        const std::string problem = run({ &one, &two }, world.buyer(), world.seller(), world.arbiter());
+        check(problem.empty(), problem);
+        std::map<std::string, uint64_t> expected;
+        for(const Order * order : { &one, &two }) {
+            const uint64_t fee = order->mode == EscrowMode::TwoOfThree ? order->amount / 200 : 0;
+            expected[order->goal == Goal::Release || order->goal == Goal::RuleForSeller ? "payout-seller" : "payout-buyer"] += order->amount - fee - world.chain.fee;
+            if(fee) expected["payout-arbiter"] += fee;
+        }
+        check(one.address != two.address, "each order has its own escrow");
+        check(world.chain.paid == expected && world.chain.relayed.size() == 2, "each order is paid once and to the right side");
+        check(world.open_wallets == 0, "no escrow wallet stays open after the end");
+    }
+
+    context = "failed transaction";
+    {
+        World world;
+        Order order = world.order("order-1", EscrowMode::TwoOfThree, Goal::RuleForBuyer);
+        order.deposit = [](const std::string&, uint64_t) {}; // not paid yet
+        run(order, world.buyer(), world.seller(), world.arbiter(), 12);
+        const int open = world.open_wallets;
+        Party& buyer = world.buyer();
+        buyer.power.cut_at = buyer.power.events + 1;
+        check(open == 3 && !buyer.escrow->offer("order-2", AMOUNT, EscrowMode::TwoOfTwo, "seller", {}, 1790000000).empty(), "the offer was not stored");
+        check(world.open_wallets == open, "the wallets of other orders stay open");
+    }
 
     context = "wallet file";
     {

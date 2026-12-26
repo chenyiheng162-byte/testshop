@@ -10,7 +10,7 @@
 #include <csignal>
 using namespace neroshop; using namespace std::chrono_literals; using R = ValueLoader::Result;
 static int failures = 0;
-#define CHECK(name, c) do { bool ok = (c); std::printf("%s %s\n", ok ? "PASS" : "FAIL", name); std::fflush(stdout); failures += !ok; } while (0)
+#define CHECK(name, c) do { bool passed_ = (c); std::printf("%s %s\n", passed_ ? "PASS" : "FAIL", name); std::fflush(stdout); failures += !passed_; } while (0)
 struct Got { std::mutex m; std::condition_variable cv; std::vector<std::pair<std::string, R>> l; std::map<std::string, std::string> v; std::vector<double> at; Clock::time_point t = Clock::now();
     void add(const std::string& k, const std::string& x, R r) { std::scoped_lock g(m); l.push_back({k, r}); v[k] = x; at.push_back(since(t)); cv.notify_all(); }
     bool wait(size_t n, int ms) { std::unique_lock g(m); return cv.wait_for(g, std::chrono::milliseconds(ms), [&] { return l.size() >= n; }); } R result(const std::string& k) { std::scoped_lock g(m); for (auto& p : l) if (p.first == k) return p.second; return R::NoReply; } };

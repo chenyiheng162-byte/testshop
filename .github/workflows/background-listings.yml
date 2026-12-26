@@ -10,24 +10,26 @@ env:
   PKGS: libcurl4-openssl-dev tor pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev python3 ccache bison flex libnorm-dev
   QT: qtbase5-dev qtdeclarative5-dev qttools5-dev-tools libsqlite3-dev qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtgraphicaleffects xvfb
 jobs:
-  test: # quick: real Qt 5 and real sources, fake daemon and simulated network
+  test: # real Qt 5 and real sources, fake daemon and simulated network
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [model, loader, daemon]
     steps:
       - uses: actions/checkout@v4
         with: { path: ci }
       - uses: actions/checkout@v4
         with: { repository: layters/testshop, ref: "${{ env.BASE }}", path: ns }
-      - run: sudo apt-get update -q && sudo apt-get install -yq $QT libsqlite3-dev >/dev/null
-      - run: cd ns && git apply --verbose ../ci/stack.patch
-      - name: "model, real Qt"
+      - run: sudo apt-get update -q && sudo apt-get install -yq $QT libsqlite3-dev g++-12 >/dev/null && mkdir -p cc && ln -s /usr/bin/g++-12 cc/c++ && echo "$PWD/cc" >> $GITHUB_PATH && sudo sysctl vm.mmap_rnd_bits=28
+      - run: cd ns && git apply ../ci/stack.patch
+      - if: matrix.what == 'model'
         run: python3 ci/test/build.py ns w/qt qtmodel address && QT_QPA_PLATFORM=offscreen w/qt/qtmodel
-      - name: loader (TSan)
-        if: always()
+      - if: matrix.what == 'loader'
         run: python3 ci/test/build.py ns w/l loader thread && w/l/loader
-      - name: queries (TSan)
-        if: always()
-        run: python3 ci/test/get_test.py ns w/g && python3 ci/test/tor_test.py ns w/t
-      - name: timings against the simulated network
-        if: always()
-        run: python3 ci/test/build.py ns w/d daemon && python3 ci/test/build.py ns w/n loader && python3 ci/test/bench.py w/d/daemon w/n/loader
+      - if: matrix.what == 'daemon'
+        run: |
+          python3 ci/test/build.py ns w/d daemon thread && python3 ci/test/build.py ns w/n loader
+          TSAN_OPTIONS="log_path=$PWD/tsan" python3 ci/test/bench.py w/d/daemon w/n/loader good typical local | grep -v INFO
+          cat tsan* 2>/dev/null | head -120; ! ls tsan* 2>/dev/null

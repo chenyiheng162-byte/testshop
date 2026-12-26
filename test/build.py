@@ -13,6 +13,7 @@ def cut(n, s=src, until="\n}\n"):
     i = s.index("\n" + n); return s[i:s.index(until, i) + len(until)]
 names = ["void Node::add_provider(", "void Node::remove_provider(", "std::deque<Peer> Node::get_providers(", "void Node::provider_unanswered(", "void Node::heard_from(", "std::string Node::send_get(", "std::deque<Peer> Node::send_get_providers("]
 if "void Node::send_queries(" in src: names.append("void Node::send_queries(")
+names = [n for n in names if "\n" + n in src]
 (work / "body.inc").write_text("".join(map(cut, names))); (work / "tid.inc").write_text(cut("static std::string generate_transaction_id()"))
 m = (repo / "src/daemon/main.cpp").read_text()
 (work / "ipc.inc").write_text((cut("void ipc_session(", m) if "void ipc_session(" in m else "") + cut("void ipc_server(", m))

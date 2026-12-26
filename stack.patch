@@ -40,18 +40,6 @@ index b66b219..0c44c24 100644
      executable(neroshop_gui, neroshop_gui_srcs,
          include_directories: [monero_inc, monero_cpp_inc, sqlite3_inc, json_inc, zlib_inc, i2pd_inc, fmt_inc, lua_inc, qrcodegen_inc],
          cpp_args: ['-DNEROSHOP_DEBUG', '-DNEROSHOP_USE_SYSTEM_SOCKETS', '-DNEROSHOP_BUILD_GUI', '-DNEROSHOP_USE_QT'] + qt5_widgets_arg,
-diff --git a/proto/message.proto b/proto/message.proto
-index fb4c11f..2c462fb 100644
---- a/proto/message.proto
-+++ b/proto/message.proto
-@@ -34,6 +34,7 @@ message Error {
-   int32 code = 1;
-   string message = 2;
-   string data = 3; // optional additional error data
-+  string tid = 4;   // transaction id of the query that failed (local IPC only)
- }
- 
- message NodeInfo {
 diff --git a/qml/components/CatalogGrid.qml b/qml/components/CatalogGrid.qml
 index fd355b1..f8c3db6 100644
 --- a/qml/components/CatalogGrid.qml
@@ -522,7 +510,7 @@ index 2f0c28c..8da4dc0 100644
                  }
  
 diff --git a/src/core/protocol/rpc/protobuf.cpp b/src/core/protocol/rpc/protobuf.cpp
-index 56550d1..e14cd45 100644
+index 56550d1..dd2350f 100644
 --- a/src/core/protocol/rpc/protobuf.cpp
 +++ b/src/core/protocol/rpc/protobuf.cpp
 @@ -161,7 +161,7 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
@@ -534,20 +522,8 @@ index 56550d1..e14cd45 100644
                  std::string value;
                  if (!node.has_key(key)) {
                      if (node.has_key_cached(key)) {
-@@ -359,6 +359,11 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
- 
-     // After building response_msg...
-     
-+    // The GUI matches answers to requests by tid, so errors need it too
-+    if (ipc_mode && response_msg.has_error()) {
-+        response_msg.mutable_error()->set_tid(tid);
-+    }
-+    
-     int size = response_msg.ByteSizeLong();
-     response.resize(size);
-     response_msg.SerializeToArray(response.data(), size);
 diff --git a/src/core/protocol/transport/client.cpp b/src/core/protocol/transport/client.cpp
-index 4ea35f4..9cf7a6e 100644
+index 4ea35f4..f449a52 100644
 --- a/src/core/protocol/transport/client.cpp
 +++ b/src/core/protocol/transport/client.cpp
 @@ -17,7 +17,7 @@ Client::Client() : sockfd(-1), socket_type(SocketType::Socket_TCP) {
@@ -746,9 +722,9 @@ index 4ea35f4..9cf7a6e 100644
 +        // Parse the response
 +        neroshop::DhtMessage resp_msg;
 +        if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) return;
-+        // An older daemon leaves the tid out of errors; such an answer can only be to this request
-+        const std::string tid = resp_msg.has_error() ? resp_msg.error().tid() : resp_msg.response().tid();
-+        if (!tid.empty() && tid != query.tid()) continue;
++        // The daemon echoes the tid in responses. Errors carry none, but with one request in flight
++        // at a time, an error read here can only be the answer to this request
++        if (resp_msg.has_response() && !resp_msg.response().tid().empty() && resp_msg.response().tid() != query.tid()) continue;
 +        reply = response;
 +        return;
      }

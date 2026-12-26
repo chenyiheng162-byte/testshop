@@ -178,6 +178,9 @@ def play(node, bank, who):
     b, s, a = (Node.all[p] for p in PEOPLE)
     terms = dict(seller=who['seller']['id'], amount=AMOUNT, arbiter=who['arbiter']['id'], fee_address=who['arbiter']['payout'], two_of_three=THREE)
     T['order'] = time.time(); r = b.app.ask('order', order=ORDER, seller=terms['seller'], amount=AMOUNT, two_of_three=THREE)
+    while 'key of the seller' in r.get('error', '') and R.setdefault('order_refused', 0) < 5:   # like somebody who reads the message
+        R['order_refused'] += 1; say('order:', r['error']); time.sleep(10)
+        r = b.app.ask('order', order=ORDER, seller=terms['seller'], amount=AMOUNT, two_of_three=THREE)
     need(not r.get('error') and r.get('amount') == AMOUNT, f'order: {r}'); say('order record published:', r)
     R['order_put'] = [r['ok'], r['tries']]
     paid = trouble = False; limit = time.time() + (1500 if OUTAGE < 600 else 2100) + OUTAGE

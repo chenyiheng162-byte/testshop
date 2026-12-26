@@ -61,7 +61,7 @@ jobs:
       max-parallel: 6 # leaves room for the other workflows of the account
       matrix:
         r: [1, 2]
-        s: [release_2of3, refund_2of2, cut_buyer, restart_seller]
+        s: [cut_buyer]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

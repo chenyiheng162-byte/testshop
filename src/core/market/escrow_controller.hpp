@@ -22,7 +22,7 @@ public:
     virtual bool verify(const std::string& text, const std::string& address, const std::string& signature) = 0;
     virtual std::string public_key() const = 0;
     virtual std::string private_key() const = 0;
-    virtual std::string payout_address() = 0; // where this user wants to be paid or refunded
+    virtual std::string payout_address() = 0; // a new address to be paid or refunded at
 };
 
 struct EscrowOrderInfo { std::string customer_id, seller_id; uint64_t total = 0; }; // piconero
@@ -101,6 +101,7 @@ private:
     std::optional<Row> row_for(const EscrowMessage& message); // the escrow a participant means
     std::vector<std::string> refs();
     void save(const Row& row);
+    std::string payout_address(const EscrowTerms& terms); // this user's own, one per escrow
     void queue(const Row& row, const EscrowMessage& message, const std::string& only_recipient = "");
     void acknowledge(const Row& row, const std::string& sender, const std::string& digest);
     bool flush(const std::function<bool()>& interrupted = {});

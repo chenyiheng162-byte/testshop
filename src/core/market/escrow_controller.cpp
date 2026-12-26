@@ -47,6 +47,8 @@ EscrowController::EscrowController(sqlite3 * database, EscrowIdentity& identity,
         "stage TEXT NOT NULL, terms TEXT NOT NULL, keys TEXT NOT NULL, offer TEXT NOT NULL, session TEXT NOT NULL, "
         "state TEXT NOT NULL, address TEXT NOT NULL, alarm TEXT NOT NULL, error TEXT NOT NULL, notice TEXT NOT NULL, confirm INTEGER NOT NULL, "
         "done INTEGER NOT NULL, warning TEXT NOT NULL, PRIMARY KEY(order_id, buyer_id, user_id));");
+    execute("CREATE TABLE IF NOT EXISTS escrow_payout(order_id TEXT NOT NULL, buyer_id TEXT NOT NULL, user_id TEXT NOT NULL, address TEXT NOT NULL, "
+        "PRIMARY KEY(order_id, buyer_id, user_id));");
     // One row per chunk. `slot` names the message so that a repeat is not queued twice.
     // delay 0: sent once (acknowledgements). Otherwise repeated until acknowledged or expired.
     execute("CREATE TABLE IF NOT EXISTS escrow_outbox(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, slot TEXT NOT NULL, "
@@ -134,6 +136,22 @@ void EscrowController::save(const Row& row) {
         "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17);",
         { row.terms.order_id, row.terms.buyer_id, identity.id(), std::to_string(static_cast<int>(row.role)), row.stage,
           escrow_terms_to_json(row.terms).dump(), row.keys.dump(), row.offer, row.blob, row.state, row.address, row.alarm, row.error, row.notice, row.confirm ? "1" : "0", row.done ? "1" : "0", row.warning });
+}
+
+// Taken only when the user opens or accepts an escrow, and stored before it is used: another try
+// or a restart gets the same address again. Unused ones would pile up, and a wallet restored
+// from its seed only looks a limited number of addresses ahead.
+std::string EscrowController::payout_address(const EscrowTerms& terms) {
+    const auto stored = query("SELECT address FROM escrow_payout WHERE order_id = ?1 AND buyer_id = ?2 AND user_id = ?3;", { terms.order_id, terms.buyer_id, identity.id() });
+    if(!stored.empty()) return stored[0][0];
+    std::string address = identity.payout_address(), last;
+    // A wallet that was never saved hands out the same addresses again
+    while(address != last && !query("SELECT 1 FROM escrow_payout WHERE user_id = ?1 AND address = ?2;", { identity.id(), address }).empty()) {
+        last = address;
+        address = identity.payout_address();
+    }
+    execute("INSERT INTO escrow_payout(order_id, buyer_id, user_id, address) VALUES(?1, ?2, ?3, ?4);", { terms.order_id, terms.buyer_id, identity.id(), address });
+    return address;
 }
 
 static std::vector<std::string> participants(const EscrowTerms& terms) {
@@ -331,11 +349,15 @@ std::string EscrowController::offer(const std::string& order_id, uint64_t amount
         row.terms.arbiter_fee = amount / 10000 * arbiter.fee_basis_points + amount % 10000 * arbiter.fee_basis_points / 10000;
     }
     if(!acceptable(row.terms, limits.policy)) return BAD_TERMS;
+    try {
+        if(load(order_id + "@" + identity.id())) return "escrow already exists for this order";
+        row.terms.buyer_refund = payout_address(row.terms);
+    } catch(const std::exception& e) {
+        return e.what();
+    }
+    if(!acceptable(row.terms, limits.policy)) return BAD_TERMS;
     std::string error;
     transaction([&] {
-        if(load(order_id + "@" + identity.id())) throw std::runtime_error("escrow already exists for this order");
-        row.terms.buyer_refund = identity.payout_address();
-        if(!acceptable(row.terms, limits.policy)) throw std::runtime_error(BAD_TERMS);
         EscrowMessage message;
         message.type = TYPE_OFFER;
         message.payload = escrow_terms_to_json(row.terms).dump();
@@ -358,19 +380,24 @@ std::string EscrowController::offer(const std::string& order_id, uint64_t amount
 
 std::string EscrowController::accept(const std::string& ref) {
     if(!available()) return "escrow is switched off or not available in this build";
-    std::string error;
-    transaction([&] {
-        auto row = load(ref);
-        if(!row || row->stage != "offered" || row->role == EscrowRole::Buyer) throw std::runtime_error("there is no offer to accept");
+    std::optional<Row> row;
+    try {
+        row = load(ref);
+        if(!row || row->stage != "offered" || row->role == EscrowRole::Buyer) return "there is no offer to accept";
         if(row->terms.mode == EscrowMode::TwoOfThree
             && (trusted.id != row->terms.arbiter_id || trusted.fee_address != row->terms.arbiter_fee_address)) {
-            throw std::runtime_error("the arbiter or fee address in this offer is not the one configured here");
+            return "the arbiter or fee address in this offer is not the one configured here";
         }
+        if(row->role == EscrowRole::Seller) row->terms.seller_payout = payout_address(row->terms);
+    } catch(const std::exception& e) {
+        return e.what();
+    }
+    if(!acceptable(row->terms, limits.policy)) return BAD_TERMS;
+    std::string error;
+    transaction([&] {
         row->error.clear();
         EscrowMessage message;
         if(row->role == EscrowRole::Seller) {
-            row->terms.seller_payout = identity.payout_address();
-            if(!acceptable(row->terms, limits.policy)) throw std::runtime_error(BAD_TERMS);
             row->stage = "waiting";
             message.type = TYPE_ACCEPT;
             message.payload = nlohmann::json{ {"terms", escrow_terms_to_json(row->terms)}, {"offer", nlohmann::json::parse(row->offer)} }.dump();

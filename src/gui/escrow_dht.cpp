@@ -18,8 +18,7 @@
 namespace neroshop {
 
 UserEscrowIdentity::UserEscrowIdentity(const User& user) : user(user), user_id(user.get_id()),
-    public_pem(user.get_public_key()), private_pem(user.get_private_key()),
-    payout(user.get_wallet()->create_subaddress(0, "neroshop escrow").m_address.get()) {}
+    public_pem(user.get_public_key()), private_pem(user.get_private_key()) {}
 
 std::string UserEscrowIdentity::id() const { return user_id; }
 
@@ -39,7 +38,10 @@ std::string UserEscrowIdentity::public_key() const { return public_pem; }
 
 std::string UserEscrowIdentity::private_key() const { return private_pem; }
 
-std::string UserEscrowIdentity::payout_address() { return payout; }
+// Called on the worker's thread, monero-cpp pauses its background sync meanwhile
+std::string UserEscrowIdentity::payout_address() {
+    return user.get_wallet()->create_subaddress(0, "neroshop escrow").m_address.get();
+}
 
 DhtEscrowTransport::DhtEscrowTransport() {
     const std::string path = neroshop::get_default_database_path() + "/" + NEROSHOP_DATABASE_FILENAME;

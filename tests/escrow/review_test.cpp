@@ -199,11 +199,56 @@ static void same_order_id() {
     check(!world.chain.nonce_reused(), "no nonce was used twice");
 }
 
+// Like a wallet: every call makes another subaddress
+struct Numbered : Identity {
+    using Identity::Identity;
+    int taken = 0;
+    std::string payout_address() override { return "payout-" + name + "-" + std::to_string(++taken); }
+};
+static Numbered& numbered(Party& party) {
+    party.stop();
+    auto made = std::make_unique<Numbered>(party.dht, party.identity->id());
+    Numbered& identity = *made;
+    party.identity = std::move(made);
+    party.start();
+    return identity;
+}
+
+static void payout_addresses() {
+    context = "payout addresses";
+    World world;
+    Party& buyer = world.buyer(), & seller = world.seller();
+    Numbered& b = numbered(buyer), & s = numbered(seller);
+    const EscrowArbiter market = buyer.trusted;
+    for(int i = 0; i < 5; ++i) { buyer.restart(); seller.restart(); rounds(world, 1); }
+    check(b.taken == 0 && s.taken == 0, "none is made by starting the program");
+    check(!buyer.escrow->offer("o0", 1, EscrowMode::TwoOfTwo, "seller", market, 1).empty() && b.taken == 0, "nor by an offer that is refused");
+
+    world.dht.public_keys.erase("seller"); // the offer cannot be encrypted
+    for(int i = 0; i < 3; ++i) { check(!buyer.escrow->offer("o1", AMOUNT, EscrowMode::TwoOfTwo, "seller", market, 1).empty(), "the offer fails"); buyer.restart(); }
+    world.dht.public_keys["seller"] = s.public_key();
+    check(buyer.escrow->offer("o1", AMOUNT, EscrowMode::TwoOfTwo, "seller", market, 1).empty(), "and works later");
+    check(b.taken == 1 && buyer.record("o1").terms.buyer_refund == "payout-buyer-1", "all with one address");
+    b.taken = 0; // a wallet that lives in memory only starts over
+    for(const char * id : { "o2", "o3" }) check(buyer.escrow->offer(id, AMOUNT, EscrowMode::TwoOfTwo, "seller", market, 1).empty(), id);
+    check(buyer.record("o2").terms.buyer_refund == "payout-buyer-2" && buyer.record("o3").terms.buyer_refund == "payout-buyer-3", "every order has its own");
+
+    for(const char * id : { "o1", "o2", "o3" }) world.dht.orders[id] = { { "buyer", "seller", AMOUNT } };
+    rounds(world, 1);
+    check(s.taken == 0, "receiving offers takes none");
+    check(seller.escrow->accept("o1").empty() && seller.escrow->decline("o2").empty() && seller.escrow->accept("o3").empty(), "answered");
+    check(s.taken == 2 && seller.record("o1").terms.seller_payout == "payout-seller-1" && seller.record("o3").terms.seller_payout == "payout-seller-2", "one for each accepted order");
+    for(int i = 0; i < 3; ++i) { buyer.restart(); seller.restart(); rounds(world, 2); }
+    check(b.taken == 3 && s.taken == 2, "restarts and messages take no more");
+    check(buyer.record("o1").terms.seller_payout == "payout-seller-1" && !buyer.record("o1").status.address.empty(), "both agree");
+}
+
 int main() {
     std::cout << std::unitbuf;
     second_accept();
     bad_terms();
     same_order_id();
+    payout_addresses();
     std::cout << checks << " checks, " << failures << " failed\n";
     return failures ? 1 : 0;
 }

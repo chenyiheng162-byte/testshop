@@ -9,7 +9,7 @@
 
 namespace neroshop {
 
-// Construct on the GUI thread: everything that changes the wallet happens there
+// Used by the escrow thread only. Must not outlive the user or the wallet
 class UserEscrowIdentity : public EscrowIdentity {
 public:
     explicit UserEscrowIdentity(const User& user);
@@ -21,7 +21,7 @@ public:
     std::string payout_address() override;
 private:
     const User& user;
-    std::string user_id, public_pem, private_pem, payout;
+    std::string user_id, public_pem, private_pem;
 };
 
 // Uses the GUI's daemon connection (the daemon accepts only one, requests are serialized

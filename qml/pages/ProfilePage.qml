@@ -524,15 +524,16 @@ Page {
 
                         Image {
                             id: profilePicture
-                            source: !userModel.hasOwnProperty("avatar") ? "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(userModel.monero_address) : "image://avatar?id=%1&image_id=%2".arg(userModel.key).arg(userModel.avatar.name)
+                            readonly property string identicon: ProxyManager.networkAvailable ? "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(userModel.monero_address) : "qrc:/assets/images/user.png"
+                            source: !userModel.hasOwnProperty("avatar") ? identicon : "image://avatar?id=%1&image_id=%2".arg(userModel.key).arg(userModel.avatar.name)
                             anchors.centerIn: parent
                             width: parent.width - (profilePictureRect.border.width * 2); height: width
                             fillMode: Image.PreserveAspectFit
                             mipmap: true
                             asynchronous: true
                             onStatusChanged: {
-                                if (profilePicture.status === Image.Error) {
-                                    profilePicture.source = "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(userModel.monero_address)
+                                if (profilePicture.status === Image.Error && profilePicture.source.toString().startsWith("image://avatar")) {
+                                    profilePicture.source = Qt.binding(function () { return profilePicture.identicon })
                                 }
                             }
                             // Apply rounded rectangle mask (radius)
@@ -1140,7 +1141,7 @@ Page {
                                     width: parent.width - (avatarRect.border.width * 2); height: width
                                     fillMode: Image.PreserveAspectCrop
                                     mipmap: true
-                                    source: "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(modelData.rater_id)
+                                    source: ProxyManager.networkAvailable ? "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(modelData.rater_id) : "qrc:/assets/images/user.png"
                                 }
                             }
                             Column {

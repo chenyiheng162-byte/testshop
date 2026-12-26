@@ -9,6 +9,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include "../../network/qt_http.hpp"
 #include <QString>
 #else
 #include <curl/curl.h>
@@ -44,12 +45,13 @@ std::optional<double> CryptoWatchApi::price(neroshop::Currency from, neroshop::C
     const QString BASE_URL{QStringLiteral("https://billboard.service.cryptowat.ch/"
                                       "markets?sort=price&onlyBaseAssets=%1&onlyQuoteAssets=%2")};
     QNetworkAccessManager manager;
+    if (!neroshop::qt_http::prepareRequest(manager)) return std::nullopt;
     QEventLoop loop;
     QObject::connect(&manager, &QNetworkAccessManager::finished, &loop, &QEventLoop::quit);
 
     const QUrl url(BASE_URL.arg(QString::fromStdString(idFrom), QString::fromStdString(idTo)));
     auto reply = manager.get(QNetworkRequest(url));
-    loop.exec();
+    if (!neroshop::qt_http::waitForReply(*reply, loop)) return std::nullopt;
     QJsonParseError error;
     const auto json_doc = QJsonDocument::fromJson(reply->readAll(), &error);
     if (error.error != QJsonParseError::NoError) {

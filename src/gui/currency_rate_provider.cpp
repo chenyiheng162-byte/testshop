@@ -1,4 +1,5 @@
 #include "currency_rate_provider.hpp"
+#include "proxy_manager.hpp"
 
 #include <QFuture>
 #include <QMutexLocker>
@@ -30,6 +31,7 @@ QHash<QPair<int, int>, double> updateRates(const QList<QPair<int, int>> keys)
         const auto currencyTo = static_cast<neroshop::Currency>(key.second);
 
         for (const auto &source : SOURCES_TO_USE) {
+            if (!neroshop::ProxyManager::requestsAllowed()) return {};
             auto price_source = neroshop::Converter::make_price_source(source);
             auto price_opt = price_source->price(currencyFrom, currencyTo);
             if (price_opt.has_value()) {
@@ -60,7 +62,9 @@ CurrencyExchangeRatesProvider::CurrencyExchangeRatesProvider()
             this,
             [this]() {
                 // Update rates safely
-                this->setRates(mUpdateFutureWatcher.result());
+                const auto rates = mUpdateFutureWatcher.result();
+                if (!rates.isEmpty() && neroshop::ProxyManager::requestsAllowed())
+                    this->setRates(rates);
                 
                 // Schedule next update after delay, non-blocking, in main thread event loop
                 QTimer::singleShot(3000, this, &CurrencyExchangeRatesProvider::startUpdate);
@@ -134,6 +138,12 @@ void CurrencyExchangeRatesProvider::startUpdate()
     if (mUpdateFutureWatcher.isRunning())
         return; // avoid overlapping updates
         
+    // Keep the requested currency pairs while waiting for the selected route.
+    if (!neroshop::ProxyManager::requestsAllowed()) {
+        QTimer::singleShot(3000, this, &CurrencyExchangeRatesProvider::startUpdate);
+        return;
+    }
+
     // Very important: copy keys under lock, but pass copies to QtConcurrent
     QList<QPair<int, int>> keys;
     {

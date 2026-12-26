@@ -1,83 +1,46 @@
 #pragma once
 
-#ifndef PROXY_MANAGER_HPP_NEROSHOP
-#define PROXY_MANAGER_HPP_NEROSHOP
-
 #include <QObject>
 #include <QNetworkAccessManager>
 #include <QQmlNetworkAccessManagerFactory>
-#include <QNetworkReply>
-#include <QProcess>
-#include <QFileSystemWatcher>
-#include <QTimer>
 
 namespace neroshop {
-    
+
 class ProxyManager : public QObject, public QQmlNetworkAccessManagerFactory {
     Q_OBJECT
-    Q_PROPERTY(bool externalProcess READ isExternalProcess NOTIFY processChanged)
     Q_PROPERTY(bool torEnabled READ isTorEnabled NOTIFY networkProxyChanged)
-    Q_PROPERTY(QString torOutput READ getTorOutput NOTIFY torOutputChanged)
+    Q_PROPERTY(bool networkAvailable READ networkAvailable NOTIFY networkProxyChanged)
+    Q_PROPERTY(bool torFailed READ torFailed NOTIFY torStatusChanged)
+    Q_PROPERTY(int torProgress READ torProgress NOTIFY torStatusChanged)
 public:
-    ProxyManager(QObject *parent = nullptr);
-    ~ProxyManager();
-    
-    QNetworkAccessManager * create(QObject *parent) override;
-    
+    explicit ProxyManager(QObject *parent = nullptr);
+    ~ProxyManager() override;
+
+    QNetworkAccessManager *create(QObject *parent) override;
+    void updateTor(bool ready, bool failed, quint16 port, int progress);
+    bool isTorEnabled() const { return m_torEnabled; }
+    bool networkAvailable() const { return !m_torEnabled || m_port != 0; }
+    bool torFailed() const { return m_failed; }
+    int torProgress() const { return m_progress; }
+
     Q_INVOKABLE void useDefaultProxy();
     Q_INVOKABLE void useTorProxy();
-    Q_INVOKABLE void useI2PProxy();
-    
-    Q_INVOKABLE static void downloadTor();
-    Q_INVOKABLE void startTorDaemon();
-    Q_INVOKABLE void stopTorDaemon();
-    Q_INVOKABLE void waitTorDaemon();
-    
-    Q_INVOKABLE void setExternalProcess(bool externalProcess);
-    void setTorEnabled(bool torEnabled);
-    
-    QNetworkAccessManager * getNetworkClearnet() const;
-    QNetworkAccessManager * getNetworkTor() const;
-    QNetworkAccessManager * getNetworkI2P() const;
-    QNetworkAccessManager * getNetwork() const;
-    
-    QString getTorOutput() const;
 
-    Q_INVOKABLE static bool hasTor();
-    Q_INVOKABLE static bool isTorRunning();
-    Q_INVOKABLE bool isExternalProcess() const;
-    Q_INVOKABLE bool isTorEnabled() const;
-    Q_INVOKABLE bool isTorReady() const;
-public slots:    
-    QNetworkReply * getUrl(const QString& url);
-    void onReplyFinished(QNetworkReply * reply);
-    void onTorLogChanged();
+    // These read Qt's process-wide proxy, never UI state from a worker thread.
+    static bool requestsAllowed();
+    static bool prepareRequest(QNetworkAccessManager &manager);
+
 signals:
     void networkProxyChanged();
-    void processChanged();
-    void processStarted();
-    void processFinished(int exitCode, QProcess::ExitStatus exitStatus);
-    void torOutputChanged(const QString &output);
-    void torProgressChanged(int percent);
-    void torReady();
+    void torStatusChanged();
+    void retryTorRequested();
+
 private:
-    static void extractTar(const QString& fileName);
-    QNetworkAccessManager * clearnetManager;
-    QNetworkAccessManager * torManager;
-    QNetworkAccessManager * i2pManager;
-    bool m_externalProcess;
-    bool m_torEnabled; // tor status
-    bool m_torReady; // tor bootstrap @ 100%
-    QProcess *torProcess = nullptr;
-    QString torOutput;
-    //----------------------------
-    QFileSystemWatcher* logWatcher = nullptr;
-    QString torLogPath;
-    qint64 torLogPosition = 0;
-    bool m_watchingTorLog = false;
-    void watchTorLog();
-    void parseTorLine(const QString& line);
+    void applyRoute();
+    bool m_torEnabled = true;
+    bool m_failed = false;
+    quint16 m_port = 0;
+    int m_progress = 0;
 };
 
-}
-#endif
+} // namespace neroshop

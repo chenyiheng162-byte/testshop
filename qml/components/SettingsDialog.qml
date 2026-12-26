@@ -1660,7 +1660,7 @@ Item {
                                 x: parent.width + 10; y: ((parent.height - height) / 2)
                                 visible: parent.hovered
                                 width: 400 + 20; height: contentHeight + 20
-                                text: qsTr("Route network requests made to\n price aggregators, exchanges, and dicebear\n via clearnet, Tor, or i2p")
+                                text: qsTr("Prices, node lists and DiceBear use Tor.\nChoosing Direct exposes your IP address\nto these services for this session.")
                                 pointer.visible: false
                             }
                             MouseArea { 
@@ -1688,79 +1688,29 @@ Item {
                                 id: proxyBox
                                 anchors.right: parent.right
                                 width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
-                                model: ["None", "Tor"]
-                                currentIndex: model.indexOf("None")//model.indexOf(Settings.getString("proxy/type"))
-                                Component.onCompleted: {
-                                    // Wait and see if external tor is ready to be used
-                                    ProxyManager.waitTorDaemon()
-                                }
-                                Connections {
-                                    target: ProxyManager
-
-                                    function onTorProgressChanged(percent) {
-                                        //console.log(percent)
-                                    }
-
-                                    function onTorReady() {
-                                        ProxyManager.useTorProxy();
-                                        proxyBox.currentIndex = proxyBox.model.indexOf("Tor")
-                                        toast.showNotification("Tor is ready")
-                                    }
-                                }
+                                model: ["Tor", qsTr("Direct")]
+                                currentIndex: ProxyManager.torEnabled ? 0 : 1
                                 onActivated: {
-                                    if(currentText == "None") {
-                                        ProxyManager.stopTorDaemon()
-                                        ProxyManager.useDefaultProxy()
-
-                                        if(!ProxyManager.isTorEnabled()) {
-                                            toast.showNotification("Tor disabled")
-                                        }
-                                    }
-                                    if(currentText == "Tor") {
-                                        if(ProxyManager.isTorReady()) { // daemon tor instance
-                                            ProxyManager.useTorProxy()
-                                        } else {
-                                            //ProxyManager.startTorDaemon() // calls useTorProxy()
-                                            // This mode assumes internal tor process controlled by the GUI itself
-                                        }
-
-                                        if(ProxyManager.isTorEnabled()) {
-                                            toast.showNotification("Tor enabled")
-                                        }
-                                    }
+                                    if (currentIndex === 0) ProxyManager.useTorProxy()
+                                    else if (currentIndex === 1) ProxyManager.useDefaultProxy()
                                 }
-                                onCurrentTextChanged: settingsDialog.save()
                                 color: "#f2f2f2"
                                 indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                             }
                         }
-                        Item {
+                        Label {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: childrenRect.height
-                            visible: (proxyBox.currentText == "Tor" && !ProxyManager.externalProcess)
-                            ScrollView {
-                                id: processOutputScroller
-                                width: parent.width; height: 125//250
-                                ScrollBar.vertical.policy: ScrollBar.AlwaysOn
-                                // TODO: Scroll to the bottom when new text is added
-                                clip: true
-                                TextArea {
-                                    id: processOutputArea
-                                    text: ProxyManager.torOutput
-                                    wrapMode: Text.Wrap
-                                    selectByMouse: true
-                                    readOnly: true
-                                    color: "#000000"
-                                    onTextChanged: {}
-                            
-                                    background: Rectangle {
-                                        color: "#ffffff"
-                                        border.color: "#404040"
-                                        border.width: parent.activeFocus ? 2 : 1
-                                        radius: 3
-                                    }
-                                }
-                            }
+                            wrapMode: Text.WordWrap
+                            color: NeroshopComponents.Style.darkTheme ? "#ffffff" : "#000000"
+                            text: !ProxyManager.torEnabled ? qsTr("Direct connections enabled for this session.")
+                                : ProxyManager.torFailed ? qsTr("Tor unavailable. Requests are paused.")
+                                : ProxyManager.networkAvailable ? qsTr("Tor proxy is available")
+                                : qsTr("Connecting to Tor (%1%). Requests are paused.").arg(ProxyManager.torProgress)
+                        }
+                        Button {
+                            visible: ProxyManager.torEnabled && ProxyManager.torFailed
+                            text: qsTr("Retry Tor")
+                            onClicked: ProxyManager.useTorProxy()
                         }
                     }
                 }

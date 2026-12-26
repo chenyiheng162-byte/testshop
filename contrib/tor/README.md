@@ -59,3 +59,49 @@ disabling the option so older bundles are not picked up.
 Run `python3 tests/tor_bundle.py` offline. It uses a synthetic archive and
 stand-ins for downloads, builds and ELF inspection. The Linux CI build is
 needed to check the real upstream configure flags, linkage and install paths.
+
+## Runtime on Linux
+
+The GUI checks loopback ports 9050, 9150 and 9052 (the daemon default).
+On POSIX it also checks ports recorded in live daemon Tor PID files under
+`tor/data`, including when the default port was busy. It requests SOCKS5 with no authentication and checks Tor's HTTP diagnostic
+on a second connection. This rejects a plain TCP server or generic SOCKS5
+listener. It cannot authenticate a local process or prove that a circuit is
+available. Bootstrap progress for an external listener is unknown.
+
+If no listener is detected, the GUI looks for an executable in the user's
+Tor directory, then in the application bundle. It does not run a copy
+from the current working directory or download one at runtime. The GUI
+keeps its own data under `tor/proxy` in the application configuration
+directory. A busy SOCKS port is replaced with a free loopback port. If
+another process takes it before Tor can bind, startup can fail. Use
+**Retry Tor** in Settings after resolving the conflict.
+
+The daemon still hosts the inbound onion services. It checks for a
+managed second service on its requested port, then searches the same
+user and package locations. To keep standalone installations working it
+can also use `/usr/bin/tor` or `/usr/local/bin/tor` as a last resort. Each
+launcher only stops a child it started. The user torrc is preserved.
+Runtime options select the loopback SOCKS port and an automatic local
+control port for the daemon. The GUI's own proxy has no control port.
+
+In the GUI, prices, DiceBear and public wallet node lists wait for a proxy.
+Selecting **Direct** explicitly allows direct requests until the next
+launch or a switch back to Tor. Each price request has its own ten-second
+deadline. Multiple providers can be tried. This setting does not configure
+the Monero wallet RPC connection or an external browser.
+
+## Runtime tests
+
+Run these separately from the bundle build. They use synthetic children
+and responses and never launch a real Tor or NeroShop daemon.
+
+```sh
+python3 tests/tor/manager.py             # POSIX, C++17 and Python 3.8+
+python3 tests/tor/manager.py --loopback  # requires TCP bind on 127.0.0.1
+QT_SELECT=qt5 sh tests/tor/proxy_qt.sh   # Linux Qt 5 development packages
+```
+
+The default manager test uses local socket pairs and simulated port
+selection. The second test links the production TCP code. The Qt test
+checks the routing and timeout paths and compiles the price adapters.

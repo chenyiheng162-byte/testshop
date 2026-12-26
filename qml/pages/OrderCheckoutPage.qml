@@ -10,6 +10,7 @@ Page {
         color: "transparent"
     }
     RowLayout {
+        enabled: ProxyManager.networkAvailable
 	    width: parent.width
 		Button {
 			implicitWidth: parent.width

@@ -7,7 +7,8 @@
 #include <QQmlContext> // QQmlContext *	QQmlApplicationEngine::rootContext()
 ////#include <QQuickView> // we're not using QQuickView for now//#include <QQmlComponent>
 #include <QStandardPaths>
-#include <QFile>
+#include <QTimer>
+#include <QDebug>
 #endif
 
 #include "currency_rate_provider.hpp"
@@ -24,6 +25,7 @@
 #include "image_provider.hpp"
 #include "notification_manager.hpp"
 #include "../neroshop_config.hpp"
+#include "../core/network/tor_manager.hpp"
 #include "../core/tools/filesystem.hpp"
 #include "../core/tools/logger.hpp"
 #include "../core/version.hpp"
@@ -71,6 +73,10 @@ int main(int argc, char *argv[])
     #endif
     // Set application name
     app.setApplicationName("neroshop");
+
+    // Outlive QML, its proxy factory and the timer's signal connections.
+    TorManager tor;
+    QTimer torPoll;
 
     qmlRegisterSingletonType<CurrencyExchangeRatesProvider>(
         "neroshop", 1, 0, "CurrencyExchangeRatesProvider",
@@ -127,20 +133,34 @@ int main(int argc, char *argv[])
             return 1;
         }
     }    
-    // Truncate Tor log before starting daemon and proxy
-    {
-        QString torLogPath = QString::fromStdString(neroshop::get_default_config_path() + "/tor/data/tor.log");
-        QFile torLog(torLogPath);
-        if (torLog.exists() && torLog.open(QIODevice::WriteOnly | QIODevice::Truncate))
-            torLog.close();
-    }
+    // Install the closed route before loading QML or scheduling any HTTP work.
+    auto *proxyManager = new ProxyManager(&engine);
+    engine.rootContext()->setContextProperty("ProxyManager", proxyManager);
+    engine.setNetworkAccessManagerFactory(proxyManager);
+    QObject::connect(&torPoll, &QTimer::timeout, proxyManager, [&tor, &torPoll, proxyManager] {
+        // Discovery publishes the selected port before signalling readiness.
+        const bool ready = tor.is_tor_ready();
+        const quint16 port = ready ? tor.get_socks_port() : 0;
+        const bool failed = tor.has_failed();
+        if (failed) torPoll.stop();
+        proxyManager->updateTor(ready, failed, port, tor.get_bootstrap_progress());
+    });
+    const auto startTor = [&tor, &torPoll, proxyManager] {
+        proxyManager->updateTor(false, false, 0, 0);
+        try {
+            tor.start_proxy(); // discovery, startup and bootstrap run off the GUI thread
+            torPoll.start(250);
+        } catch (const std::exception &error) {
+            qWarning() << "Could not start Tor:" << error.what();
+            proxyManager->updateTor(false, true, 0, 0);
+        }
+    };
+    QObject::connect(proxyManager, &ProxyManager::retryTorRequested, proxyManager, startTor);
+    startTor();
     // Create an instance of DaemonManager and expose it to QML
     DaemonManager * daemonManager = new DaemonManager(&engine);
     daemonManager->startDaemonProcessDetached();
     engine.rootContext()->setContextProperty("DaemonManager", daemonManager);
-    ProxyManager * proxyManager = new ProxyManager(&engine);
-    engine.rootContext()->setContextProperty("ProxyManager", proxyManager);
-    engine.setNetworkAccessManagerFactory(proxyManager);
     // Register WalletManager (wallet)
     WalletManager *wallet = new WalletManager(&engine);
     auto walletType = static_cast<neroshop::WalletType>(wallet->getWalletType());
@@ -160,6 +180,10 @@ int main(int argc, char *argv[])
             throw std::runtime_error("Invalid wallet type");
     }
     walletNodeProvider->setCoinName(coinName);
+    QObject::connect(proxyManager, &ProxyManager::networkProxyChanged, walletNodeProvider,
+                     [proxyManager, walletNodeProvider] {
+        if (proxyManager->networkAvailable()) walletNodeProvider->startUpdates();
+    });
     walletNodeProvider->startUpdates();
     engine.rootContext()->setContextProperty("WalletNodeProvider", walletNodeProvider);//qmlRegisterSingletonInstance("neroshop", 1, 0, "WalletNodeProvider", WalletNodeProvider::instance());
     // Register settings - used in both QML and C++, so had to make it a singleton

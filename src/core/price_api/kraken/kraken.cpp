@@ -9,6 +9,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include "../../network/qt_http.hpp"
 #include <QString>
 #else
 #include <curl/curl.h>
@@ -49,12 +50,13 @@ std::optional<double> KrakenApi::price(neroshop::Currency from, neroshop::Curren
 
     #if defined(NEROSHOP_USE_QT)
     QNetworkAccessManager manager;
+    if (!neroshop::qt_http::prepareRequest(manager)) return std::nullopt;
     QEventLoop loop;
     QObject::connect(&manager, &QNetworkAccessManager::finished, &loop, &QEventLoop::quit);
 
     const QUrl url(QString::fromStdString(base_url).arg(QString::fromStdString(id_from), QString::fromStdString(id_to)));
     auto reply = manager.get(QNetworkRequest(url));
-    loop.exec();
+    if (!neroshop::qt_http::waitForReply(*reply, loop)) return std::nullopt;
     QJsonParseError error;
     const auto json_doc = QJsonDocument::fromJson(reply->readAll(), &error);
     if (error.error != QJsonParseError::NoError) {

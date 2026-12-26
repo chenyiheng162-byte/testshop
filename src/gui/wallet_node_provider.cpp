@@ -1,4 +1,5 @@
 #include "wallet_node_provider.hpp"
+#include "proxy_manager.hpp"
 
 #include "../core/wallet/wallet.hpp" // WalletNetworkType, WalletNetworkPortMap
 #include "../core/tools/string.hpp"  // string_tools::contains
@@ -160,11 +161,18 @@ void WalletNodeProvider::onNodesReply(QNetworkReply* reply) {
 //-----------------------------------------------------------------------------
     
 void WalletNodeProvider::fetchBannedNodes() {
+    if (!ProxyManager::prepareRequest(m_networkManager)) return;
     const QUrl banUrl("https://raw.githubusercontent.com/Boog900/monero-ban-list/refs/heads/main/ban_list.txt");
     m_networkManager.get(QNetworkRequest(banUrl));
 }
 
 void WalletNodeProvider::fetchNodes() {
+    if (!ProxyManager::prepareRequest(m_networkManager)) {
+        processNodesData({}); // use the existing local fallback until Tor is ready
+        setLoadingNodes(false);
+        emit nodesUpdated();
+        return;
+    }
     const QUrl url("https://monero.fail/health.json");
     m_networkManager.get(QNetworkRequest(url));
 }

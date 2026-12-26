@@ -7,6 +7,23 @@ permissions:
   contents: read
 
 jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Qt 5 development headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config qtbase5-dev qtdeclarative5-dev qt5-qmake
+      - name: Exercise process ownership and Qt routing with local fixtures
+        run: |
+          python3 tests/tor/manager.py
+          python3 tests/tor/manager.py --loopback
+          QT_SELECT=qt5 sh tests/tor/proxy_qt.sh
+
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

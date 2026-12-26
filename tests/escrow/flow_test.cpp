@@ -344,6 +344,20 @@ int main(int argc, char ** argv) {
     if(argc > 1 && !quick && (std::sscanf(argv[1], "%d/%d", &part, &parts) != 2 || parts < 1)) return 2;
     const auto mine = [&] { return ++runs % parts == part % parts; };
 
+    context = "idle polls";
+    {
+        World world;
+        Order order = world.order("order-1", EscrowMode::TwoOfThree, Goal::RuleForBuyer);
+        order.deposit = [](const std::string&, uint64_t) {}; // not paid yet
+        run(order, world.buyer(), world.seller(), world.arbiter(), 12);
+        for(const auto& p : world.parties) {
+            p->escrow->poll();
+            const int rows = sqlite3_total_changes(p->database), sent = world.dht.values.size();
+            p->escrow->poll();
+            check(sqlite3_total_changes(p->database) == rows && static_cast<int>(world.dht.values.size()) == sent, p->file + " writes nothing when nothing changed");
+        }
+    }
+
     std::cout << "every way an order can end\n";
     std::vector<std::vector<int>> events(std::size(cases));
     for(size_t i = 0; i < std::size(cases); ++i) { context = cases[i].name; play_once(cases[i], -1, 0, &events[i]); }

@@ -9,6 +9,7 @@
 #include <ctime>
 #include <filesystem>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 #ifndef _WIN32
@@ -41,6 +42,7 @@ struct EscrowController::Row {
     std::string warning; // like notice, but it stays
     bool confirm = false, done = false;
     bool finished() const { return done || !alarm.empty() || stage == "declined"; }
+    auto outcome() const { return std::tie(blob, state, address, alarm, error, notice, phase, confirm, done); } // what drive() sets
 };
 
 EscrowController::EscrowController(sqlite3 * database, EscrowIdentity& identity, EscrowTransport& transport,
@@ -432,6 +434,7 @@ void EscrowController::drive(const std::string& ref, const std::function<std::ve
     bool done = false;
     transaction([&] {
         Row current = *load(ref);
+        const Row stored = current;
         for(const auto& message : messages) queue(current, message);
         current.blob = blob;
         current.state = status.state; current.address = status.address;
@@ -439,10 +442,12 @@ void EscrowController::drive(const std::string& ref, const std::function<std::ve
         current.notice = status.notice; current.confirm = status.needs_confirmation;
         current.done = status.finished; current.phase = status.phase;
         current.error.clear();
+        done = current.finished();
+        // Nearly every poll changes nothing: then there is nothing to force to the disk
+        if(messages.empty() && seen.empty() && !also && current.outcome() == stored.outcome()) return;
         save(current);
         finish(seen);
         if(also) also();
-        done = current.finished();
     }, &error);
     if(!error.empty()) {
         sessions.erase(ref_of(row->terms)); // it is ahead of what is stored
@@ -922,7 +927,7 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
 
 void EscrowController::set_error(const std::string& ref, const std::string& error) {
     const auto name = split(ref);
-    if(!name.empty()) execute("UPDATE escrow_session SET error = ?1 WHERE order_id = ?2 AND buyer_id = ?3 AND user_id = ?4;", { error, name[0], name[1], identity.id() });
+    if(!name.empty()) execute("UPDATE escrow_session SET error = ?1 WHERE order_id = ?2 AND buyer_id = ?3 AND user_id = ?4 AND error != ?1;", { error, name[0], name[1], identity.id() });
 }
 
 void EscrowController::close(const std::string& ref) {

@@ -4,6 +4,7 @@
 // messages, and persists everything before anything is sent. Experimental.
 
 #include "escrow_envelope.hpp"
+#include "escrow_session.hpp"
 #include "escrow_session_port.hpp"
 
 #include <sqlite3.h>
@@ -56,6 +57,7 @@ struct EscrowLimits {
     int64_t round_budget = 20;                       // seconds of network calls per poll()
     int64_t message_ttl = 31 * 24 * 60 * 60;         // local bookkeeping older than this is dropped
     int64_t republish = 60, republish_max = 6 * 3600; // until the recipient acknowledges
+    EscrowPolicy policy;                             // must be the one of the session factory
 };
 
 // Not thread safe: everything belongs to one thread (see EscrowWorker)

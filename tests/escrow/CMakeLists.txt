@@ -16,8 +16,10 @@ add_executable(escrow_orders_test
     orders_test.cpp
     ${ROOT}/src/core/market/escrow_controller.cpp
     ${ROOT}/src/core/market/escrow_envelope.cpp
+    ${ROOT}/src/core/market/escrow_session.cpp
     ${ROOT}/src/core/market/escrow_worker.cpp
     ${ROOT}/src/core/crypto/rsa.cpp
+    ${ROOT}/src/core/crypto/sha256.cpp
     ${ROOT}/src/core/tools/base64.cpp)
 target_include_directories(escrow_orders_test PRIVATE ${ROOT}/src ${ROOT}/external/json/single_include ${ROOT}/external/fmt/include ${SQLite3_INCLUDE_DIRS})
 target_compile_definitions(escrow_orders_test PRIVATE FMT_HEADER_ONLY)

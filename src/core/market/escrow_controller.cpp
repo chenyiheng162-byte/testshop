@@ -132,6 +132,20 @@ static bool is_participant(const EscrowTerms& terms, const std::string& id) {
     return std::find(ids.begin(), ids.end(), id) != ids.end();
 }
 
+// The rules of the session, applied before anybody agrees to terms it would refuse.
+// Payout addresses may still be missing at this point.
+static bool acceptable(EscrowTerms terms, const EscrowPolicy& policy) {
+    if(terms.buyer_refund.empty()) terms.buyer_refund = "(buyer)";
+    if(terms.seller_payout.empty()) terms.seller_payout = "(seller)";
+    try {
+        validate_escrow_terms(terms, policy);
+        return true;
+    } catch(const EscrowError&) {
+        return false;
+    }
+}
+static const char * const BAD_TERMS = "escrow is not possible for this order: the amount is too small, or the arbiter fee or an address is not allowed";
+
 // Signs, encrypts and stores the message for every recipient; flush() sends it
 void EscrowController::queue(const Row& row, const EscrowMessage& message, const std::string& only_recipient) {
     for(const auto& recipient : participants(row.terms)) {
@@ -287,10 +301,12 @@ std::string EscrowController::offer(const std::string& order_id, uint64_t amount
         row.terms.arbiter_fee_address = arbiter.fee_address;
         row.terms.arbiter_fee = amount / 10000 * arbiter.fee_basis_points + amount % 10000 * arbiter.fee_basis_points / 10000;
     }
+    if(!acceptable(row.terms, limits.policy)) return BAD_TERMS;
     std::string error;
     transaction([&] {
         if(load(order_id)) throw std::runtime_error("escrow already exists for this order");
         row.terms.buyer_refund = identity.payout_address();
+        if(!acceptable(row.terms, limits.policy)) throw std::runtime_error(BAD_TERMS);
         EscrowMessage message;
         message.type = TYPE_OFFER;
         message.payload = escrow_terms_to_json(row.terms).dump();
@@ -325,6 +341,7 @@ std::string EscrowController::accept(const std::string& order_id) {
         EscrowMessage message;
         if(row->role == EscrowRole::Seller) {
             row->terms.seller_payout = identity.payout_address();
+            if(!acceptable(row->terms, limits.policy)) throw std::runtime_error(BAD_TERMS);
             row->stage = "waiting";
             message.type = TYPE_ACCEPT;
             message.payload = nlohmann::json{ {"terms", escrow_terms_to_json(row->terms)}, {"offer", nlohmann::json::parse(row->offer)} }.dump();
@@ -426,11 +443,8 @@ std::string EscrowController::backup_seed(const std::string& order_id, std::stri
 bool EscrowController::receive_offer(const EscrowEnvelope& e) {
     const EscrowTerms terms = escrow_terms_from_json(nlohmann::json::parse(e.message.payload));
     if(terms.order_id != e.message.order_id || escrow_negotiation_hash(terms) != e.message.terms_hash) return true;
-    if(terms.buyer_id != e.message.sender_id || terms.seller_id != identity.id() || terms.buyer_id == terms.seller_id) return true;
-    if(terms.amount == 0 || terms.buyer_refund.empty() || !terms.seller_payout.empty()) return true;
-    if(terms.mode == EscrowMode::TwoOfThree && (terms.arbiter_id.empty() || terms.arbiter_id == terms.buyer_id || terms.arbiter_id == terms.seller_id)) return true;
-    if(terms.mode == EscrowMode::TwoOfTwo && (!terms.arbiter_id.empty() || terms.arbiter_fee != 0)) return true;
-    if(terms.arbiter_fee > terms.amount / 100) return true; // refuse fees above 1%
+    if(terms.buyer_id != e.message.sender_id || terms.seller_id != identity.id()) return true;
+    if(terms.buyer_refund.empty() || !terms.seller_payout.empty() || !acceptable(terms, limits.policy)) return true;
     if(load(terms.order_id)) return true; // the first offer wins
     // Order ids are public: the offer has to match the order's own buyer, seller and total
     const auto orders = transport.lookup_order(terms.order_id);
@@ -456,7 +470,7 @@ bool EscrowController::receive_accept(const EscrowEnvelope& e) {
     const EscrowTerms terms = escrow_terms_from_json(payload.at("terms"));
     const EscrowEnvelope offer = escrow_envelope_from_json(payload.at("offer"));
     if(terms.order_id != e.message.order_id || escrow_negotiation_hash(terms) != e.message.terms_hash) return true;
-    if(e.message.sender_id != terms.seller_id || terms.seller_payout.empty()) return true;
+    if(e.message.sender_id != terms.seller_id || terms.seller_payout.empty() || terms.buyer_refund.empty() || !acceptable(terms, limits.policy)) return true;
     // The terms must be the buyer's offer with nothing but the seller's payout address filled in
     EscrowTerms proposed = terms;
     proposed.seller_payout.clear();

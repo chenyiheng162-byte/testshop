@@ -76,9 +76,63 @@ static void second_accept() {
     }
 }
 
+static EscrowMessage offer_of(const EscrowTerms& terms) {
+    EscrowMessage offer;
+    offer.order_id = terms.order_id; offer.type = "offer"; offer.terms_hash = escrow_negotiation_hash(terms);
+    offer.payload = escrow_terms_to_json(terms).dump();
+    return offer;
+}
+
+static EscrowTerms terms_of(const std::string& order_id, const std::string& buyer, EscrowMode mode) {
+    EscrowTerms terms;
+    terms.order_id = order_id; terms.mode = mode; terms.amount = AMOUNT; terms.created_at = 1;
+    terms.buyer_id = buyer; terms.seller_id = "seller"; terms.buyer_refund = "payout-" + buyer;
+    if(mode == EscrowMode::TwoOfThree) { terms.arbiter_id = "arbiter"; terms.arbiter_fee_address = "payout-arbiter"; terms.arbiter_fee = FEE; }
+    return terms;
+}
+
+// Terms that the session would refuse are refused before anybody agrees to them
+static void bad_terms() {
+    context = "bad terms";
+    World world;
+    EscrowController& buyer = *world.buyer().escrow;
+    const EscrowArbiter market = world.buyer().trusted, greedy { market.id, market.fee_address, 51 };
+    check(!buyer.offer("small", 5000000000, EscrowMode::TwoOfTwo, "seller", market, 1).empty(), "less than a network fee");
+    check(!buyer.offer("greedy", AMOUNT, EscrowMode::TwoOfThree, "seller", greedy, 1).empty(), "a fee above 0.5%");
+    check(buyer.offer("fair", AMOUNT, EscrowMode::TwoOfThree, "seller", market, 1).empty(), "a fee of 0.5%");
+    check(buyer.list().size() == 1, "nothing else was stored");
+
+    const auto offered = [&](const std::string& id, const std::function<void(EscrowTerms&)>& change) {
+        EscrowTerms terms = terms_of(id, "buyer", EscrowMode::TwoOfThree);
+        change(terms);
+        world.dht.orders[id] = { { terms.buyer_id, terms.seller_id, terms.amount } };
+        deliver(world.dht, *world.buyer().identity, *world.seller().identity, offer_of(terms));
+        world.seller().escrow->poll();
+        return world.seller().record(id).stage == "offered";
+    };
+    check(offered("t1", [](EscrowTerms&) {}), "good terms arrive");
+    check(!offered("t2", [](EscrowTerms& t) { t.arbiter_fee = t.amount / 100; }), "a fee of 1%");
+    check(!offered("t3", [](EscrowTerms& t) { t.amount = 5000000000; t.arbiter_fee = 0; }), "a tiny amount");
+    check(!offered("t4", [](EscrowTerms& t) { t.buyer_refund = std::string(106, '4'); }), "an integrated address");
+    check(!offered("t5", [](EscrowTerms& t) { t.buyer_refund = t.arbiter_fee_address; }), "one address for two parties");
+    check(!offered("t6", [](EscrowTerms& t) { t.arbiter_id = t.seller_id; }), "the seller as arbiter");
+    check(!offered("t7", [](EscrowTerms& t) { t.created_at = 0; }), "no date");
+
+    // An accept that the session would refuse does not reach the buyer's terms
+    EscrowTerms bad = world.buyer().record("fair").terms;
+    bad.seller_payout = bad.buyer_refund;
+    EscrowMessage accept;
+    accept.order_id = "fair"; accept.type = "accept"; accept.terms_hash = escrow_negotiation_hash(bad);
+    accept.payload = json{ {"terms", escrow_terms_to_json(bad)}, {"offer", json::parse(column(world.buyer(), "SELECT offer FROM escrow_session;"))} }.dump();
+    deliver(world.dht, *world.seller().identity, *world.buyer().identity, accept);
+    buyer.poll();
+    check(world.buyer().record("fair").stage == "offered", "a payout address that is the buyer's own");
+}
+
 int main() {
     std::cout << std::unitbuf;
     second_accept();
+    bad_terms();
     std::cout << checks << " checks, " << failures << " failed\n";
     return failures ? 1 : 0;
 }

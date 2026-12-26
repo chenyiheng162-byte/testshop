@@ -110,7 +110,7 @@ index d58ef29..046ea70 100644
          id: productBox
          width: catalogList.boxWidth; height: catalogList.boxHeight // The height of each individual model item/ list element
 diff --git a/qml/components/PaginationBar.qml b/qml/components/PaginationBar.qml
-index 6903d50..3c08c74 100644
+index 6903d50..f0ae50a 100644
 --- a/qml/components/PaginationBar.qml
 +++ b/qml/components/PaginationBar.qml
 @@ -19,16 +19,29 @@ Row {//RowLayout {
@@ -129,10 +129,9 @@ index 6903d50..3c08c74 100644
          id: backButton
          text: (!showDirectionalIcons) ? qsTr("Previous") : qsTr("%1  Previous").arg(FontAwesome.arrowAltCircleLeft)//.arg(FontAwesome.angleLeft)//qsTr("<")
          width: paginationBar.buttonWidth
--        property bool disabled: (paginationBar.currentIndex == 0)//visible: (paginationBar.currentIndex != 0)
-+        property bool disabled: (paginationBar.currentIndex <= 0)
++        Accessible.name: qsTr("Previous") // text may carry an icon glyph
+         property bool disabled: (paginationBar.currentIndex == 0)//visible: (paginationBar.currentIndex != 0)
 +        enabled: !disabled
-+        Accessible.name: qsTr("Previous page")
 +        Keys.onReturnPressed: clicked()
 +        Keys.onEnterPressed: clicked()
 +        onDisabledChanged: if(disabled && activeFocus) forwardButton.forceActiveFocus() // Don't lose the keyboard focus
@@ -149,9 +148,8 @@ index 6903d50..3c08c74 100644
          id: currentPageTextField
          width: 50
          //readOnly: true
--        text: qsTr((parent.currentIndex + 1).toString())
-+        text: "1"
 +        Accessible.name: qsTr("Page number")
+         text: qsTr((parent.currentIndex + 1).toString())
 +        onEditingFinished: {
 +            if(text.length > 0) paginationBar.pageEntered(Number(text))
 +            paginationBar.showCurrentPage() // The number may have been out of range
@@ -175,10 +173,9 @@ index 6903d50..3c08c74 100644
          id: forwardButton
          text: (!showDirectionalIcons) ? qsTr("Next") : qsTr("Next  %1").arg(FontAwesome.arrowAltCircleRight)//.arg(FontAwesome.angleRight)//qsTr(">")
          width: paginationBar.buttonWidth
--        property bool disabled: (paginationBar.currentIndex == (count - 1))
-+        property bool disabled: (paginationBar.currentIndex >= paginationBar.count - 1)
++        Accessible.name: qsTr("Next")
+         property bool disabled: (paginationBar.currentIndex == (count - 1))
 +        enabled: !disabled
-+        Accessible.name: qsTr("Next page")
 +        Keys.onReturnPressed: clicked()
 +        Keys.onEnterPressed: clicked()
 +        onDisabledChanged: if(disabled && activeFocus) backButton.forceActiveFocus() // Don't lose the keyboard focus

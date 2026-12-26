@@ -158,7 +158,7 @@ for index, view_name, cls in ((0, "grid", "CatalogGrid"), (1, "list", "CatalogLi
     print("errors:", errors()[:8]); v.close(); v.deleteLater(); spin(50)
 v = open_("pages/CatalogPage.qml", {"searchTerm": "x"}); page = v.rootObject().property("page"); models[-1].fill(30); spin(100)
 ctx = QQmlEngine.contextForObject(page)
-for obj, want in (("firstButton", "Previous page"), ("secondButton", "Next page"), ("numberField", "Page number")):
+for obj, want in (("firstButton", "Previous"), ("secondButton", "Next"), ("numberField", "Page number")):
     item = find(page, "PaginationBar")[0].property(obj)
     got = QQmlProperty(item, "Accessible.name", QQmlEngine.contextForObject(item)).read()
     check("accessible name: %s (got %r)" % (want, got), got == want)

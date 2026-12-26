@@ -25,6 +25,7 @@ static void resetGap() { spin(20); gap = 0; beat.restart(); }
 static double takeGap() { spin(20); return gap; }
 
 int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IOLBF, 0); // _exit() does not flush
     QGuiApplication app(argc, argv);
     const std::string cmd = argv[1], seedFile = argv[3];
     const int blocks = std::stoi(argv[4]);
@@ -56,7 +57,7 @@ int main(int argc, char** argv) {
     QElapsedTimer t; t.start();
     if(mode == "app") manager->nodeConnect("127.0.0.1", argv[2]);
     else wallet->daemon_connect_remote("127.0.0.1", argv[2], "", "", nothing);
-    while(!wallet->first_sync_done) { spin(5); if(t.elapsed() > 900000) { std::printf("RESULT sync TIMEOUT\n"); _exit(1); } }
+    while(!wallet->first_sync_done) { spin(5); if(t.elapsed() > 900000) { std::printf("RESULT sync TIMEOUT\n"); std::fflush(stdout); _exit(1); } }
     const double syncS = t.nsecsElapsed() / 1e9, syncGap = gap;
 #ifndef OLD
     if(mode == "app") {
@@ -67,7 +68,7 @@ int main(int argc, char** argv) {
     spin(200);
     std::printf("RESULT sync blocks=%d mode=%s first_sync_s=%.2f gui_max_gap_ms=%.0f list_complete_s=%.2f list=%d signals=%d\n",
                 blocks, mode.c_str(), syncS, syncGap, t.nsecsElapsed() / 1e9 - 0.2, mode == "app" ? manager->getTransfers().size() : -1, changed);
-    if(mode != "none") _exit(0);
+    if(mode != "none") { std::fflush(stdout); _exit(0); }
 
     // open the wallet page after the sync: how long is the GUI thread held
     for(int i = 0; i < 3; ++i) {

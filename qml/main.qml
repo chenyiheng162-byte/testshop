@@ -35,6 +35,7 @@ ApplicationWindow {
         Button {
             id: neroshopLogoImageButton
             visible: !settingsDialog.hideHomepageButton
+            Accessible.name: qsTr("Home")
             property real iconSize: 30
             icon.source: (NeroshopComponents.Style.darkTheme) ? "qrc:/assets/images/appicons/Vector_Illustrator Files/LogoLight.svg" : "qrc:/assets/images/appicons/Vector_Illustrator Files/LogoDark.svg"
             icon.color: icon.color

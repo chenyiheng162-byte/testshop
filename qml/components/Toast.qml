@@ -73,6 +73,8 @@ Item {
             color: icon.visible ? "black" : ((NeroshopComponents.Style.darkTheme) ? "black" : "white")
             font.pointSize: 10
             text: ""
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
             //onTextChanged: console.log("message.contentWidth",message.contentWidth)
         }
     }

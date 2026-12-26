@@ -15,6 +15,13 @@ env:
   MONEROD_SHA256: 143522112e46ff2a878e96986302da732fa51a34411e4a3a75e75c3775f82978
   PKGS: build-essential cmake pkg-config ccache python3 libssl-dev libsqlite3-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libnorm-dev libhidapi-dev libusb-1.0-0-dev libudev-dev libprotobuf-dev protobuf-compiler nettle-dev libevent-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev
 jobs:
+  offline: # the same orders with a fake wallet and chain, among them many power cuts in a row
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq cmake libssl-dev libsqlite3-dev
+      - run: cmake -S tests/escrow -B build-escrow && cmake --build build-escrow -j4 && ctest --test-dir build-escrow -j4 --output-on-failure -R flow
   build:
     runs-on: ubuntu-22.04
     timeout-minutes: 60

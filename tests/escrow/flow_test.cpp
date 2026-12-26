@@ -8,7 +8,7 @@
 using namespace lab;
 
 static int checks = 0, failures = 0;
-static std::string context;
+static std::string context, files = "escrow-flow-";
 static void check(bool ok, const std::string& what) {
     ++checks;
     if(ok) return;
@@ -73,27 +73,29 @@ struct Handle : MultisigWallet {
 struct World {
     FakeChain chain;
     Dht dht;
-    int open_wallets = 0;
+    int open_wallets = 0, opened = 0; // now, and how often
     std::map<std::string, std::unique_ptr<Wallet>> disk; // wallet files
     std::vector<std::unique_ptr<Party>> parties;
 
-    World() {
+    explicit World(const std::vector<std::string>& names = { "buyer", "seller", "arbiter" }) {
         const EscrowArbiter market { "arbiter", "payout-arbiter", 50 };
-        for(const std::string name : { "buyer", "seller", "arbiter" }) {
+        for(const std::string& name : names) {
             const size_t index = parties.size();
             EscrowWalletSource source;
             source.open = [this, name, index](const EscrowTerms& terms, EscrowRole, bool is_new) -> std::unique_ptr<MultisigWallet> {
                 Party& p = *parties.at(index);
-                auto& wallet = disk[name + "-" + escrow_negotiation_hash(terms).substr(0, 8)];
+                const std::string file = name + "-" + escrow_negotiation_hash(terms).substr(0, 8);
+                auto& wallet = disk[file];
                 if(!wallet) {
                     if(!is_new) throw EscrowError("escrow_wallet_file_missing");
                     if(!p.power.on()) throw std::runtime_error("power cut");
-                    wallet = std::make_unique<Wallet>(chain, name + "-" + terms.order_id, p.power, p.database, p.transport.stored_first);
+                    wallet = std::make_unique<Wallet>(chain, file, p.power, p.database, p.transport.stored_first);
                 }
                 wallet->reload();
+                ++opened;
                 return std::make_unique<Handle>(*wallet, open_wallets);
             };
-            parties.push_back(std::make_unique<Party>(dht, std::make_unique<Identity>(dht, name), "escrow-flow-" + name + ".sqlite3",
+            parties.push_back(std::make_unique<Party>(dht, std::make_unique<Identity>(dht, name), files + name + ".sqlite3",
                 make_escrow_session_factory(source, {}, [] { return now; }), market));
         }
     }
@@ -146,8 +148,10 @@ static const Case cases[] = {
     { "2-of-3 dispute, seller wins", EscrowMode::TwoOfThree, Goal::RuleForSeller },
 };
 
-static void play_once(const Case& test, int party, int cut_at, std::vector<int> * events = nullptr) {
+// False if the order ended before the power cut was due
+static bool play_once(const Case& test, int party, int cut_at, std::vector<int> * events = nullptr) {
     World world;
+    world.dht.orders["order-1"].push_back({ "mallory", "seller", 1 }); // a stranger's record with the same id blocks nothing
     if(party >= 0) world.parties[party]->power.cut_at = world.parties[party]->power.events + cut_at;
     std::vector<int> before;
     for(const auto& p : world.parties) before.push_back(p->power.events);
@@ -157,7 +161,7 @@ static void play_once(const Case& test, int party, int cut_at, std::vector<int> 
     if(problem.empty()) world.check_money(test.goal);
     if(events) for(size_t i = 0; i < before.size(); ++i) events->push_back(world.parties[i]->power.events - before[i]);
     if(party < 0) std::cout << "  " << test.name << ": " << order.rounds << " rounds, " << world.dht.values.size() << " DHT values\n";
-    else check(world.parties[party]->restarts == 1, "the power cut happened");
+    return party < 0 || world.parties[party]->restarts == 1;
 }
 
 int main(int argc, char ** argv) {
@@ -178,10 +182,35 @@ int main(int argc, char ** argv) {
             if(!mine()) continue;
             ++cuts;
             context = std::string(cases[i].name) + ", party " + std::to_string(party) + ", event " + std::to_string(cut) + "/" + std::to_string(events[i][party]);
-            play_once(cases[i], party, cut);
+            // Keys and nonces are random, so an order takes an event more or less each time. If this one was
+            // over too early the same event is tried again, and then the one before it
+            bool happened = false;
+            for(int attempt = 0; attempt < 12 && !happened; ++attempt) happened = play_once(cases[i], party, attempt < 8 || cut == 1 ? cut : cut - 1);
+            check(happened, "the power cut happened");
         }
     }
     std::cout << "  " << cuts << " power cuts\n";
+
+    // One cut is repaired by the message that is read again. The next one can come before the answer is
+    // stored, so everybody loses power over and over, mostly after a few steps.
+    std::cout << "everybody loses power again and again\n";
+    int again = 0;
+    for(unsigned seed = 1; seed <= (quick ? 5u : 60u); ++seed) for(const Case& test : cases) {
+        if(!mine()) continue;
+        context = std::string(test.name) + ", power cuts with seed " + std::to_string(seed);
+        World world;
+        std::mt19937 random { seed };
+        Order order = world.order("order-1", test.mode, test.goal);
+        order.after_round = [&] {
+            for(auto& p : world.parties) if(!p->power.cut_at) p->power.cut_at = p->power.events + 1 + static_cast<int>(random() % (1 + random() % 60));
+        };
+        order.after_round();
+        const std::string problem = run(order, world.buyer(), world.seller(), world.arbiter(), 900);
+        check(problem.empty(), problem);
+        if(problem.empty()) world.check_money(test.goal);
+        for(auto& p : world.parties) again += p->restarts;
+    }
+    std::cout << "  " << again << " power cuts\n";
 
     std::cout << "messages lost, repeated and out of order\n";
     int lost = 0, doubled = 0;

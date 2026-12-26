@@ -275,7 +275,8 @@ static void L09_deposit_vanishes() {
     SAFE(w.status(S).phase == EscrowPhase::Funded);
     w.chain.coins.clear(); // reorg, or the node lied
     w.poll();
-    SAFE(w.status(S).phase != EscrowPhase::Funded); // the seller would ship
+    SAFE(w.status(S).phase == EscrowPhase::DepositMissing); // or the seller would ship
+    SAFE(w.status(B).phase == EscrowPhase::DepositMissing); // or the buyer would be asked to pay again
 }
 static void L10_update_changes_the_defaults() {
     const char * names[] = { "lower arbiter_fee_bps", "arbiter_fee_always", "higher max_network_fee" };
@@ -510,6 +511,7 @@ static void R01_random_orders_never_lock() {
 }
 #endif
 // A known limit rather than a bug: a session cannot tell an old backup from a normal restart.
+// The backup dialog says never to put back an older copy. main() expects this one to be unsafe.
 static void K01_old_backup_reuses_nonces() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund();
@@ -554,14 +556,21 @@ int main(int argc, char ** argv) {
     };
     int unsafe = 0;
     for(const auto& test : cases) {
+        const bool known = test.run == K01_old_backup_reuses_nonces;
+        bool broken = false;
         if(argc > 1 && std::strncmp(argv[1], test.name, std::strlen(argv[1])) != 0) continue;
         current = test.name;
         failed = false;
         try { test.run(); }
-        catch(const std::exception& error) { failed = true; std::printf("  %s: unexpected exception %s\n", current, error.what()); }
-        catch(const Crash&) { failed = true; std::printf("  %s: unexpected crash\n", current); }
-        std::printf("%s %s\n", failed ? "UNSAFE" : "ok    ", test.name);
-        unsafe += failed;
+        catch(const std::exception& error) { broken = true; std::printf("  %s: unexpected exception %s\n", current, error.what()); }
+        catch(const Crash&) { broken = true; std::printf("  %s: unexpected crash\n", current); }
+        if(known && !broken) { // if it stops being true, the warnings have to change as well
+            std::printf("%s %s\n", failed ? "KNOWN LIMIT, still as documented:" : "UNSAFE no longer as documented:", test.name);
+            unsafe += !failed;
+            continue;
+        }
+        std::printf("%s %s\n", failed || broken ? "UNSAFE" : "ok    ", test.name);
+        unsafe += failed || broken;
     }
     std::printf("%d unsafe\n", unsafe);
     return unsafe ? 1 : 0;

@@ -917,25 +917,29 @@ std::vector<EscrowMessage> EscrowSession::poll() {
     return finish();
 }
 
+// A crash can come between our state and the outbox at any step, so nothing we sent may be missing
+// here only because we went on since. The caller skips what it still has.
 std::vector<EscrowMessage> EscrowSession::resend() const {
     guard();
     std::vector<EscrowMessage> list;
-    if(!state.started || state.halted || !state.outcome.empty()) return list;
+    if(!state.started || state.halted) return list;
     auto add = [&](const std::string& type) { if(const Slot * slot = mine(type)) list.push_back(message(type, *slot)); };
-    if(!state.setup_done) {
-        for(int round = 0; round <= max_kex_round; ++round) {
-            if(const Slot * slot = mine("setup.kex#" + std::to_string(round))) list.push_back(message("setup.kex", *slot));
-        }
-        for(const char * type : { "setup.address", "setup.ready" }) {
-            if(const Slot * slot = mine(slot_key(type, 0))) list.push_back(message(type, *slot));
-        }
+    if(!state.outcome.empty()) {
+        for(EscrowPath path : all_paths) add(type_of(path, "done")); // the others cannot finish without it
         return list;
     }
+    for(int round = 0; round <= max_kex_round; ++round) {
+        if(const Slot * slot = mine("setup.kex#" + std::to_string(round))) list.push_back(message("setup.kex", *slot));
+    }
+    for(const char * type : { "setup.address", "setup.ready" }) {
+        if(const Slot * slot = mine(slot_key(type, 0))) list.push_back(message(type, *slot));
+    }
+    if(!state.setup_done) return list;
     if(terms.mode == EscrowMode::TwoOfThree && !got("ruling.open", EscrowRole::Arbiter)) add("dispute.open");
     const Attempt& a = state.attempt;
     if(a.step == Step::WaitPeer) add(type_of(a.path, is_opener() ? "open" : "info"));
     // Also for attempts we dropped: the other side may have completed them, then the answer is "done"
-    for(EscrowPath path : all_paths) add(type_of(path, "tx"));
+    for(EscrowPath path : all_paths) { add(type_of(path, "tx")); add(type_of(path, "reject")); }
     return list;
 }
 
@@ -1164,7 +1168,7 @@ EscrowStatus EscrowSession::status() const {
         s.text = "The arbiter ruled for the other side";
         can_stall = false;
     } else if(state.funded && gone) {
-        s.phase = EscrowPhase::AwaitingDeposit;
+        s.phase = EscrowPhase::DepositMissing;
         s.text = "The money has left the escrow, but nobody told us how it ended. Do not ship.";
     } else if(dispute_known()) {
         s.phase = EscrowPhase::Disputed;
@@ -1174,7 +1178,7 @@ EscrowStatus EscrowSession::status() const {
         s.phase = EscrowPhase::SignedAway;
         s.text = "Paid into escrow";
     } else if(state.funded && state.balance < terms.amount) {
-        s.phase = EscrowPhase::AwaitingDeposit;
+        s.phase = EscrowPhase::DepositMissing;
         s.text = "The deposit is no longer visible. Do not ship.";
     } else if(state.funded) {
         s.phase = EscrowPhase::Funded;

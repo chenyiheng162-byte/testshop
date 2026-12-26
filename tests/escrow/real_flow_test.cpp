@@ -10,6 +10,7 @@
 #include "lab.hpp"
 #include "core/tools/base64.hpp"
 #include "core/wallet/monero/multisig_wallet.hpp"
+#include "core/wallet/monero/signature.hpp"
 
 #include <daemon/monero_daemon_rpc.h>
 
@@ -141,7 +142,7 @@ public:
     std::string id() const override { return me.wallet->get_primary_address(); }
     std::string sign(const std::string& text) override { return me.wallet->sign_message(text, monero::monero_message_signature_type::SIGN_WITH_SPEND_KEY, 0, 0); }
     bool verify(const std::string& text, const std::string& address, const std::string& signature) override {
-        try { return me.wallet->verify_message(text, address, signature).m_is_good; } catch(const std::exception&) { return false; }
+        try { return is_spend_key_signature(me.wallet->verify_message(text, address, signature)); } catch(const std::exception&) { return false; }
     }
     std::string public_key() const override { return keys().first; }
     std::string private_key() const override { return keys().second; }
@@ -235,6 +236,10 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
     const bool to_buyer = scenario.goal == Goal::Refund || scenario.goal == Goal::RuleForBuyer;
     const bool ruling = scenario.goal >= Goal::RuleForBuyer;
     Party& winner = to_buyer ? buyer : seller;
+    const std::string from = buyer.identity->id();
+    check(seller.identity->verify("text", from, buyer.identity->sign("text")), "a signature of the spend key counts");
+    const std::string view = members[BUYER]->wallet->sign_message("text", monero::monero_message_signature_type::SIGN_WITH_VIEW_KEY, 0, 0);
+    check(members[SELLER]->wallet->verify_message("text", from, view).m_is_good && !seller.identity->verify("text", from, view), "one of the view key does not");
 
     uint64_t deposited = 0, mature_at = 0;
     double address_after = 0, paid_after = 0, dropped_after = 0, resent_after = 0;

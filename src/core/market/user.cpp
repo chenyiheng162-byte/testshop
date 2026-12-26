@@ -338,6 +338,10 @@ void User::create_order(const std::string& shipping_address, PaymentOption payme
     // name(first, last), address1(street, p.o box, company name, etc.), address2(apt number, suite, unit, building, floor, etc.) city, zip/postal_code, state/province/region country, optional(phone, email)
     try {
         std::shared_ptr<neroshop::Order> order(std::make_shared<neroshop::Order>());//(new neroshop::Order());
+        order->set_signer([this](const std::string& message) {
+            if(!wallet) return std::string();
+            return wallet->sign_message(message, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
+        });
         order->create_order(*cart.get(), shipping_address, payment_option); // we are using crypto, not debit/credit cards so no billing address is needed
         order_list.push_back(order); // whether an order fails or succeeds, store it regardless
     } catch(std::exception& e) {

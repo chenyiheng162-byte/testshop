@@ -9,6 +9,7 @@
 
 #include "payment.hpp"
 #include "delivery.hpp"
+#include "order_seal.hpp"
 
 namespace neroshop {
 
@@ -44,6 +45,7 @@ public:
 	    const std::vector<OrderItem>& items);
 	~Order();
 	void create_order(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option = PaymentOption::Escrow);
+	void set_signer(order_seal::Signer signer); // required by create_order
 	void cancel_order(); // revoke the order
 	void change_order(); // edit the order info such as: shipping_address, contact_info, removing individual items from order or item_qty, or adding a note, applying coupon
 	void download_order(); // order details will be in JSON format
@@ -73,6 +75,7 @@ public:
 	friend class Seller;
 	friend class Serializer;
 private:
+	order_seal::Signer signer;
 	std::string id;
 	std::string date; // date of creation
 	OrderStatus status;

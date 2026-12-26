@@ -17,6 +17,9 @@ struct EscrowSessionStatus {
     std::string notice;  // alerts and errors worth showing
     bool needs_confirmation = false; // `state` says what the user has to agree to
     bool finished = false;           // paid out or stopped: the wallet is not needed any more
+    // "new", "key_exchange", "address_check", "awaiting_deposit", "partly_funded", "deposit_missing", "funded",
+    // "disputed", "releasing", "refunding", "ruling", "signed_away", "broadcasting", "settled" or "halted"
+    std::string phase;
 };
 
 class EscrowSessionPort {

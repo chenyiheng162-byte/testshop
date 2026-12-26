@@ -12,6 +12,7 @@
 #include <openssl/evp.h>
 #include <openssl/rsa.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <iostream>
 #include <map>
@@ -43,7 +44,9 @@ struct Dht {
     std::map<std::string, std::vector<EscrowOrderInfo>> orders;
     std::mt19937 random { 1 };
     int lost = 0, doubled = 0, drop_percent = 0; // of all messages
+    int timeout = 0; // seconds it takes to find out that a value is not there
 
+    void wait(int seconds) { now += seconds; }
     bool chance(int percent) { return percent > 0 && static_cast<int>(random() % 100) < percent; }
     void store(const std::string& value) {
         const std::string key = escrow_hash(value);
@@ -76,7 +79,11 @@ public:
         if(dht.drop_percent) std::shuffle(keys.begin(), keys.end(), dht.random);
         return keys;
     }
-    std::string get(const std::string& key) override { return dht.chance(dht.drop_percent) ? "" : dht.values[key]; }
+    std::string get(const std::string& key) override {
+        if(dht.chance(dht.drop_percent)) return "";
+        if(!dht.values.count(key)) dht.wait(dht.timeout);
+        return dht.values[key];
+    }
     std::string key_for(const std::string& value) override { return escrow_hash(value); }
     std::vector<EscrowOrderInfo> lookup_order(const std::string& id) override { return dht.orders[id]; }
     std::string lookup_public_key(const std::string& id) override { return dht.public_keys[id]; }
@@ -119,6 +126,8 @@ struct Party {
     std::string file;
     EscrowSessionFactory factory;
     EscrowArbiter trusted;
+    EscrowLimits limits;
+    bool enabled = true;
     std::unique_ptr<EscrowController> escrow;
     int restarts = 0;
 
@@ -136,7 +145,7 @@ struct Party {
     void start() {
         if(sqlite3_open(file.c_str(), &database) != SQLITE_OK) throw std::runtime_error("cannot open the database");
         sqlite3_commit_hook(database, [](void * power) { return static_cast<Power *>(power)->on() ? 0 : 1; }, &power);
-        escrow = std::make_unique<EscrowController>(database, *identity, transport, factory, true, trusted, [] { return now; });
+        escrow = std::make_unique<EscrowController>(database, *identity, transport, factory, enabled, trusted, [] { return now; }, limits);
         sqlite3_stmt * statement = nullptr; // the controller must ask for a real write to the disk...
         sqlite3_prepare_v2(database, "PRAGMA synchronous;", -1, &statement, nullptr);
         if(sqlite3_step(statement) != SQLITE_ROW || sqlite3_column_int(statement, 0) != 3) throw std::runtime_error("commits may get lost");
@@ -186,11 +195,27 @@ inline void click(Order& order, Party& me, Party& buyer, Party& seller, Party& a
     }
 }
 
+// The orders page enables its buttons by the phase, so it has to fit what the text says
+inline bool phase_fits(const EscrowRecord& r) {
+    const std::string& phase = r.status.phase;
+    const auto is = [&](std::initializer_list<const char *> any) { return std::find(any.begin(), any.end(), phase) != any.end(); };
+    if(r.status.state.empty()) return true; // not started
+    if(contains(r.status.state, "Do not pay yet")) return is({ "key_exchange", "address_check" });
+    if(contains(r.status.state, "Waiting for the deposit")) return is({ "awaiting_deposit" });
+    if(contains(r.status.state, "Paid into escrow")) return is({ "funded", "signed_away" });
+    if(contains(r.status.state, "Dispute open")) return is({ "disputed" });
+    if(contains(r.status.state, "Releasing")) return is({ "releasing" });
+    if(contains(r.status.state, "Refunding")) return is({ "refunding" });
+    if(contains(r.status.state, "The arbiter ruled")) return is({ "ruling" });
+    if(r.finished || contains(r.status.state, "Paid out")) return is({ "settled" });
+    return !phase.empty();
+}
+
 // Runs an order until nobody has anything left to do. Empty on success, otherwise what everybody shows.
 inline std::string run(Order& order, Party& buyer, Party& seller, Party& arbiter, int max_rounds = 60, int64_t seconds = 61) {
     std::vector<Party *> all { &buyer, &seller };
     if(order.mode == EscrowMode::TwoOfThree) all.push_back(&arbiter);
-    buyer.dht.orders[order.id] = { { buyer.identity->id(), seller.identity->id(), order.amount } };
+    buyer.dht.orders[order.id].push_back({ buyer.identity->id(), seller.identity->id(), order.amount });
     for(order.rounds = 1; order.rounds <= max_rounds; ++order.rounds) {
         bool finished = true;
         for(Party * p : all) {
@@ -202,6 +227,7 @@ inline std::string run(Order& order, Party& buyer, Party& seller, Party& arbiter
             step([&] { click(order, *p, buyer, seller, arbiter); });
             const EscrowRecord r = p->record(order.id);
             if(!r.status.alarm.empty()) return p->file + " stopped: " + r.status.alarm + " " + r.status.notice;
+            if(!phase_fits(r)) return p->file + ": phase \"" + r.status.phase + "\" does not fit \"" + r.status.state + "\"";
             if(!r.status.address.empty() && !order.address.empty() && r.status.address != order.address) return "different addresses";
             finished = finished && r.finished;
         }

@@ -9,21 +9,53 @@ Page {
     background: Rectangle {
         color: "transparent"
     }
+    id: checkoutPage
+    property color textColor: NeroshopComponents.Style.darkTheme ? "#ffffff" : "#000000"
     ColumnLayout {
 	    width: parent.width
 		ComboBox {
 			id: paymentOptionBox
 			visible: User.isEscrowEnabled()
 			Layout.fillWidth: true
-			model: [qsTr("Escrow, 2-of-3 with an arbiter (experimental)"), qsTr("Multisig, 2-of-2 (experimental): if either side disappears, the funds stay locked forever")]
+			model: [qsTr("Escrow, 2-of-3 with an arbiter (experimental)"), qsTr("Multisig, 2-of-2, no arbiter (experimental)")]
+			onCurrentIndexChanged: lockAccepted.checked = false
+		}
+		Label {
+			visible: paymentOptionBox.visible
+			Layout.fillWidth: true
+			wrapMode: Text.Wrap
+			color: checkoutPage.textColor
+			text: qsTr("Escrow is experimental, do not use it with real funds.")
+		}
+		Label {
+			visible: paymentOptionBox.visible && paymentOptionBox.currentIndex === 1
+			Layout.fillWidth: true
+			wrapMode: Text.Wrap
+			color: "#e05050"
+			font.bold: true
+			text: qsTr("2-of-2 has no arbiter. If either side disappears or refuses to sign, the money stays locked forever and nobody can recover it.")
+		}
+		CheckBox {
+			id: lockAccepted
+			visible: paymentOptionBox.visible && paymentOptionBox.currentIndex === 1
+			palette.windowText: checkoutPage.textColor
+			text: qsTr("I accept that the money can be locked forever")
 		}
 		Button {
 			Layout.fillWidth: true
 			implicitHeight: 50
 			text: "Place order"
+			enabled: !lockAccepted.visible || lockAccepted.checked
+			contentItem: Text {
+				text: parent.text
+				font: parent.font
+				color: parent.enabled ? "#ffffff" : "#d0d0d0"
+				horizontalAlignment: Text.AlignHCenter
+				verticalAlignment: Text.AlignVCenter
+			}
 			font.pixelSize: 16
 			background: Rectangle {
-				color: "#8071a8"
+				color: parent.enabled ? "#8071a8" : "#555555"
 			}
 			onClicked: {
 			    const shipping_obj = {
@@ -40,8 +72,16 @@ Page {
 		            //notes: "" // any additional notes like delivery instructions or contact information
 			    };
 				const json = JSON.stringify(shipping_obj);
-				User.createOrder(json, paymentOptionBox.visible ? paymentOptionBox.currentIndex : 0)
+				orderFailed.visible = !User.createOrder(json, paymentOptionBox.visible ? paymentOptionBox.currentIndex : 0)
 			}
+		}
+		Label {
+			id: orderFailed
+			visible: false
+			Layout.fillWidth: true
+			wrapMode: Text.Wrap
+			color: "#e05050"
+			text: qsTr("Not everything was ordered. What is missing is still in your cart, the log says why. Look at your orders before you try again.")
 		}
 	}
 }

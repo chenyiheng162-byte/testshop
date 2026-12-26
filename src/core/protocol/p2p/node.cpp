@@ -8,6 +8,8 @@
 #include "routing_table.hpp"
 #include "key_mapper.hpp"
 #include "../../crypto/sha3.hpp"
+#include "../../market/order_seal.hpp"
+#include "../../wallet/monero/signature.hpp"
 #include "../rpc/msgpack.hpp"
 #include "../rpc/protobuf.hpp"
 //#include "../rpc/lxmf.hpp"
@@ -1978,6 +1980,13 @@ bool Node::validate(const std::string& key, const std::string& value) {
         return false;
     }
 
+    // These never change, so the key has to be the hash of the value. Otherwise anybody could put
+    // something else in the place of an order or a message, or map its key to other search terms
+    if((metadata == "order" || metadata == "message") && key != neroshop::crypto::sha3_256(value)) {
+        log_error("validate: The key is not the hash of the value");
+        return false;
+    }
+
     if(!validate_fields(value)) {
         return false;
     }
@@ -2058,14 +2067,31 @@ bool Node::validate_fields(const std::string& value) {
 
 //-----------------------------------------------------------------------------
 
+// Signature of a message made with the spend key of a primary address
+static bool verify_order_signature(const std::string& message, const std::string& address, const std::string& signature) {
+    auto network_type = monero_network_type::STAGENET;
+    if(!monero_utils::is_valid_address(address, network_type)) return false;
+    monero::monero_wallet_config wallet_config_obj;
+    wallet_config_obj.m_path = "";
+    wallet_config_obj.m_password = "";
+    wallet_config_obj.m_network_type = network_type;
+    std::unique_ptr<monero::monero_wallet_full> wallet(monero::monero_wallet_full::create_wallet(wallet_config_obj, nullptr));
+    bool verified = neroshop::is_spend_key_signature(wallet->verify_message(message, address, signature));
+    wallet->close(false);
+    return verified;
+}
+
+//-----------------------------------------------------------------------------
+
 bool Node::verify(const std::string& value) const {
     nlohmann::json json = nlohmann::json::parse(value);
 
     // Get required fields from the value
     std::string metadata = json["metadata"].get<std::string>();
     std::string signed_message, signing_address, signature;
-    // Messages and orders don't need to be verified by peers since they will be encrypted then decrypted and verified by the intended recipient instead
-    if(metadata == "order") { return true; }
+    // Messages don't need to be verified by peers since they will be encrypted then decrypted and verified by the intended recipient instead
+    // Orders carry the buyer's signature. Old ones without it are still accepted, as unsigned
+    if(metadata == "order") { return order_seal::check(json, verify_order_signature) != order_seal::Status::Invalid; }
     if(metadata == "message") { return true; } // Signing address is encrypted
     if(metadata == "user") {
         if(!json["monero_address"].is_string()) { return false; }

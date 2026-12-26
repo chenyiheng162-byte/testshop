@@ -46,7 +46,7 @@ struct EscrowError : std::runtime_error { using std::runtime_error::runtime_erro
 enum class EscrowPath { Release, Refund, Ruling };
 
 enum class EscrowPhase {
-    New, KeyExchange, AddressCheck, AwaitingDeposit, PartlyFunded, Funded, Disputed,
+    New, KeyExchange, AddressCheck, AwaitingDeposit, PartlyFunded, DepositMissing, Funded, Disputed,
     Releasing, Refunding, Ruling, SignedAway, Broadcasting, Settled, Halted
 };
 

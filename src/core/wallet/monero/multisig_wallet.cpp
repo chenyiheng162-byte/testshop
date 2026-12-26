@@ -377,8 +377,8 @@ PayoutState MoneroMultisigWallet::payout_state(const std::vector<std::string>& t
     return guarded("payout_state", [&] {
         require_ready();
         if(txids.empty()) throw MultisigError("unreadable_tx");
-        // An open monero wallet only asks for additions to the pool and never notices that a
-        // payout was dropped from it. A wallet that was just loaded reads the whole pool.
+        // Once an open monero wallet has seen the payout in the pool it only asks for additions
+        // and misses that it was dropped. A wallet that was just loaded reads the whole pool.
         if(std::chrono::steady_clock::now() - loaded_at > pool_recheck_interval) load(snapshot());
         sync();
         monero::monero_tx_query query;

@@ -3,12 +3,14 @@
 // Connects EscrowWorker to the logged in user: wallet signatures, the user's
 // RSA keys and the DHT through the local daemon.
 
+#include "../core/market/order_inbox.hpp"
+#include "../core/market/order_seal.hpp"
 #include "../core/market/escrow_worker.hpp"
 #include "../core/market/user.hpp"
 
 namespace neroshop {
 
-// Construct on the GUI thread: everything that changes the wallet happens there
+// Used by the escrow thread only. Must not outlive the user or the wallet
 class UserEscrowIdentity : public EscrowIdentity {
 public:
     explicit UserEscrowIdentity(const User& user);
@@ -20,7 +22,7 @@ public:
     std::string payout_address() override;
 private:
     const User& user;
-    std::string user_id, public_pem, private_pem, payout;
+    std::string user_id, public_pem, private_pem;
 };
 
 // Uses the GUI's daemon connection (the daemon accepts only one, requests are serialized
@@ -29,6 +31,7 @@ class DhtEscrowTransport : public EscrowTransport {
 public:
     DhtEscrowTransport();
     ~DhtEscrowTransport() override;
+    void set_order_verifier(order_seal::Verifier verifier) { verify_order = std::move(verifier); } // required by lookup_order
     bool publish(const std::string& value) override;
     std::vector<std::string> mailbox_keys(const std::string& mailbox) override;
     std::string get(const std::string& key) override;
@@ -40,6 +43,9 @@ public:
 private:
     std::vector<std::string> mapped_keys(const std::string& search_term, const std::string& content);
     sqlite3 * mappings = nullptr;
+    order_seal::Verifier verify_order;
+    OrderInbox inbox;
+    std::map<std::pair<std::string, std::string>, std::optional<order_seal::Parties>> known_orders; // order id, DHT key -> what a signed order says
 };
 
 // Off unless settings.json has "experimental_escrow": true

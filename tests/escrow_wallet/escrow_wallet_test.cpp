@@ -470,7 +470,9 @@ void stale_height(Lab& lab) {
 }
 
 // The node loses a payout that was already sent. The wallet stays open all the time and has to notice.
-void dropped(Lab& lab) {
+// With seen set it looks at the pool for five minutes first: the node hides a new transaction for a
+// while (Dandelion++), and a wallet that has seen it in the pool takes another way to notice the loss.
+void dropped(Lab& lab, bool seen) {
     Parties all = lab.parties(2);
     fund(lab, all, setup(lab, all));
     exchange_info(all, BUYER, SELLER);
@@ -480,6 +482,10 @@ void dropped(Lab& lab) {
     MoneroMultisigWallet& wallet = *all[SELLER].escrow;
     wallet.submit(full.hex);
     check(wallet.payout_state(full.txids) == PayoutState::Pending, "the payout is in the pool");
+    for(int i = 0; seen && i < 20; ++i) {
+        std::this_thread::sleep_for(std::chrono::seconds(15));
+        check(wallet.payout_state(full.txids) == PayoutState::Pending, "still in the pool");
+    }
     lab.daemon->flush_tx_pool();
     check(lab.daemon->get_tx_pool().empty(), "the node forgot it");
     const auto start = std::chrono::steady_clock::now();
@@ -495,6 +501,32 @@ void dropped(Lab& lab) {
     check(wallet.payout_state(full.txids) == PayoutState::Pending, "it is on its way");
     lab.mine(11);
     check(wallet.payout_state(full.txids) == PayoutState::Final, "and final");
+    check(personal_balance(lab, all[SELLER]) == AMOUNT - fee, "the seller was paid once");
+}
+
+// The chain is reorganized under the deposit and under the payout
+void reorg(Lab& lab) {
+    Parties all = lab.parties(2);
+    fund(lab, all, setup(lab, all));
+    const auto replace = [&](uint64_t blocks) {
+        lab.daemon->pop_blocks(blocks); // the node puts their transactions back into its pool
+        lab.mine(blocks + 2);
+    };
+    replace(11);
+    for(Party& p : all) check(p.escrow->unlocked_balance() == AMOUNT, p.role + " sees the deposit once after the reorganization");
+    exchange_info(all, BUYER, SELLER);
+    const std::string half = all[BUYER].escrow->create_payout({ { all[SELLER].paid_to(), AMOUNT } }, true);
+    const uint64_t fee = all[SELLER].escrow->describe(half).fee;
+    const SignResult full = all[SELLER].escrow->sign(half);
+    MoneroMultisigWallet& wallet = *all[SELLER].escrow;
+    wallet.submit(full.hex);
+    lab.mine(3);
+    check(wallet.payout_state(full.txids) == PayoutState::Pending, "the payout is mined but not final");
+    replace(3);
+    check(wallet.payout_state(full.txids) == PayoutState::Pending, "it is not final after the reorganization either");
+    check(wallet.unlocked_balance() == 0, "and its funds do not come back");
+    lab.mine(6);
+    check(wallet.payout_state(full.txids) == PayoutState::Final, "it gets final on the new chain");
     check(personal_balance(lab, all[SELLER]) == AMOUNT - fee, "the seller was paid once");
 }
 
@@ -745,7 +777,9 @@ int main(int argc, char** argv) {
         { "subaddresses", subaddresses },
         { "dust", dust },
         { "stale_height", stale_height },
-        { "dropped", dropped },
+        { "dropped", [](Lab& lab) { dropped(lab, false); } },
+        { "dropped_late", [](Lab& lab) { dropped(lab, true); } },
+        { "reorg", reorg },
         { "bad_export", bad_export },
         { "send_twice", send_twice },
         { "lost_file", lost_file },

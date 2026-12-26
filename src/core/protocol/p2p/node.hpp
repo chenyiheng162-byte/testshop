@@ -20,6 +20,7 @@ class SamClient;
 class Socks5Client;
 class RoutingTable;
 class KeyMapper;
+class PeerStore;
 struct BootstrapNode;
 class TorManager;
 //class LXMFRouter;
@@ -62,6 +63,8 @@ public:
     //---------------------------------------------------
     void persist_routing_table(const std::string& address, uint16_t port); // JIC bootstrap node faces outage and needs to recover
     void rebuild_routing_table(); // Re-builds routing table from data stored on disk
+    void join_insert(); // Joins through the nodes that answered us in the past, seed node or not
+    void disable_peer_store(); // Deletes the list of known peers and stops keeping one. Must be called before run()
 
     void send_query(const std::string& destination, uint16_t port, const std::vector<uint8_t>& payload);
     
@@ -193,6 +196,7 @@ private:
     std::unique_ptr<LXMFRouter> lxmf_router;*/
     std::unique_ptr<RoutingTable> routing_table;
     std::unique_ptr<KeyMapper> key_mapper;
+    std::unique_ptr<PeerStore> peer_store; // Known peers on disk. Empty for remote nodes, seed nodes and if disabled
     std::atomic<bool> bootstrap;
     std::atomic<int> check_counter; // Counter to track the number of consecutive failed checks
     std::unordered_map<std::string, std::promise<std::vector<uint8_t>>> pending_requests; // Shared between sender and listener

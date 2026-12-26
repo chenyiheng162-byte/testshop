@@ -4,7 +4,7 @@
 #define ORDER_SEAL_HPP_NEROSHOP
 
 // Protects the JSON value of an order before it is put in the DHT:
-// integer piconero amounts, a shipping note only the seller can read and
+// integer piconero amounts, a shipping note encrypted for the seller and
 // a signature made by the buyer.
 
 #include <cstdint>
@@ -52,9 +52,8 @@ std::optional<Parties> read_signed(const std::string& value, const std::string& 
 // Nothing if it cannot be decrypted
 std::optional<std::string> open_notes(const nlohmann::json& order, const std::string& private_key);
 
-// The RSA key of a user, from the "user" values found in the DHT. Their signature does not cover the
-// key, so anybody can publish the record of a seller with another key. If the records disagree this
-// returns nothing: better no order than a home address encrypted for a stranger
+// The RSA key of a user, from the "user" values found in the DHT. Empty if there is none, or if the
+// values do not all have the same key
 std::string agreed_public_key(const std::vector<std::string>& records, const std::string& user_id);
 
 // The text that is signed: every field but the signature

@@ -286,13 +286,13 @@ int main() {
         CHECK(!order_seal::seal(order, users["seller"].public_key, nullptr).empty());
         CHECK(order == plain_order());
     }
-    { // the seller's key: anybody can copy the seller's record and change the key in it
+    { // the seller's key: only used if all records found agree on it
         const auto record = [](const std::string& id, const nlohmann::json& key) { return nlohmann::json{ {"metadata", "user"}, {"monero_address", id}, {"public_key", key}, {"signature", "s"} }.dump(); };
-        const std::string real = record("seller", users["seller"].public_key), fake = record("seller", users["other"].public_key);
-        CHECK(order_seal::agreed_public_key({ real }, "seller") == users["seller"].public_key);
-        CHECK(order_seal::agreed_public_key({ "", "{", "[]", record("seller", 5), record("other", "x"), real, real }, "seller") == users["seller"].public_key);
-        CHECK(order_seal::agreed_public_key({ fake, real }, "seller").empty());
-        CHECK(order_seal::agreed_public_key({ real, fake }, "seller").empty());
+        const std::string first = record("seller", users["seller"].public_key), second = record("seller", users["other"].public_key);
+        CHECK(order_seal::agreed_public_key({ first }, "seller") == users["seller"].public_key);
+        CHECK(order_seal::agreed_public_key({ "", "{", "[]", record("seller", 5), record("other", "x"), first, first }, "seller") == users["seller"].public_key);
+        CHECK(order_seal::agreed_public_key({ second, first }, "seller").empty());
+        CHECK(order_seal::agreed_public_key({ first, second }, "seller").empty());
         CHECK(order_seal::agreed_public_key({}, "seller").empty());
     }
     { // what a stranger can put into an order

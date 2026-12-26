@@ -36,7 +36,7 @@ public:
     virtual std::string get(const std::string& key) = 0; // network; empty if it could not be read
     virtual std::string key_for(const std::string& value) = 0; // the DHT key publish() uses
     virtual std::vector<EscrowOrderInfo> lookup_order(const std::string& order_id) = 0; // records signed by their customer only
-    virtual std::string lookup_public_key(const std::string& user_id) = 0; // NOT authenticated
+    virtual std::string lookup_public_key(const std::string& user_id) = 0; // empty if unknown
     virtual std::string now() = 0;
     virtual std::string expiration() = 0;
 };

@@ -157,6 +157,7 @@ private:
     std::string hash;
     State state;
     bool dirty = false, broken = false;
+    bool not_accepted = false; // a node we can reach refused our signed payout
     EscrowReceipt receipt = EscrowReceipt::Accepted;
     std::vector<EscrowMessage> out;
 

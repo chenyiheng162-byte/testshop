@@ -351,7 +351,7 @@ Page {
                     Button {
                         visible: modelData.stage === "active" && modelData.mode === "2-of-3" && modelData.role !== "arbiter" && !modelData.alarm
                         text: qsTr("Open dispute")
-                        enabled: ordersPage.allowed(modelData, ["partly_funded", "deposit_missing", "funded", "releasing", "refunding", "signed_away"])
+                        enabled: ordersPage.allowed(modelData, ["partly_funded", "deposit_missing", "funded", "releasing", "refunding", "signed_away", "broadcasting"])
                         onClicked: {
                             const id = modelData.order_id
                             ordersPage.confirm(qsTr("Open a dispute? The arbiter decides who gets the money and charges the dispute fee. A dispute cannot be withdrawn.") + ordersPage.describe(modelData),
@@ -389,7 +389,7 @@ Page {
                     }
                     Button {
                         visible: modelData.stage === "active" && !modelData.alarm
-                        enabled: ordersPage.allowed(modelData, ["releasing", "refunding", "ruling"])
+                        enabled: ordersPage.allowed(modelData, ["releasing", "refunding", "ruling", "broadcasting"])
                         text: qsTr("Cancel pending payout")
                         onClicked: {
                             const id = modelData.order_id

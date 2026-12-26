@@ -569,7 +569,9 @@ bool EscrowSession::payout_requested() const {
 bool EscrowSession::newer_than_active(EscrowPath path, uint32_t round, uint32_t seen) const {
     const Attempt& a = state.attempt;
     if(!attempt_live()) return true;
-    if(a.step == Step::NeedSubmit) return false; // already fully signed, only has to be relayed
+    // Fully signed, it only has to be relayed. But the other side chose its fee, and wallet2 signs one that no
+    // node relays: that must not block a ruling. The other side itself cannot replace it, the user has to cancel.
+    if(a.step == Step::NeedSubmit) return path == EscrowPath::Ruling && a.path != path && not_accepted;
     if(path == EscrowPath::Ruling) return a.path != EscrowPath::Ruling || round > a.round;
     if(a.path == EscrowPath::Ruling) return false; // or the losing side could block the ruling
     if(a.path == path) return round > a.round;
@@ -771,7 +773,11 @@ bool EscrowSession::advance_cosigner() {
             if(!try_wallet("submit", [&] { txids = wallet.submit(a.signed_tx); })) {
                 // A crash after an earlier submit ends up here too. A low balance would prove nothing.
                 PayoutState seen = PayoutState::Missing;
-                try { if(!a.txids.empty()) seen = wallet.payout_state(a.txids); } catch(const std::exception&) {}
+                not_accepted = false;
+                try {
+                    if(!a.txids.empty()) seen = wallet.payout_state(a.txids);
+                    not_accepted = seen == PayoutState::Missing;
+                } catch(const std::exception&) {} // no node: it may still go out
                 if(seen == PayoutState::Missing) return false;
                 state.last_error.clear();
             }

@@ -25,6 +25,7 @@
         <file>qml/components/SearchBar.qml</file>
         <file>qml/components/SettingsDialog.qml</file>
         <file>qml/components/Style.qml</file>
+        <file>qml/components/MarketLabels.qml</file>
         <file>qml/components/Switch.qml</file>
         <file>qml/components/TabBar.qml</file>
         <file>qml/components/TagField.qml</file>

@@ -1,5 +1,7 @@
 #include "wallet_manager.hpp"
 
+#include <QCoreApplication>
+
 #include "notification_manager.hpp"
 #include "../core/tools/string.hpp"
 
@@ -465,7 +467,7 @@ void neroshop::WalletManager::on_balances_changed(uint64_t new_balance, uint64_t
         double unlocked_balance = (new_unlocked_balance * PICONERO);
         
         if(unlocked_balance == balance) {
-            QString message = "Wallet balance is now fully unlocked";
+            QString message = QCoreApplication::translate("Gui", "Wallet balance is now fully unlocked");
             NotificationManager::instance()->showToast(message);
         }
     }
@@ -486,12 +488,12 @@ void neroshop::WalletManager::on_output_received(const monero_output_wallet& out
         QString balanceStr = QString::number(balance, 'f', 12);
         
         if(is_locked) {
-            QString message = QString("TX incoming: %1 XMR").arg(balanceStr);
+            QString message = QCoreApplication::translate("Gui", "TX incoming: %1 XMR").arg(balanceStr);
             NotificationManager::instance()->showToast(message);
         }
 
         if(is_confirmed) {
-            QString message = QString("Received +%1 XMR").arg(balanceStr);
+            QString message = QCoreApplication::translate("Gui", "Received +%1 XMR").arg(balanceStr);
             NotificationManager::instance()->showToast(message);
         }
     }

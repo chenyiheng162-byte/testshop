@@ -47,7 +47,7 @@ Row {//RowLayout {
         id: currentPageTextField
         width: 50
         //readOnly: true
-        text: qsTr((parent.currentIndex + 1).toString())
+        text: (parent.currentIndex + 1).toString()
         //horizontalAlignment: TextInput.AlignHCenter
         verticalAlignment: TextInput.AlignVCenter
         inputMethodHints: Qt.ImhDigitsOnly // for Android and iOS - typically used for input of languages such as Chinese or Japanese

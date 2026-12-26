@@ -13,7 +13,7 @@ Item {
     property real buttonHeight: 50
     property string color0: "royalblue"
     property string color1: "#e0e0e0"
-    property alias model: tabButtonRepeater.model
+    property var model: []
     property var buttonAt: tabButtonRepeater.itemAt
     width: row.childrenRect.width; height: row.childrenRect.height
 
@@ -34,10 +34,11 @@ Item {
 
         Repeater {
             id: tabButtonRepeater
-            model: null
+            // Keep the selected tab when retranslation changes only its title.
+            model: tabBar.model.length
             delegate: Button {
                 checked: true
-                text: modelData
+                text: tabBar.model[index]
                 ButtonGroup.group: tabButtonGroup // attaches a button to a button group
                 property int buttonIndex: index
                 //display: AbstractButton.IconOnly

@@ -58,7 +58,7 @@ Page {
                     Text {
                         id: balanceUnlockedCurrencySign
                         anchors.verticalCenter: parent.children[0].verticalCenter
-                        text: qsTr("XMR")
+                        text: "XMR"
                         font.bold: balanceUnlockedText.font.bold
                         font.pointSize: balanceUnlockedText.font.pointSize
                         color: "#404040"
@@ -72,7 +72,7 @@ Page {
                     Text {
                         visible: balanceLockedText.visible
                         anchors.verticalCenter: parent.children[1].verticalCenter
-                        text: qsTr("\uf023 ")
+                        text: "\uf023 "
                         font.bold: true
                         font.family: FontAwesome.fontFamily
                         font.pixelSize: balanceLockedText.font.pointSize
@@ -109,7 +109,7 @@ Page {
                     Text {
                         id: balanceLockedCurrencySign
                         anchors.verticalCenter: parent.children[1].verticalCenter
-                        text: qsTr("XMR")
+                        text: "XMR"
                         font.bold: balanceLockedText.font.bold
                         font.pointSize: balanceLockedText.font.pointSize
                         color: "#404040"
@@ -122,7 +122,7 @@ Page {
         NeroshopComponents.TabBar {
             id: tabBar
             Layout.alignment: Qt.AlignHCenter
-            model: ["Transactions", "Send", "Receive"/*, "Change"*/]
+            model: [qsTr("Transactions"), qsTr("Send"), qsTr("Receive")/*, "Change"*/]
             color0: NeroshopComponents.Style.moneroOrangeColor
             Component.onCompleted: {
                 buttonAt(0).checked = true
@@ -259,7 +259,7 @@ Page {
                                         // Show more button
                                         Text {
                                             anchors.verticalCenter: parent.verticalCenter
-                                            text: txDetailsRect.visible ? qsTr(FontAwesome.chevronUp) : qsTr(FontAwesome.chevronDown)
+                                            text: txDetailsRect.visible ? FontAwesome.chevronUp : FontAwesome.chevronDown
                                             color: balanceTxColumn.textColor
                                             font.bold: true
                                             font.family: FontAwesome.fontFamily
@@ -412,7 +412,7 @@ Page {
                                     rightPadding: 15 + allButton.width
                                     Button {
                                         id: allButton
-                                        text: qsTr("\uf534")
+                                        text: "\uf534"
                                         anchors.right: parent.right
                                         anchors.rightMargin: 10
                                         anchors.verticalCenter: parent.verticalCenter
@@ -443,7 +443,7 @@ Page {
                                     id: removeRecipientButton
                                     width: 20; height: 20
                                     anchors.verticalCenter: amountField.verticalCenter
-                                    text: qsTr(FontAwesome.xmark)
+                                    text: FontAwesome.xmark
                                     hoverEnabled: true
                                     visible: (recipientRepeater.count > 1)
                                     
@@ -539,7 +539,7 @@ Page {
                     y: mainWindow.y + (mainWindow.height - this.height) / 2
                     title: qsTr("Send")
                     text: qsTr("Please enter your wallet password")
-                    buttonModel: ["Cancel", "OK"]
+                    buttonModel: [qsTr("Cancel"), qsTr("OK")]
                     editModel: 2//1
                     buttonRow.state: "centered"; buttonRow.width: editColumn.width
                     editColumn.anchors.topMargin: 0

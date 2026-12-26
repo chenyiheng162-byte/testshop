@@ -55,10 +55,10 @@ Item {
             visible: toastType !== NeroshopComponents.Toast.ToastType.Normal
             text: {
                 switch (toastType) {
-                    case NeroshopComponents.Toast.ToastType.Err: return qsTr("\uf057")  // 'times-circle'
-                    case NeroshopComponents.Toast.ToastType.Warn: return qsTr("\uf071") // 'exclamation-triangle'
-                    case NeroshopComponents.Toast.ToastType.Success: return qsTr("\uf058") // 'check-circle'
-                    case NeroshopComponents.Toast.ToastType.Info: return qsTr("\uf05a") // 'info-circle'
+                    case NeroshopComponents.Toast.ToastType.Err: return "\uf057"  // 'times-circle'
+                    case NeroshopComponents.Toast.ToastType.Warn: return "\uf071" // 'exclamation-triangle'
+                    case NeroshopComponents.Toast.ToastType.Success: return "\uf058" // 'check-circle'
+                    case NeroshopComponents.Toast.ToastType.Info: return "\uf05a" // 'info-circle'
                     default: return ""
                 }
             }

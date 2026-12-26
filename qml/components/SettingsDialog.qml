@@ -57,6 +57,18 @@ Popup {
     // Listing properties
     property int lastUsedListingSorting: 0
     
+    readonly property var expirationLabels: ({
+        "Never": qsTr("Never"),
+        "30 days": qsTr("30 days"),
+        "3 months": qsTr("3 months"),
+        "6 months": qsTr("6 months"),
+        "1 year": qsTr("1 year"),
+        "2 years": qsTr("2 years"),
+        "3 years": qsTr("3 years"),
+        "4 years": qsTr("4 years"),
+        "5 years": qsTr("5 years")
+    })
+
     function resetScrollBar() {
         scrollView.ScrollBar.vertical.position = 0.0
     }
@@ -205,7 +217,7 @@ Popup {
             }
             
             Label {
-                text: "Settings"
+                text: qsTr("Settings")
                 color: "#ffffff"
                 font.bold: true
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -220,7 +232,7 @@ Popup {
                 anchors.verticalCenter: titleBar.verticalCenter
                 anchors.right: titleBar.right
                 anchors.rightMargin: 10
-                text: qsTr(FontAwesome.xmark)
+                text: FontAwesome.xmark
                 contentItem: Text {  
                     text: closeButton.text
                     color: "#ffffff"
@@ -419,10 +431,14 @@ Popup {
                             anchors.right: parent.right//Layout.alignment: Qt.AlignRight; Layout.rightMargin: 0
                             width: settingsStack.comboBoxWidth
                             currentIndex: model.indexOf(Settings.getString("theme"))//Component.onCompleted: currentIndex = model.indexOf(NeroshopComponents.Style.themeName) // Set the initial currentIndex to the index in the array containing themeName string
-                            displayText: currentText
                             property string lastUsedDarkTheme: Settings.getBool("dark_theme") ? Settings.getString("theme") : "DefaultDark"
                             property string lastUsedLightTheme: !Settings.getBool("dark_theme") ? Settings.getString("theme") : "DefaultLight"
                             model: ["DefaultDark", "DefaultLight", "PurpleDust"]
+                            labels: ({
+                                "DefaultDark": qsTr("DefaultDark"),
+                                "DefaultLight": qsTr("DefaultLight"),
+                                "PurpleDust": qsTr("PurpleDust")
+                            })
                             onActivated: {
                                 if(currentText == "PurpleDust") {
                                     NeroshopComponents.Style.darkTheme = true
@@ -647,6 +663,11 @@ Popup {
                             anchors.right: parent.right//; anchors.rightMargin: 0
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: ["All balances", "Locked balance only", "Unlocked balance only"]
+                            labels: ({
+                                "All balances": qsTr("All balances"),
+                                "Locked balance only": qsTr("Locked balance only"),
+                                "Unlocked balance only": qsTr("Unlocked balance only")
+                            })
                             currentIndex: model.indexOf(Settings.getString("monero/wallet/balance_display"))
                             onCurrentTextChanged: settingsDialog.save()
                             color: "#f2f2f2"
@@ -782,6 +803,10 @@ Popup {
                             anchors.right: parent.right
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: ["Grid view", "List view"]
+                            labels: ({
+                                "Grid view": qsTr("Grid view"),
+                                "List view": qsTr("List view")
+                            })
                             currentIndex: model.indexOf(Settings.getString("catalog/catalog_view"))
                             onCurrentTextChanged: settingsDialog.save()
                             color: "#f2f2f2"
@@ -823,6 +848,11 @@ Popup {
                             anchors.right: parent.right
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: ["All prices", "Fiat price only", "Monero price only"]
+                            labels: ({
+                                "All prices": qsTr("All prices"),
+                                "Fiat price only": qsTr("Fiat price only"),
+                                "Monero price only": qsTr("Monero price only")
+                            })
                             currentIndex: model.indexOf(Settings.getString("catalog/price_display"))
                             onCurrentTextChanged: settingsDialog.save()
                             color: "#f2f2f2"
@@ -1066,7 +1096,7 @@ Item {
                         Layout.preferredWidth: 50
                         Layout.preferredHeight: 50
                         Layout.fillWidth: true
-                        text: qsTr("+")
+                        text: "+"
                         background: Rectangle {
                             color: parent.hovered ? "#698b22" : "#506a1a"
                             radius: 5
@@ -1147,7 +1177,7 @@ Item {
                         }
                         onClicked: {
                             if(!remoteNodeConnectButton.enabled) return;
-                            if(!Wallet.isOpened()) {messageBox.text="Wallet must be opened first before connecting to a node";messageBox.open();return;}
+                            if(!Wallet.isOpened()) {messageBox.text=qsTr("Wallet must be opened first before connecting to a node");messageBox.open();return;}
                             let remote_node = (moneroNodeIPField.length > 0) ? (moneroNodePortField.length > 0 ? (moneroNodeIPField.text + ":" + moneroNodePortField.text) : (moneroNodeIPField.text + ":" + moneroNodePortField.placeholderText)) : moneroRemoteNodeList.selectedNode.replace(/^(https?:|)\/\//, '')//console.log("remote_node", remote_node)
                             let remote_node_ip = remote_node.split(":")[0]
                             let remote_node_port = remote_node.split(":")[1]
@@ -1203,7 +1233,7 @@ Item {
                     Layout.alignment: Qt.AlignHCenter
                     Layout.preferredWidth: 500//Layout.fillWidth: true
                     Layout.preferredHeight: 50
-                    placeholderText: qsTr((isWindows) ? "monerod.exe" : "monerod"); placeholderTextColor: (NeroshopComponents.Style.darkTheme) ? "#a9a9a9" : "#696969"
+                    placeholderText: isWindows ? "monerod.exe" : "monerod"; placeholderTextColor: (NeroshopComponents.Style.darkTheme) ? "#a9a9a9" : "#696969"
                     color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                     selectByMouse: true
                     text: Settings.getString("monero/daemon/executable")////moneroDaemonFileDialog.file
@@ -1246,7 +1276,7 @@ Item {
                     Layout.preferredWidth: 500
                     Layout.preferredHeight: 50
                     property string defaultMoneroDataDirFolder: (isWindows) ? StandardPaths.writableLocation(StandardPaths.AppDataLocation) + "/bitmonero" : StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/.bitmonero" // C:/ProgramData/bitmonero (Windows) or ~/.bitmonero (Linux and Mac OS X)
-                    placeholderText: qsTr(Backend.urlToLocalFile(defaultMoneroDataDirFolder)); placeholderTextColor: (NeroshopComponents.Style.darkTheme) ? "#a9a9a9" : "#696969"
+                    placeholderText: Backend.urlToLocalFile(defaultMoneroDataDirFolder); placeholderTextColor: (NeroshopComponents.Style.darkTheme) ? "#a9a9a9" : "#696969"
                     color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                     selectByMouse: true
                     readOnly: true
@@ -1289,7 +1319,7 @@ Item {
                         id: moneroDaemonIPField
                         Layout.preferredWidth: (moneroDaemonPortField.width * 3) - parent.spacing // Default row spacing is 5 so the width is reduced by 5
                         Layout.preferredHeight: 50
-                        placeholderText: qsTr((confirmExternalBindSwitch.checked) ? "0.0.0.0" : "localhost"); placeholderTextColor: (NeroshopComponents.Style.darkTheme) ? "#a9a9a9" : "#696969"
+                        placeholderText: confirmExternalBindSwitch.checked ? "0.0.0.0" : "localhost"; placeholderTextColor: (NeroshopComponents.Style.darkTheme) ? "#a9a9a9" : "#696969"
                         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         selectByMouse: true
                         readOnly: localNodeButton.checked
@@ -1437,8 +1467,8 @@ Item {
                             verticalAlignment: Text.AlignVCenter
                         }
                         onClicked: {
-                            if(Backend.isWalletDaemonRunning()) { messageBox.text = "monerod is already running in the background"; messageBox.open(); return; }
-                            if(monerodPathField.text.length < 1) {messageBox.text="monerod not found. Please set the path to monerod or use a remote node instead";messageBox.open();return;}
+                            if(Backend.isWalletDaemonRunning()) { messageBox.text = qsTr("monerod is already running in the background"); messageBox.open(); return; }
+                            if(monerodPathField.text.length < 1) {messageBox.text=qsTr("monerod not found. Please set the path to monerod or use a remote node instead");messageBox.open();return;}
                             Wallet.daemonExecute(monerodPathField.text, confirmExternalBindSwitch.checked, restrictedRpcSwitch.checked, settingsDialog.moneroDataDir,
                                 Wallet.getNetworkTypeString(), 0); // 0 = placeholder restore_height
                            // Connect to local node
@@ -1471,7 +1501,7 @@ Item {
                         onClicked: {
                             //localNodeConnectButton.disabled = (!Backend.isWalletDaemonRunning() || !Wallet.isOpened()) // doesn't work :(
                             if(!localNodeConnectButton.enabled) return; // button is disabled, exit function
-                            if(!Wallet.opened) {messageBox.text="Wallet must be opened first before connecting to a node";messageBox.open();return;} // make sure wallet is opened beforehand
+                            if(!Wallet.opened) {messageBox.text=qsTr("Wallet must be opened first before connecting to a node");messageBox.open();return;} // make sure wallet is opened beforehand
                             if(Wallet.isDaemonSynced()) return; // local node is already synced so there's no need to connect to it again
                             ////if(!Backend.isWalletDaemonRunning()) {messageBox.text="monerod must be launched first before connecting to it";messageBox.open();return;}
                             Wallet.daemonConnect()//(moneroDaemonRpcLoginUser.text, moneroDaemonRpcLoginPwd.text)     
@@ -1516,7 +1546,7 @@ Item {
         fileMode: FileDialog.OpenFile
         currentFile: monerodPathField.text // currentFile is deprecated since Qt 6.3. Use selectedFile instead
         folder: (isWindows) ? StandardPaths.writableLocation(StandardPaths.DocumentsLocation) + "/neroshop" : StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/neroshop"
-        nameFilters: ["Executable files (*.exe *.AppImage *)"]
+        nameFilters: [qsTr("Executable files") + " (*.exe *.AppImage *)"]
         onAccepted: {
             monerodPathField.text = Backend.urlToLocalFile(moneroDaemonFileDialog.file)
             settingsDialog.monerodPath = Backend.urlToLocalFile(moneroDaemonFileDialog.file)
@@ -1545,13 +1575,13 @@ Item {
                         width: parent.width
                         spacing: 3
                         Text {
-                            text: (networkMonitor.networkStatus == null) ? "My address" : qsTr("My %1 address").arg((networkMonitor.networkStatus.hasOwnProperty("network_type") ? networkMonitor.networkStatus.network_type : ""))
+                            text: (networkMonitor.networkStatus == null) ? qsTr("My address") : qsTr("My %1 address").arg((networkMonitor.networkStatus.hasOwnProperty("network_type") ? networkMonitor.networkStatus.network_type : ""))
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                             font.bold: true
                         }
                         TextField {
                             width: parent.width
-                            text: qsTr((networkMonitor.networkStatus == null) ? "" : (networkMonitor.networkStatus.hasOwnProperty("host") ? networkMonitor.fullAddress : ""))
+                            text: (networkMonitor.networkStatus == null) ? "" : (networkMonitor.networkStatus.hasOwnProperty("host") ? networkMonitor.fullAddress : "")
                             font.pointSize: 10
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                             selectByMouse: true
@@ -1650,7 +1680,7 @@ Item {
                             elide: Text.ElideRight
                         }
                         Text {
-                            text: qsTr(FontAwesome.questionCircle)
+                            text: FontAwesome.questionCircle
                             color: "#708090"
                             font.bold: true
                             font.family: FontAwesome.fontFamily
@@ -1689,6 +1719,9 @@ Item {
                                 anchors.right: parent.right
                                 width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                                 model: ["None", "Tor"]
+                                labels: ({
+                                    "None": qsTr("None")
+                                })
                                 currentIndex: model.indexOf("None")//model.indexOf(Settings.getString("proxy/type"))
                                 Component.onCompleted: {
                                     // Wait and see if external tor is ready to be used
@@ -1704,7 +1737,7 @@ Item {
                                     function onTorReady() {
                                         ProxyManager.useTorProxy();
                                         proxyBox.currentIndex = proxyBox.model.indexOf("Tor")
-                                        toast.showNotification("Tor is ready")
+                                        toast.showNotification(qsTr("Tor is ready"))
                                     }
                                 }
                                 onActivated: {
@@ -1713,7 +1746,7 @@ Item {
                                         ProxyManager.useDefaultProxy()
 
                                         if(!ProxyManager.isTorEnabled()) {
-                                            toast.showNotification("Tor disabled")
+                                            toast.showNotification(qsTr("Tor disabled"))
                                         }
                                     }
                                     if(currentText == "Tor") {
@@ -1725,7 +1758,7 @@ Item {
                                         }
 
                                         if(ProxyManager.isTorEnabled()) {
-                                            toast.showNotification("Tor enabled")
+                                            toast.showNotification(qsTr("Tor enabled"))
                                         }
                                     }
                                 }
@@ -1803,6 +1836,7 @@ Item {
 
                             NeroshopComponents.ComboBox {
                                 id: userExpBox
+                                labels: settingsDialog.expirationLabels
                                 anchors.right: parent.right//; anchors.rightMargin: 0
                                 width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                                 model: ["Never"]
@@ -1824,6 +1858,7 @@ Item {
 
                             NeroshopComponents.ComboBox {
                                 id: listingExpBox
+                                labels: settingsDialog.expirationLabels
                                 anchors.right: parent.right
                                 width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                                 model: ["Never", "30 days", "3 months", "6 months", 
@@ -1846,6 +1881,7 @@ Item {
 
                             NeroshopComponents.ComboBox {
                                 id: productRatingExpBox
+                                labels: settingsDialog.expirationLabels
                                 anchors.right: parent.right
                                 width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                                 model: ["Never", "2 years", "3 years", "4 years", "5 years"]
@@ -1868,6 +1904,7 @@ Item {
 
                             NeroshopComponents.ComboBox {
                                 id: sellerRatingExpBox
+                                labels: settingsDialog.expirationLabels
                                 anchors.right: parent.right
                                 width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                                 model: ["Never"]
@@ -1889,6 +1926,7 @@ Item {
 
                             NeroshopComponents.ComboBox {
                                 id: orderExpBox
+                                labels: settingsDialog.expirationLabels
                                 anchors.right: parent.right
                                 width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                                 model: ["2 years", "3 years", "4 years", "5 years"]
@@ -1911,6 +1949,7 @@ Item {
 
                             NeroshopComponents.ComboBox {
                                 id: messageExpBox
+                                labels: settingsDialog.expirationLabels
                                 anchors.right: parent.right
                                 width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                                 model: ["30 days", "3 months", "6 months", "1 year"]

@@ -21,7 +21,7 @@ Page {
         anchors.top: parent.top
         anchors.topMargin: 20
         anchors.horizontalCenter: parent.horizontalCenter
-        model: ["Overview", "Inventory", "Customers"]
+        model: [qsTr("Overview"), qsTr("Inventory"), qsTr("Customers")]
         Component.onCompleted: {
             buttonAt(0).checked = true //TODO: make "Inventory" default tab for quicker access to listing products
         }
@@ -105,7 +105,7 @@ Page {
                                     }
                     
                                     Text {
-                                        text: "Products"
+                                        text: qsTr("Products")
                                         //font.bold: true
                                         color: stats.textColor
                                         anchors.left: parent.children[0].left
@@ -158,7 +158,7 @@ Page {
                                     }
                     
                                     Text {
-                                        text: "Sales"
+                                        text: qsTr("Sales")
                                         //font.bold: true
                                         color: stats.textColor
                                         anchors.left: parent.children[0].left
@@ -211,7 +211,7 @@ Page {
                                     }
                     
                                     Text {
-                                        text: "Reputation"
+                                        text: qsTr("Reputation")
                                         //font.bold: true
                                         color: stats.textColor
                                         anchors.left: parent.children[0].left
@@ -362,7 +362,7 @@ Page {
                                 rightPadding: 25 + searchIcon.width
                                 Text {
                                     id: searchIcon
-                                    text: qsTr("\uf002")
+                                    text: "\uf002"
                                     color: hovered ? "#7c6da6" : "#989999"
                                     font.bold: true
                                     font.family: FontAwesome.fontFamily
@@ -420,7 +420,7 @@ Page {
                         y: mainWindow.y + (mainWindow.height - this.height) / 2
                         title: qsTr("Remove items")
                         text: qsTr("Are you sure you want to permanently remove the selected item(s)?")
-                        buttonModel: ["No", "Yes"]
+                        buttonModel: [qsTr("No"), qsTr("Yes")]
                         buttonRow.state: "centered"; buttonRow.width: 300 // buttons should fill the row width
                         Component.onCompleted: {
                             buttonAt(0).onClickedCallback = function() { close() }

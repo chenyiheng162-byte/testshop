@@ -15,15 +15,22 @@ ComboBox {
     property string textColor: control.pressed ? "#101010" : "#383838"//"#17a81a" : "#21be2b"
     //property string ?Color: ""
     property bool indicatorDoNotPassBorder: false//(control.background.border.width == 0) ? false : true // This conditional statement makes no difference as it always defaults to true
+    // The model, currentText and find() always use the original values.
+    // Labels can change on retranslate() without activating a new selection.
+    property var labels: ({})
+    function labelFor(value) {
+        return labels && typeof labels[value] === "string" ? labels[value] : value
+    }
+    displayText: labelFor(currentText)
     implicitWidth: 150
     implicitHeight: 40
 
     delegate: ItemDelegate {
         width: control.width
         contentItem: Text {
-            text: control.textRole
+            text: control.labelFor(control.textRole
                 ? (Array.isArray(control.model) ? modelData[control.textRole] : model[control.textRole])
-                : modelData
+                : modelData)
             color: "#101010"//"#21be2b"
             font: control.font
             elide: Text.ElideRight
@@ -69,7 +76,7 @@ ComboBox {
         Text {
             anchors.centerIn: parent
             anchors.leftMargin: parent.children[0].anchors.leftMargin
-            text: qsTr("\uf078")
+            text: "\uf078"
             color: control.pressed ? "#d3d3d3" : "#ffffff"
             font.bold: true
             font.family: FontAwesome.fontFamily

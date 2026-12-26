@@ -65,7 +65,7 @@ Page {
             }
             
             if(settingsDialog.monerodPath.length < 1) { // Will not show when redirecting to HomePage
-                messageBox.text = "You've selected Local node, but the path to monerod has not been specified"
+                messageBox.text = qsTr("You've selected Local node, but the path to monerod has not been specified")
                 messageBox.open()
                 return; // exit function and do not proceed any further
             }
@@ -96,15 +96,17 @@ Page {
     function generateWalletKeys() {
         // Convert folder url to string
         let folder = Backend.urlToLocalFile(walletFolderDialog.folder);////let folder = (isWindows) ? walletFolderDialog.folder.toString().replace("file:///", "") : walletFolderDialog.folder.toString().replace("file://", "")
+        // Keep the default file name independent of the selected UI language.
+        const walletPath = folder + "/" + (walletNameField.text || walletNameField.defaultName)
         // Check whether wallet file exists
-        if(Wallet.fileExists((walletNameField.text) ? qsTr(folder + "/%1").arg(walletNameField.text) : qsTr(folder + "/%1").arg(walletNameField.placeholderText))) {
+        if(Wallet.fileExists(walletPath)) {
             walletMessageArea.text = qsTr("A wallet file with the same name already exists")
             walletMessageArea.messageCode = 1
             return; // exit function and do not proceed any further
         }        
         // In case password does not fit the regex requirements
         if(!walletPasswordField.acceptableInput) {
-            walletMessageArea.text = "Wallet password is too short (minimum length: 8)"
+            walletMessageArea.text = qsTr("Wallet password is too short (minimum length: 8)")
             walletMessageArea.messageCode = 1
             return;
         }
@@ -117,7 +119,7 @@ Page {
         // Close (destroy) the current monero_wallet first before re-creating a new monero_wallet (In case user decides to re-generate wallet keys)
         if(Wallet.isOpened()) Wallet.close();
         // Generate wallet
-        Wallet.createRandomWallet(walletPasswordField.text, walletPasswordConfirmField.text, (walletNameField.text) ? qsTr(folder + "/%1").arg(walletNameField.text) : qsTr(folder + "/%1").arg(walletNameField.placeholderText))
+        Wallet.createRandomWallet(walletPasswordField.text, walletPasswordConfirmField.text, walletPath)
         // Exit function if wallet fails to generate
         if(!Wallet.isOpened()) return;
         // Increase the number of times a wallet has been generated this session (not necessary)
@@ -125,7 +127,7 @@ Page {
         // Display seed phrase in Repeater model
         walletSeedRepeater.model = Wallet.getSeedList()
         // Show wallet-related message(s)
-        walletMessageArea.text = qsTr("\"%1\" has been created successfully.").arg((walletNameField.text) ? qsTr(folder + "/%1.keys").arg(walletNameField.text) : qsTr(folder + "/%1.keys").arg(walletNameField.placeholderText))
+        walletMessageArea.text = qsTr("\"%1\" has been created successfully.").arg(walletPath + ".keys")
         walletMessageArea.messageCode = 0
         seedMessageArea.text = qsTr("These %1 words are the key to your account. Please store them safely before proceeding to the registration page.").arg(walletSeedRepeater.count)
         seedMessageArea.messageCode = 0//2
@@ -148,12 +150,12 @@ Page {
             avatar = Backend.uploadImageToObject(Backend.urlToLocalFile(avatarImage.source), 0)
             if(Object.keys(avatar).length === 0) { return }
             if(!Backend.isSupportedImageDimension(avatar.width, avatar.height)) {
-                messageBox.text = "Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600"
+                messageBox.text = qsTr("Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600")
                 messageBox.open()
                 return; // exit function
             }
             if(!Backend.isSupportedImageSizeBytes(avatar.size)) {
-                messageBox.text = "Image size must not exceed 2 MB"
+                messageBox.text = qsTr("Image size must not exceed 2 MB")
                 messageBox.open()
                 return; // exit function
             }
@@ -172,7 +174,7 @@ Page {
         }
         /*// Save lastOpenedWallet - no need for this during registration
         let folder = Backend.urlToLocalFile(walletFolderDialog.folder);
-        settingsDialog.lastOpenedWallet = (walletNameField.text) ? qsTr(folder + "/%1.keys").arg(walletNameField.text) : qsTr(folder + "/%1.keys").arg(walletNameField.placeholderText)
+        settingsDialog.lastOpenedWallet = folder + "/" + (walletNameField.text || walletNameField.defaultName) + ".keys"
         settingsDialog.save()*/
         // Switch to HomePage
         pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)//stack.push(home_page)
@@ -189,7 +191,7 @@ Page {
         fileMode: FileDialog.OpenFile
         currentFile: walletFileField.text // currentFile is deprecated since Qt 6.3. Use selectedFile instead
         folder: (isWindows) ? StandardPaths.writableLocation(StandardPaths.DocumentsLocation) + "/neroshop/wallet" : StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/neroshop/wallet"//StandardPaths.writableLocation(StandardPaths.AppDataLocation) // refer to https://doc.qt.io/qt-5/qstandardpaths.html#StandardLocation-enum
-        nameFilters: ["Wallet files (*.keys)"]
+        nameFilters: [qsTr("Wallet files") + " (*.keys)"]
         ////options: FileDialog.ReadOnly // will not allow you to create folders while file dialog is opened
         onAccepted: {
             walletFileField.text = Backend.urlToLocalFile(walletFileDialog.file)
@@ -237,13 +239,13 @@ Page {
                     onClicked: {
                         console.log("Selected", button.text, "button")
                         button.checked = true
-                        if(button.text == restoreFromFileButton.text) {
+                        if(button === restoreFromFileButton) {
                             walletRestoreStack.currentIndex = 0
                             if(walletFileField.text.length > 0) {
                                 walletPasswordRestoreField.forceActiveFocus()
                             }
                         }
-                        if(button.text == restoreFromSeedButton.text) {
+                        if(button === restoreFromSeedButton) {
                             walletRestoreStack.currentIndex = 1
                             if(seedInput.text.length > 0) {
                                 walletRestoreHeightField.forceActiveFocus()
@@ -251,10 +253,10 @@ Page {
                                 seedInput.forceActiveFocus()
                             }
                         }
-                        if(button.text == restoreFromKeysButton.text) {
+                        if(button === restoreFromKeysButton) {
                             walletRestoreStack.currentIndex = 2
                         }
-                        if(button.text == restoreFromHWButton.text) {
+                        if(button === restoreFromHWButton) {
                             walletRestoreStack.currentIndex = 3
                         }                                                                        
                     }
@@ -735,7 +737,7 @@ Page {
                 anchors.left: parent.left
                 anchors.leftMargin: 20
                 implicitWidth: 60; height: implicitWidth
-                text: qsTr(FontAwesome.angleLeft)
+                text: FontAwesome.angleLeft
                 hoverEnabled: true
                 visible: (walletSeedRepeater.model == null)
             
@@ -767,7 +769,7 @@ Page {
                 anchors.right: parent.right
                 anchors.rightMargin: 20
                 implicitWidth: 60; height: implicitWidth
-                text: qsTr(FontAwesome.angleRight)
+                text: FontAwesome.angleRight
                 hoverEnabled: true
                 visible: (walletSeedRepeater.model != null)
             
@@ -870,7 +872,8 @@ Page {
                                         id: walletNameField
                                         width: parent.parent.width//500
                                         height: 50
-                                        placeholderText: qsTr("wallet"); placeholderTextColor: (NeroshopComponents.Style.darkTheme) ? "#a9a9a9" : "#696969"
+                                        readonly property string defaultName: "wallet"
+                                        placeholderText: qsTr("Default: %1").arg(defaultName); placeholderTextColor: (NeroshopComponents.Style.darkTheme) ? "#a9a9a9" : "#696969"
                                         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000" // textColor
                                         selectByMouse: true
                                         maximumLength: 255
@@ -972,7 +975,7 @@ Page {
                                             anchors.right: parent.right
                                             anchors.rightMargin: 15
                                             anchors.verticalCenter: parent.verticalCenter                        
-                                            text: (walletPasswordConfirmField.text != walletPasswordField.text) ? qsTr(FontAwesome.xmark) : qsTr(FontAwesome.check)
+                                            text: (walletPasswordConfirmField.text != walletPasswordField.text) ? FontAwesome.xmark : FontAwesome.check
                                             visible: (walletPasswordConfirmField.length > 0)
                                             font.bold: true
                                             font.family: FontAwesome.fontFamily
@@ -1001,7 +1004,7 @@ Page {
                                     TextField {
                                         id: walletPathField
                                         width: parent.parent.width; height: 50
-                                        text: walletFolderDialog.folder////(walletNameField.text) ? qsTr(walletFolderDialog.folder + "/%1.keys").arg(walletNameField.text) : qsTr(walletFolderDialog.folder + "/%1.keys").arg(walletNameField.placeholderText)
+                                        text: walletFolderDialog.folder
                                         color: "#000000"//(NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000" // textColor                
                                         selectByMouse: true
                                         readOnly: true
@@ -1118,7 +1121,7 @@ Page {
                                     anchors.left: parent.left
                                     anchors.leftMargin: 15
                                     anchors.verticalCenter: parent.verticalCenter                         
-                                    text: (parent.messageCode == 1) ? qsTr(FontAwesome.triangleExclamation) : qsTr(FontAwesome.circleInfo)
+                                    text: (parent.messageCode == 1) ? FontAwesome.triangleExclamation : FontAwesome.circleInfo
                                     color: (parent.messageCode == 1) ? "#b22222" : "#2196f3"
                                     font.bold: true
                                     font.family: FontAwesome.fontFamily
@@ -1154,7 +1157,7 @@ Page {
                                 readOnly: true
                                 verticalAlignment: TextEdit.AlignVCenter // align the text within the center of TextArea item's height
                                 wrapMode: TextEdit.Wrap // move text to newline if it reaches the width of the TextArea
-                                text: qsTr("")
+                                text: ""
                                 //font.bold: true
                                 color: (messageCode == 1) ? "#b22222" : ((NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#404040")// text color
                                 property int messageCode: 0 //0 = info; 1 = warning or error
@@ -1169,7 +1172,7 @@ Page {
                                     anchors.left: parent.left
                                     anchors.leftMargin: 15
                                     anchors.verticalCenter: parent.verticalCenter                         
-                                    text: (parent.messageCode == 1) ? qsTr(FontAwesome.triangleExclamation) : qsTr(FontAwesome.circleInfo)//(parent.messageCode == 2) ? qsTr(FontAwesome.seedling) : ((parent.messageCode == 1) ? qsTr(FontAwesome.triangleExclamation) : qsTr(FontAwesome.circleInfo))
+                                    text: (parent.messageCode == 1) ? FontAwesome.triangleExclamation : FontAwesome.circleInfo//(parent.messageCode == 2) ? FontAwesome.seedling : ((parent.messageCode == 1) ? FontAwesome.triangleExclamation : FontAwesome.circleInfo)
                                     color: (parent.messageCode == 1) ? "#b22222" : "#2196f3"//(parent.messageCode == 2) ? "#228b22" : ((parent.messageCode == 1) ? "#b22222" : "#2196f3")
                                     font.bold: true
                                     font.family: FontAwesome.fontFamily
@@ -1258,7 +1261,7 @@ Page {
                 anchors.left: parent.left
                 anchors.leftMargin: 20
                 implicitWidth: 60; height: implicitWidth
-                text: qsTr(FontAwesome.angleLeft)
+                text: FontAwesome.angleLeft
                 hoverEnabled: true
             
                 background: Rectangle {
@@ -1323,7 +1326,7 @@ Page {
                         id: avatarImageFileDialog
                         fileMode: FileDialog.OpenFile
                         folder: (isWindows) ? StandardPaths.writableLocation(StandardPaths.DocumentsLocation) + "/neroshop" : StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/neroshop"//StandardPaths.writableLocation(StandardPaths.AppDataLocation) // refer to https://doc.qt.io/qt-5/qstandardpaths.html#StandardLocation-enum
-                        nameFilters: ["Image files (*.bmp *.gif *.jpeg *.jpg *.png *.tif *.tiff *.svg)"]
+                        nameFilters: [qsTr("Image files") + " (*.bmp *.gif *.jpeg *.jpg *.png *.tif *.tiff *.svg)"]
                         onAccepted: avatarImage.source = currentFile
                     }
                     // Position the close button
@@ -1334,7 +1337,7 @@ Page {
                         anchors.margins: 8
                          
                         width: 20; height: 20//32
-                        text: qsTr(FontAwesome.xmark)
+                        text: FontAwesome.xmark
                         hoverEnabled: true
                         visible: (avatarImage.status === Image.Ready)
                             

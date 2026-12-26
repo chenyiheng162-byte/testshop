@@ -36,6 +36,11 @@ Popup {
     property alias optionCombo: optionCombo
     
     property var variantModel: []
+    readonly property var optionLabels: ({
+        "Color": qsTr("Color"),
+        "Size": qsTr("Size"),
+        "Material": qsTr("Material")
+    })
     
     function buildVariantsForCpp() {
         let variantsList = []
@@ -113,9 +118,10 @@ Popup {
                 width: 120
                 property string fixedOption: ""
                 model: ["Color", "Size", "Material"]
+                displayText: variantPopup.optionLabels[currentText] || currentText
                 currentIndex: 0
                 delegate: ItemDelegate {
-                    text: modelData
+                    text: variantPopup.optionLabels[modelData] || modelData
 
                     // Enable only if either no fixedOption is set,
                     // or this option matches the fixedOption
@@ -134,7 +140,7 @@ Popup {
 
             TextField {
                 id: valuesField
-                placeholderText: "Enter values, separated by commas"
+                placeholderText: qsTr("Enter values, separated by commas")
                 Layout.fillWidth: true
                 selectByMouse: true
             }
@@ -146,9 +152,10 @@ Popup {
                 enabled: optionCombo.currentText !== this.currentText // disables the whole combobox (greyed out and non-interactive)
                 property string fixedOption: ""
                 model: ["", "Size"]
+                displayText: variantPopup.optionLabels[currentText] || currentText
                 currentIndex: 0 // default to blank (no option)
                 delegate: ItemDelegate {
-                    text: modelData.length === 0 ? "(No Option)" : modelData
+                    text: modelData.length === 0 ? qsTr("(No Option)") : variantPopup.optionLabels[modelData]
                     enabled: ((optionCombo2.fixedOption === "") || (modelData === optionCombo2.fixedOption)) && (modelData !== optionCombo.currentText) // disable if same as optionCombo selection
                 }
                 onActivated: {
@@ -160,14 +167,14 @@ Popup {
 
             TextField {
                 id: valuesField2
-                placeholderText: "Enter values, separated by commas"
+                placeholderText: qsTr("Enter values, separated by commas")
                 Layout.fillWidth: true
                 selectByMouse: true
                 readOnly: (optionCombo.currentText === optionCombo2.currentText) || (optionCombo2.currentText === "" && optionCombo2.currentIndex === 0)
             }
 
             Button {
-                text: "Add Variants"
+                text: qsTr("Add Variants")
                 onClicked: {
                     let initialLength = variantModel.length;
                     
@@ -238,15 +245,15 @@ Popup {
                 color: "#e0e0e0"
                 z: -1 // put behind the labels
                 
-                Label { id: optionHeader;    text: "Option";       x: 0;   width: 100; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
-                Label { id: valueHeader;     text: "Value";        x: 100; width: 120; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
-                Label { id: conditionHeader; text: "Condition";    x: 220; width: 120; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
-                Label { id: weightHeader;    text: "Weight";       x: 340; width: 80;  font.bold: true; anchors.verticalCenter: parent.verticalCenter }
-                Label { id: priceHeader;     text: "Price";        x: 420; width: 120; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
-                Label { id: qtyHeader;       text: "Quantity";     x: 540; width: 80;  font.bold: true; anchors.verticalCenter: parent.verticalCenter }
-                Label { id: prodCodeHeader;  text: "Product Code"; x: 620; width: 120; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
-                Label { id: imageIdHeader;   text: "Image Index";  x: 740; width: 90;  font.bold: true; anchors.verticalCenter: parent.verticalCenter }
-                Label { id: actionsHeader;   text: "Actions";      x: 830; width: 80;  font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+                Label { id: optionHeader;    text: qsTr("Option");       x: 0;   width: 100; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+                Label { id: valueHeader;     text: qsTr("Value");        x: 100; width: 120; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+                Label { id: conditionHeader; text: qsTr("Condition");    x: 220; width: 120; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+                Label { id: weightHeader;    text: qsTr("Weight");       x: 340; width: 80;  font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+                Label { id: priceHeader;     text: qsTr("Price");        x: 420; width: 120; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+                Label { id: qtyHeader;       text: qsTr("Quantity");     x: 540; width: 80;  font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+                Label { id: prodCodeHeader;  text: qsTr("Product Code"); x: 620; width: 120; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+                Label { id: imageIdHeader;   text: qsTr("Image Index");  x: 740; width: 90;  font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+                Label { id: actionsHeader;   text: qsTr("Actions");      x: 830; width: 80;  font.bold: true; anchors.verticalCenter: parent.verticalCenter }
             }
         }
 
@@ -268,9 +275,9 @@ Popup {
                     text: {
                         let opts = [];
                         if (modelData.option && modelData.option.length > 0)
-                            opts.push(modelData.option);
+                            opts.push(variantPopup.optionLabels[modelData.option] || modelData.option);
                         if (modelData.option2 && modelData.option2.length > 0)
-                            opts.push(modelData.option2);
+                            opts.push(variantPopup.optionLabels[modelData.option2] || modelData.option2);
                         return opts.join(", ");
                     }////modelData.option
                     x: optionHeader.x
@@ -302,7 +309,7 @@ Popup {
                     text: modelData.condition
                     x: conditionHeader.x
                     width: conditionHeader.width
-                    placeholderText: delegateRoot.popup.baseProductCondition
+                    placeholderText: NeroshopComponents.MarketLabels.conditionLabel(delegateRoot.popup.baseProductCondition)
                     onTextChanged: {
                         delegateRoot.popup.variantModel[index].condition = text
                     }
@@ -371,7 +378,7 @@ Popup {
 
                 // Remove button
                 Button {
-                    text: "Remove"
+                    text: qsTr("Remove")
                     x: actionsHeader.x
                     width: actionsHeader.width//70
                     onClicked: {

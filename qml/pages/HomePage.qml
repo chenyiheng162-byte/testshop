@@ -77,7 +77,7 @@ Page {
             Text {
                 Layout.row: 2
                 Layout.topMargin: 10
-                text: "Categories"
+                text: qsTr("Categories")
                 color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                 font.bold: true
                 font.pointSize: 16
@@ -113,7 +113,7 @@ Page {
                             anchors.topMargin: 10*/
                             visible: parent.hovered
                             height: contentHeight + 20; width: contentWidth + 20
-                            text: qsTr(modelData.name)
+                            text: NeroshopComponents.MarketLabels.categories[modelData.name] || modelData.name
                             pointer.visible: false; delay: 0
                         }
                         Image {
@@ -169,7 +169,7 @@ Page {
                 Column {
                     spacing: 10
                     Text {
-                        text: "Recently added"//"Recent listings"
+                        text: qsTr("Recently added")//"Recent listings"
                         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         font.bold: true
                         font.pointSize: 16

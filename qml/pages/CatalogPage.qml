@@ -139,9 +139,15 @@ Page {
                     Component.onCompleted: {
                         currentIndex = find("Default")
                         font.pointSize = 10
-                        indicator.children[2].text = qsTr(FontAwesome.sort)
+                        indicator.children[2].text = FontAwesome.sort
                     }
-                    displayText: currentText
+                    labels: ({
+                        "Default": qsTr("Default"),
+                        "Most Recent": qsTr("Most Recent"),
+                        "Name - A to Z": qsTr("Name - A to Z"),
+                        "Price - Low to High": qsTr("Price - Low to High"),
+                        "Price - High to Low": qsTr("Price - High to Low")
+                    })
                     indicatorDoNotPassBorder: true
                     onActivated: {
                         if(currentIndex == find("Default")) {

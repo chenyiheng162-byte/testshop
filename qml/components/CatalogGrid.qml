@@ -312,7 +312,7 @@ GridView {
                     Repeater {
                         model: 5
                         delegate: Text {
-                            text: (starsRect.star_ratings_count <= 0) ? qsTr(FontAwesome.star) : ((starsRect.avg_stars > index && starsRect.avg_stars < (index + 1)) ? qsTr(FontAwesome.starHalfStroke) : qsTr(FontAwesome.star)) // not sure?
+                            text: (starsRect.star_ratings_count <= 0) ? FontAwesome.star : ((starsRect.avg_stars > index && starsRect.avg_stars < (index + 1)) ? FontAwesome.starHalfStroke : FontAwesome.star) // not sure?
                             color: ((index + 1) > Math.ceil(starsRect.avg_stars) || (starsRect.star_ratings_count <= 0)) ? "#777" : "#ffb344" // good!
                             font.bold: true
                             font.family: FontAwesome.fontFamily

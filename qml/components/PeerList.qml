@@ -140,7 +140,7 @@ Item {
                     
                     Label {
                         id: peerStatusIcon
-                        text: (typeof modelData !== "object") ? qsTr("\uf1ce") : ((modelData.status == 2) ? qsTr("\uf14a") : qsTr(FontAwesome.squareXmark))
+                        text: (typeof modelData !== "object") ? "\uf1ce" : ((modelData.status == 2) ? "\uf14a" : FontAwesome.squareXmark)
                         color: (typeof modelData !== "object") ? "royalblue" : ((status == 2) ? "#698b22" : "#dd4b4b")
                         font.bold: true
                         font.family: FontAwesome.fontFamily
@@ -164,7 +164,7 @@ Item {
                         NeroshopComponents.Hint {
                             visible: listItem.hovered && parent.isElided()
                             height: contentHeight + 20; width: contentWidth + 20
-                            text: qsTr(peerAddressLabel.text)
+                            text: peerAddressLabel.text
                             pointer.visible: false
                         }
                     }

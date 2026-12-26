@@ -1,6 +1,7 @@
 #include "backend.hpp"
 
 #include <QClipboard>
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -186,7 +187,30 @@ QStringList neroshop::Backend::getCitiesList(const QString& country, const QStri
 //----------------------------------------------------------------
 //----------------------------------------------------------------
 QString neroshop::Backend::getDurationFromNow(const QString& timestamp) const {
-    return QString::fromStdString(neroshop::timestamp::get_duration_from_now(timestamp.toStdString()));
+    // Keep the core duration calculation. Only format its units for display.
+    const QString duration = QString::fromStdString(neroshop::timestamp::get_duration_from_now(timestamp.toStdString()));
+    const QString count = duration.section(' ', 0, 0);
+    if (duration.endsWith(" months")) {
+        const auto months = duration.section(' ', 2, 2);
+        const auto yearsLabel = count == "1" ? QCoreApplication::translate("Gui", "%1 year")
+                                             : QCoreApplication::translate("Gui", "%1 years");
+        const auto monthsLabel = months == "1" ? QCoreApplication::translate("Gui", "%1 month")
+                                               : QCoreApplication::translate("Gui", "%1 months");
+        return QCoreApplication::translate("Gui", "%1, %2").arg(yearsLabel.arg(count), monthsLabel.arg(months));
+    }
+    if (duration.endsWith(" weeks"))
+        return (count == "1" ? QCoreApplication::translate("Gui", "%1 week")
+                             : QCoreApplication::translate("Gui", "%1 weeks")).arg(count);
+    if (duration.endsWith(" days"))
+        return (count == "1" ? QCoreApplication::translate("Gui", "%1 day")
+                             : QCoreApplication::translate("Gui", "%1 days")).arg(count);
+    if (duration.endsWith(" hours"))
+        return (count == "1" ? QCoreApplication::translate("Gui", "%1 hour")
+                             : QCoreApplication::translate("Gui", "%1 hours")).arg(count);
+    if (duration.endsWith(" minutes"))
+        return (count == "1" ? QCoreApplication::translate("Gui", "%1 minute")
+                             : QCoreApplication::translate("Gui", "%1 minutes")).arg(count);
+    return duration;
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
@@ -1296,31 +1320,27 @@ QVariantList neroshop::Backend::validateDisplayName(const QString& display_name)
         std::string default_message = "Invalid username: " + username;
         neroshop::log_error(default_message);
         if (username.length() < NEROSHOP_MIN_USERNAME_LENGTH) {
-            std::string message = std::string("Display name must be at least " + std::to_string(NEROSHOP_MIN_USERNAME_LENGTH) + " characters in length");
-            return { false, QString::fromStdString(message) };
+            return { false, QCoreApplication::translate("Gui", "Display name must be at least %1 characters in length")
+                                .arg(NEROSHOP_MIN_USERNAME_LENGTH) };
         }
         if (username.length() > NEROSHOP_MAX_USERNAME_LENGTH) {
-            std::string message = std::string("Display name cannot exceed " + std::to_string(NEROSHOP_MAX_USERNAME_LENGTH) + " characters in length");
-            return { false, QString::fromStdString(message) };
+            return { false, QCoreApplication::translate("Gui", "Display name cannot exceed %1 characters in length")
+                                .arg(NEROSHOP_MAX_USERNAME_LENGTH) };
         }
         if (std::regex_search(username, std::regex("\\s"))) {
-            std::string message = "Display name cannot contain spaces\n";
-            return { false, QString::fromStdString(message) };
+            return { false, QCoreApplication::translate("Gui", "Display name cannot contain spaces") };
         }
         if (!std::regex_search(username, std::regex("^[a-zA-Z]"))) {
-            std::string message = "Display name must begin with a letter (cannot start with a symbol or number)";
-            return { false, QString::fromStdString(message) };
+            return { false, QCoreApplication::translate("Gui", "Display name must begin with a letter (cannot start with a symbol or number)") };
         }
         if (!std::regex_search(username, std::regex("[a-zA-Z0-9]$"))) {
-            std::string message = "Display name must end with a letter or number (cannot end with a symbol)";
-            return { false, QString::fromStdString(message) };
+            return { false, QCoreApplication::translate("Gui", "Display name must end with a letter or number (cannot end with a symbol)") };
         }
         if (std::regex_search(username, std::regex("[^a-zA-Z0-9._-]"))) {
-            std::string message = "Display name contains invalid symbol(s) (only '.', '_', and '-' are allowed in between the display name)";
-            return { false, QString::fromStdString(message) };
+            return { false, QCoreApplication::translate("Gui", "Display name contains invalid symbol(s) (only '.', '_', and '-' are allowed in between the display name)") };
         }
         
-        return { false, QString::fromStdString(default_message) };
+        return { false, QCoreApplication::translate("Gui", "Invalid username: %1").arg(display_name) };
     }
 
     return { true, "" };
@@ -1330,7 +1350,7 @@ QVariantList neroshop::Backend::validateDisplayName(const QString& display_name)
 QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, const QString& display_name, UserManager * user_manager, const QVariantMap& avatarMap) {
     // Make sure daemon is connected first
     if(!DaemonManager::isDaemonServerBound()) {
-        return { false, "Please wait for the local daemon IPC server to connect first" };
+        return { false, QCoreApplication::translate("Gui", "Please wait for the local daemon IPC server to connect first") };
     }
     //---------------------------------------------
     db::Sqlite3 * database = neroshop::get_client_database();
@@ -1347,7 +1367,7 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     // Get wallet primary address and check its validity
     std::string primary_address = wallet_manager->getPrimaryAddress().toStdString();//neroshop::log_info("Primary address: \033[1;33m" + primary_address + "\033[1;37m\n");
     if(!wallet_manager->getWallet()->is_valid_address(primary_address)) {
-        return { false, "Invalid monero address" };
+        return { false, QCoreApplication::translate("Gui", "Invalid monero address") };
     }
     //---------------------------------------------
     // Generate RSA key pair (this is for sending/receiving encrypted messages)
@@ -1356,14 +1376,14 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     std::string private_key_filename = keys_path + "/" + primary_address + ".key";
     EVP_PKEY * pkey = neroshop::crypto::rsa_generate_keys_get();
     if(pkey == nullptr) {
-        return { false, "Failed to generate RSA key pair" };
+        return { false, QCoreApplication::translate("Gui", "Failed to generate RSA key pair") };
     }
     // Get a copy of the public key
     std::string public_key = neroshop::crypto::rsa_get_public_key(pkey);
     std::string private_key = neroshop::crypto::rsa_get_private_key(pkey);
     // Save the key pair to disk
     if(!neroshop::crypto::rsa_save_keys(pkey, public_key_filename, private_key_filename)) {
-        return { false, "Failed to save RSA key pair" };
+        return { false, QCoreApplication::translate("Gui", "Failed to save RSA key pair") };
     }
     //---------------------------------------------
     // Note: Multiple users can have the same display_name as long as the id is unique!
@@ -1371,7 +1391,7 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
     user_manager->_user = std::move(seller);
     if (user_manager->getUser() == nullptr) {
-        return {false, "user is NULL"};
+        return { false, QCoreApplication::translate("Gui", "user is NULL") };
     }
     user_manager->_user->set_name(display_name.toStdString());
     user_manager->_user->set_public_key(public_key);
@@ -1410,7 +1430,7 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     // Store login credentials in DHT
     Client * client = Client::get_main_client();
     // If client is not connect, return error
-    if (!client->is_connected()) return { false, "Not connected to local daemon IPC server" };
+    if (!client->is_connected()) return { false, QCoreApplication::translate("Gui", "Not connected to local daemon IPC server") };
     // Serialize user object
     auto data = Serializer::serialize(*user_manager->_user);
     std::string key = data.first;
@@ -1422,7 +1442,7 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     #if defined(NEROSHOP_USE_PROTOBUF)
     neroshop::DhtMessage resp_msg;
     if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return { false, "Failed to parse response" };
+        return { false, QCoreApplication::translate("Gui", "Failed to parse response") };
     }
 
     if (resp_msg.has_error()) {

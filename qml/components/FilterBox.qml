@@ -303,7 +303,7 @@ Pane {
                     CheckBox { 
                         ButtonGroup.group: ratingsButtonGroup       
                         Text {
-                            text: qsTr(FontAwesome.star)//qsTr("1 stars")
+                            text: FontAwesome.star//qsTr("1 stars")
                             color: "#ffb344"
                             font.bold: true
                             font.family: FontAwesome.fontFamily
@@ -316,7 +316,7 @@ Pane {
                     CheckBox { 
                         ButtonGroup.group: ratingsButtonGroup       
                         Text {
-                            text: qsTr(FontAwesome.star + FontAwesome.star)//qsTr("2 stars")
+                            text: FontAwesome.star + FontAwesome.star//qsTr("2 stars")
                             color: "#ffb344"
                             font.bold: true
                             font.family: FontAwesome.fontFamily                            
@@ -329,7 +329,7 @@ Pane {
                     CheckBox { 
                         ButtonGroup.group: ratingsButtonGroup       
                         Text {
-                            text: qsTr(FontAwesome.star + FontAwesome.star + FontAwesome.star)//qsTr("3 stars")
+                            text: FontAwesome.star + FontAwesome.star + FontAwesome.star//qsTr("3 stars")
                             color: "#ffb344"
                             font.bold: true
                             font.family: FontAwesome.fontFamily                            
@@ -342,7 +342,7 @@ Pane {
                     CheckBox { 
                         ButtonGroup.group: ratingsButtonGroup       
                         Text {
-                            text: qsTr(FontAwesome.star + FontAwesome.star + FontAwesome.star + FontAwesome.star)//qsTr("4 stars")
+                            text: FontAwesome.star + FontAwesome.star + FontAwesome.star + FontAwesome.star//qsTr("4 stars")
                             color: "#ffb344"
                             font.bold: true
                             font.family: FontAwesome.fontFamily                            
@@ -355,7 +355,7 @@ Pane {
                     CheckBox { 
                         ButtonGroup.group: ratingsButtonGroup       
                         Text {
-                            text: qsTr(FontAwesome.star + FontAwesome.star + FontAwesome.star + FontAwesome.star + FontAwesome.star)//qsTr("5 stars")
+                            text: FontAwesome.star + FontAwesome.star + FontAwesome.star + FontAwesome.star + FontAwesome.star//qsTr("5 stars")
                             color: "#ffb344"
                             font.bold: true
                             font.family: FontAwesome.fontFamily                            
@@ -399,7 +399,7 @@ Pane {
                     CheckBox { 
                         ButtonGroup.group: colorButtonGroup       
                         Text {
-                            text: qsTr(FontAwesome.square)
+                            text: FontAwesome.square
                             color: "#ff0000"
                             font.bold: true
                             //font.family: FontAwesome.fontFamily                            
@@ -412,7 +412,7 @@ Pane {
                     CheckBox { 
                         ButtonGroup.group: colorButtonGroup       
                         Text {
-                            text: qsTr(FontAwesome.square)
+                            text: FontAwesome.square
                             color: "#ffa500"
                             font.bold: true
                             //font.family: FontAwesome.fontFamily                            
@@ -425,7 +425,7 @@ Pane {
                     CheckBox { 
                         ButtonGroup.group: colorButtonGroup       
                         Text {
-                            text: qsTr(FontAwesome.square)
+                            text: FontAwesome.square
                             color: "#ffff00"
                             font.bold: true
                             //font.family: FontAwesome.fontFamily                            
@@ -438,7 +438,7 @@ Pane {
                     CheckBox { 
                         ButtonGroup.group: colorButtonGroup       
                         Text {
-                            text: qsTr(FontAwesome.square)
+                            text: FontAwesome.square
                             color: "#008000"
                             font.bold: true
                             //font.family: FontAwesome.fontFamily                            
@@ -451,7 +451,7 @@ Pane {
                     CheckBox { 
                         ButtonGroup.group: colorButtonGroup       
                         Text {
-                            text: qsTr(FontAwesome.square)
+                            text: FontAwesome.square
                             color: "#1560bd"//"#0000ff"
                             font.bold: true
                             //font.family: FontAwesome.fontFamily                            
@@ -464,7 +464,7 @@ Pane {
                     CheckBox { 
                         ButtonGroup.group: colorButtonGroup       
                         Text {
-                            text: qsTr(FontAwesome.square)
+                            text: FontAwesome.square
                             color: "#4b0082"//"#800080"
                             font.bold: true
                             //font.family: FontAwesome.fontFamily                            
@@ -477,7 +477,7 @@ Pane {
                     CheckBox { 
                         ButtonGroup.group: colorButtonGroup       
                         Text {
-                            text: qsTr(FontAwesome.square)
+                            text: FontAwesome.square
                             color: "#ffc0cb"
                             font.bold: true
                             //font.family: FontAwesome.fontFamily                            
@@ -490,7 +490,7 @@ Pane {
                     CheckBox { 
                         ButtonGroup.group: colorButtonGroup       
                         Text {
-                            text: qsTr(FontAwesome.square)
+                            text: FontAwesome.square
                             color: "#664c28"
                             font.bold: true
                             //font.family: FontAwesome.fontFamily                            
@@ -503,7 +503,7 @@ Pane {
                     CheckBox { 
                         ButtonGroup.group: colorButtonGroup       
                         Text {
-                            text: qsTr(FontAwesome.square)
+                            text: FontAwesome.square
                             color: "#808080"
                             font.bold: true
                             //font.family: FontAwesome.fontFamily                            
@@ -516,7 +516,7 @@ Pane {
                     CheckBox { 
                         ButtonGroup.group: colorButtonGroup       
                         Text {
-                            text: qsTr(FontAwesome.square)
+                            text: FontAwesome.square
                             color: "#000000"
                             font.bold: true
                             //font.family: FontAwesome.fontFamily                            
@@ -529,7 +529,7 @@ Pane {
                     CheckBox { 
                         ButtonGroup.group: colorButtonGroup       
                         Text {
-                            text: qsTr(FontAwesome.square)
+                            text: FontAwesome.square
                             color: "#ffffff"
                             font.bold: true
                             //font.family: FontAwesome.fontFamily                            

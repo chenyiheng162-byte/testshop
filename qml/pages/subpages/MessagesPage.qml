@@ -129,7 +129,7 @@ Page {
                 Text {
                     visible: (senderList.count < 1)
                     anchors.centerIn: parent
-                    text: "No messages found"
+                    text: qsTr("No messages found")
                     color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                 }
             

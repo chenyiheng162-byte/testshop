@@ -1,5 +1,6 @@
 #include "daemon_manager.hpp"
 
+#include <QCoreApplication>
 #include <QFile>
 
 #include <iostream>
@@ -182,10 +183,10 @@ double neroshop::DaemonManager::getDaemonProgress() const {
 
 QString neroshop::DaemonManager::getDaemonStatusText() const {
     // Return the appropriate status text based on the daemon state
-    if(m_daemonConnected) return "Connected";
+    if(m_daemonConnected) return QCoreApplication::translate("Gui", "Connected");
     bool samEnabled = isSAMBridgePortBound();
-    if(m_daemonRunning && samEnabled) return "Starting";
-    return "Disconnected";
+    if(m_daemonRunning && samEnabled) return QCoreApplication::translate("Gui", "Starting");
+    return QCoreApplication::translate("Gui", "Disconnected");
 }
 
 void neroshop::DaemonManager::setDaemonRunning(bool running) {

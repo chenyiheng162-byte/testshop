@@ -19,7 +19,7 @@ ApplicationWindow {
     id: mainWindow
     visible: true
     //visibility: (Script.getInt("window_mode") == 1) ? "FullScreen" : "Windowed"
-    title: qsTr("neroshop" + " v" + neroshopVersion)
+    title: qsTr("neroshop v%1").arg(neroshopVersion)
     width: 1024//Script.getInt("window_width")
     height: 720//Script.getInt("window_height")
     minimumWidth: 1024
@@ -164,7 +164,7 @@ ApplicationWindow {
     NeroshopComponents.MessageBox {
         id: messageBox
         objectName: "messageBox"
-        title: "message"
+        title: qsTr("message")
         x: mainWindow.x + (mainWindow.width - this.width) / 2
         y: mainWindow.y + (mainWindow.height - this.height) / 2
         buttonRow.state: "centered"; buttonRow.width: 300
@@ -307,7 +307,13 @@ ApplicationWindow {
                         x: parent.x + (parent.width - this.width) / 2
                         height: contentHeight + 20; width: (contentWidth > parent.width) ? 300 : parent.width
                         bottomMargin : footer.height + 5
-                        text: qsTr("%1\n%2 %3%4").arg(moneroDaemonSyncBar.title).arg((!Wallet.opened || parent.value <= 0.0) ? ((moneroDaemonSyncBar.title != "monerod") ? "Waiting" : "Disconnected") : ((parent.value > 0.0 && parent.value < 1.0) ? Wallet.getSyncMessage() : "Synchronized")).arg((parent.value > 0.0 && parent.value != 1.0) ? ("(" + (parent.value * 100).toFixed(2) + "%)") : "").arg((!Wallet.opened || parent.value <= 0.0) ? "" : ((parent.value > 0.0 && parent.value != 1.0) ? ("\nBlocks remaining: " + Wallet.getSyncHeight() + " / " + Wallet.getSyncEndHeight()) : ""))
+                        text: qsTr("%1\n%2 %3%4").arg(moneroDaemonSyncBar.title)
+                            .arg(!Wallet.opened || parent.value <= 0.0
+                                 ? (moneroDaemonSyncBar.title != "monerod" ? qsTr("Waiting") : qsTr("Disconnected"))
+                                 : (parent.value < 1.0 ? Wallet.getSyncMessage() : qsTr("Synchronized")))
+                            .arg(parent.value > 0.0 && parent.value != 1.0 ? "(" + (parent.value * 100).toFixed(2) + "%)" : "")
+                            .arg(Wallet.opened && parent.value > 0.0 && parent.value != 1.0
+                                 ? "\n" + qsTr("Blocks remaining: %1 / %2").arg(Wallet.getSyncHeight()).arg(Wallet.getSyncEndHeight()) : "")
                         textObject.font.pointSize: 10
                         pointer.visible: false
                     }                
@@ -429,7 +435,7 @@ ApplicationWindow {
                         property string scriptCurrency: settingsDialog.currency.currentText
                         property string currency: Backend.isSupportedCurrency(scriptCurrency) ? scriptCurrency : "usd"
                         readonly property double price: CurrencyExchangeRates.getXmrPrice(priceDisplayText.currency)
-                        text: qsTr(FontAwesome.monero + "  %1%2").arg(Backend.getCurrencySign(currency)).arg(price.toFixed(Backend.getCurrencyDecimals(currency)))
+                        text: FontAwesome.monero + "  %1%2".arg(Backend.getCurrencySign(currency)).arg(price.toFixed(Backend.getCurrencyDecimals(currency)))
                         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         font.bold: true
                         anchors.verticalCenter: parent.verticalCenter

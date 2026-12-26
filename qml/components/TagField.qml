@@ -99,7 +99,7 @@ Item {
                             id: removeTagButton
                             anchors.verticalCenter: parent.verticalCenter
                             width: 20; height: 20
-                            text: qsTr(FontAwesome.xmark)//("x")
+                            text: FontAwesome.xmark//("x")
                             hoverEnabled: true
                             
                             contentItem: Text {
@@ -138,7 +138,7 @@ Item {
             id: tagInput
             Layout.fillWidth: true//width: parent.width
             Layout.preferredHeight: 50//height: 30
-            placeholderText: "Add tags (comma-separated)"
+            placeholderText: qsTr("Add tags (comma-separated)")
     
             onEditingFinished: {
                 if (tagInput.text.trim() !== "") {

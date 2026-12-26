@@ -14,7 +14,7 @@ Page {
 		Button {
 			implicitWidth: parent.width
 			implicitHeight: 50
-			text: "Place order"
+			text: qsTr("Place order")
 			font.pixelSize: 16
 			background: Rectangle {
 				color: "#8071a8"

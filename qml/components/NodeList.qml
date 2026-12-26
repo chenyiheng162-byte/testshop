@@ -140,7 +140,7 @@ Item {
 
                     Label {
                         id: nodeStatusLabel
-                        text: (typeof modelData === "string") ? qsTr("\uf1ce") : (status ? qsTr("\uf14a") : qsTr(FontAwesome.squareXmark))//"✅" : "❌"
+                        text: (typeof modelData === "string") ? "\uf1ce" : (status ? "\uf14a" : FontAwesome.squareXmark)//"✅" : "❌"
                         color: (typeof modelData === "string") ? "royalblue" : (status ? "#698b22" : "#dd4b4b")
                         font.bold: true
                         font.family: FontAwesome.fontFamily

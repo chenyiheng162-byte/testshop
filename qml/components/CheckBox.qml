@@ -35,7 +35,7 @@ CheckBox {
         }
         // or
         Text {
-            text: qsTr("\uf00c")
+            text: "\uf00c"
             font.pointSize: control.width / 2
             font.bold: true
             font.family: FontAwesome.fontFamily

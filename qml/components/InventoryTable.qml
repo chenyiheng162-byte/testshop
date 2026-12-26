@@ -126,7 +126,7 @@ Item {
                 border.color: table.columnBorderColor
                 radius: table.titleBoxRadius
                 Label {
-                    text: qsTr("?")
+                    text: "?"
                     color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.verticalCenter: parent.verticalCenter
@@ -238,7 +238,7 @@ Item {
                         x: productNameColumn.x + 5////productNameColumn.x + (productNameColumn.width - this.width) / 2//productNameColumn.x
                         width: productNameColumn.width
                         anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr(modelData.product_name)//.arg(index)
+                        text: modelData.product_name//.arg(index)
                         ////anchors.leftMargin: (productNameColumn.x + (productNameColumn.width - this.width) / 2)// + titleBar.spacing////Layout.fillWidth: true
                         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         font.bold: true
@@ -268,7 +268,7 @@ Item {
                             validator: RegExpValidator{ regExp: /[0-9]*/ }
                             readOnly: editIcon.activated ? false : true
                             maximumLength: 9
-                            property string originalText: qsTr("")
+                            property string originalText: ""
                             background: Rectangle { 
                                 color: "transparent"
                                 border.color: !parent.readOnly ? ((NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000") : "transparent"
@@ -312,7 +312,7 @@ Item {
                                 radius: 5
                             }
                             contentItem: Text {
-                                text: parent.text//qsTr(FontAwesome.check)
+                                text: parent.text//FontAwesome.check
                                 color: "#ffffff"
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
@@ -335,7 +335,7 @@ Item {
                         id: removeButton // TODO: rename to removeIcon?
                         x: expirationIcon.visible ? (actionsColumn.x + (actionsColumn.width - (this.width + editIcon.width + 10 + expirationIcon.width + 10)) / 2) : (actionsColumn.x + (actionsColumn.width - (this.width + editIcon.width + 10)) / 2)
                         anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr(FontAwesome.trashCan)
+                        text: FontAwesome.trashCan
                         color: "#b22222"
                         font.bold: true
                         font.family: FontAwesome.fontFamily
@@ -362,7 +362,7 @@ Item {
                         id: editIcon
                         x: removeButton.x + removeButton.width + 10
                         anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr(FontAwesome.pencil)
+                        text: FontAwesome.pencil
                         color: !editIcon.activated ? "#808080" : "#ffc60d"
                         font.bold: true
                         font.family: FontAwesome.fontFamily
@@ -396,7 +396,7 @@ Item {
                         id: expirationIcon
                         x: /*!editIcon.visible ? (removeButton.x + removeButton.width + 10) : */(editIcon.x + editIcon.width + 10)
                         anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr(FontAwesome.clock)
+                        text: FontAwesome.clock
                         color: "royalblue"
                         font.bold: true
                         font.family: FontAwesome.fontFamily
@@ -404,12 +404,9 @@ Item {
                         property bool hovered: false
                         visible: modelData.hasOwnProperty("expiration_date")
                         property string message: {
-                            if(modelData.hasOwnProperty("expiration_date")) { 
-                                if(Backend.getDurationFromNow(modelData.expiration_date) != "") {
-                                    return "Expires in %1".arg(Backend.getDurationFromNow(modelData.expiration_date))
-                                }
-                            }
-                            return "Expired"
+                            const duration = modelData.hasOwnProperty("expiration_date")
+                                ? Backend.getDurationFromNow(modelData.expiration_date) : ""
+                            return duration ? qsTr("Expires in %1").arg(duration) : qsTr("Expired")
                         }
                         NeroshopComponents.Hint {
                             visible: expirationIcon.hovered

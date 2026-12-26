@@ -10,7 +10,7 @@ Page {
         color: "transparent"
     }
     Button {
-        text: "checkout"
+        text: qsTr("checkout")
         width: parent.width
         height: 100
         onClicked: pageStack.pushPage("qrc:/qml/pages/OrderCheckoutPage.qml", StackView.Immediate)

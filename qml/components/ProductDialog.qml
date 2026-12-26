@@ -21,6 +21,23 @@ Popup {
     property string inputBorderColor: (NeroshopComponents.Style.darkTheme) ? "#404040" : "#4d4d4d"
     property real inputRadius: 10
     property string optTextColor: "#708090"
+
+    // Localize the checkbox labels without replacing models or clearing selections.
+    readonly property var optionLabels: ({
+        "Escrow": qsTr("Escrow"),
+        "Multisig": qsTr("Multisig"),
+        "Finalize": qsTr("Finalize"),
+        "Shipping": qsTr("Shipping"),
+        "Pickup": qsTr("Pickup"),
+        "Digital": qsTr("Digital"),
+        "Standard": qsTr("Standard"),
+        "Expedited": qsTr("Expedited"),
+        "Express": qsTr("Express"),
+        "Overnight": qsTr("Overnight"),
+        "LocalDelivery": qsTr("LocalDelivery"),
+        "International": qsTr("International"),
+        "EcoFriendly": qsTr("EcoFriendly")
+    })
     
     background: Rectangle {
         radius: 8
@@ -53,7 +70,7 @@ Popup {
                anchors.verticalCenter: titleBar.verticalCenter
                anchors.right: titleBar.right
                anchors.rightMargin: 10
-               text: qsTr(FontAwesome.xmark)
+               text: FontAwesome.xmark
                contentItem: Text {  
                    text: closeButton.text
                    color: "#ffffff"
@@ -91,7 +108,7 @@ Popup {
                 Column {
                     spacing: productDialog.titleSpacing
                     Text {
-                        text: "Name or title"
+                        text: qsTr("Name or title")
                         color: productDialog.palette.text
                         font.bold: true
                     }
@@ -123,12 +140,12 @@ Popup {
                     Row {
                         spacing: 10
                         Text {
-                            text: "Price"
+                            text: qsTr("Price")
                             color: productDialog.palette.text
                             font.bold: true
                         }
                         Text {
-                            text: qsTr(FontAwesome.questionCircle)
+                            text: FontAwesome.questionCircle
                             color: productDialog.optTextColor
                             font.bold: true
                             anchors.verticalCenter: parent.children[0].verticalCenter
@@ -202,7 +219,7 @@ Popup {
                             font.bold: true
                         }
                         Text {
-                            text: qsTr(FontAwesome.questionCircle)
+                            text: FontAwesome.questionCircle
                             color: productDialog.optTextColor
                             font.bold: true
                             //font.pointSize: 
@@ -252,7 +269,7 @@ Popup {
                                 
                         Text {
                             id: quantityIncreaseText
-                            text: qsTr("\uf0d8")
+                            text: "\uf0d8"
                             color: productDialog.inputTextColor
                             font.bold: true
                             anchors.right: parent.right
@@ -272,7 +289,7 @@ Popup {
                         }    
                         Text {
                             id: quantityDecreaseText
-                            text: qsTr("\uf0d7")
+                            text: "\uf0d7"
                             color: productDialog.inputTextColor
                             font.bold: true
                             anchors.right: parent.right
@@ -304,7 +321,7 @@ Popup {
                                 font.pointSize: 10
                             }
                             Text {
-                                text: qsTr(FontAwesome.questionCircle)
+                                text: FontAwesome.questionCircle
                                 color: productDialog.optTextColor
                                 font.bold: true
                                 //font.pointSize: 
@@ -359,13 +376,14 @@ Popup {
                 Column {
                     spacing: productDialog.titleSpacing
                     Text {
-                        text: "Condition"
+                        text: qsTr("Condition")
                         color: productDialog.palette.text
                         font.bold: true
                         //visible: false
                     }
                     NeroshopComponents.ComboBox {
                         id: productConditionBox
+                        labels: NeroshopComponents.MarketLabels.conditions
                         width: 500; height: 50
                         model: ["New", "Used", "Refurbished/Renewed", "Not applicable"] // default is New
                         Component.onCompleted: currentIndex = find("New")
@@ -387,12 +405,12 @@ Popup {
                     Row {
                         spacing: 10
                         Text {
-                            text: "Product code"
+                            text: qsTr("Product code")
                             color: productDialog.palette.text
                             font.bold: true
                         }
                         Text {
-                            text: "(OPTIONAL)"
+                            text: qsTr("(OPTIONAL)")
                             color: productDialog.optTextColor
                             font.bold: true
                             font.pointSize: 8
@@ -445,7 +463,7 @@ Popup {
                 Column {
                     spacing: productDialog.titleSpacing
                     Text {
-                        text: "Category"
+                        text: qsTr("Category")
                         color: productDialog.palette.text
                         font.bold: true
                     }
@@ -454,6 +472,7 @@ Popup {
                         spacing: 5
                         NeroshopComponents.ComboBox {
                             id: productCategoryBox
+                            labels: NeroshopComponents.MarketLabels.categories
                             width: addSubCategoryButton.visible ? (500 - addSubCategoryButton.width - parent.spacing) : 500; height: 50
                             model: parent.parent.parent.getCategoryStringList()
                             Component.onCompleted: {
@@ -474,7 +493,7 @@ Popup {
                         Button {
                             id: addSubCategoryButton
                             width: 50; height: 50
-                            text: qsTr("+")
+                            text: "+"
                             hoverEnabled: true
                             visible: Backend.hasSubCategory(Backend.getCategoryIdByName(productCategoryBox.currentText))
                             background: Rectangle {
@@ -520,7 +539,7 @@ Popup {
                 Column {
                     spacing: productDialog.titleSpacing
                     Text {
-                        text: "Subcategory"
+                        text: qsTr("Subcategory")
                         color: productDialog.palette.text
                         font.bold: true
                     }
@@ -532,6 +551,7 @@ Popup {
                             spacing: 5
                             NeroshopComponents.ComboBox {
                                 id: productSubCategoryBox
+                                labels: NeroshopComponents.MarketLabels.categories
                                 width: removeSubCategoryButton.visible ? (500 - removeSubCategoryButton.width - parent.spacing) : 500; height: 50
                                 model: parent.parent.parent.getSubCategoryStringList()
                                 currentIndex: 0
@@ -542,7 +562,7 @@ Popup {
                             Button {
                                 id: removeSubCategoryButton
                                 width: 50; height: 50
-                                text: qsTr("x")
+                                text: "x"
                                 hoverEnabled: true
                                 background: Rectangle {
                                     color: parent.hovered ? "#b22222" : "#921c1c"
@@ -607,12 +627,12 @@ Popup {
                     Row {
                         spacing: 10
                         Text {
-                            text: "Weight"
+                            text: qsTr("Weight")
                             color: productDialog.palette.text
                             font.bold: true
                         }
                         Text {
-                            text: "(OPTIONAL)"
+                            text: qsTr("(OPTIONAL)")
                             color: productDialog.optTextColor
                             font.bold: true
                             font.pointSize: 8
@@ -660,12 +680,12 @@ Popup {
                       Row {
                           spacing: 10
                           Text {
-                              text: "Size"
+                              text: qsTr("Size")
                               color: productDialog.palette.text
                               font.bold: true
                           }
                           Text {
-                              text: "(OPTIONAL)"
+                              text: qsTr("(OPTIONAL)")
                               color: productDialog.optTextColor
                               font.bold: true
                               font.pointSize: 8
@@ -706,7 +726,7 @@ Popup {
                     Row {
                         spacing: 10
                         Text {
-                            text: "Variants"
+                            text: qsTr("Variants")
                             color: productDialog.palette.text
                             font.bold: true
                         }
@@ -716,7 +736,7 @@ Popup {
                         spacing: 5
                         Button {
                             width: 500 - parent.children[1].width - parent.spacing; height: 50
-                            text: "Add Variations"
+                            text: qsTr("Add Variations")
                             background: Rectangle {
                                 color: parent.hovered ? "#698b22" : "#506a1a"
                                 radius: productDialog.inputRadius
@@ -732,7 +752,7 @@ Popup {
                     
                         Button {
                             width: 200; height: parent.children[0].height // sibling height
-                            text: "Debug"
+                            text: qsTr("Debug")
                             background: Rectangle {
                                 color: parent.hovered ? "#605185" : "#4d426c"//productDialog.inputBaseColor
                                 radius: productDialog.inputRadius
@@ -775,12 +795,12 @@ Popup {
                     Row {
                         spacing: 10
                         Text {
-                            text: "Location"
+                            text: qsTr("Location")
                             color: productDialog.palette.text
                             font.bold: true
                         }
                         Text {
-                            text: qsTr(FontAwesome.questionCircle)
+                            text: FontAwesome.questionCircle
                             color: productDialog.optTextColor
                             font.bold: true
                             anchors.verticalCenter: parent.children[0].verticalCenter
@@ -803,6 +823,7 @@ Popup {
                             
                     NeroshopComponents.ComboBox {
                         id: productLocationBox
+                        labels: NeroshopComponents.MarketLabels.locations
                         width: 500; height: 50
                         model: parent.parent.countriesModel
                         Component.onCompleted: {
@@ -810,9 +831,23 @@ Popup {
                             currentIndex = find("Unspecified")//find("Worldwide")
                         }
                         editable: true
+                        // An editable field may contain an English key or a localized name.
+                        // Reject unrecognised or ambiguous input before publishing.
+                        readonly property string locationKey: {
+                            if (!model || !contentItem) return ""
+                            const input = contentItem.text
+                            if (currentIndex >= 0 && currentIndex < model.length && input === labelFor(model[currentIndex]))
+                                return model[currentIndex]
+                            let match = ""
+                            for (let i = 0; i < model.length; ++i) {
+                                if (model[i] !== input && labelFor(model[i]) !== input) continue
+                                if (match) return ""
+                                match = model[i]
+                            }
+                            return match
+                        }
                         onAccepted: {
-                            if(find(editText) === -1)
-                                model.append({text: editText})
+                            if (locationKey) currentIndex = find(locationKey)
                         }
                         radius: productDialog.inputRadius
                         color: productDialog.inputBaseColor
@@ -844,7 +879,7 @@ Popup {
                     let selectedNames = [];
                     for (let i = 0; i < paymentOptionsRepeater.count; ++i) {
                         if (paymentOptionsRepeater.itemAt(i).checked) {
-                            selectedNames.push(paymentOptionsRepeater.itemAt(i).text);
+                            selectedNames.push(paymentOptions[i].name);
                         }
                     }
                     return selectedNames;
@@ -869,12 +904,12 @@ Popup {
                     Row {
                         spacing: 10
                         Text {
-                            text: "Payment options"
+                            text: qsTr("Payment options")
                             color: productDialog.palette.text
                             font.bold: true
                         }
                         Text {
-                            text: qsTr(FontAwesome.questionCircle)
+                            text: FontAwesome.questionCircle
                             color: productDialog.optTextColor
                             font.bold: true
                             anchors.verticalCenter: parent.children[0].verticalCenter
@@ -911,7 +946,7 @@ Popup {
                                 model: paymentOptionsItem.paymentOptions
                                 delegate: NeroshopComponents.CheckBox {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: modelData.name
+                                    text: productDialog.optionLabels[modelData.name] || modelData.name
                                     textColor: productDialog.inputTextColor
                                     color: "transparent"
                                     property int value: modelData.value
@@ -944,7 +979,7 @@ Popup {
                     let selectedNames = [];
                     for (let i = 0; i < paymentCoinsRepeater.count; ++i) {
                         if (paymentCoinsRepeater.itemAt(i).checked) {
-                            selectedNames.push(paymentCoinsRepeater.itemAt(i).text);
+                            selectedNames.push(paymentCoins[i].name);
                         }
                     }
                     return selectedNames;
@@ -969,12 +1004,12 @@ Popup {
                     Row {
                         spacing: 10
                         Text {
-                            text: "Payment coins"
+                            text: qsTr("Payment coins")
                             color: productDialog.palette.text
                             font.bold: true
                         }
                         Text {
-                            text: qsTr(FontAwesome.questionCircle)
+                            text: FontAwesome.questionCircle
                             color: productDialog.optTextColor
                             font.bold: true
                             anchors.verticalCenter: parent.children[0].verticalCenter
@@ -1029,7 +1064,7 @@ Popup {
                 property var deliveryOptions: [
                     { name: "Shipping", selected: false, value: 0 },
                     { name: "Pickup", selected: false, value: 1 },
-                    { name: "Digital", selected: (productLocationBox.contentItem.text == "Online") ? true : false, value: 2 }
+                    { name: "Digital", selected: (productLocationBox.locationKey == "Online") ? true : false, value: 2 }
                 ]
                 function isDeliveryOptionSelected() {
                     // Check if at least one checkbox is checked
@@ -1044,7 +1079,7 @@ Popup {
                     let selectedNames = [];
                     for (let i = 0; i < deliveryOptionsRepeater.count; ++i) {
                         if (deliveryOptionsRepeater.itemAt(i).checked) {
-                            selectedNames.push(deliveryOptionsRepeater.itemAt(i).text);
+                            selectedNames.push(deliveryOptions[i].name);
                         }
                     }
                     return selectedNames;
@@ -1069,12 +1104,12 @@ Popup {
                     Row {
                         spacing: 10
                         Text {
-                            text: "Delivery options"
+                            text: qsTr("Delivery options")
                             color: productDialog.palette.text
                             font.bold: true
                         }
                         Text {
-                            text: qsTr(FontAwesome.questionCircle)
+                            text: FontAwesome.questionCircle
                             color: productDialog.optTextColor
                             font.bold: true
                             anchors.verticalCenter: parent.children[0].verticalCenter
@@ -1109,7 +1144,7 @@ Popup {
                                 model: deliveryOptionsItem.deliveryOptions
                                 delegate: NeroshopComponents.CheckBox {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: modelData.name
+                                    text: productDialog.optionLabels[modelData.name] || modelData.name
                                     checked: modelData.selected
                                     textColor: productDialog.inputTextColor
                                     color: "transparent"
@@ -1149,7 +1184,7 @@ Popup {
                     let selectedNames = [];
                     for (let i = 0; i < shippingOptionsRepeater.count; ++i) {
                         if (shippingOptionsRepeater.itemAtIndex(i).children[0].checked) {
-                            selectedNames.push(shippingOptionsRepeater.itemAtIndex(i).children[0].text);
+                            selectedNames.push(shippingOptions[i].name);
                         }
                     }
                     return selectedNames;
@@ -1174,12 +1209,12 @@ Popup {
                     Row {
                         spacing: 10
                         Text {
-                            text: "Shipping options"
+                            text: qsTr("Shipping options")
                             color: productDialog.palette.text
                             font.bold: true
                         }
                         Text {
-                            text: qsTr(FontAwesome.questionCircle)
+                            text: FontAwesome.questionCircle
                             color: productDialog.optTextColor
                             font.bold: true
                             anchors.verticalCenter: parent.children[0].verticalCenter
@@ -1222,7 +1257,7 @@ Popup {
                                     width: childrenRect.width + (children[0].contentItem.contentWidth + children[0].contentItem.leftPadding)
                                     height: childrenRect.height
                                     NeroshopComponents.CheckBox {
-                                        text: modelData.name
+                                        text: productDialog.optionLabels[modelData.name] || modelData.name
                                         checked: modelData.selected
                                         textColor: productDialog.inputTextColor
                                         color: "transparent"
@@ -1248,7 +1283,7 @@ Popup {
                         let cost = item.children[0].children[1].text
                         if(Number(cost) > 0.00 && cost.length > 0) {
                             let shippingCostsObj = {
-                                "shipping_option_str": item.children[0].children[0].text,
+                                "shipping_option_str": item.children[0].children[0].optionName,
                                 "shipping_option": item.children[0].children[0].value,
                                 "cost": Number(cost)
                             };
@@ -1265,7 +1300,7 @@ Popup {
                     Row {
                         spacing: 10
                         Text {
-                            text: "Shipping costs"
+                            text: qsTr("Shipping costs")
                             color: productDialog.palette.text
                             font.bold: true
                         }
@@ -1292,14 +1327,15 @@ Popup {
                                     spacing: 10
                                     
                                     Text {
-                                        text: Backend.getShippingOptionAsString(modelData)
+                                        readonly property string optionName: Backend.getShippingOptionAsString(modelData)
+                                        text: productDialog.optionLabels[optionName] || optionName
                                         color: productDialog.inputTextColor
                                         property int value: modelData
                                     }
                                     
                                     TextField {
                                         Layout.fillWidth: true
-                                        placeholderText: qsTr(Number("0.00").toFixed(2))
+                                        placeholderText: Number("0.00").toFixed(2)
                                         validator: RegExpValidator{ regExp: new RegExp("^-?[0-9]+(\\.[0-9]{1," + Backend.getCurrencyDecimals(currencyBox.currentText) + "})?$") }
                                         selectByMouse: true
                                         background: Rectangle {
@@ -1347,12 +1383,12 @@ Popup {
                     Row {
                         spacing: 10
                         Text {
-                            text: "Custom rates"
+                            text: qsTr("Custom rates")
                             color: productDialog.palette.text
                             font.bold: true
                         }
                         Text {
-                            text: "(OPTIONAL)"
+                            text: qsTr("(OPTIONAL)")
                             color: productDialog.optTextColor
                             font.bold: true
                             font.pointSize: 8
@@ -1413,7 +1449,7 @@ Popup {
                         Column {
                             spacing: productDialog.titleSpacing
                             Text {
-                                text: "Description"
+                                text: qsTr("Description")
                                 color: productDialog.palette.text
                                 font.bold: true
                             }
@@ -1447,7 +1483,7 @@ Popup {
                         Column {
                             spacing: productDialog.titleSpacing
                             Text {
-                                text: "Tags"
+                                text: qsTr("Tags")
                                 color: productDialog.palette.text
                                 font.bold: true
                             }
@@ -1476,7 +1512,7 @@ Popup {
                         Column {
                             spacing: productDialog.titleSpacing
                             Text {
-                                text: "Upload image(s)"
+                                text: qsTr("Upload image(s)")
                                 color: productDialog.palette.text
                                 font.bold: true
                             }
@@ -1533,7 +1569,7 @@ Popup {
                                                     anchors.margins: 8
                          
                                                     width: 20; height: 20//32
-                                                    text: qsTr(FontAwesome.xmark)
+                                                    text: FontAwesome.xmark
                                                     hoverEnabled: true
                                                     visible: (parent.children[0].status === Image.Ready) && (index === productImageRepeater.lastImageIndex)
                             
@@ -1595,7 +1631,7 @@ Popup {
                                                 id: productImageFileDialog
                                                 fileMode: FileDialog.OpenFile
                                                 folder: (isWindows) ? StandardPaths.writableLocation(StandardPaths.DocumentsLocation) + "/neroshop" : StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/neroshop"
-                                                nameFilters: ["Image files (*.bmp *.gif *.jpeg *.jpg *.png *.tif *.tiff)"]
+                                                nameFilters: [qsTr("Image files") + " (*.bmp *.gif *.jpeg *.jpg *.png *.tif *.tiff)"]
                                                 onAccepted: productImageRepeater.itemAt(index).children[0].children[0].source = currentFile
                                             }
                                         }         
@@ -1635,7 +1671,7 @@ Popup {
                         anchors.left: parent.left
                         anchors.leftMargin: 15
                         anchors.verticalCenter: parent.verticalCenter                         
-                        text: (parent.messageCode == 1) ? qsTr(FontAwesome.triangleExclamation) : qsTr(FontAwesome.circleInfo)
+                        text: (parent.messageCode == 1) ? FontAwesome.triangleExclamation : FontAwesome.circleInfo
                         color: (parent.messageCode == 1) ? "#ffd700" : "#2196f3"
                         font.bold: true
                         font.family: FontAwesome.fontFamily
@@ -1703,7 +1739,7 @@ Popup {
                                 // Product subcategories cannot be duplicated
                                 if(subCategoryRepeater.count >= 2) {    
                                     if((new Set(subcategory_ids)).size !== subcategory_ids.length) {
-                                        messageBox.text = "Item cannot have duplicate subcategories"
+                                        messageBox.text = qsTr("Item cannot have duplicate subcategories")
                                         messageBox.open()
                                         return; // exit function
                                     }
@@ -1721,8 +1757,8 @@ Popup {
                                 }
                                 //---------------------------------------
                                 // Ship from location must be valid
-                                if(productLocationBox.model.indexOf(productLocationBox.contentItem.text) === -1) {
-                                    messageBox.text = "Invalid location entered"
+                                if(!productLocationBox.locationKey) {
+                                    messageBox.text = qsTr("Invalid location entered")
                                     messageBox.open()
                                     return; // exit function
                                 }
@@ -1730,14 +1766,14 @@ Popup {
                                 // Product must have a minimum of 1 image
                                 let productThumbnail = productImageRepeater.itemAt(0).children[0].children[0]
                                 if(productThumbnail.status == Image.Null) {
-                                    messageBox.text = "Item must have at least 1 image"
+                                    messageBox.text = qsTr("Item must have at least 1 image")
                                     messageBox.open()
                                     return; // exit function
                                 }
                                 //---------------------------------------
                                 // One or more payment option must be selected
                                 if(!paymentOptionsItem.isPaymentOptionSelected()) {
-                                    messageBox.text = "At least one payment option must be selected"
+                                    messageBox.text = qsTr("At least one payment option must be selected")
                                     messageBox.open()
                                     return; // exit function
                                 }
@@ -1745,7 +1781,7 @@ Popup {
                                 //---------------------------------------
                                 // One or more payment coin must be selected
                                 if(!paymentCoinsItem.isPaymentCoinSelected()) {
-                                    messageBox.text = "No payment coin selected"
+                                    messageBox.text = qsTr("No payment coin selected")
                                     messageBox.open()
                                     return; // exit function
                                 }
@@ -1753,7 +1789,7 @@ Popup {
                                 //---------------------------------------
                                 // One or more delivery option must be selected
                                 if(!deliveryOptionsItem.isDeliveryOptionSelected()) {
-                                    messageBox.text = "At least one delivery option must be selected"
+                                    messageBox.text = qsTr("At least one delivery option must be selected")
                                     messageBox.open()
                                     return; // exit function
                                 }
@@ -1762,7 +1798,7 @@ Popup {
                                 // One or more shipping option must be selected
                                 if(!shippingOptionsItem.isShippingOptionSelected() &&
                                     shippingOptionsItem.visible) {
-                                    messageBox.text = "At least one shipping option must be selected"
+                                    messageBox.text = qsTr("At least one shipping option must be selected")
                                     messageBox.open()
                                     return; // exit function
                                 }
@@ -1770,9 +1806,8 @@ Popup {
                                 //---------------------------------------
                                 // Location must not be "Unspecified" if Pickup delivery option is selected
                                 if(deliveryOptionsRepeater.itemAt(1).checked) {
-                                    if(productLocationBox.contentItem.text == "Unspecified" ||
-                                        productLocationBox.contentItem.text.length < 1) {
-                                        messageBox.text = "Pickup location not specified"
+                                    if(productLocationBox.locationKey == "Unspecified") {
+                                        messageBox.text = qsTr("Pickup location not specified")
                                         messageBox.open()
                                         return
                                     }
@@ -1786,12 +1821,12 @@ Popup {
                                         let image = Backend.uploadImageToObject(Backend.urlToLocalFile(productImage.source), i)
                                         if(Object.keys(image).length === 0) { return }
                                         if(!Backend.isSupportedImageDimension(image.width, image.height)) {
-                                            messageBox.text = "Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600"
+                                            messageBox.text = qsTr("Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600")
                                             messageBox.open()
                                             return; // exit function
                                         }
                                         if(!Backend.isSupportedImageSizeBytes(image.size)) {
-                                            messageBox.text = "Image size must not exceed 2 MB"
+                                            messageBox.text = qsTr("Image size must not exceed 2 MB")
                                             messageBox.open()
                                             return; // exit function
                                         }
@@ -1815,7 +1850,7 @@ Popup {
                                     productPriceField.text, 
                                     currencyBox.currentText, 
                                     productConditionBox.currentText, 
-                                    productLocationBox.currentText,
+                                    productLocationBox.locationKey,
                                     (quantityPerOrderField.text.length > 0) ? Number(quantityPerOrderField.text) : 0,
                                     paymentCoinsItem.getSelectedPaymentCoinsValue(),
                                     paymentOptionsItem.getSelectedPaymentOptionsValue(),

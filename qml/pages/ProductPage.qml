@@ -153,7 +153,7 @@ Page {
                     // Product name
                     TextArea {
                         id: productNameText
-                        text: qsTr(productPage.model.product_name)
+                        text: productPage.model.product_name
                         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         readOnly: true
                         wrapMode: Text.Wrap //Text.Wrap moves text to the newline when it reaches the width
@@ -235,14 +235,16 @@ Page {
                         Repeater {
                             model: 5
                             delegate: Text {
-                                text: (starsRow.star_ratings_count <= 0) ? qsTr(FontAwesome.star) : ((starsRow.avg_stars > index && starsRow.avg_stars < (index + 1)) ? qsTr(FontAwesome.starHalfStroke) : qsTr(FontAwesome.star)) // not sure?
+                                text: (starsRow.star_ratings_count <= 0) ? FontAwesome.star : ((starsRow.avg_stars > index && starsRow.avg_stars < (index + 1)) ? FontAwesome.starHalfStroke : FontAwesome.star) // not sure?
                                 color: ((index + 1) > Math.ceil(starsRow.avg_stars) || (starsRow.star_ratings_count <= 0)) ? "#777" : "#ffb344" // good!
                                 font.bold: true
                                 font.family: FontAwesome.fontFamily                            
                             }       
                         }
                         Text {
-                            text: qsTr(" %1"/* ratings"*/).arg((starsRow.star_ratings_count <= 0) ? "No reviews yet" : "(" + starsRow.star_ratings_count + " reviews)")
+                            text: " " + (starsRow.star_ratings_count <= 0 ? qsTr("No reviews yet")
+                                     : starsRow.star_ratings_count === 1 ? qsTr("(1 review)")
+                                     : qsTr("(%1 reviews)").arg(starsRow.star_ratings_count))
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         }
                     }
@@ -252,7 +254,7 @@ Page {
                         property bool status: (stockAvailable > 0)
                         property int stockAvailable: productPage.model.quantity
                         property int quantityPerOrder: productPage.model.hasOwnProperty("quantity_per_order") ? productPage.model.quantity_per_order : stockAvailable
-                        text: qsTr(status ? "In stock" : "Out of stock")
+                        text: status ? qsTr("In stock") : qsTr("Out of stock")
                         color: status ? "#31652c" : "#d61f1f"
                         font.bold: true
                     }
@@ -270,7 +272,7 @@ Page {
                         TextArea {
                             id: sellerNameText
                             property string displayName: Backend.getDisplayNameByUserId(productPage.model.seller_id)
-                            text: qsTr(displayName.length > 0 ? displayName : productPage.model.seller_id)
+                            text: displayName.length > 0 ? displayName : productPage.model.seller_id
                             color: "#4169e1"//royalblue
                             font.bold: true
                             //font.underline: true
@@ -299,7 +301,7 @@ Page {
                         }
                         Text {
                             id: conditionText
-                            text: qsTr(productPage.model.condition)
+                            text: NeroshopComponents.MarketLabels.conditionLabel(productPage.model.condition)
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                             //font.bold: true
                         }
@@ -316,7 +318,7 @@ Page {
                             width: 500/*productDescText.contentWidth*/; height: productDescText.contentHeight//250
                             TextArea {
                                 id: productDescText
-                                text: qsTr(productPage.model.product_description)
+                                text: productPage.model.product_description
                                 color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                                 readOnly: true
                                 wrapMode: Text.Wrap //Text.Wrap moves text to the newline when it reaches the width
@@ -365,32 +367,32 @@ Page {
                                     let cartError = User.addToCart(productPage.model.key, quantityBox.value)
                                     console.log("cartError",cartError)
                                     if(cartError == Enum.CartError.Missing) {
-                                        messageBox.text = "Cart is missing from database"
+                                        messageBox.text = qsTr("Cart is missing from database")
                                         messageBox.open()
                                         return;
                                     }
                                     if(cartError == Enum.CartError.Full) {
-                                        messageBox.text = "Cart is full"
+                                        messageBox.text = qsTr("Cart is full")
                                         messageBox.open()
                                         return;
                                     }
                                     if(cartError == Enum.CartError.ItemOutOfStock) {
-                                        messageBox.text = "%1 is out of stock".arg(productNameText.text)
+                                        messageBox.text = qsTr("%1 is out of stock").arg(productNameText.text)
                                         messageBox.open()
                                         return;
                                     }
                                     if(cartError == Enum.CartError.ItemQuantitySurpassed) {
-                                        messageBox.text = "Only %1 %2 left in stock".arg(stockStatusText.stockAvailable).arg(productNameText.text)
+                                        messageBox.text = qsTr("Only %1 %2 left in stock").arg(stockStatusText.stockAvailable).arg(productNameText.text)
                                         messageBox.open()
                                         return;
                                     }
                                     if(cartError == Enum.CartError.ItemQuantityNotSpecified) {
-                                        messageBox.text = "Quantity must be greater than zero"
+                                        messageBox.text = qsTr("Quantity must be greater than zero")
                                         messageBox.open()
                                         return;
                                     }
                                     if(cartError == Enum.CartError.SellerAddOwnItem) {
-                                        messageBox.text = "You can't add your own listings to your cart"
+                                        messageBox.text = qsTr("You can't add your own listings to your cart")
                                         messageBox.open()
                                         return;
                                     }

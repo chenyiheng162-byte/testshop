@@ -68,7 +68,7 @@ Page {
                 }
             
                 Label {
-                    text: "Rate seller"
+                    text: qsTr("Rate seller")
                     color: "#ffffff"
                     font.bold: true
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -83,7 +83,7 @@ Page {
                     anchors.verticalCenter: titleBar1.verticalCenter
                     anchors.right: titleBar1.right
                     anchors.rightMargin: 10
-                    text: qsTr(FontAwesome.xmark)
+                    text: FontAwesome.xmark
                     contentItem: Text {  
                         text: closeButton1.text
                         color: "#ffffff"
@@ -112,7 +112,7 @@ Page {
                     Button {
                         Layout.fillWidth: true
                         implicitHeight: 40
-                        text: "Cancel"
+                        text: qsTr("Cancel")
                         background: Rectangle {
                             color: "#f5c5c5"
                             radius: 18
@@ -136,7 +136,7 @@ Page {
                     Button {
                         Layout.fillWidth: true
                         implicitHeight: 40
-                        text: "Rate"
+                        text: qsTr("Rate")
                         background: Rectangle {
                             color: "#e0e0c0"//"#e0e0e0"
                             radius: 18
@@ -192,7 +192,7 @@ Page {
                             checkable: true
                             ButtonGroup.group: rateButtonGroup
                             property int buttonValue: 0
-                            text: qsTr("0")
+                            text: "0"
                             contentItem: Text {
                                 text: parent.text
                                 color: "#ffffff"
@@ -215,7 +215,7 @@ Page {
                             checkable: true
                             ButtonGroup.group: rateButtonGroup
                             property int buttonValue: 1
-                            text: qsTr("1")
+                            text: "1"
                             contentItem: Text {
                                 text: parent.text
                                 color: "#ffffff"
@@ -251,7 +251,7 @@ Page {
                     }
                     
                     Label {
-                        text: "Characters: " + commentTextArea.text.length
+                        text: qsTr("Characters: %1").arg(commentTextArea.text.length)
                         color: (commentTextArea.text.length > commentTextArea.maximumLength) ? "red" : "black"
                     }
                 }
@@ -298,7 +298,7 @@ Page {
                 }
             
                 Label {
-                    text: "Message seller"
+                    text: qsTr("Message seller")
                     color: "#ffffff"
                     font.bold: true
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -313,7 +313,7 @@ Page {
                     anchors.verticalCenter: titleBar.verticalCenter
                     anchors.right: titleBar.right
                     anchors.rightMargin: 10
-                    text: qsTr(FontAwesome.xmark)
+                    text: FontAwesome.xmark
                     contentItem: Text {  
                         text: closeButton.text
                         color: "#ffffff"
@@ -343,7 +343,7 @@ Page {
                     Button {
                         Layout.fillWidth: true
                         implicitHeight: 40
-                        text: "Cancel"
+                        text: qsTr("Cancel")
                         background: Rectangle {
                             color: "#f5c5c5"
                             radius: 18
@@ -367,7 +367,7 @@ Page {
                     Button {
                         Layout.fillWidth: true
                         implicitHeight: 40
-                        text: "Send"
+                        text: qsTr("Send")
                         background: Rectangle {
                             color: "#e0c0e0"//"#e0e0e0"
                             radius: 18
@@ -423,7 +423,7 @@ Page {
                     
                     Label {
                         id: characterCountLabel
-                        text: "Characters: " + messageTextArea.text.length
+                        text: qsTr("Characters: %1").arg(messageTextArea.text.length)
                         color: (messageTextArea.text.length > messageTextArea.maximumLength) ? "red" : "black"
                     }
                 }
@@ -734,7 +734,7 @@ Page {
                                 Text {
                                     id: fallbackThumbsUpIcon
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text:qsTr(FontAwesome.thumbsUp)
+                                    text:FontAwesome.thumbsUp
                                     visible: !thumbsUpImageItem.visible
                                     font.bold: true
                                     color: thumbsUpImageOverlayer.color
@@ -782,7 +782,7 @@ Page {
                                 Text {
                                     id: fallbackThumbsDownIcon
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text:qsTr(FontAwesome.thumbsDown)
+                                    text:FontAwesome.thumbsDown
                                     visible: !thumbsDownImageItem.visible
                                     font.bold: true
                                     color: thumbsDownImageOverlayer.color
@@ -1183,7 +1183,7 @@ Page {
                                 //anchors.top: parent.top
                                 anchors.bottom: parent.bottom
                                 anchors.bottomMargin: 10
-                                text: "Score: " + modelData.score
+                                text: qsTr("Score: %1").arg(modelData.score)
                                 color: parent.textColor
                             }
                         } // delegate
@@ -1210,7 +1210,7 @@ Page {
                         spacing: 10//15
                         // TODO: Display user info (e.g i2p sessions, last seen, # of trades, account age, etc.)
                         Text {
-                            text: qsTr("Display name: %1").arg(userModel.hasOwnProperty("display_name") ? userModel.display_name : "(none)")
+                            text: qsTr("Display name: %1").arg(userModel.hasOwnProperty("display_name") ? userModel.display_name : qsTr("(none)"))
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         }
                         Text {
@@ -1218,7 +1218,9 @@ Page {
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         }
                         Text {
-                            text: qsTr("Account age: %1 days old").arg(Backend.getAccountAge(userModel))
+                            readonly property int age: Backend.getAccountAge(userModel)
+                            text: age === 1 ? qsTr("Account age: %1 day old").arg(age)
+                                            : qsTr("Account age: %1 days old").arg(age)
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         }
                         Text {

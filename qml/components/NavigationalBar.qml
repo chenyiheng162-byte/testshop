@@ -31,7 +31,7 @@ RowLayout {
         //checkState: conditionParentBox.checkState
         onClicked: {
             console.log("Selected", button.text, "button")
-            if(button.text == walletButton.text) {
+            if(button === walletButton) {
                 if(!Wallet.isConnectedToDaemon()) {
                     button.checked = false
                     messageBox.text = qsTr("wallet must be connected to a daemon")
@@ -42,22 +42,22 @@ RowLayout {
                 searchBar.children[0].text = ""
                 pageStack.pushPage("qrc:/qml/pages/subpages/WalletPage.qml", StackView.Immediate)//_stackview.currentIndex = 0
             }
-            if(button.text == shopButton.text) {
+            if(button === shopButton) {
                 button.checked = true
                 searchBar.children[0].text = ""
                 pageStack.pushPage("qrc:/qml/pages/subpages/StorePage.qml", StackView.Immediate)
             }
-            if(button.text == messagesButton.text) {
+            if(button === messagesButton) {
                 button.checked = true
                 searchBar.children[0].text = ""
                 pageStack.pushPage("qrc:/qml/pages/subpages/MessagesPage.qml", StackView.Immediate)
             }
-            if(button.text == ordersButton.text) {
+            if(button === ordersButton) {
                 button.checked = true
                 searchBar.children[0].text = ""
                 pageStack.pushPage("qrc:/qml/pages/subpages/OrdersPage.qml", StackView.Immediate)
             }
-            if(button.text == accountButton.text) {
+            if(button === accountButton) {
                 button.checked = true
                 searchBar.children[0].text = ""
                 pageStack.pushPage("qrc:/qml/pages/subpages/AccountPage.qml", StackView.Immediate)
@@ -313,7 +313,7 @@ RowLayout {
            
         /*NeroshopComponents.Hint {
             visible: parent.hovered
-            text: "Cart"
+            text: qsTr("Cart")
             pointer.visible: false
             delay: 0
             //textObject.font.bold: true

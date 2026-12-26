@@ -17,8 +17,8 @@ Window {
     property var onCloseCallback: null
     property alias title: messageBox.title
     property alias text: messageBox.text
-    property alias model: buttonRepeater.model
-    property alias buttonModel: buttonRepeater.model
+    property alias model: messageBoxWindow.buttonModel
+    property var buttonModel: [qsTr("Close")]
     property var buttonAt: buttonRepeater.itemAt
     property int buttonCount: buttonRepeater.count
     property alias editModel: textEditRepeater.model
@@ -37,7 +37,7 @@ Window {
     	id: messageBox
     	visible: false
     	anchors.centerIn: parent
-    	property string title: "message"
+        property string title: qsTr("message")
     	property string text: ""
     	leftPadding: 15; rightPadding: leftPadding
     	//bottomPadding: 0
@@ -73,7 +73,7 @@ Window {
                 anchors.verticalCenter: titleBar.verticalCenter
                 anchors.right: titleBar.right
                 anchors.rightMargin: 10
-                text: qsTr(FontAwesome.xmark)
+                text: FontAwesome.xmark
                 contentItem: Text {  
                     text: titleBarCloseButton.text
                     color: "#ffffff"
@@ -208,12 +208,13 @@ Window {
 
             Repeater {
                 id: buttonRepeater
-                model: ["Close"]////null
+                // Retain button instances and their callbacks when labels change.
+                model: messageBoxWindow.buttonModel.length
                 delegate: Button {
             	    Layout.fillWidth: true // If row width is set, button width will fill row width
             	    Layout.preferredWidth: contentItem.contentWidth + (contentItem.text.length * 10)//20//30
             	    Layout.preferredHeight: contentItem.contentHeight + 20
-                    text: modelData
+                    text: messageBoxWindow.buttonModel[index]
                     property int buttonIndex: index
                     property string color: "#b22222"
                     property string textColor: "#ffffff"

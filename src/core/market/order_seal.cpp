@@ -13,6 +13,7 @@ namespace order_seal {
 // RSA-OAEP (SHA-1) takes at most key size - 42 bytes at a time
 static constexpr size_t NOTES_BLOCK = NEROSHOP_RSA_DEFAULT_BITS / 8 - 42;
 static constexpr size_t NOTES_MAX_BLOCKS = 2; // the order has to stay well below the DHT packet size
+static constexpr size_t MAX_ORDER = 3900; // the daemon reads requests of at most 4096 bytes, with the key and the names
 static const char * const AMOUNTS[] = { "subtotal", "discount", "shipping_cost", "total" };
 
 std::optional<uint64_t> to_piconero(double xmr) {
@@ -64,6 +65,7 @@ std::string seal(nlohmann::json& order, const std::string& seller_public_key, co
     const std::string signature = signer(signed_text(sealed));
     if(signature.empty()) return "could not sign the order";
     sealed["signature"] = signature;
+    if(sealed.dump().size() > MAX_ORDER) return "the order has too many items";
     order = std::move(sealed);
     return "";
 }
@@ -74,6 +76,14 @@ static bool has_sealed_fields(const nlohmann::json& order) {
         if(order.contains(std::string(name) + "_piconero")) return true;
     }
     return false;
+}
+
+// Copying and printing json is recursive, so a deeply nested value from a stranger would overflow the stack
+static bool is_shallow(const nlohmann::json& value, int levels = 8) {
+    if(!value.is_structured()) return true;
+    if(levels == 0) return false;
+    for(const auto& child : value) if(!is_shallow(child, levels - 1)) return false;
+    return true;
 }
 
 // Old nodes and the UI read the doubles, so they must say the same as the integers
@@ -94,7 +104,7 @@ static bool amounts_are_consistent(const nlohmann::json& order) {
 }
 
 Status check(const nlohmann::json& order, const Verifier& verifier) {
-    if(!order.is_object()) return Status::Invalid;
+    if(!order.is_object() || !is_shallow(order)) return Status::Invalid;
     if(!order.contains("signature")) return has_sealed_fields(order) ? Status::Invalid : Status::Unsigned;
     if(!order["signature"].is_string() || !order.contains("customer_id") || !order["customer_id"].is_string()) return Status::Invalid;
     if(!amounts_are_consistent(order)) return Status::Invalid;

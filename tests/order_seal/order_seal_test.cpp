@@ -159,6 +159,27 @@ int main() {
         CHECK(!order_seal::seal(order, users["seller"].public_key, nullptr).empty());
         CHECK(order == plain_order());
     }
+    { // what a stranger can put into an order
+        const auto nested = [](size_t depth) {
+            std::string text = sealed_order().dump();
+            text.insert(text.size() - 1, ",\"z\":" + std::string(depth, '[') + std::string(depth, ']'));
+            return nlohmann::json::parse(text);
+        };
+        CHECK(order_seal::check(nested(200000), verify) == Status::Invalid); // copying this would overflow the stack
+        const auto resigned = [&](nlohmann::json order) {
+            order.erase("signature");
+            order["signature"] = signer_of("buyer")(order_seal::signed_text(order));
+            return order;
+        };
+        CHECK(order_seal::check(resigned(nested(5)), verify) == Status::Signed); // room for new fields
+    }
+    { // an order that does not fit into a request to the daemon
+        auto order = plain_order();
+        for(int i = 0; i < 20; i++) order["items"].push_back({ {"listing_key", std::string(64, 'a')}, {"quantity", 1}, {"seller_id", std::string(95, '5')} });
+        const auto before = order;
+        CHECK(order_seal::seal(order, users["seller"].public_key, signer_of("buyer")) == "the order has too many items");
+        CHECK(order == before);
+    }
 
     std::printf(failures ? "%d check(s) failed\n" : "all order_seal checks passed\n", failures);
     return failures ? 1 : 0;

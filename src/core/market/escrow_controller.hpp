@@ -100,6 +100,8 @@ public:
     std::string backup_seed(const std::string& ref, std::string& seed);
     // Sends what is due and reads new messages. False if the network or a wallet failed.
     bool poll(const std::function<bool()>& interrupted = {});
+    // After an action, while this returns true, its messages are only stored. The next start sends them.
+    void set_interrupt(std::function<bool()> check) { interrupt = std::move(check); }
     bool has_ongoing(); // anything that is still waiting for somebody
 
     std::vector<EscrowRecord> list();
@@ -152,6 +154,7 @@ private:
     EscrowClock clock;
     EscrowLimits limits;
     int64_t deadline = 0;
+    std::function<bool()> interrupt;
     std::map<std::string, std::pair<int64_t, int64_t>> missing; // key -> (retry at, delay)
     std::map<std::string, std::unique_ptr<EscrowSessionPort>> sessions;
 };

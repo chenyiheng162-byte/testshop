@@ -318,7 +318,7 @@ bool EscrowController::flush(const std::function<bool()>& interrupted) {
 }
 
 void EscrowController::try_flush() {
-    try { flush(); } catch(const std::exception&) {} // already stored, poll() sends it
+    try { flush(interrupt); } catch(const std::exception&) {} // already stored, poll() sends it
 }
 
 void EscrowController::activate_if_ready(Row& row) {

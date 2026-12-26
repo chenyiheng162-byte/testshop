@@ -6,6 +6,7 @@
 #include "flow_test.cpp"
 #undef main
 
+#include "core/market/escrow_worker.hpp"
 #include "core/market/order_seal.hpp"
 #include "core/wallet/monero/signature.hpp"
 
@@ -472,6 +473,28 @@ static void switched_off() {
     std::remove(path.c_str());
 }
 
+// The program is closed right after a click
+static void click_and_quit() {
+    context = "click and quit";
+    World world;
+    Party& buyer = world.buyer();
+    world.dht.orders["o1"] = world.dht.orders["o2"] = { { "buyer", "seller", AMOUNT } };
+    {
+        EscrowWorker worker([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            return std::shared_ptr<EscrowController>(buyer.escrow.get(), [](EscrowController *) {});
+        }, [] {});
+        for(const std::string id : { "o1", "o2" }) {
+            check(worker.submit(id, [&buyer, id](EscrowController& c) { return c.offer(id, AMOUNT, EscrowMode::TwoOfTwo, "seller", buyer.trusted, 1); }), "taken");
+        }
+    }
+    check(buyer.record("o1").stage == "offered" && buyer.record("o2").stage == "offered", "both are done");
+    check(world.dht.mail.empty(), "nothing was sent while the program waits to end");
+    buyer.restart();
+    rounds(world, 1);
+    check(world.seller().record("o1").stage == "offered" && world.seller().record("o2").stage == "offered", "the next start sends them");
+}
+
 int main() {
     std::cout << std::unitbuf;
     second_accept();
@@ -483,6 +506,7 @@ int main() {
     long_absence();
     signature_kinds();
     switched_off();
+    click_and_quit();
     std::cout << checks << " checks, " << failures << " failed\n";
     return failures ? 1 : 0;
 }

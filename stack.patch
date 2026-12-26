@@ -1,5 +1,5 @@
 diff --git a/qml/pages/subpages/WalletPage.qml b/qml/pages/subpages/WalletPage.qml
-index a3e6576..fee0585 100644
+index a3e6576..e97d62a 100644
 --- a/qml/pages/subpages/WalletPage.qml
 +++ b/qml/pages/subpages/WalletPage.qml
 @@ -15,6 +15,10 @@ Page {
@@ -13,278 +13,61 @@ index a3e6576..fee0585 100644
      ColumnLayout {
          id: balanceTxColumn
          anchors.margins: 20
-@@ -139,194 +143,204 @@ Page {
+@@ -139,21 +143,40 @@ Page {
                  id: txsDisplay
                  // StackLayout child Items' Layout.fillWidth and Layout.fillHeight properties default to true
                              
 -                Flickable {
 +                // The ListView scrolls by itself so that only the rows in view are created
-+                ListView {
-+                    id: txList
++                Item {
                      anchors.fill: parent
 -                    contentWidth: parent.width; contentHeight: (75 * txList.count) + (txList.spacing * (txList.count - 1))
-                     clip: true
-+                    spacing: 7
-                     ScrollBar.vertical: ScrollBar {
-                         policy: ScrollBar.AsNeeded//AlwaysOff
-                     }
--                    ListView {
--                        id: txList
--                        anchors.fill: parent
+-                    clip: true
+-                    ScrollBar.vertical: ScrollBar {
+-                        policy: ScrollBar.AsNeeded//AlwaysOff
+-                    }
+                     ListView {
+                         id: txList
+                         anchors.fill: parent
 -                        //width: parent.contentWidth/*parent.width*/; height: parent.contentHeight//childrenRect.height * txRepeater.count//width: parent.contentWidth//; height: parent.height
 -                        //anchors.centerIn: parent//anchors.horizontalCenter: parent.horizontalCenter
--                        spacing: 7
++                        clip: true
+                         spacing: 7
 -                        Component.onCompleted: console.log("tx count", /*txRepeater.*/count)
 -                        model: Wallet.transfers
--                        delegate: Item {
--                            width: txList.width
--                            height: txDetailsRect.visible ? (txRect.height + txDetailsRect.height) : txRect.height
--                            Column {
--                                anchors.fill: parent
-+                    property var expandedTxs: ({}) // rows are destroyed when scrolled away, so remember this here
-+                    function reloadTransfers() {
-+                        // a new list moves the view back to the top; keep the same row at the top instead.
-+                        // Row heights differ, so go by row and not by contentY
-+                        let y = contentY
-+                        let row = indexAt(0, y)
-+                        if(row < 0) { y += spacing; row = indexAt(0, y) } // between two rows
-+                        const offset = row < 0 ? 0 : contentY - itemAt(0, y).y
-+                        model = Wallet.transfers
-+                        if(row < 0 || count == 0) return
-+                        forceLayout()
-+                        positionViewAtIndex(Math.min(row, count - 1), ListView.Beginning)
-+                        contentY += offset
-+                        returnToBounds()
-+                    }
-+                    Connections {
-+                        target: Wallet
-+                        function onTransfersChanged() { txList.reloadTransfers() }
-+                    }
-+                    Component.onCompleted: {
-+                        reloadTransfers()
-+                        console.log("tx count", /*txRepeater.*/count)
-+                    }
-+                    delegate: Item {
-+                        width: txList.width
-+                        height: txDetailsRect.visible ? (txRect.height + txDetailsRect.height) : txRect.height
-+                        Column {
-+                            anchors.fill: parent
-+                            Rectangle {
-+                                id: txRect
-+                                color: balanceTxColumn.baseColor
-+                                width: parent.width; height: 75
-+                                radius: 5
-                                 Rectangle {
--                                    id: txRect
--                                    color: balanceTxColumn.baseColor
--                                    width: parent.width; height: 75
--                                    radius: 5
--                                    Rectangle {
--                                        anchors.verticalCenter: parent.verticalCenter
--                                        anchors.left: parent.left; anchors.leftMargin: 20
--                                        width: childrenRect.width; height: childrenRect.height
--                                        color: "transparent"
--                                        //border.color: balanceTxColumn.borderColor
--                                    
--                                        Text {
--                                            text: modelData.is_incoming ? "\uf063" : "\uf062"
--                                            color: (!Wallet.opened) ? "#ffffff" : (modelData.is_incoming ? "#2cba78" : "#c32235")
--                                            font.bold: true; font.family: FontAwesome.fontFamily
--                                            font.pixelSize: 32
--                                        }
-+                                    anchors.verticalCenter: parent.verticalCenter
-+                                    anchors.left: parent.left; anchors.leftMargin: 20
-+                                    width: childrenRect.width; height: childrenRect.height
-+                                    color: "transparent"
-+                                    //border.color: balanceTxColumn.borderColor
-+                                
-+                                    Text {
-+                                        text: modelData.is_incoming ? "\uf063" : "\uf062"
-+                                        color: (!Wallet.opened) ? "#ffffff" : (modelData.is_incoming ? "#2cba78" : "#c32235")
-+                                        font.bold: true; font.family: FontAwesome.fontFamily
-+                                        font.pixelSize: 32
-                                     }
--                                    Column {
--                                        anchors.left: parent.children[0].right; anchors.leftMargin: 20
--                                        anchors.verticalCenter: parent.verticalCenter
--                                        spacing: 1
--                                        Text {
--                                            text: modelData.is_incoming ? qsTr("Received") : qsTr("Sent")
--                                            color: balanceTxColumn.textColor
-+                                }
-+                                Column {
-+                                    anchors.left: parent.children[0].right; anchors.leftMargin: 20
-+                                    anchors.verticalCenter: parent.verticalCenter
-+                                    spacing: 1
-+                                    Text {
-+                                        text: modelData.is_incoming ? qsTr("Received") : qsTr("Sent")
-+                                        color: balanceTxColumn.textColor
-+                                    }
-+                                    Text {
-+                                        text: "2024-01-01 00:00" // TODO: get actual tx date and time
-+                                        color: "#777"
-+                                        font.pointSize: 10
-+                                        visible: false // <- hide this for now
-+                                    }
-+                                }
-+                                Column {
-+                                    anchors.horizontalCenter: parent.horizontalCenter
-+                                    anchors.verticalCenter: parent.verticalCenter
-+                                    Text {
-+                                        text: (!Wallet.opened) ? "" : qsTr("%1 %2").arg(modelData.is_incoming ? "+" : "-").arg(modelData.amount.toFixed(12))
-+                                        color: (!Wallet.opened) ? "#ffffff" : (modelData.is_incoming ? "#2cba78" : "#c32235")
-+                                        font.bold: true
-+                                    }
-+                                    Text {
-+                                        text: (!Wallet.opened) ? "" : qsTr("%1 %2%3 %4").arg(modelData.is_incoming ? "+" : "-").arg(Backend.getCurrencySign(priceDisplayText.currency)).arg(CurrencyExchangeRates.getXmrPrice(priceDisplayText.currency) * modelData.amount.toFixed(12)).arg(priceDisplayText.currency.toUpperCase())
-+                                        color: "#777"
-+                                        font.pointSize: 10
-+                                        visible: (Wallet.getWalletType() == 0 && priceDisplayText.currency != "XMR")
-+                                    }
-+                                }
-+                                Row {
-+                                    anchors.right: parent.right; anchors.rightMargin: 20
-+                                    anchors.verticalCenter: parent.verticalCenter
-+                                    spacing: 10
-+                                    Button {
-+                                        width: contentItem.contentWidth + 20; height: contentItem.contentHeight + 20
-+                                        text: qsTr("Open in browser")
-+                                        display: AbstractButton.IconOnly
-+                                        icon.source: "qrc:/assets/images/external_link.png"
-+                                        icon.color: balanceTxColumn.textColor
-+                                        hoverEnabled: true
-+                                        background: Rectangle {
-+                                            color: "transparent"
-+                                            border.color: parent.hovered ? balanceTxColumn.borderColor : color
-+                                            radius: 3
-                                         }
--                                        Text {
--                                            text: "2024-01-01 00:00" // TODO: get actual tx date and time
--                                            color: "#777"
--                                            font.pointSize: 10
--                                            visible: false // <- hide this for now
-+                                        onClicked: {
-+                                            let network_type = Wallet.getNetworkTypeString()
-+                                            let url = "https://" + settingsDialog.blockExplorer
-+                                            if(network_type != "mainnet") {
-+                                                if(settingsDialog.blockExplorer == "xmrchain.net") {
-+                                                    url = "https://" + network_type + "." + settingsDialog.blockExplorer + "/search?value=%1".arg(modelData.tx_id)
-+                                                }
-+                                                Qt.openUrlExternally(url)
-+                                                return
-+                                            }
-+                                            
-+                                            if(settingsDialog.blockExplorer == "xmrchain.net" ||
-+                                               settingsDialog.blockExplorer == "monerohash.com/explorer" ||
-+                                               settingsDialog.blockExplorer == "localmonero.co/blocks") {
-+                                                url = url + "/tx/%1".arg(modelData.tx_id)
-+                                            }
-+                                            
-+                                            Qt.openUrlExternally(url)
-                                         }
--                                    }
--                                    Column {
--                                        anchors.horizontalCenter: parent.horizontalCenter
--                                        anchors.verticalCenter: parent.verticalCenter
--                                        Text {
--                                            text: (!Wallet.opened) ? "" : qsTr("%1 %2").arg(modelData.is_incoming ? "+" : "-").arg(modelData.amount.toFixed(12))
--                                            color: (!Wallet.opened) ? "#ffffff" : (modelData.is_incoming ? "#2cba78" : "#c32235")
--                                            font.bold: true
-+                                        MouseArea { 
-+                                            anchors.fill: parent
-+                                            onPressed: mouse.accepted = false // without this, Button.onClicked won't work
-+                                            cursorShape: Qt.PointingHandCursor
-                                         }
--                                        Text {
--                                            text: (!Wallet.opened) ? "" : qsTr("%1 %2%3 %4").arg(modelData.is_incoming ? "+" : "-").arg(Backend.getCurrencySign(priceDisplayText.currency)).arg(CurrencyExchangeRates.getXmrPrice(priceDisplayText.currency) * modelData.amount.toFixed(12)).arg(priceDisplayText.currency.toUpperCase())
--                                            color: "#777"
--                                            font.pointSize: 10
--                                            visible: (Wallet.getWalletType() == 0 && priceDisplayText.currency != "XMR")
-+                                        NeroshopComponents.Hint {
-+                                            visible: parent.hovered
-+                                            height: contentHeight + 20; width: contentWidth + 20
-+                                            text: parent.text
-+                                            pointer.visible: false
-+                                            timeout: 1000; delay: 0
-                                         }
-                                     }
--                                    Row {
--                                        anchors.right: parent.right; anchors.rightMargin: 20
-+                                    // Show more button
-+                                    Text {
-                                         anchors.verticalCenter: parent.verticalCenter
--                                        spacing: 10
--                                        Button {
--                                            width: contentItem.contentWidth + 20; height: contentItem.contentHeight + 20
--                                            text: qsTr("Open in browser")
--                                            display: AbstractButton.IconOnly
--                                            icon.source: "qrc:/assets/images/external_link.png"
--                                            icon.color: balanceTxColumn.textColor
-+                                        text: txDetailsRect.visible ? qsTr(FontAwesome.chevronUp) : qsTr(FontAwesome.chevronDown)
-+                                        color: balanceTxColumn.textColor
-+                                        font.bold: true
-+                                        font.family: FontAwesome.fontFamily
-+                                        font.pointSize: 16
-+                                        property bool hovered: false
-+                                        MouseArea {
-+                                            anchors.fill: parent
-                                             hoverEnabled: true
--                                            background: Rectangle {
--                                                color: "transparent"
--                                                border.color: parent.hovered ? balanceTxColumn.borderColor : color
--                                                radius: 3
--                                            }
-+                                            onEntered: parent.hovered = true
-+                                            onExited: parent.hovered = false
-+                                            cursorShape: Qt.PointingHandCursor
-                                             onClicked: {
--                                                let network_type = Wallet.getNetworkTypeString()
--                                                let url = "https://" + settingsDialog.blockExplorer
--                                                if(network_type != "mainnet") {
--                                                    if(settingsDialog.blockExplorer == "xmrchain.net") {
--                                                        url = "https://" + network_type + "." + settingsDialog.blockExplorer + "/search?value=%1".arg(modelData.tx_id)
--                                                    }
--                                                    Qt.openUrlExternally(url)
--                                                    return
--                                                }
--                                                
--                                                if(settingsDialog.blockExplorer == "xmrchain.net" ||
--                                                   settingsDialog.blockExplorer == "monerohash.com/explorer" ||
--                                                   settingsDialog.blockExplorer == "localmonero.co/blocks") {
--                                                    url = url + "/tx/%1".arg(modelData.tx_id)
--                                                }
--                                                
--                                                Qt.openUrlExternally(url)
--                                            }
--                                            MouseArea { 
--                                                anchors.fill: parent
--                                                onPressed: mouse.accepted = false // without this, Button.onClicked won't work
--                                                cursorShape: Qt.PointingHandCursor
--                                            }
--                                            NeroshopComponents.Hint {
--                                                visible: parent.hovered
--                                                height: contentHeight + 20; width: contentWidth + 20
--                                                text: parent.text
--                                                pointer.visible: false
--                                                timeout: 1000; delay: 0
--                                            }
--                                        }
--                                        // Show more button
--                                        Text {
--                                            anchors.verticalCenter: parent.verticalCenter
--                                            text: txDetailsRect.visible ? qsTr(FontAwesome.chevronUp) : qsTr(FontAwesome.chevronDown)
--                                            color: balanceTxColumn.textColor
--                                            font.bold: true
--                                            font.family: FontAwesome.fontFamily
--                                            font.pointSize: 16
--                                            property bool hovered: false
--                                            MouseArea {
--                                                anchors.fill: parent
--                                                hoverEnabled: true
--                                                onEntered: parent.hovered = true
--                                                onExited: parent.hovered = false
--                                                cursorShape: Qt.PointingHandCursor
--                                                onClicked: {
++                        ScrollBar.vertical: ScrollBar {
++                            policy: ScrollBar.AsNeeded//AlwaysOff
++                        }
++                        property var expandedTxs: ({}) // rows are destroyed when scrolled away, so remember this here
++                        function reloadTransfers() {
++                            // a new list moves the view back to the top; keep the same row at the top instead.
++                            // Row heights differ, so go by row and not by contentY
++                            let y = contentY
++                            let row = indexAt(0, y)
++                            if(row < 0) { y += spacing; row = indexAt(0, y) } // between two rows
++                            const offset = row < 0 ? 0 : contentY - itemAt(0, y).y
++                            model = Wallet.transfers
++                            if(row < 0 || count == 0) return
++                            forceLayout()
++                            positionViewAtIndex(Math.min(row, count - 1), ListView.Beginning)
++                            contentY += offset
++                            returnToBounds()
++                        }
++                        Connections {
++                            target: Wallet
++                            function onTransfersChanged() { txList.reloadTransfers() }
++                        }
++                        Component.onCompleted: {
++                            reloadTransfers()
++                            console.log("tx count", /*txRepeater.*/count)
++                        }
+                         delegate: Item {
+                             width: txList.width
+                             height: txDetailsRect.visible ? (txRect.height + txDetailsRect.height) : txRect.height
+@@ -272,14 +295,8 @@ Page {
+                                                 onExited: parent.hovered = false
+                                                 cursorShape: Qt.PointingHandCursor
+                                                 onClicked: {
 -                                                    if(!txDetailsRect.visible) {
 -                                                        txDetailsRect.visible = true
 -                                                        return
@@ -293,98 +76,20 @@ index a3e6576..fee0585 100644
 -                                                        txDetailsRect.visible = false
 -                                                        return
 -                                                    }
--                                                }
-+                                                txDetailsRect.visible = !txDetailsRect.visible
-+                                                txList.expandedTxs[modelData.tx_id] = txDetailsRect.visible
++                                                    txDetailsRect.visible = !txDetailsRect.visible
++                                                    txList.expandedTxs[modelData.tx_id] = txDetailsRect.visible
+                                                 }
                                              }
                                          }
-                                     }
-                                 }
--                                // TX details rect
--                                Rectangle {
--                                    id: txDetailsRect
--                                    anchors.horizontalCenter: parent.horizontalCenter
--                                    width: parent.width - 10
--                                    height: 225
--                                    color: balanceTxColumn.baseColor
+@@ -292,7 +309,7 @@ Page {
+                                     width: parent.width - 10
+                                     height: 225
+                                     color: balanceTxColumn.baseColor
 -                                    visible: false
--                                    Column {
--                                        anchors.fill: parent
--                                        anchors.margins: 20
--                                        spacing: 15
--                                        Text {
--                                            text: qsTr("Fee: %1").arg(modelData.fee)
--                                            color: balanceTxColumn.textColor
--                                        }
--                                        Text {
--                                            text: qsTr("Transaction ID: %1").arg(modelData.tx_id)
--                                            color: balanceTxColumn.textColor
--                                        }
--                                        /*Text {
--                                            text: qsTr("Destination address: %1").arg("")
--                                            color: balanceTxColumn.textColor
--                                            visible: !modelData.is_incoming
--                                        }
--                                        Text {
--                                            text: qsTr("Block height: %1").arg("")
--                                            color: balanceTxColumn.textColor
--                                        }
--                                        Text {
--                                            text: qsTr("Notes: %1").arg("")
--                                            color: balanceTxColumn.textColor
--                                        }
--                                        Text {
--                                            text: qsTr("Timestamp: %1").arg("")
--                                            color: balanceTxColumn.textColor
--                                        }*/
-+                            }
-+                            // TX details rect
-+                            Rectangle {
-+                                id: txDetailsRect
-+                                anchors.horizontalCenter: parent.horizontalCenter
-+                                width: parent.width - 10
-+                                height: 225
-+                                color: balanceTxColumn.baseColor
-+                                visible: txList.expandedTxs[modelData.tx_id] === true
-+                                Column {
-+                                    anchors.fill: parent
-+                                    anchors.margins: 20
-+                                    spacing: 15
-+                                    Text {
-+                                        text: qsTr("Fee: %1").arg(modelData.fee)
-+                                        color: balanceTxColumn.textColor
-+                                    }
-+                                    Text {
-+                                        text: qsTr("Transaction ID: %1").arg(modelData.tx_id)
-+                                        color: balanceTxColumn.textColor
-+                                    }
-+                                    /*Text {
-+                                        text: qsTr("Destination address: %1").arg("")
-+                                        color: balanceTxColumn.textColor
-+                                        visible: !modelData.is_incoming
-                                     }
-+                                    Text {
-+                                        text: qsTr("Block height: %1").arg("")
-+                                        color: balanceTxColumn.textColor
-+                                    }
-+                                    Text {
-+                                        text: qsTr("Notes: %1").arg("")
-+                                        color: balanceTxColumn.textColor
-+                                    }
-+                                    Text {
-+                                        text: qsTr("Timestamp: %1").arg("")
-+                                        color: balanceTxColumn.textColor
-+                                    }*/
-                                 }
--                            } // Column
--                        } // Item delegate
--                    }
-+                            }
-+                        } // Column
-+                    } // Item delegate
-                 }
-             }
-             // Send
++                                    visible: txList.expandedTxs[modelData.tx_id] === true
+                                     Column {
+                                         anchors.fill: parent
+                                         anchors.margins: 20
 diff --git a/src/gui/wallet_manager.cpp b/src/gui/wallet_manager.cpp
 index ddbe757..9983a69 100644
 --- a/src/gui/wallet_manager.cpp

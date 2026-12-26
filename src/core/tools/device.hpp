@@ -4,7 +4,7 @@
 
 #include <fstream>
 
-#ifdef __gnu_linux__
+#if defined(__gnu_linux__) || defined(__APPLE__)
 #include <pwd.h> // getpwnam, getpwnam_r, getpwuid, getpwuid_r
 #include <unistd.h> // geteuid, getcwd, getwd, get_current_dir_name, getpwnam, getpwnam_r, getpwuid, getpwuid_r
 #endif
@@ -25,7 +25,7 @@ namespace device {
             return "";
 		return std::string(username);
 	    #endif    
-	    #ifdef __gnu_linux__ // works!
+	    #if defined(__gnu_linux__) || defined(__APPLE__) // works!
 	    uid_t uid = geteuid();
 		struct passwd pwd;
         struct passwd* result = nullptr;

@@ -22,6 +22,7 @@
 #include "wallet_node_provider.hpp"
 #include "wallet_qr_provider.hpp"
 #include "image_provider.hpp"
+#include "image_service.hpp"
 #include "notification_manager.hpp"
 #include "../neroshop_config.hpp"
 #include "../core/tools/filesystem.hpp"
@@ -178,6 +179,14 @@ int main(int argc, char *argv[])
     // Register enums
     qmlRegisterType<ListingsModel>("neroshop.ListingsModel", 1, 0, "ListingsModel");
     qmlRegisterUncreatableType<EnumWrapper>("neroshop.Enums", 1, 0, "Enum", "Enums cannot be created.");//neroshop::EnumWrapper::registerEnums(&engine);
+
+    // This separate identity advertises submitted images to I2P peers. Keep
+    // the default local-only behavior for users who did not opt in.
+    if (app.arguments().contains(QStringLiteral("--i2p-images"))) {
+        images::start(keys_dir + "/image-stream.key", data_dir + "/shared-images.sqlite3");
+    }
+    // Also cancel pending SAM work before engine destruction on a QML load failure.
+    struct ImageShutdown { ~ImageShutdown() { images::stop(); } } imageShutdown;
 
     engine.addImageProvider(WALLET_QR_PROVIDER, new WalletQrProvider(WALLET_QR_PROVIDER));
     engine.addImageProvider(AVATAR_IMAGE_PROVIDER, new ImageProvider(AVATAR_IMAGE_PROVIDER));

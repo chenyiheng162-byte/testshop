@@ -222,6 +222,11 @@ java -jar i2pinstall_<version>.jar
 ./neroshop
 ```
 
+To send and receive PNG and JPEG images on POSIX, run the GUI with
+`./neroshop --i2p-images`. This opt-in mode shares original files, including
+any EXIF data, from a persistent I2P destination. Read the
+[image sharing and privacy notes](docs/image-delivery.md) before enabling it.
+
 ### Using Reticulum
 1. First, start `neroshopd` with Reticulum as the network type. Then, in a separate terminal, start `neroshop`:
 ```bash

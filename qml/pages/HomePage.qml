@@ -191,19 +191,10 @@ Page {
                                 implicitHeight: implicitWidth
                                 color: NeroshopComponents.Style.getColorsFromTheme()[1]
                                 radius: 3
-                                Image {
-                                    source: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)//"qrc:/assets/images/image_gallery.png"
+                                NeroshopComponents.ListingImage {
+                                    listing: modelData
                                     anchors.centerIn: parent
-                                    width: parent.width - 10; height: parent.height - 10//width: 128; height: 128
-                                    fillMode: Image.PreserveAspectFit
-                                    mipmap: true
-                                    //asynchronous: true
-                                    onStatusChanged: {
-                                        if (status === Image.Error) {
-                                            // Handle the error by displaying a fallback or placeholder image
-                                            source = "image://listing?id=%1&image_id=%2".arg(modelData.key).arg("thumbnail.jpg")
-                                        }
-                                    }
+                                    width: parent.width - 10; height: parent.height - 10
                                     MouseArea {
                                         anchors.fill: parent
                                         //hoverEnabled: true

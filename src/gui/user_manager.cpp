@@ -1,4 +1,5 @@
 #include "user_manager.hpp"
+#include "image_model.hpp"
 
 #include <QDateTime>
 
@@ -116,38 +117,6 @@ QString neroshop::UserManager::listProduct(
         tagsSet.insert(tag.toStdString());
     }
     
-    std::vector<Image> imagesVector;
-    for (const QVariantMap& imageMap : images) {
-        Image image;
-        std::vector<std::string> pieces;
-        std::vector<unsigned char> data;
-        
-        if(imageMap.contains("name")) image.name = imageMap.value("name").toString().toStdString();
-        if(imageMap.contains("size")) image.size = imageMap.value("size").toInt();
-        if(imageMap.contains("id")) image.id = imageMap.value("id").toInt();
-        if(imageMap.contains("source")) image.source = imageMap.value("source").toString().toStdString();
-        if(imageMap.contains("pieces") && imageMap.value("pieces").canConvert<QStringList>()) {
-            QStringList piecesList = imageMap.value("pieces").toStringList();
-            for(const QString& pieceHashStr : piecesList) {
-                pieces.push_back(pieceHashStr.toStdString());
-            }
-            image.pieces = pieces;
-        }
-        if(imageMap.contains("piece_size")) image.piece_size = imageMap.value("piece_size").toInt();
-        if(imageMap.contains("data") && imageMap.value("data").canConvert<QByteArray>()) {
-            QByteArray imageData = imageMap.value("data").toByteArray();
-            data.reserve(imageData.size());  // Reserve space to avoid reallocations
-            for (int i = 0; i < imageData.size(); ++i) {
-                data.push_back(static_cast<unsigned char>(imageData.at(i)));
-            }
-            image.data = data;
-        }
-        if(imageMap.contains("width")) image.width = imageMap.value("width").toInt();
-        if(imageMap.contains("height")) image.height = imageMap.value("height").toInt();
-        
-        imagesVector.push_back(image);
-    }
-    
     std::set<PaymentCoin> paymentCoinsSet;
     for(const int& paymentCoin : paymentCoins) {
         paymentCoinsSet.insert(static_cast<PaymentCoin>(paymentCoin));
@@ -196,6 +165,11 @@ QString neroshop::UserManager::listProduct(
         }
     }
     
+    if (!seller) return {};
+    const bool connected = Client::get_main_client()->is_connected();
+    std::vector<Image> imagesVector;
+    for (const auto& draft : images) imagesVector.push_back(neroshop::images::submitted(draft, connected));
+
     auto listing_key = seller->list_item(
         name.toStdString(), 
         description.toStdString(),
@@ -400,7 +374,6 @@ QVariantList neroshop::UserManager::getInventory(int sorting) const {
     // Get all table values row by row
     while(sqlite3_step(stmt) == SQLITE_ROW) {
         QVariantMap inventory_object; // Create an object for each row
-        QVariantList product_images;
         QStringList product_categories;
 
         for(int i = 0; i < sqlite3_column_count(stmt); i++) {
@@ -591,18 +564,7 @@ QVariantList neroshop::UserManager::getInventory(int sorting) const {
                 }
                 // product images
                 if (product_obj.contains("images") && product_obj["images"].is_array()) {
-                    const auto& images_array = product_obj["images"];
-                    for (const auto& image : images_array) {
-                        if (image.contains("name") && image.contains("id")) {
-                            const auto& image_name = image["name"].get<std::string>();
-                            const auto& image_id = image["id"].get<int>();
-                            QVariantMap image_map;
-                            image_map.insert("name", QString::fromStdString(image_name));
-                            image_map.insert("id", image_id);
-                            product_images.append(image_map);
-                        }
-                    }
-                    inventory_object.insert("product_images", product_images);
+                    inventory_object.insert("product_images", images::productImages(key, product_obj["images"]));
                 }
                 if (product_obj.contains("thumbnail") && product_obj["thumbnail"].is_string()) {
                     inventory_object.insert("product_thumbnail", QString::fromStdString(product_obj["thumbnail"].get<std::string>()));

@@ -254,7 +254,6 @@ if get_option('NEROSHOP_BUILD_GUI')
         'src/gui/currency_rate_provider.hpp',
         'src/gui/daemon_manager.hpp',
         'src/gui/enum_wrapper.hpp',
-        'src/gui/image_loader.hpp',
         'src/gui/listings_model.hpp',
         'src/gui/proxy_manager.hpp',
         'src/gui/settings_manager.hpp',
@@ -266,7 +265,6 @@ if get_option('NEROSHOP_BUILD_GUI')
         'src/gui/currency_rate_provider.cpp',
         'src/gui/daemon_manager.cpp',
         'src/gui/enum_wrapper.cpp',
-        'src/gui/image_loader.cpp',
         'src/gui/listings_model.cpp',
         'src/gui/proxy_manager.cpp',
         'src/gui/settings_manager.cpp',
@@ -405,6 +403,13 @@ endif
 
 if get_option('NEROSHOP_BUILD_GUI')
     neroshop_gui = 'neroshop'
+    # The CLI target above does not need an image service.
+    neroshop_client_srcs += [
+        'src/core/network/image_stream.cpp',
+        'src/core/protocol/p2p/image_protocol.cpp',
+        'src/gui/image_model.cpp',
+        'src/gui/image_service.cpp',
+    ]
     neroshop_gui_srcs = qt5_resources + moc_output + [neroshop_gui_src_dir + '/main.cpp', 'src/gui/settings_manager.cpp', 'src/gui/wallet_manager.cpp', 'src/gui/user_manager.cpp', 'src/gui/image_loader.cpp', 'src/gui/image_provider.cpp', 'src/gui/wallet_qr_provider.cpp', 'src/gui/currency_rate_provider.cpp', 'src/gui/daemon_manager.cpp', 'src/gui/enum_wrapper.cpp', 'src/gui/proxy_manager.cpp', 'src/gui/notification_manager.cpp', 'src/gui/backend.cpp', 'src/gui/listings_model.cpp', 'src/gui/value_loader.cpp'] + neroshop_client_srcs
     executable(neroshop_gui, neroshop_gui_srcs,
         include_directories: [monero_inc, monero_cpp_inc, sqlite3_inc, json_inc, zlib_inc, i2pd_inc, fmt_inc, lua_inc, qrcodegen_inc],

@@ -1,46 +1,72 @@
 #include "image_provider.hpp"
 
-#include "image_loader.hpp"
-#include <QGuiApplication>
+#include <QRunnable>
+#include <exception>
 
-ImageProvider::ImageProvider(const QString &name)
-    : QQuickImageProvider(QQuickImageProvider::ImageType::Image), mName{name}
-{
-    mCache.setMaxCost(1024 * 1024 * 10);
-}
-
-QImage ImageProvider::requestImage(const QString &id, QSize *size, const QSize &requestedSize)
-{
-    QImage result;
-
-    if (!mCache.contains(id)) {
-        auto *image = new QImage(ImageLoader::instance()->load(QString("%1/%2").arg(mName, id)));
-        mCache.insert(id, image, image->bytesPerLine() * image->height());
-    }
-    result = *mCache.object(id);
-
-    if (!requestedSize.isEmpty()) {
-        result = result.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+namespace {
+class ImageResponse final : public QQuickImageResponse, public QRunnable {
+public:
+    ImageResponse(ImageLoader& loader, const std::atomic<bool>& stopping,
+                  const QString& provider, const QString& id, const QSize& size)
+        : loader(loader), stopping(stopping), provider(provider), id(id), size(size)
+    {
+        setAutoDelete(false); // Qt Quick owns the response until finished().
     }
 
-    if (size) {
-        *size = result.size();
+    void cancel() override { cancelled = true; }
+
+    void run() override
+    {
+        if (!cancelled && !stopping) {
+            try {
+                image = loader.load(provider, id);
+                if (!image.isNull() && !size.isEmpty() &&
+                    (size.width() < image.width() || size.height() < image.height()))
+                    image = image.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            } catch (const std::exception&) {
+                // An unavailable peer must not abort the Qt worker thread.
+                image = {};
+            }
+        }
+        emit finished();
     }
 
-    return result;
+    QQuickTextureFactory* textureFactory() const override
+    {
+        return image.isNull() ? nullptr : QQuickTextureFactory::textureFactoryForImage(image);
+    }
+
+    QString errorString() const override
+    {
+        return image.isNull() ? QStringLiteral("Image unavailable") : QString();
+    }
+
+private:
+    ImageLoader& loader;
+    const std::atomic<bool>& stopping;
+    const QString provider, id;
+    const QSize size;
+    QImage image;
+    std::atomic<bool> cancelled{false};
+};
 }
 
-int ImageProvider::cacheSize() const
+ImageProvider::ImageProvider(const QString& name, const QString& datastore)
+    : mName(name), mLoader(datastore)
 {
-    return mCache.maxCost();
+    // Bound outstanding transfers without blocking Qt Quick's shared image thread.
+    mPool.setMaxThreadCount(2);
 }
 
-void ImageProvider::setCacheSize(int cacheSize)
+ImageProvider::~ImageProvider()
 {
-    mCache.setMaxCost(cacheSize);
+    mStopping = true;
+    mPool.waitForDone();
 }
 
-const QString &ImageProvider::name() const
+QQuickImageResponse* ImageProvider::requestImageResponse(const QString& id, const QSize& requestedSize)
 {
-    return mName;
+    auto* response = new ImageResponse(mLoader, mStopping, mName, id, requestedSize);
+    mPool.start(response);
+    return response;
 }

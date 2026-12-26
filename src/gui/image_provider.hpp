@@ -1,25 +1,19 @@
-#ifndef IMAGE_PROVIDER_H
-#define IMAGE_PROVIDER_H
+#pragma once
 
-#include <QCache>
-#include <QImage>
+#include "image_loader.hpp"
 #include <QQuickImageProvider>
+#include <QThreadPool>
+#include <atomic>
 
-class ImageProvider : public QQuickImageProvider
-{
+class ImageProvider : public QQuickAsyncImageProvider {
 public:
-    ImageProvider(const QString &name);
-
-    QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override;
-
-    int cacheSize() const;
-    void setCacheSize(int cacheSize);
-
-    const QString &name() const;
+    explicit ImageProvider(const QString& name, const QString& datastore = {});
+    ~ImageProvider() override;
+    QQuickImageResponse* requestImageResponse(const QString& id, const QSize& requestedSize) override;
 
 private:
-    QString mName;
-    QCache<QString, QImage> mCache;
+    const QString mName;
+    ImageLoader mLoader;
+    std::atomic<bool> mStopping{false};
+    QThreadPool mPool;
 };
-
-#endif // IMAGEPROVIDER_H

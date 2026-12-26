@@ -1,20 +1,24 @@
-#ifndef IMAGE_LOADER_H
-#define IMAGE_LOADER_H
+#pragma once
 
+#include "../core/protocol/p2p/image_protocol.hpp"
+#include <QCache>
 #include <QImage>
-#include <QObject>
+#include <QMutex>
+#include <QString>
 
-class ImageLoader : public QObject
-{
-    Q_OBJECT
+// One loader per provider. Only verified original images enter the memory cache.
+class ImageLoader {
 public:
-    explicit ImageLoader(QObject *parent = nullptr);
-    static ImageLoader *instance();
+    explicit ImageLoader(const QString& datastore = {});
+    QImage load(const QString& provider, const QString& id);
+    static QImage decodeNetworkImage(const neroshop::images::Bytes& bytes);
 
-    QImage load(const QString &id) const;
-    
-    QString getProductImagePath(const QString& listing_key, const QString& image_name/*or image id/index? index wont need a parameter*/) const;
-    QString getAvatarImagePath(const QString& user_key, const QString& image_name) const;
+private:
+    struct Entry {
+        neroshop::images::Manifest manifest;
+        QImage image;
+    };
+    const QString mDatastore;
+    QMutex mMutex;
+    QCache<QString, Entry> mCache{24 * 1024 * 1024};
 };
-
-#endif // IMAGELOADER_H

@@ -498,6 +498,32 @@ void dropped(Lab& lab) {
     check(personal_balance(lab, all[SELLER]) == AMOUNT - fee, "the seller was paid once");
 }
 
+// The chain is reorganized under the deposit and under the payout
+void reorg(Lab& lab) {
+    Parties all = lab.parties(2);
+    fund(lab, all, setup(lab, all));
+    const auto replace = [&](uint64_t blocks) {
+        lab.daemon->pop_blocks(blocks); // the node puts their transactions back into its pool
+        lab.mine(blocks + 2);
+    };
+    replace(11);
+    for(Party& p : all) check(p.escrow->unlocked_balance() == AMOUNT, p.role + " sees the deposit once after the reorganization");
+    exchange_info(all, BUYER, SELLER);
+    const std::string half = all[BUYER].escrow->create_payout({ { all[SELLER].paid_to(), AMOUNT } }, true);
+    const uint64_t fee = all[SELLER].escrow->describe(half).fee;
+    const SignResult full = all[SELLER].escrow->sign(half);
+    MoneroMultisigWallet& wallet = *all[SELLER].escrow;
+    wallet.submit(full.hex);
+    lab.mine(3);
+    check(wallet.payout_state(full.txids) == PayoutState::Pending, "the payout is mined but not final");
+    replace(3);
+    check(wallet.payout_state(full.txids) == PayoutState::Pending, "it is not final after the reorganization either");
+    check(wallet.unlocked_balance() == 0, "and its funds do not come back");
+    lab.mine(6);
+    check(wallet.payout_state(full.txids) == PayoutState::Final, "it gets final on the new chain");
+    check(personal_balance(lab, all[SELLER]) == AMOUNT - fee, "the seller was paid once");
+}
+
 // Useless data from the other side is refused, or ignored, and does no lasting harm
 void bad_export(Lab& lab) {
     Parties all = lab.parties(3), strangers = lab.parties(2, "stranger-");
@@ -685,6 +711,48 @@ void files(Lab& lab) {
     check(!MoneroMultisigWallet::exists(offline[0].config.path), "and leaves nothing behind");
 }
 
+// A wrong password, or another main wallet, must leave an escrow wallet as it was.
+// monero itself can damage a wallet file when setup is given a wrong password. This layer
+// keeps the wallet in memory and passes make and exchange the password it was opened with.
+void wrong_password(Lab& lab) {
+    MainWallet main = lab.ordinary_wallet(), other = lab.ordinary_wallet();
+    const std::string directory = (lab.dir / "escrow").string(), path = directory + "/order-1.escrow";
+    const auto slurp = [&] { std::ifstream in(path, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()); };
+    const auto reopen = [&] { return open_escrow_wallet(*main, directory, "order-1", true, true); };
+
+    Parties all = lab.parties(2);
+    Party& buyer = all[BUYER];
+    buyer.escrow = reopen(); // the buyer's wallet is the one derived from the main wallet
+    const auto refused_twice = [&](const std::string& when) {
+        buyer.escrow->save();
+        buyer.escrow.reset(); // the file is locked while the wallet is open
+        const std::string before = slurp();
+        check(!before.empty(), when + ": the wallet is on disk");
+        MultisigWalletConfig typo = buyer.config;
+        typo.path = path;
+        typo.password = "a typo";
+        fails("wrong_password", when + ": a typo is refused", [&] { MoneroMultisigWallet::open(typo); });
+        fails("wrong_password", when + ": another main wallet is refused", [&] { open_escrow_wallet(*other, directory, "order-1", true, true); });
+        check(slurp() == before, when + ": the file has not changed by a byte");
+        buyer.escrow = reopen(); // and no lock is left behind
+    };
+
+    std::vector<std::string> first { buyer.escrow->prepare(), all[SELLER].escrow->prepare() };
+    refused_twice("after prepare");
+    std::vector<std::string> second { buyer.escrow->make({ first[SELLER] }, 2), all[SELLER].escrow->make({ first[BUYER] }, 2) };
+    all[SELLER].escrow->save();
+    refused_twice("after make");
+    check(buyer.escrow->exchange({ second[SELLER] }).empty() && all[SELLER].escrow->exchange({ second[BUYER] }).empty(), "the setup finishes");
+    const std::string address = buyer.escrow->address();
+    check(!address.empty() && address == all[SELLER].escrow->address(), "both have the common address");
+    lab.secret(address);
+    for(Party& p : all) { lab.secret(p.escrow->backup_seed()); p.escrow->save(); }
+    fund(lab, all, address);
+    refused_twice("funded");
+    check(buyer.escrow->address() == address && buyer.escrow->unlocked_balance() == AMOUNT, "address and balance are still there");
+    settle(lab, all, BUYER, SELLER, { { all[SELLER].paid_to(), AMOUNT } });
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -704,11 +772,13 @@ int main(int argc, char** argv) {
         { "dust", dust },
         { "stale_height", stale_height },
         { "dropped", dropped },
+        { "reorg", reorg },
         { "bad_export", bad_export },
         { "send_twice", send_twice },
         { "lost_file", lost_file },
         { "bad_setup", bad_setup },
         { "files", files },
+        { "wrong_password", wrong_password },
         { "cost", cost },
     };
     const auto chosen = argc == 4 ? scenarios.find(argv[1]) : scenarios.end();

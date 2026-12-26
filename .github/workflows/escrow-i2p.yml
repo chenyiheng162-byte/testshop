@@ -14,18 +14,26 @@ env:
   PKGS: build-essential cmake pkg-config ccache python3 libssl-dev libsqlite3-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libnorm-dev libhidapi-dev libusb-1.0-0-dev libudev-dev libprotobuf-dev protobuf-compiler nettle-dev libevent-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev
 jobs:
   build:
+    # all: the final escrow branch (344130f) merged with the open pull requests 370, 371, 375 and 377, nothing else
+    # no377: the same without 377
+    strategy:
+      fail-fast: false
+      matrix: { v: [all, no377] }
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 3 }
+      - if: matrix.v == 'no377'
+        run: git rm -rq --cached src proto && rm -rf src proto && git checkout 47cb89bb9a247d413b0612ecc00e8b105a3fe6e1 -- src proto
       - name: packages
         run: sudo apt-get update -q && sudo apt-get install -yq $PKGS > /dev/null
       - uses: actions/cache@v4
         with:
           path: .ccache
-          key: escrow-i2p-ccache-${{ github.run_id }}
+          key: escrow-i2p-ccache-${{ matrix.v }}-${{ github.run_id }}
           restore-keys: |
             escrow-i2p-ccache-
             escrow-tor-ccache-
@@ -52,9 +60,9 @@ jobs:
           LD_LIBRARY_PATH=lab lab/neroshopd --version
           tar cf lab.tar lab
       - uses: actions/upload-artifact@v4
-        with: { name: i2p-lab-bin, path: lab.tar, retention-days: 3 }
+        with: { name: "i2p-lab-bin-${{ matrix.v }}", path: lab.tar, retention-days: 3 }
   order:
-    name: "${{ matrix.s }} r${{ matrix.r }}"
+    name: "${{ matrix.v }} ${{ matrix.s }} r${{ matrix.r }}"
     needs: build
     runs-on: ubuntu-22.04
     timeout-minutes: 130
@@ -62,12 +70,16 @@ jobs:
       fail-fast: false
       max-parallel: 4 # leaves room for the other workflows of the account
       matrix:
+        v: [all]
         r: [1, 2]
         s: [release_2of2, refund_2of2, release_2of3, dispute_2of3, restart_seller]
+        include:
+          - { v: no377, r: 1, s: release_2of3 }
+          - { v: no377, r: 1, s: restart_seller }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: i2p-lab-bin }
+        with: { name: "i2p-lab-bin-${{ matrix.v }}" }
       - run: sudo apt-get update -q && sudo apt-get install -yq $PKGS > /dev/null
       - name: i2pd
         run: |
@@ -81,4 +93,4 @@ jobs:
         run: grep -h '^RESULT' lab.out >> "$GITHUB_STEP_SUMMARY" || true; sudo cp lab.out /tmp/out/; sudo chmod -R a+rX /tmp/out
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "i2p-${{ matrix.s }}-r${{ matrix.r }}", path: /tmp/out }
+        with: { name: "i2p-${{ matrix.v }}-${{ matrix.s }}-r${{ matrix.r }}", path: /tmp/out }

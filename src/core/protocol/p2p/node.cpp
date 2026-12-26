@@ -54,7 +54,7 @@ static std::string generate_transaction_id() {
     for (const auto& b : tid_bytes) {
         ss << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(b);
     }
-    return ss.str().substr(0, 4); // take the first 4 characters only
+    return ss.str(); // 4 characters are too few when there are many requests at once
 }
 
 //-----------------------------------------------------------------------------
@@ -3035,7 +3035,7 @@ void Node::run_tor() {
         timeval timeout = {0, 100000}; // 100ms
         int ready = select(maxfd + 1, &readfds, nullptr, nullptr, &timeout);
         if (ready < 0) {
-            if (errno == EINTR) continue; // Interrupted, retry
+            if (errno == EINTR || errno == EBADF) continue; // Interrupted, or a connection was just replaced
             log_error("select() failed: {}", strerror(errno));
             break;
         }

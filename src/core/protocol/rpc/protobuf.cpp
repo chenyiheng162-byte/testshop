@@ -161,7 +161,7 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
             code = static_cast<int>(DhtResultCode::ParseError);
         } else {
             std::string key = it->second;
-            if (!ipc_mode) {
+            if (!ipc_mode || args_map.count("local") > 0) { // Only what this node has, without asking other nodes
                 std::string value;
                 if (!node.has_key(key)) {
                     if (node.has_key_cached(key)) {
@@ -358,6 +358,11 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
     }
 
     // After building response_msg...
+    
+    // The GUI matches answers to requests by tid, so errors need it too
+    if (ipc_mode && response_msg.has_error()) {
+        response_msg.mutable_error()->set_tid(tid);
+    }
     
     int size = response_msg.ByteSizeLong();
     response.resize(size);

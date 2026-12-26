@@ -2,116 +2,124 @@ name: Windows installer
 
 "on":
   workflow_dispatch:
-    inputs:
-      run_id:
-        description: "Trusted build run with neroshop-ucrt64-release at this commit. Leave blank for a packaging smoke test only."
-        required: false
-        type: string
+  push:
+    branches: [nf/pkg]
+    paths: [packaging/windows/**, .github/workflows/windows-installer.yml]
 
 permissions:
-  actions: read
   contents: read
 
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TOR_VERSION: 16.0.4
+  TOR_SHA256: a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9 # from sha256sums-signed-build.txt
+
 jobs:
-  installer:
+  build:
     runs-on: windows-2022
-    timeout-minutes: 40
+    timeout-minutes: 240
     defaults:
       run:
         shell: msys2 {0}
+    env:
+      CCACHE_DIR: 'D:\ccache'
     steps:
+      - run: git config --global core.autocrlf false
+        shell: cmd
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Verify release origin
-        if: inputs.run_id != ''
-        uses: actions/github-script@v7
-        env:
-          BUILD_RUN: ${{ inputs.run_id }}
-        with:
-          script: |
-            const id = process.env.BUILD_RUN
-            if (!/^[1-9][0-9]*$/.test(id) || !Number.isSafeInteger(Number(id)))
-              throw Error("Expected a numeric workflow run ID")
-            const {data: run} = await github.rest.actions.getWorkflowRun({
-              ...context.repo, run_id: Number(id)
-            })
-            if (run.conclusion !== "success" || run.head_sha !== context.sha ||
-                run.head_repository?.full_name !== process.env.GITHUB_REPOSITORY ||
-                !["push", "workflow_dispatch"].includes(run.event))
-              throw Error("Expected a successful trusted build of this commit in this repository")
-
-      - name: Download application binaries
-        if: inputs.run_id != ''
-        uses: actions/download-artifact@v4
-        with:
-          name: neroshop-ucrt64-release
-          run-id: ${{ inputs.run_id }}
-          github-token: ${{ github.token }}
-          path: release
-
-      - name: Install NSIS
-        shell: pwsh
-        run: choco install nsis --yes --no-progress
-
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-ucrt-x86_64-python
-            mingw-w64-ucrt-x86_64-binutils
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-qt5-base
-            mingw-w64-ucrt-x86_64-qt5-declarative
-            mingw-w64-ucrt-x86_64-qt5-graphicaleffects
-            mingw-w64-ucrt-x86_64-qt5-imageformats
-            mingw-w64-ucrt-x86_64-qt5-quickcontrols
-            mingw-w64-ucrt-x86_64-qt5-quickcontrols2
-            mingw-w64-ucrt-x86_64-qt5-svg
-            mingw-w64-ucrt-x86_64-openssl
-
-      - name: Run packaging tests
+            git make zip
+          pacboy: >-
+            python:p qt5-imageformats:p nsis:p toolchain:p cmake:p ccache:p boost:p openssl:p zeromq:p libsodium:p hidapi:p libusb:p unbound:p protobuf:p curl:p
+            qt5-base:p qt5-declarative:p qt5-quickcontrols:p qt5-quickcontrols2:p qt5-graphicaleffects:p qt5-svg:p qt5-tools:p
+      - name: Submodules
+        run: |
+          git submodule update --init external/fmt external/json external/cxxopts external/subprocess.h external/stduuid external/QR-Code-generator external/monero-cpp
+          cd external/monero-cpp && git submodule update --init external/monero-project
+          cd external/monero-project && git submodule update --init --recursive
+      - uses: actions/cache/restore@v4
+        with:
+          path: 'D:\ccache'
+          key: windows-ccache-${{ github.run_id }}
+          restore-keys: windows-ccache-
+      - name: Monero libraries
+        run: |
+          ccache --max-size=1G
+          # OpenSSL 4 returns a const pointer here
+          sed -i 's/X509_NAME \*name = X509_get_subject_name/const &/' external/monero-cpp/external/monero-project/contrib/epee/src/net_ssl.cpp
+          mkdir -p external/monero-cpp/external/monero-project/build/release
+          cd external/monero-cpp/external/monero-project/build/release
+          cmake -G "MSYS Makefiles" -DSTATIC=ON -DARCH=x86-64 -DBUILD_64=ON -DBUILD_TAG=win-x64 -DCMAKE_BUILD_TYPE=Release ../..
+          make -j$(nproc) wallet cryptonote_protocol rpc_base net lmdb easylogging hardforks device_trezor multisig version randomx blocks checkpoints
+      - name: External libraries
+        run: |
+          mkdir -p build
+          cd external
+          cmake -G "MSYS Makefiles" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .
+          make -j$(nproc) || make
+      - name: neroshop
+        run: |
+          cd build
+          cmake -G "MSYS Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ..
+          make -j$(nproc)
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: 'D:\ccache'
+          key: windows-ccache-${{ github.run_id }}
+      - name: Collect the release files
+        run: |
+          mkdir -p release/tor release/licenses
+          cp build/neroshop.exe build/neroshopd.exe release/
+          strip release/neroshop.exe release/neroshopd.exe
+          # Tor from the Tor Project, neroshopd looks for tor/tor.exe
+          curl -fsSL -o tor.tar.gz https://archive.torproject.org/tor-package-archive/torbrowser/$TOR_VERSION/tor-expert-bundle-windows-x86_64-$TOR_VERSION.tar.gz
+          echo "$TOR_SHA256  tor.tar.gz" | sha256sum -c
+          mkdir torx && tar xzf tor.tar.gz -C torx
+          cp torx/tor/*.exe torx/tor/*.dll release/tor/ 2>/dev/null || cp torx/tor/tor.exe release/tor/
+          ls release/tor
+          for f in torx/docs/*.txt; do cp "$f" "release/licenses/tor-bundle-${f##*/}"; done
+          # License texts of the MSYS2 packages whose libraries may be bundled
+          find /ucrt64/share/licenses -type f -size +0 | while read -r f; do
+            name=${f#/ucrt64/share/licenses/}; name=${name//\//-}
+            cp "$f" "release/licenses/$(printf %s "$name" | tr -c 'A-Za-z0-9_.+()@-' _).txt"
+          done
+      - name: Packaging tests
         run: python -B packaging/windows/test_package.py
-
-      - name: Prepare a local Qt test fixture
-        if: inputs.run_id == ''
+      - name: Build the installer
         run: |
-          set -euo pipefail
-          mkdir -p release/{tor,licenses}
-          echo "Packaging test only" > release/licenses/test.txt
-          g++ -std=c++17 packaging/windows/smoke.cpp -o release/neroshop.exe $(pkg-config --cflags --libs Qt5Quick)
-          echo 'int main(void) { return 0; }' | gcc -x c - -o release/neroshopd.exe
-          cp release/neroshopd.exe release/tor/tor.exe
+          python -B packaging/windows/package.py release --makensis "$(command -v makensis)"
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neroshop-windows-x86_64-setup
+          path: dist/neroshop-windows-x86_64-setup.exe*
+          if-no-files-found: error
 
-      - name: Build installer
-        run: python -B packaging/windows/package.py release
-
-      - name: Test installation, QML imports and removal with the fixture
-        if: inputs.run_id == ''
+  install:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging/windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: neroshop-windows-x86_64-setup
+          path: dist
+      - name: Install silently, start, take a screenshot, remove
         shell: pwsh
-        run: |
-          $dir = Join-Path $env:LOCALAPPDATA 'Programs\neroshop'
-          if (Test-Path $dir) { throw "Unexpected existing install" }
-          $p = Start-Process dist\neroshop-windows-x86_64-setup.exe -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode) { throw "Installer failed" }
-          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
-          Set-Content "$dir\untouched.txt" "User file"
-          & "$dir\neroshop.exe"
-          if ($LASTEXITCODE) { throw "Qt smoke test failed" }
-          $p = Start-Process "$dir\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -or (Test-Path "$dir\neroshop.exe") -or !(Test-Path "$dir\untouched.txt")) {
-            throw "Uninstall did not preserve the expected files"
-          }
-
-      - name: Upload the installer and checksum
-        if: inputs.run_id != ''
+        run: packaging/windows/test-install.ps1 dist/neroshop-windows-x86_64-setup.exe shots
+      - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: neroshop-windows-x86_64-${{ github.sha }}
-          path: |
-            dist/neroshop-windows-x86_64-setup.exe
-            dist/neroshop-windows-x86_64-setup.exe.sha256
-          if-no-files-found: error
+          name: neroshop-windows-x86_64-install-test
+          path: shots

@@ -1,0 +1,67 @@
+name: ipc-no-proto
+# fork only: full build of daemon, console and GUI
+on:
+  push:
+    branches: [nf/ipc-no-proto]
+permissions:
+  contents: read
+env:
+  PACKAGES: >-
+    build-essential cmake git libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev
+    libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev
+    libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev
+    libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev
+    libboost-serialization-dev libboost-system-dev libboost-thread-dev python3 ccache bison flex
+jobs:
+  monero:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - id: key
+        run: echo "sha=$(git rev-parse HEAD:external/monero-cpp)" >> $GITHUB_OUTPUT
+      - uses: actions/cache/restore@v4
+        id: libs
+        with: { path: external/monero-cpp/external/monero-project/build, key: "monero-2204-${{ steps.key.outputs.sha }}" }
+      - if: steps.libs.outputs.cache-hit != 'true'
+        run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES
+      - if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with: { path: ~/.cache/ccache, key: "cc-monero-${{ github.run_id }}-${{ github.run_attempt }}", restore-keys: cc-monero- }
+      - if: steps.libs.outputs.cache-hit != 'true'
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          cd external/monero-cpp/external/monero-project
+          cmake -S . -B build/release -DSTATIC=ON -DARCH=x86-64 -DBUILD_64=ON -DCMAKE_BUILD_TYPE=Release -DUSE_DEVICE_TREZOR=OFF
+          timeout 50m cmake --build build/release -j4 --target wallet cryptonote_protocol
+      - if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: "monero-2204-${{ steps.key.outputs.sha }}" }
+  neroshop:
+    needs: monero
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES qtdeclarative5-dev qttools5-dev-tools
+      - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - id: key
+        run: echo "sha=$(git rev-parse HEAD:external/monero-cpp)" >> $GITHUB_OUTPUT
+      - uses: actions/cache/restore@v4
+        with:
+          path: external/monero-cpp/external/monero-project/build
+          key: "monero-2204-${{ steps.key.outputs.sha }}"
+          fail-on-cache-miss: true
+      - uses: actions/cache@v4
+        with: { path: ~/.cache/ccache, key: "cc-app-${{ github.run_id }}-${{ github.run_attempt }}", restore-keys: cc-app- }
+      - name: External libraries
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          cd external && cmake . -DCMAKE_BUILD_TYPE=Release && (make -j4 || make)
+      - name: neroshop
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          mkdir -p build && cd build
+          cmake .. -DCMAKE_BUILD_TYPE=Release
+          make -j4 neroshopd neroshop-console neroshop

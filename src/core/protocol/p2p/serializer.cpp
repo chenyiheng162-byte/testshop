@@ -1,4 +1,5 @@
 #include "serializer.hpp"
+#include "image_metadata.hpp"
 
 #include "../../crypto/sha3.hpp"
 #include "../../tools/logger.hpp"
@@ -218,17 +219,12 @@ std::pair<std::string, std::string/*std::vector<uint8_t>*/> Serializer::serializ
         if (!images.empty()) {
             nlohmann::json images_array = {};
             for (const auto& image : images) {
-                nlohmann::json image_obj = {};
-                image_obj["name"] = image.name;
-                image_obj["size"] = image.size;
+                auto image_obj = neroshop::images::image_metadata(image);
                 image_obj["id"] = image.id;
                 bool is_thumbnail = ((images.size() == 1) || (image.id == 0));
                 if(is_thumbnail) { 
                     std::cout << image.name << " \033[1;35mwill be used as thumbnail\033[0m\n";
                 }
-                image_obj["pieces"] = image.pieces;
-                image_obj["piece_size"] = image.piece_size;
-                
                 images_array.push_back(image_obj);
             }
             product_obj["images"] = images_array;
@@ -513,12 +509,7 @@ std::pair<std::string, std::string> Serializer::serialize(const User& user) {
     json_object["public_key"] = public_key;
     Image * avatar = user.get_avatar();
     if(avatar != nullptr) {
-        nlohmann::json avatar_obj = {};
-        avatar_obj["name"] = avatar->name;
-        avatar_obj["size"] = avatar->size;
-        avatar_obj["pieces"] = avatar->pieces;
-        avatar_obj["piece_size"] = avatar->piece_size;
-        json_object["avatar"] = avatar_obj;
+        json_object["avatar"] = images::image_metadata(*avatar);
     }
     std::string signature = seller->get_wallet()->sign_message(user_id, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
     json_object["signature"] = signature;

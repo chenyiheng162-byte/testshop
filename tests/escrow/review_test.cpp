@@ -243,12 +243,46 @@ static void payout_addresses() {
     check(buyer.record("o1").terms.seller_payout == "payout-seller-1" && !buyer.record("o1").status.address.empty(), "both agree");
 }
 
+// Broken messages are dropped once and for all, and do not disturb other orders
+static void broken_messages() {
+    context = "broken messages";
+    World world({ "buyer", "seller", "arbiter", "mallory" });
+    funded(world, EscrowMode::TwoOfTwo);
+    Party& seller = world.seller();
+    EscrowIdentity& mallory = *world.parties[3]->identity;
+    const auto dropped = [&](const std::string& what, const EscrowMessage& message, const std::string& key = "-") {
+        deliver(world.dht, mallory, *seller.identity, message, key);
+        check(seller.escrow->poll(), what + ": not an error");
+        const int opened = world.opened;
+        bool ok = true;
+        for(int i = 0; i < 5; ++i) ok = seller.escrow->poll() && ok;
+        check(ok && world.opened == opened, what + ": no wallet is opened again");
+        check(number(seller, "SELECT COUNT(*) FROM escrow_chunk;") == 0, what + ": not kept");
+        check(seller.escrow->list().size() == 1 && seller.record("order-1").error.empty(), what + ": no trace");
+    };
+    const EscrowTerms terms = terms_of("z", "mallory", EscrowMode::TwoOfTwo);
+    world.dht.orders["z"] = { { "mallory", "seller", AMOUNT } };
+    for(const auto& [name, value] : std::map<std::string, json> { { "mode", "x" }, { "mode ", 1 }, { "amount", -1 }, { "arbiter_fee", 0.5 }, { "created_at", "now" } }) {
+        json bad = escrow_terms_to_json(terms);
+        bad[name.substr(0, name.find(' '))] = value;
+        EscrowMessage offer = offer_of(terms);
+        offer.payload = bad.dump();
+        dropped(name + " " + value.dump(), offer);
+        offer.type = "accept";
+        offer.payload = json{ {"terms", bad}, {"offer", json::object()} }.dump();
+        dropped("accept, " + name + " " + value.dump(), offer);
+    }
+    dropped("broken key", offer_of(terms), "junk");
+    dropped("no key", offer_of(terms), "");
+}
+
 int main() {
     std::cout << std::unitbuf;
     second_accept();
     bad_terms();
     same_order_id();
     payout_addresses();
+    broken_messages();
     std::cout << checks << " checks, " << failures << " failed\n";
     return failures ? 1 : 0;
 }

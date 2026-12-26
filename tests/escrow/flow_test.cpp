@@ -73,7 +73,7 @@ struct Handle : MultisigWallet {
 struct World {
     FakeChain chain;
     Dht dht;
-    int open_wallets = 0;
+    int open_wallets = 0, opened = 0; // now, and how often
     std::map<std::string, std::unique_ptr<Wallet>> disk; // wallet files
     std::vector<std::unique_ptr<Party>> parties;
 
@@ -92,6 +92,7 @@ struct World {
                     wallet = std::make_unique<Wallet>(chain, file, p.power, p.database, p.transport.stored_first);
                 }
                 wallet->reload();
+                ++opened;
                 return std::make_unique<Handle>(*wallet, open_wallets);
             };
             parties.push_back(std::make_unique<Party>(dht, std::make_unique<Identity>(dht, name), "escrow-flow-" + name + ".sqlite3",

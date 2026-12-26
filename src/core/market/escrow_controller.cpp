@@ -95,7 +95,6 @@ bool EscrowController::transaction(const std::function<void()>& work, std::strin
         return true;
     } catch(const std::exception& e) {
         sqlite3_exec(database, "ROLLBACK TO escrow; RELEASE escrow;", nullptr, nullptr, nullptr);
-        sessions.clear(); // in-memory sessions may be ahead of what is stored
         if(error) *error = e.what();
         return false;
     }
@@ -191,6 +190,15 @@ static bool acceptable(EscrowTerms terms, const EscrowPolicy& policy) {
         return false;
     }
 }
+// Nobody could be answered with a broken key
+static bool usable_key(const std::string& public_key) {
+    try {
+        escrow_seal(public_key, "", "test");
+        return true;
+    } catch(const std::exception&) {
+        return false;
+    }
+}
 static const char * const BAD_TERMS = "escrow is not possible for this order: the amount is too small, or the arbiter fee or an address is not allowed";
 
 // Signs, encrypts and stores the message for every recipient; flush() sends it
@@ -230,7 +238,7 @@ void EscrowController::acknowledge(const Row& row, const std::string& sender, co
     EscrowMessage message;
     message.type = TYPE_ACK;
     message.payload = digest;
-    queue(row, message, sender);
+    try { queue(row, message, sender); } catch(const std::exception&) {} // no reason to refuse what has arrived
 }
 
 // Publishing is not delivery: a message stays here and goes out again until it is acknowledged
@@ -283,12 +291,10 @@ EscrowSessionPort& EscrowController::session(const Row& row) {
     };
     auto port = factory(row.terms, row.role, row.blob.empty() ? std::string() : base64_decode(row.blob), persist);
     if(!port) throw std::runtime_error("cannot open the escrow wallet");
-    EscrowSessionPort& opened = *port;
-    sessions[ref] = std::move(port);
     if(!row.blob.empty()) { // queue what a crash may have swallowed; known messages are skipped
-        for(const auto& message : opened.resend()) queue(row, message);
+        for(const auto& message : port->resend()) queue(row, message);
     }
-    return opened;
+    return *(sessions[ref] = std::move(port));
 }
 
 void EscrowController::finish(const std::vector<std::string>& keys) {
@@ -323,7 +329,10 @@ void EscrowController::drive(const std::string& ref, const std::function<std::ve
         if(also) also();
         done = current.finished();
     }, &error);
-    if(!error.empty()) throw std::runtime_error(error);
+    if(!error.empty()) {
+        sessions.erase(ref_of(row->terms)); // it is ahead of what is stored
+        throw std::runtime_error(error);
+    }
     if(done) sessions.erase(ref_of(row->terms)); // closes the escrow wallet
 }
 
@@ -500,7 +509,7 @@ bool EscrowController::receive_offer(const EscrowEnvelope& e) {
     const EscrowTerms terms = escrow_terms_from_json(nlohmann::json::parse(e.message.payload));
     if(terms.order_id != e.message.order_id || escrow_negotiation_hash(terms) != e.message.terms_hash) return true;
     if(terms.buyer_id != e.message.sender_id || terms.seller_id != identity.id()) return true;
-    if(terms.buyer_refund.empty() || !terms.seller_payout.empty() || !acceptable(terms, limits.policy)) return true;
+    if(terms.buyer_refund.empty() || !terms.seller_payout.empty() || !acceptable(terms, limits.policy) || !usable_key(e.sender_key)) return true;
     if(load(terms.order_id + "@" + terms.buyer_id)) return true; // the first offer of this buyer wins
     // The offer has to match an order that this buyer signed. Orders of other people with the same id
     // say nothing about it, and the right one may still be on its way.
@@ -525,7 +534,7 @@ bool EscrowController::receive_accept(const EscrowEnvelope& e) {
     const EscrowTerms terms = escrow_terms_from_json(payload.at("terms"));
     const EscrowEnvelope offer = escrow_envelope_from_json(payload.at("offer"));
     if(terms.order_id != e.message.order_id || escrow_negotiation_hash(terms) != e.message.terms_hash) return true;
-    if(e.message.sender_id != terms.seller_id || terms.seller_payout.empty() || terms.buyer_refund.empty() || !acceptable(terms, limits.policy)) return true;
+    if(e.message.sender_id != terms.seller_id || terms.seller_payout.empty() || terms.buyer_refund.empty() || !acceptable(terms, limits.policy) || !usable_key(e.sender_key)) return true;
     // The terms must be the buyer's offer with nothing but the seller's payout address filled in
     EscrowTerms proposed = terms;
     proposed.seller_payout.clear();
@@ -534,7 +543,7 @@ bool EscrowController::receive_accept(const EscrowEnvelope& e) {
         || !identity.verify(escrow_signing_text(offer), terms.buyer_id, offer.signature)) return true;
     auto row = load(terms.order_id + "@" + terms.buyer_id);
     if(!row) {
-        if(terms.mode != EscrowMode::TwoOfThree || terms.arbiter_id != identity.id()) return true;
+        if(terms.mode != EscrowMode::TwoOfThree || terms.arbiter_id != identity.id() || !usable_key(offer.sender_key)) return true;
         Row joined;
         joined.terms = terms;
         joined.role = EscrowRole::Arbiter;
@@ -568,7 +577,7 @@ bool EscrowController::receive_join(const EscrowEnvelope& e) {
     if(e.message.sender_id != row->terms.arbiter_id) return true;
     if(row->terms.seller_payout.empty()) return false; // buyer still waits for the seller
     if(e.message.terms_hash != escrow_negotiation_hash(row->terms)) return true;
-    if(row->stage == "active") return true;
+    if(row->stage == "active" || !usable_key(e.sender_key)) return true;
     row->keys[row->terms.arbiter_id] = e.sender_key;
     activate_if_ready(*row);
     save(*row);

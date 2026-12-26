@@ -151,7 +151,7 @@ public:
 
 struct Scenario {
     const char * name; EscrowMode mode; Goal goal;
-    enum What { Plain, Reopen, PowerCuts, Lossy, Crumb, Surplus, LateSurplus, TopUp, ShortRefund, Dropped, StaleHeight } what = Plain;
+    enum What { Plain, Reopen, PowerCuts, Lossy, Crumb, Surplus, LateSurplus, TopUp, ShortRefund, Dropped, StaleHeight, TwoOrders } what = Plain;
     bool reopen = what == Reopen;
 };
 constexpr auto TWO = EscrowMode::TwoOfTwo;
@@ -181,6 +181,7 @@ const std::vector<Scenario> SCENARIOS {
     { "dropped_release_2of3", THREE, Goal::Release, Scenario::Dropped },
     { "dropped_reopen_2of2", TWO, Goal::Release, Scenario::Dropped, true },
     { "stale_height_2of3", THREE, Goal::Release, Scenario::StaleHeight },
+    { "two_orders", THREE, Goal::Release, Scenario::TwoOrders },
 };
 
 // The transaction ids this client knows for the payout: its own, or those the winner reported
@@ -201,6 +202,20 @@ std::set<std::string> reported_txids(Party& p, const std::string& order) {
     return ids;
 }
 
+// Everybody starts neroshop
+void install(std::vector<std::unique_ptr<Party>>& parties, std::vector<std::unique_ptr<Member>>& members, Dht& dht, const fs::path& dir) {
+    const EscrowArbiter market { members[ARBITER]->wallet->get_primary_address(), members[ARBITER]->payout, 50 };
+    for(size_t i = 0; i < 3; ++i) {
+        Member& me = *members[i];
+        const std::string directory = (dir / (me.role + "-escrow")).string();
+        const EscrowSessionFactory factory = [&parties, &me, i, directory](const EscrowTerms& terms, EscrowRole role, const std::string& saved, EscrowPersist persist) {
+            if(parties.at(i)->power.off) throw std::runtime_error("power cut");
+            return default_escrow_session_factory(*me.wallet, directory, true)(terms, role, saved, std::move(persist));
+        };
+        parties.push_back(std::make_unique<Party>(dht, std::make_unique<WalletIdentity>(me), (dir / (me.role + ".sqlite3")).string(), factory, market));
+    }
+}
+
 void play(const Scenario& scenario, Chain& chain, unsigned seed) {
     const fs::path dir = chain.dir / std::to_string(seed);
     fs::create_directory(dir);
@@ -219,20 +234,11 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
     else members[BUYER]->before = members[BUYER]->balance();
     check(members[BUYER]->before == 4 * AMOUNT && members[SELLER]->before == 0 && members[ARBITER]->before == 0, "the buyer has money, the others have none");
 
-    const EscrowArbiter market { members[ARBITER]->wallet->get_primary_address(), members[ARBITER]->payout, 50 };
     Dht dht;
     if(scenario.what == Scenario::Lossy) dht.drop_percent = 20; // lost, doubled, unreadable and in any order
     dht.random.seed(seed);
     std::vector<std::unique_ptr<Party>> parties;
-    for(size_t i = 0; i < 3; ++i) {
-        Member& me = *members[i];
-        const std::string directory = (dir / (me.role + "-escrow")).string();
-        const EscrowSessionFactory factory = [&, i, directory](const EscrowTerms& terms, EscrowRole role, const std::string& saved, EscrowPersist persist) {
-            if(parties.at(i)->power.off) throw std::runtime_error("power cut");
-            return default_escrow_session_factory(*me.wallet, directory, true)(terms, role, saved, std::move(persist));
-        };
-        parties.push_back(std::make_unique<Party>(dht, std::make_unique<WalletIdentity>(me), (dir / (me.role + ".sqlite3")).string(), factory, market));
-    }
+    install(parties, members, dht, dir);
     Party& buyer = *parties[BUYER], & seller = *parties[SELLER];
     const bool to_buyer = scenario.goal == Goal::Refund || scenario.goal == Goal::RuleForBuyer;
     const bool ruling = scenario.goal >= Goal::RuleForBuyer;
@@ -408,6 +414,72 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
     if(resent_after) std::cout << "  note: sent again " << int(resent_after - dropped_after) << " s after the node dropped it" << std::endl;
 }
 
+// The buyer has two orders with the same seller at the same time and pays both from one wallet. The first
+// is released with an arbiter in it, the second one is refunded without. Everybody restarts now and then.
+void play_two_orders(Chain& chain) {
+    std::vector<std::unique_ptr<Member>> members;
+    chain.mine(130);
+    for(const auto& role : ROLES) members.push_back(std::make_unique<Member>(chain, role, chain.dir));
+    for(int i = 0; i < 2; ++i) chain.pay(*chain.miner, members[BUYER]->wallet->get_primary_address(), 2 * AMOUNT);
+    chain.mine(11);
+    const uint64_t first_block = chain.height();
+    for(auto& m : members) m->before = m->balance();
+    Dht dht;
+    std::vector<std::unique_ptr<Party>> parties;
+    install(parties, members, dht, chain.dir);
+
+    const auto pay = [&](const std::string& address, uint64_t amount) {
+        chain.secrets << address << std::endl;
+        members[BUYER]->spent += amount + chain.pay(*members[BUYER]->wallet, address, amount);
+    };
+    Order one { "order-1", THREE, Goal::Release, AMOUNT, pay }, two { "order-2", TWO, Goal::Refund, AMOUNT / 3, pay };
+    bool both_paid = false;
+    one.after_round = [&] {
+        both_paid = both_paid || (contains(parties[BUYER]->record(one.id).status.state, "Waiting for the deposit") && contains(parties[BUYER]->record(two.id).status.state, "Waiting for the deposit")
+            && !one.address.empty() && !two.address.empty());
+        chain.mine(1);
+        if(one.rounds % 5 == 0) for(size_t i = 0; i < 3; ++i) {
+            parties[i]->stop();
+            members[i]->reopen();
+            parties[i]->start();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    };
+    const std::string problem = run({ &one, &two }, *parties[BUYER], *parties[SELLER], *parties[ARBITER], 900);
+    check(problem.empty(), problem);
+    check(both_paid, "both deposits were on their way at the same time");
+    check(one.address != two.address, "each order has its own escrow");
+    say("both orders ended for everybody after " + std::to_string(one.rounds) + " rounds");
+
+    chain.mine(11);
+    check(chain.daemon.get_tx_pool().empty(), "nothing waits in the pool");
+    std::map<std::string, uint64_t> network_fee; // of each payout
+    for(const auto& tx : chain.payouts(first_block)) network_fee[tx->m_hash.get()] = tx->m_fee.get();
+    check(network_fee.size() == 2, "exactly two payouts in the chain, not " + std::to_string(network_fee.size()));
+    std::vector<uint64_t> gain(3, 0);
+    std::set<std::string> used;
+    for(const Order * order : { &one, &two }) {
+        const std::set<std::string> ids = reported_txids(*parties[BUYER], order->id);
+        check(ids.size() == 1 && network_fee.count(*ids.begin()) && used.insert(*ids.begin()).second, order->id + " has its own payout");
+        const uint64_t fee = order->mode == THREE ? order->amount / 200 : 0;
+        gain[order->goal == Goal::Refund ? BUYER : SELLER] += order->amount - fee - network_fee[*ids.begin()];
+        gain[ARBITER] += fee;
+        for(size_t i = 0; i < (order->mode == THREE ? 3u : 2u); ++i) {
+            const EscrowRecord r = parties[i]->record(order->id);
+            const std::string shown = ROLES[i] + " sees " + order->id + ": " + r.status.state + " | " + r.status.notice + " | " + r.error;
+            check(r.finished && r.status.state.compare(0, 7, "Settled") == 0 && r.status.alarm.empty() && r.error.empty() && !contains(r.status.notice, " ("), shown);
+            check(reported_txids(*parties[i], order->id) == ids, ROLES[i] + " knows the transaction that paid " + order->id);
+            std::cout << "  note: " << shown << std::endl;
+        }
+    }
+    check(parties[ARBITER]->record(two.id).stage.empty(), "the arbiter never hears of the order without one");
+    for(size_t i = 0; i < 3; ++i) {
+        const uint64_t expected = members[i]->before - members[i]->spent + gain[i], got = members[i]->balance();
+        check(got == expected, ROLES[i] + " has " + std::to_string(got) + " piconero instead of " + std::to_string(expected));
+    }
+    say("every main wallet holds the right amount to the piconero");
+}
+
 }
 
 int main(int argc, char ** argv) {
@@ -416,7 +488,8 @@ int main(int argc, char ** argv) {
             fs::create_directories(argv[3]);
             Chain chain(argv[2], argv[3]);
             const bool chance = scenario.what == Scenario::PowerCuts || scenario.what == Scenario::Lossy;
-            for(unsigned seed = 1; seed <= (chance ? 6u : 1u); ++seed) play(scenario, chain, seed);
+            if(scenario.what == Scenario::TwoOrders) play_two_orders(chain);
+            else for(unsigned seed = 1; seed <= (chance ? 6u : 1u); ++seed) play(scenario, chain, seed);
             std::cout << "RESULT " << argv[1] << " PASS (" << checks << " checks)" << std::endl;
             return 0;
         } catch(const std::exception& error) {

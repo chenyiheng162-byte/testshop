@@ -30,6 +30,7 @@ struct CartListing { std::string seller_id; nlohmann::json listing; }; // the se
 inline PaymentChoice payment_choice(const std::vector<CartListing>& cart, const order_seal::Verifier& verify, bool has_arbiter) {
     PaymentChoice choice;
     if(cart.empty()) choice.problem = "Your cart is empty.";
+    std::map<std::string, std::string> currencies; // of each seller
     if(!has_arbiter) choice.refused[PaymentOption::Escrow] = "no arbiter is configured";
     for(const auto& [seller_id, listing] : cart) try {
         if(!listing.is_object() || listing.value("metadata", "") != "listing") {
@@ -38,6 +39,16 @@ inline PaymentChoice payment_choice(const std::vector<CartListing>& cart, const 
         }
         if(listing.at("seller_id") != seller_id || !verify(listing.at("id").get<std::string>(), seller_id, listing.at("signature").get<std::string>())) {
             choice.problem = "A listing in your cart is not signed by its seller. Do not order it.";
+            return choice;
+        }
+        if(!listing.at("price").is_number() || !(listing.at("price").get<double>() > 0.0)) {
+            choice.problem = "A listing in your cart has no price.";
+            return choice;
+        }
+        // Each seller gets one order, and create_order adds up its prices as if they were in one currency
+        const auto currency = listing.at("currency").get<std::string>();
+        if(currencies.emplace(seller_id, currency).first->second != currency) {
+            choice.problem = "Your cart has products of one seller in different currencies. Order them one after the other.";
             return choice;
         }
         const auto accepted = listing.value("payment_options", nlohmann::json::array({ "Escrow" })); // the default in Listing

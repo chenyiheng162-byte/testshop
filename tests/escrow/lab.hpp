@@ -216,12 +216,13 @@ inline bool phase_fits(const EscrowRecord& r) {
     return !phase.empty();
 }
 
-// Runs an order until nobody has anything left to do. Empty on success, otherwise what everybody shows.
-inline std::string run(Order& order, Party& buyer, Party& seller, Party& arbiter, int max_rounds = 60, int64_t seconds = 61) {
+// Runs orders side by side until nobody has anything left to do. Empty on success, otherwise what everybody shows.
+inline std::string run(const std::vector<Order *>& orders, Party& buyer, Party& seller, Party& arbiter, int max_rounds = 60, int64_t seconds = 61) {
+    const auto takes_part = [&](const Party * p, const Order * order) { return p != &arbiter || order->mode == EscrowMode::TwoOfThree; };
     std::vector<Party *> all { &buyer, &seller };
-    if(order.mode == EscrowMode::TwoOfThree) all.push_back(&arbiter);
-    buyer.dht.orders[order.id].push_back({ buyer.identity->id(), seller.identity->id(), order.amount });
-    for(order.rounds = 1; order.rounds <= max_rounds; ++order.rounds) {
+    if(std::any_of(orders.begin(), orders.end(), [&](const Order * order) { return takes_part(&arbiter, order); })) all.push_back(&arbiter);
+    for(const Order * order : orders) buyer.dht.orders[order->id].push_back({ buyer.identity->id(), seller.identity->id(), order->amount });
+    for(int round = 1; round <= max_rounds; ++round) {
         bool finished = true;
         for(Party * p : all) {
             const auto step = [&](const std::function<void()>& action) {
@@ -229,23 +230,29 @@ inline std::string run(Order& order, Party& buyer, Party& seller, Party& arbiter
                 if(p->power.off) p->restart();
             };
             step([&] { p->escrow->poll(); });
-            step([&] { click(order, *p, buyer, seller, arbiter); });
-            const EscrowRecord r = p->record(order.id);
-            if(!r.status.alarm.empty()) return p->file + " stopped: " + r.status.alarm + " " + r.status.notice;
-            if(!phase_fits(r)) return p->file + ": phase \"" + r.status.phase + "\" does not fit \"" + r.status.state + "\"";
-            if(!r.status.address.empty() && !order.address.empty() && r.status.address != order.address) return "different addresses";
-            finished = finished && r.finished;
+            for(Order * order : orders) if(takes_part(p, order)) {
+                order->rounds = round;
+                step([&] { click(*order, *p, buyer, seller, arbiter); });
+                const EscrowRecord r = p->record(order->id);
+                if(!r.status.alarm.empty()) return p->file + " stopped: " + r.status.alarm + " " + r.status.notice;
+                if(!phase_fits(r)) return p->file + ": phase \"" + r.status.phase + "\" does not fit \"" + r.status.state + "\"";
+                if(!r.status.address.empty() && !order->address.empty() && r.status.address != order->address) return "different addresses";
+                finished = finished && r.finished;
+            }
         }
         if(finished) return "";
         now += seconds;
-        if(order.after_round) order.after_round();
+        for(Order * order : orders) if(order->after_round) order->after_round();
     }
     std::string text = "not finished after " + std::to_string(max_rounds) + " rounds";
-    for(Party * p : all) {
-        const EscrowRecord r = p->record(order.id);
-        text += "\n    " + p->file + ": " + r.stage + " | " + r.status.state + " | " + r.status.notice + " | " + r.error;
+    for(Party * p : all) for(const Order * order : orders) if(takes_part(p, order)) {
+        const EscrowRecord r = p->record(order->id);
+        text += "\n    " + p->file + " " + order->id + ": " + r.stage + " | " + r.status.state + " | " + r.status.notice + " | " + r.error;
     }
     return text;
+}
+inline std::string run(Order& order, Party& buyer, Party& seller, Party& arbiter, int max_rounds = 60, int64_t seconds = 61) {
+    return run(std::vector<Order *> { &order }, buyer, seller, arbiter, max_rounds, seconds);
 }
 
 }

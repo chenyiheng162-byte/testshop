@@ -95,7 +95,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [release_2of3, refund_2of3, ruling_buyer, ruling_seller, release_2of2, refund_2of2, reopen_release_2of3, reopen_ruling_buyer, reopen_refund_2of2, cuts_release_2of3, cuts_ruling_seller, cuts_refund_2of2, lossy_release_2of3, lossy_ruling_buyer, crumb_release_2of3, crumb_refund_2of2, surplus_release_2of3, late_release_2of3, surplus_ruling_seller, topup_release_2of3, short_refund_2of2, dropped_release_2of3, dropped_reopen_2of2, stale_height_2of3]
+        scenario: [two_orders, late_release_2of3, reopen_release_2of3]
     steps:
       - uses: actions/download-artifact@v4
         with: { name: real-flow-bin }

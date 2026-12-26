@@ -126,3 +126,19 @@ This change was written with AI assistance.
 - 已完成：取分支、合并/变基、审读、编译、测试、推分支、排序、PR 草稿
 - 进行中：无
 - 没做：Windows 真机、界面点击、AppImage 安装步骤复跑
+
+## lane-nero 第 2 棒补充（08:20–08:50 UTC）
+和上面的任务同时在做（开棒时它一个多小时没提交，误以为已停），编译和离线测试结论一致。排序和 PR 草稿以上面为准。下面只记多出来的部分：
+- **replies 现在带测试了**：改用 `claude/ns-replies` e2fca14（= 原备稿 + close() 清 received 缓冲 + tests/client_reply_test.cpp 和 CMake 目标）。备稿 6/6；同一测试 main b2cea8f 1/6（第 2 个请求拿到第 1 个的迟到回复）。
+- **haveno 测试目标已补**：`claude/ns-haveno-price` 19baef4（= 原备稿 + haveno_price_test 的 CMake 目标，编过，18/18）。上面"只能手工编"一条由此解决。空的 `#else #endif` 是上游 kraken.cpp 同款写法，可以不改。
+- 仍要在 haveno PR 里说明：Automatic 模式下其他来源都没价时会新增一次对 haveno.markets 的请求。
+- haveno 对应 #368（维护者自己开的议题），若维护者先问起价格源，可提到第一个送。
+
+### PR 草稿补充（英文，不发）：match replies from the daemon to their requests
+> The GUI's client takes whatever arrives next as the answer to its current request. If one request times out and its reply shows up later, the next request gets that reply.
+>
+> Each request now has a transaction id, late replies are skipped, and a reply is read until the whole message has arrived. Errors carry the id in `error.data`, since `Error` has no tid field. A reply without an id is still accepted, so an older daemon keeps working.
+>
+> tests/client_reply_test.cpp runs the real Client against a fake daemon: 6/6 with this change, 1/6 on main. neroshopd and the GUI build on Ubuntu 24.04. I did not run the GUI against a live daemon.
+>
+> I wrote this with AI assistance (Claude).

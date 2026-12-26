@@ -49,7 +49,7 @@ Page {
                 textFormat: Text.PlainText
                 width: parent.width
                 wrapMode: Text.WordWrap
-                text: qsTr("Write this down and keep it secret. The seed of your main wallet does not restore this escrow wallet. If its file is lost without this backup, your share of the escrow is lost. Never put back an older copy of the file, use this seed.")
+                text: qsTr("Write this down and keep it secret. The seed of your main wallet does not restore this escrow wallet. If its file is lost without this backup, your share of the escrow is lost. Never put back an older copy of the file. Neroshop cannot restore a wallet from this seed yet.")
             }
             TextEdit {
                 id: backupText

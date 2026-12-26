@@ -880,6 +880,7 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
     });
     deadline = clock() + limits.round_budget;
     bool ok = flush(interrupted);
+    deadline = clock() + limits.round_budget; // its own time: somebody who cannot be reached must not keep us from reading what the others sent
     ok = fetch(interrupted) && ok;
     EscrowReassembler reassembler;
     for(const auto& item : query("SELECT dht_key, value FROM escrow_chunk WHERE user_id = ?1;", { identity.id() })) reassembler.add(item[0], item[1]);

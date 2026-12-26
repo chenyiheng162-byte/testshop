@@ -23,7 +23,7 @@ bench = r'''
 class Bench : public QObject {
     Q_OBJECT
 public:
-    Q_INVOKABLE void log(const QString& s) { std::fprintf(stdout, "BENCH %s\\n", s.toUtf8().constData()); std::fflush(stdout); }
+    Q_INVOKABLE void log(const QString& s) { std::fprintf(stdout, "BENCH %s\n", s.toUtf8().constData()); std::fflush(stdout); }
     Q_INVOKABLE QString env(const QString& n) { return qEnvironmentVariable(n.toUtf8().constData()); }
 };
 '''

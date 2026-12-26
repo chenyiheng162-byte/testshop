@@ -84,8 +84,7 @@ static bool has_sealed_fields(const nlohmann::json& order) {
     return false;
 }
 
-// Copying and printing json is recursive, so a deeply nested value from a stranger would overflow the stack
-static bool is_shallow(const nlohmann::json& value, int levels = 8) {
+bool is_shallow(const nlohmann::json& value, int levels) {
     if(!value.is_structured()) return true;
     if(levels == 0) return false;
     for(const auto& child : value) if(!is_shallow(child, levels - 1)) return false;
@@ -110,7 +109,7 @@ static bool amounts_are_consistent(const nlohmann::json& order) {
 }
 
 Status check(const nlohmann::json& order, const Verifier& verifier) {
-    if(!order.is_object() || !is_shallow(order)) return Status::Invalid;
+    if(!order.is_object() || !is_shallow(order, 8)) return Status::Invalid;
     if(!order.contains("signature")) return has_sealed_fields(order) ? Status::Invalid : Status::Unsigned;
     if(!order["signature"].is_string() || !order.contains("customer_id") || !order["customer_id"].is_string()) return Status::Invalid;
     if(!amounts_are_consistent(order)) return Status::Invalid;

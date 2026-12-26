@@ -43,6 +43,8 @@ enum class Status {
 std::string seal(nlohmann::json& order, const std::string& seller_public_key, const Signer& signer, uint64_t minimum = 0);
 
 Status check(const nlohmann::json& order, const Verifier& verifier);
+// Copying and printing json is recursive, so a deeply nested value from a stranger would overflow the stack
+bool is_shallow(const nlohmann::json& value, int levels);
 
 struct Parties { std::string customer_id, seller_id; uint64_t total = 0; }; // piconero
 // Who buys what from whom, but only if the customer signed the order `order_id` and all items have one seller

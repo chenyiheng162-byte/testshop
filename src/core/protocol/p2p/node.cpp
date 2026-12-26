@@ -1991,6 +1991,11 @@ bool Node::validate(const std::string& key, const std::string& value) {
 
     // Make sure value contains a valid metadata field
     if(!json.is_object()) { return false; }
+    // Copying json is recursive. A listing that is nested deeply enough would overflow the stack of whoever copies it
+    if(!order_seal::is_shallow(json, 16)) {
+        log_error("validate: The value is nested too deeply");
+        return false;
+    }
     if(!json.contains("metadata")) { return false; }
     if(!json["metadata"].is_string()) { return false; }
     std::string metadata = json["metadata"].get<std::string>();

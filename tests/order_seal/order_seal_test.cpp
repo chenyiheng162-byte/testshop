@@ -302,6 +302,8 @@ int main() {
             return nlohmann::json::parse(text);
         };
         CHECK(order_seal::check(nested(200000), verify) == Status::Invalid); // copying this would overflow the stack
+        const auto listing = nlohmann::json::parse(R"({"metadata":"listing","product":{"images":[{"pieces":["a"]}]}})");
+        CHECK(order_seal::is_shallow(listing, 16) && !order_seal::is_shallow(nested(200000), 16));
         const auto resigned = [&](nlohmann::json order) {
             order.erase("signature");
             order["signature"] = signer_of("buyer")(order_seal::signed_text(order));

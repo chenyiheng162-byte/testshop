@@ -660,7 +660,6 @@ QVariantList neroshop::Backend::getProductRatings(const QString& product_id) {
                 }
             }
             
-            if(product_rating_obj.isEmpty()) continue; // the answer had no value
             product_ratings.append(product_rating_obj);
         }
     }
@@ -809,7 +808,6 @@ QVariantList neroshop::Backend::getSellerRatings(const QString& user_id) {
                 seller_rating_obj.insert("score", value_obj["score"].get<int>());
             }
             
-            if(seller_rating_obj.isEmpty()) continue; // the answer had no value
             seller_ratings.append(seller_rating_obj);
         }
     }
@@ -1210,7 +1208,6 @@ QVariantList neroshop::Backend::getInventory(const QString& userId, bool hideNsf
                     if(isIllicitItem(inventory_object)) continue;
                 }
             }
-            if(inventory_object.isEmpty()) continue; // the answer had no value
             inventory_array.append(inventory_object);
         }
     }
@@ -1429,7 +1426,7 @@ QVariantList neroshop::Backend::getListingsBySearchTerm(const QString& searchTer
                     if(isIllicitItem(listing)) continue;
                 }
             }
-            if(listing.isEmpty()) continue; // the answer had no value
+            // Append to catalog only if the key was found successfully
             catalog.append(listing);
         }
     }
@@ -1634,7 +1631,6 @@ QVariantList neroshop::Backend::getListings(bool hideNsfw, bool hideIllicit) {
                     if(isIllicitItem(listing)) continue;
                 }
             }
-            if(listing.isEmpty()) continue; // the answer had no value
             catalog.append(listing);
         }
     }
@@ -1844,7 +1840,6 @@ QVariantList neroshop::Backend::getListingsByCategory(int categoryId, bool hideN
                     if(isIllicitItem(listing)) continue;
                 }
             }
-            if(listing.isEmpty()) continue; // the answer had no value
             catalog.append(listing);
         }
     }

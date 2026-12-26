@@ -297,10 +297,6 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
         auto it_key = args_map.find("key");
         if (it_key == args_map.end()) {
             code = static_cast<int>(DhtResultCode::ParseError);
-        } else if (!node.has_key(it_key->second) && !node.has_key_cached(it_key->second) && !node.is_lost(it_key->second)) {
-            // The client asks for this after every failed "get", but the peer that has the value may only be offline.
-            // It would not send us the key again, so keep it in our index
-            code = static_cast<int>(DhtResultCode::RemoveFailed);
         } else {
             std::string key = it_key->second;
             if (node.has_key(key)) {
@@ -362,11 +358,6 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
     }
 
     // After building response_msg...
-    
-    // The GUI matches answers to requests by tid, so errors need it too
-    if (ipc_mode && response_msg.has_error()) {
-        response_msg.mutable_error()->set_tid(tid);
-    }
     
     int size = response_msg.ByteSizeLong();
     response.resize(size);

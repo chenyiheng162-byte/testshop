@@ -563,7 +563,7 @@ static void long_absence() {
     }
 }
 
-// The fields of monero::monero_message_signature_result. With real wallets: escrow_wallet/escrow_order_test.cpp
+// The fields of monero::monero_message_signature_result. With real wallets: real_flow_test.cpp
 static void signature_kinds() {
     context = "signatures";
     enum Type { SIGN_WITH_SPEND_KEY, SIGN_WITH_VIEW_KEY };
@@ -614,7 +614,7 @@ static void switched_off() {
     rounds(world, 2);
     check(seller.record("o3").stage == "offered", "switched on again, it is there");
 
-    const std::string path = "escrow-review-stored.sqlite3";
+    const std::string path = "escrow-adversarial-stored.sqlite3";
     std::remove(path.c_str());
     check(!has_stored_escrows(path, "buyer"), "no file");
     check(!std::filesystem::exists(path), "and none is made");
@@ -649,7 +649,7 @@ static void click_and_quit() {
 static void private_file() {
     context = "database file";
 #ifndef _WIN32
-    const std::string path = "escrow-review-private.sqlite3";
+    const std::string path = "escrow-adversarial-private.sqlite3";
     const auto mode = [](const std::string& file) { return static_cast<unsigned>(std::filesystem::status(file).permissions()); };
     for(const bool existing : { false, true }) {
         std::remove(path.c_str());
@@ -865,7 +865,7 @@ static void lost_payout() {
 
 int main() {
     std::cout << std::unitbuf;
-    files = "escrow-review-"; // flow_test may run at the same time
+    files = "escrow-adversarial-"; // flow_test may run at the same time
     deposit_in_progress();
     second_accept();
     bad_terms();

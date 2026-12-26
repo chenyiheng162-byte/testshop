@@ -19,11 +19,6 @@ using json = nlohmann::json;
 static const EscrowRole B = EscrowRole::Buyer, S = EscrowRole::Seller, A = EscrowRole::Arbiter;
 static const uint64_t XMR = 1000000000000, amount = XMR;
 struct Crash {}; // power loss
-#ifdef NO_LEAVE_SURPLUS // B before the fixes
-#define LEAVE_SURPLUS(action, ...) [](EscrowSession& s) { return s.action(__VA_ARGS__); }
-#else
-#define LEAVE_SURPLUS(action, ...) [](EscrowSession& s) { return s.action(__VA_ARGS__, true); }
-#endif
 
 static const char * current = "";
 static bool failed = false;
@@ -177,7 +172,7 @@ static std::string keep_refund(World& w) {
     w.pump();
     return kept;
 }
-static void L01_signed_refund_stays_valid() {
+static void signed_refund_stays_valid() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund();
     const std::string kept = keep_refund(w);
@@ -185,7 +180,7 @@ static void L01_signed_refund_stays_valid() {
     w.at(B).wallet->submit(w.at(B).wallet->sign(kept).hex);
     if(w.chain.paid["buyer-refund"] > 0) std::printf("  the kept refund still pays the buyer %llu\n", static_cast<unsigned long long>(w.chain.paid["buyer-refund"]));
 }
-static void L02_partial_refund_then_top_up() {
+static void partial_refund_then_top_up() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund(amount / 10 * 9);
     keep_refund(w);
@@ -196,7 +191,7 @@ static void L02_partial_refund_then_top_up() {
 static bool withheld(const World::Mail& mail) {
     return mail.from == A && mail.to == S && (mail.message.type == "setup.ready" || mail.message.type == "setup.ack");
 }
-static void L03_arbiter_withholds_ready() {
+static void arbiter_withholds_ready() {
     World w(EscrowMode::TwoOfThree);
     w.filter = [](World::Mail& mail) { return !withheld(mail); };
     w.start();
@@ -206,7 +201,7 @@ static void L03_arbiter_withholds_ready() {
     w.settle_down();
     SAFE(w.chain.paid["seller-payout"] > 0); // buyer and seller agree, that has to be enough
 }
-static void L04_arbiter_conflict_after_buyer_paid() {
+static void arbiter_conflict_after_buyer_paid() {
     World w(EscrowMode::TwoOfThree);
     w.filter = [](World::Mail& mail) { return !withheld(mail); };
     w.start();
@@ -220,7 +215,7 @@ static void L04_arbiter_conflict_after_buyer_paid() {
 }
 // The arbiter hands everybody their own key exchange message back. wallet2 skips it, so buyer and
 // seller silently build a 2-of-2 that the arbiter is not part of.
-static void L05_echoed_key_exchange() {
+static void echoed_key_exchange() {
     World w(EscrowMode::TwoOfThree);
     static const std::string mark = "forged:";
     w.filter = [&](World::Mail& mail) {
@@ -236,7 +231,7 @@ static void L05_echoed_key_exchange() {
     w.start();
     SAFE(w.status(B).deposit_address.empty()); // no money into a wallet with a member missing
 }
-static void L06_submit_failed_and_wallet_unsynced() {
+static void submit_failed_and_wallet_unsynced() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund();
     w.at(S).wallet->after_sign = [&] { w.chain.online = false; w.at(S).wallet->lagging = true; }; // the node goes away
@@ -248,7 +243,7 @@ static void L06_submit_failed_and_wallet_unsynced() {
     w.settle_down();
     SAFE(w.chain.paid["seller-payout"] > 0);
 }
-static void L07_payout_dropped_by_the_network() {
+static void payout_dropped_by_the_network() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund(); w.release();
     SAFE(w.chain.paid["seller-payout"] > 0);
@@ -259,7 +254,7 @@ static void L07_payout_dropped_by_the_network() {
     w.settle_down();
     SAFE(w.chain.paid["seller-payout"] > 0 || w.status(S).phase != EscrowPhase::Settled);
 }
-static void L08_refund_leaves_the_surplus() {
+static void refund_leaves_the_surplus() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund(2 * amount); // the buyer paid twice
     std::string answer;
@@ -270,7 +265,7 @@ static void L08_refund_leaves_the_surplus() {
     w.pump();
     SAFE(!answer.empty() ? answer == "refund.reject" : w.status(B).needs_confirmation); // or the second deposit stays behind for good
 }
-static void L09_deposit_vanishes() {
+static void deposit_vanishes() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund();
     SAFE(w.status(S).phase == EscrowPhase::Funded);
@@ -280,7 +275,7 @@ static void L09_deposit_vanishes() {
     SAFE(w.status(B).phase == EscrowPhase::DepositMissing); // or the buyer would be asked to pay again
     SAFE(w.status(S).actions.empty() && w.status(B).actions.empty());
 }
-static void L10_update_changes_the_defaults() {
+static void update_changes_the_defaults() {
     const char * names[] = { "lower arbiter_fee_bps", "arbiter_fee_always", "higher max_network_fee" };
     for(int change = 0; change < 3; ++change) {
         World w(EscrowMode::TwoOfThree);
@@ -295,7 +290,7 @@ static void L10_update_changes_the_defaults() {
         SAFE(error.empty()); // money is inside, the order has to open
     }
 }
-static void L11_crash_after_make() {
+static void crash_after_make() {
     World w(EscrowMode::TwoOfTwo);
     // make() has stored the wallet, the session has not been written yet
     w.at(S).wallet->after_make = [&] { w.at(S).wallet->after_make = nullptr; w.at(S).crash_on_persist = true; };
@@ -304,7 +299,7 @@ static void L11_crash_after_make() {
     // Nothing to lose yet: carrying on is best, stopping with "do not pay" is acceptable
     SAFE(!w.status(S).deposit_address.empty() || (w.status(S).phase == EscrowPhase::Halted && w.status(B).deposit_address.empty()));
 }
-static void L12_crash_after_sign() {
+static void crash_after_sign() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund();
     w.at(S).wallet->after_sign = [&] { w.at(S).wallet->after_sign = nullptr; w.at(S).crash_on_persist = true; };
@@ -317,13 +312,13 @@ static void L12_crash_after_sign() {
     SAFE(w.chain.paid["seller-payout"] > 0); // a second click must at least work
     SAFE(!w.chain.nonce_reused());
 }
-static void L13_address_shown_after_settlement() {
+static void address_shown_after_settlement() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund(); w.release();
     SAFE(w.status(B).phase == EscrowPhase::Settled);
     SAFE(w.status(B).deposit_address.empty()); // a late payment could never be moved again
 }
-static void L14_ruled_winner_disappears() {
+static void ruled_winner_disappears() {
     World w(EscrowMode::TwoOfThree);
     w.start(); w.fund();
     w.act(B, [](EscrowSession& s) { return s.open_dispute("x"); });
@@ -341,7 +336,7 @@ static void L14_ruled_winner_disappears() {
     SAFE(w.chain.paid["buyer-refund"] > 0); // both payouts spend the same coins, only one can confirm
 }
 static bool says(const EscrowStatus& s, const char * text) { return s.text.find(text) != std::string::npos; }
-static void L15_signed_refund_warning_gets_covered() {
+static void signed_refund_warning_gets_covered() {
     for(int next = 0; next < 2; ++next) {
         World w(EscrowMode::TwoOfThree);
         w.start(); w.fund();
@@ -351,7 +346,7 @@ static void L15_signed_refund_warning_gets_covered() {
         SAFE(says(w.status(S), "Do not ship"));
     }
 }
-static void L16_refund_beats_the_release() {
+static void refund_beats_the_release() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund();
     const std::string kept = keep_refund(w);
@@ -362,7 +357,7 @@ static void L16_refund_beats_the_release() {
     SAFE(w.chain.paid["seller-payout"] == 0 && w.status(S).phase != EscrowPhase::Settled);
     SAFE(says(w.status(S), "Do not ship")); // it is not "being sent", it can never be sent
 }
-static void L17_settled_before_it_is_confirmed() {
+static void settled_before_it_is_confirmed() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund(); w.release();
     SAFE(says(w.status(S), "confirm")); // only relayed so far
@@ -384,7 +379,7 @@ static void L17_settled_before_it_is_confirmed() {
         if(mode == EscrowMode::TwoOfThree) SAFE(says(refund.status(A), "reported by the other participants"));
     }
 }
-static void L18_relayed_payout_is_replaced() {
+static void relayed_payout_is_replaced() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund(); w.release();
     w.chain.coins.clear(); w.chain.paid.clear(); w.chain.relayed.clear(); // reorg, another payout took the coins
@@ -392,7 +387,7 @@ static void L18_relayed_payout_is_replaced() {
     SAFE(w.status(S).phase != EscrowPhase::Settled);
     SAFE(w.status(S).actions.empty()); // rebroadcasting a completed attempt, nothing to cancel
 }
-static void L19_node_hiccup_loses_the_surplus() {
+static void node_hiccup_loses_the_surplus() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund(2 * amount); // paid twice by mistake
     w.at(B).wallet->fail_create = 1;
@@ -402,19 +397,19 @@ static void L19_node_hiccup_loses_the_surplus() {
     SAFE(w.chain.paid["seller-payout"] > 0);
     SAFE(w.chain.paid["buyer-refund"] == amount);
 }
-static void L20_dust_locks_the_ruling() {
+static void dust_locks_the_ruling() {
     World w(EscrowMode::TwoOfThree);
     w.start(); w.fund();
     for(int i = 0; i < 150; ++i) w.chain.deposit(w.at(B).wallet->address(), 10000000); // 0.0015 XMR in 150 pieces, from the losing side
     w.poll();
     w.act(B, [](EscrowSession& s) { return s.open_dispute("x"); }); w.pump();
     w.act(A, [](EscrowSession& s) { return s.rule_dispute(B); }); w.pump(); w.settle_down();
-    error_of([&] { w.act(A, LEAVE_SURPLUS(rule_dispute, B)); }); w.pump();
+    error_of([&] { w.act(A, [](EscrowSession& s) { return s.rule_dispute(B, true); }); }); w.pump();
     if(w.status(B).needs_confirmation) w.act(B, [](EscrowSession& s) { return s.confirm_ruling(); });
     w.pump(); w.settle_down();
     SAFE(w.chain.paid["buyer-refund"] > 0);
 }
-static void L21_crash_after_create() {
+static void crash_after_create() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund();
     w.at(B).wallet->after_create = [&] { w.at(B).wallet->after_create = nullptr; w.at(B).crash_on_persist = true; };
@@ -427,7 +422,7 @@ static void L21_crash_after_create() {
     SAFE(w.chain.paid["seller-payout"] > 0);
     SAFE(!w.chain.nonce_reused());
 }
-static void L22_address_shown_when_paying_is_wrong() {
+static void address_shown_when_paying_is_wrong() {
     { World w(EscrowMode::TwoOfTwo); w.start(); w.fund(amount / 2); SAFE(!w.status(B).deposit_address.empty()); keep_refund(w);
       SAFE(w.status(B).deposit_address.empty()); } // the signed refund does not cover a later top-up
     { World w(EscrowMode::TwoOfTwo); w.start(); w.fund(); SAFE(w.status(B).deposit_address.empty()); } // paid, do not pay twice
@@ -435,7 +430,7 @@ static void L22_address_shown_when_paying_is_wrong() {
       w.network.push_back({ S, B, w.forge(S, "setup.address", 0, "escrow:other") }); w.pump();
       SAFE(w.status(B).deposit_address.empty()); } // the seller has named two addresses, nothing is paid yet
 }
-static void L23_network_fee_outgrows_the_old_limit() {
+static void network_fee_outgrows_the_old_limit() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund();
     w.chain.fee = 6000000000; // above today's 0.005 XMR
@@ -449,7 +444,7 @@ static void fee_of(json& tx, uint64_t fee) {
     tx["outputs"][0][1] = tx["outputs"][0][1].get<uint64_t>() + tx["fee"].get<uint64_t>() - fee;
     tx["fee"] = fee;
 }
-static void L24_worthless_release_blocks_the_ruling() {
+static void worthless_release_blocks_the_ruling() {
     World w(EscrowMode::TwoOfThree);
     w.start(); w.fund();
     w.chain.min_fee = 1000000;
@@ -463,7 +458,7 @@ static void L24_worthless_release_blocks_the_ruling() {
     SAFE(w.chain.paid["seller-payout"] > 0);
     SAFE(w.chain.relayed.size() == 1 && !w.chain.nonce_reused());
 }
-static void L25_fee_rises_before_the_seller_is_back() {
+static void fee_rises_before_the_seller_is_back() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund();
     w.filter = [](World::Mail& mail) { return mail.message.type != "release.tx"; };
@@ -481,7 +476,7 @@ static void L25_fee_rises_before_the_seller_is_back() {
     SAFE(w.chain.relayed.size() == 1 && !w.chain.nonce_reused());
 }
 // The seller holds a good release while his node is away. Neither the buyer nor a ruling may take it from him.
-static void L29_signed_release_cannot_be_replaced() {
+static void signed_release_cannot_be_replaced() {
     World w(EscrowMode::TwoOfThree);
     w.start(); w.fund();
     w.at(S).wallet->after_sign = [&] { w.chain.online = false; };
@@ -497,7 +492,7 @@ static void L29_signed_release_cannot_be_replaced() {
     SAFE(w.chain.paid["seller-payout"] == amount - w.terms.arbiter_fee - w.chain.fee);
 }
 // A deposit needs 10 blocks before it can be spent. Settling earlier leaves it behind for good.
-static void L26_settled_while_money_is_still_locked() {
+static void settled_while_money_is_still_locked() {
     { World w(EscrowMode::TwoOfTwo); // paid twice, because the first payment stayed invisible for 20 minutes
       w.start(); w.fund();
       const std::string address = w.at(B).wallet->address();
@@ -520,7 +515,7 @@ static void L26_settled_while_money_is_still_locked() {
       if(asked) { w.act(B, [](EscrowSession& s) { return s.cancel_attempt(); }); w.pump(); w.refund(); w.settle_down(); }
       SAFE(w.chain.paid["buyer-refund"] == amount - w.chain.fee); }
 }
-static void L27_crash_swallows_the_last_message() {
+static void crash_swallows_the_last_message() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund();
     w.at(S).wallet->after_sign = [&] { w.chain.online = false; }; // so that the payout goes out during a later poll()
@@ -533,7 +528,7 @@ static void L27_crash_swallows_the_last_message() {
     SAFE(w.status(B).phase == EscrowPhase::Settled);
 }
 // The seller signed a refund, then the buyer released instead. The buyer still completes the refund.
-static void L28_settled_by_the_older_payout() {
+static void settled_by_the_older_payout() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund();
     const std::string kept = keep_refund(w);
@@ -605,7 +600,7 @@ static void paid_once(World& w, const Way& way) {
     }
 }
 // Relayed, then dropped, and by now below the minimum fee
-static void N01_dropped_payout_with_a_low_fee() {
+static void dropped_payout_with_a_low_fee() {
     const Way& way = ways[0];
     World w(way.mode);
     paid(w, way);
@@ -619,7 +614,7 @@ static void N01_dropped_payout_with_a_low_fee() {
     w.settle_down();
     paid_once(w, way);
 }
-static void N02_every_direction_is_signed_again_the_same_way() {
+static void every_direction_is_signed_again_the_same_way() {
     for(const Way& way : ways) {
         World w(way.mode);
         paid(w, way);
@@ -643,7 +638,7 @@ static void N02_every_direction_is_signed_again_the_same_way() {
     }
 }
 // Both payouts are signed, and the network settles on either of them
-static void N03_the_old_payout_comes_back() {
+static void the_old_payout_comes_back() {
     enum { BeforeCancel, AfterCancel, WhileSigning, NewOneSigned, NewOneSent, Last };
     for(const Way& way : ways) for(int moment = BeforeCancel; moment < Last; ++moment) {
         World w(way.mode);
@@ -675,7 +670,7 @@ static void N03_the_old_payout_comes_back() {
     }
 }
 // Everybody is switched off, or loses power, at every single message of it
-static void N04_restarts_in_the_middle() {
+static void restarts_in_the_middle() {
     int played = 0;
     for(const Way& way : ways) for(int how = 0; how < 3; ++how) for(int stop = 0;; ++stop) {
         World w(way.mode);
@@ -704,7 +699,7 @@ static void N04_restarts_in_the_middle() {
     }
     std::printf("  interruptions played: %d\n", played);
 }
-static void N05_the_other_side_does_not_sign_again() {
+static void the_other_side_does_not_sign_again() {
     for(const Way& way : ways) {
         { World w(way.mode); // nobody signs, then the fees fall: the payout we already had is as good as before
           paid(w, way);
@@ -734,7 +729,7 @@ static void N05_the_other_side_does_not_sign_again() {
     }
 }
 // The receiving side was paid and says it was not
-static void N06_a_false_loss_opens_nothing() {
+static void a_false_loss_opens_nothing() {
     for(const Way& way : ways) for(bool confirmed : { true, false }) {
         World w(way.mode);
         paid(w, way);
@@ -781,9 +776,8 @@ static void N06_a_false_loss_opens_nothing() {
     w.pump();
     SAFE(w.status(B).finished && error_of([&] { w.release(); }) == "already_settled");
 }
-#ifndef NO_LEAVE_SURPLUS
 // Paid twice by mistake, and the payouts leave one deposit behind: two of them could spend different deposits
-static void N07_the_new_payout_shares_a_deposit_with_the_old_one() {
+static void the_new_payout_shares_a_deposit_with_the_old_one() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund(); w.fund();
     w.act(B, [](EscrowSession& s) { return s.approve_release(true); }); w.pump();
@@ -801,7 +795,7 @@ static void N07_the_new_payout_shares_a_deposit_with_the_old_one() {
     SAFE(!error_of([&] { mine_it(w, old); }).empty());
 }
 // The buyer paid twice and one deposit stayed behind. A seller who was paid says "lost" to get that one as well.
-static void N09_a_false_loss_does_not_reach_what_stayed_behind() {
+static void a_false_loss_does_not_reach_what_stayed_behind() {
     for(const bool told : { true, false }) for(const bool restarted : { true, false }) { // told: "done" came first, with an invented transaction id
         World w(EscrowMode::TwoOfTwo);
         w.start(); w.fund(); w.fund();
@@ -825,9 +819,8 @@ static void N09_a_false_loss_does_not_reach_what_stayed_behind() {
         SAFE(w.chain.relayed.size() == 1);
     }
 }
-#endif
 // Lost again and again, and the arbiter's node or the opener learn of it late or in the wrong order
-static void N08_lost_more_than_once() {
+static void lost_more_than_once() {
     for(const Way& way : ways) {
         World w(way.mode);
         paid(w, way);
@@ -853,7 +846,7 @@ static void N08_lost_more_than_once() {
     }
 }
 // "done" of the winner only counts when the money is gone. Before the deposit it always looks gone.
-static void L30_early_done_silences_the_arbiter() {
+static void early_done_silences_the_arbiter() {
     World w(EscrowMode::TwoOfThree);
     w.start();
     EscrowMessage lie { 1, "order-1", escrow_terms_hash(w.terms), "ruling.done", w.terms.seller_id, 1, json { { "txids", json::array({ std::string(64, 'a') }) } }.dump() };
@@ -863,7 +856,7 @@ static void L30_early_done_silences_the_arbiter() {
     SAFE(!w.status(A).finished);
 }
 // The same lie, told early, must not count later either: the wallet may see no money for a while (reorganization)
-static void L31_claimed_ruling_while_the_deposit_is_away() {
+static void claimed_ruling_while_the_deposit_is_away() {
     for(EscrowRole victim : { A, B }) {
         World w(EscrowMode::TwoOfThree);
         w.start();
@@ -882,7 +875,7 @@ static void L31_claimed_ruling_while_the_deposit_is_away() {
 }
 // The buyer opens a release, never finishes it, disputes and wins. The dispute message to the seller
 // is lost, the ruling is not. The seller must not be told to ship: the buyer can complete the ruling.
-static void L33_may_ship_after_a_ruling_against_the_seller() {
+static void may_ship_after_a_ruling_against_the_seller() {
     World w(EscrowMode::TwoOfThree);
     w.start(); w.fund();
     w.filter = [](World::Mail& mail) {
@@ -897,7 +890,7 @@ static void L33_may_ship_after_a_ruling_against_the_seller() {
     SAFE(!w.status(S).may_ship && says(w.status(S), "Do not ship"));
 }
 // The other way round: a ruling that comes too late takes nothing back from a seller who was paid.
-static void L34_paid_before_the_ruling() {
+static void paid_before_the_ruling() {
     World w(EscrowMode::TwoOfThree);
     w.start(); w.fund();
     w.at(S).wallet->after_sign = [&] { w.chain.online = false; }; // signed, but not sent yet
@@ -914,7 +907,7 @@ static void L34_paid_before_the_ruling() {
     SAFE(w.status(S).may_ship);
 }
 // Controls: the honest paths have to work in this very setup, or the checks above mean nothing
-static void C01_honest_paths() {
+static void honest_paths() {
     for(EscrowMode mode : { EscrowMode::TwoOfTwo, EscrowMode::TwoOfThree }) {
         { World w(mode); w.start(); w.fund(); w.release(); w.settle_down();
           SAFE(w.chain.paid["seller-payout"] == amount - w.terms.arbiter_fee - w.chain.fee); SAFE(w.chain.paid["arbiter-fees"] == w.terms.arbiter_fee); SAFE(w.status(B).phase == EscrowPhase::Settled); SAFE(!w.chain.nonce_reused()); }
@@ -930,10 +923,9 @@ static void C01_honest_paths() {
         SAFE(w.chain.paid["arbiter-fees"] == w.terms.arbiter_fee);
     }
 }
-#ifndef NO_LEAVE_SURPLUS
 // Honest clients, careless users and a bad network: everybody clicks anything in any order. Afterwards
 // buyer and seller agree, and the money has to come out, once, without ever reusing a nonce.
-static void R01_random_orders_never_lock() {
+static void random_orders_never_lock() {
     int settled = 0, runs = 6000;
     for(unsigned seed = 1; seed <= static_cast<unsigned>(runs) && !failed; ++seed) {
         std::mt19937 random(seed);
@@ -996,7 +988,7 @@ static void R01_random_orders_never_lock() {
     std::printf("  random orders played: %d\n", settled);
 }
 // The same with a network that loses payouts, raises the fee, and sometimes confirms an old one after all
-static void R02_random_losses_never_lock_or_pay_twice() {
+static void random_losses_never_lock_or_pay_twice() {
     int lost = 0, back = 0, again = 0;
     const int runs = 6000;
     for(unsigned seed = 1; seed <= static_cast<unsigned>(runs) && !failed; ++seed) {
@@ -1074,10 +1066,9 @@ static void R02_random_losses_never_lock_or_pay_twice() {
     std::printf("  random orders played: %d, payouts lost %d, ended with a new one %d, old one mined after all %d\n", runs, lost, again, back);
     SAFE(lost > 1000 && again > 500 && back > 50);
 }
-#endif
 // A known limit rather than a bug: a session cannot tell an old backup from a normal restart.
 // The backup dialog says never to put back an older copy. main() expects this one to be unsafe.
-static void K01_old_backup_reuses_nonces() {
+static void old_backup_reuses_nonces() {
     World w(EscrowMode::TwoOfTwo);
     w.start(); w.fund();
     World::Mail tx { B, S, {} };
@@ -1106,31 +1097,29 @@ static void K01_old_backup_reuses_nonces() {
 int main(int argc, char ** argv) {
     const struct { const char * name; void (*run)(); } cases[] = {
 #define CASE(f) { #f, f }
-        CASE(C01_honest_paths),
-        CASE(L01_signed_refund_stays_valid), CASE(L02_partial_refund_then_top_up), CASE(L03_arbiter_withholds_ready),
-        CASE(L04_arbiter_conflict_after_buyer_paid), CASE(L05_echoed_key_exchange), CASE(L06_submit_failed_and_wallet_unsynced),
-        CASE(L07_payout_dropped_by_the_network), CASE(L08_refund_leaves_the_surplus), CASE(L09_deposit_vanishes),
-        CASE(L10_update_changes_the_defaults), CASE(L11_crash_after_make), CASE(L12_crash_after_sign),
-        CASE(L13_address_shown_after_settlement), CASE(L14_ruled_winner_disappears), CASE(L15_signed_refund_warning_gets_covered),
-        CASE(L16_refund_beats_the_release), CASE(L17_settled_before_it_is_confirmed), CASE(L18_relayed_payout_is_replaced),
-        CASE(L19_node_hiccup_loses_the_surplus), CASE(L20_dust_locks_the_ruling), CASE(L21_crash_after_create),
-#ifndef NO_LEAVE_SURPLUS
-        CASE(R01_random_orders_never_lock), CASE(R02_random_losses_never_lock_or_pay_twice), CASE(N07_the_new_payout_shares_a_deposit_with_the_old_one),
-        CASE(N09_a_false_loss_does_not_reach_what_stayed_behind),
-#endif
-        CASE(L22_address_shown_when_paying_is_wrong), CASE(L23_network_fee_outgrows_the_old_limit), CASE(L24_worthless_release_blocks_the_ruling),
-        CASE(L25_fee_rises_before_the_seller_is_back), CASE(L26_settled_while_money_is_still_locked), CASE(L27_crash_swallows_the_last_message),
-        CASE(L28_settled_by_the_older_payout), CASE(L29_signed_release_cannot_be_replaced), CASE(L30_early_done_silences_the_arbiter),
-        CASE(L31_claimed_ruling_while_the_deposit_is_away), CASE(L33_may_ship_after_a_ruling_against_the_seller),
-        CASE(L34_paid_before_the_ruling),
-        CASE(N01_dropped_payout_with_a_low_fee), CASE(N02_every_direction_is_signed_again_the_same_way), CASE(N03_the_old_payout_comes_back),
-        CASE(N04_restarts_in_the_middle), CASE(N05_the_other_side_does_not_sign_again), CASE(N06_a_false_loss_opens_nothing),
-        CASE(N08_lost_more_than_once),
-        CASE(K01_old_backup_reuses_nonces),
+        CASE(honest_paths),
+        CASE(signed_refund_stays_valid), CASE(partial_refund_then_top_up), CASE(arbiter_withholds_ready),
+        CASE(arbiter_conflict_after_buyer_paid), CASE(echoed_key_exchange), CASE(submit_failed_and_wallet_unsynced),
+        CASE(payout_dropped_by_the_network), CASE(refund_leaves_the_surplus), CASE(deposit_vanishes),
+        CASE(update_changes_the_defaults), CASE(crash_after_make), CASE(crash_after_sign),
+        CASE(address_shown_after_settlement), CASE(ruled_winner_disappears), CASE(signed_refund_warning_gets_covered),
+        CASE(refund_beats_the_release), CASE(settled_before_it_is_confirmed), CASE(relayed_payout_is_replaced),
+        CASE(node_hiccup_loses_the_surplus), CASE(dust_locks_the_ruling), CASE(crash_after_create),
+        CASE(random_orders_never_lock), CASE(random_losses_never_lock_or_pay_twice), CASE(the_new_payout_shares_a_deposit_with_the_old_one),
+        CASE(a_false_loss_does_not_reach_what_stayed_behind),
+        CASE(address_shown_when_paying_is_wrong), CASE(network_fee_outgrows_the_old_limit), CASE(worthless_release_blocks_the_ruling),
+        CASE(fee_rises_before_the_seller_is_back), CASE(settled_while_money_is_still_locked), CASE(crash_swallows_the_last_message),
+        CASE(settled_by_the_older_payout), CASE(signed_release_cannot_be_replaced), CASE(early_done_silences_the_arbiter),
+        CASE(claimed_ruling_while_the_deposit_is_away), CASE(may_ship_after_a_ruling_against_the_seller),
+        CASE(paid_before_the_ruling),
+        CASE(dropped_payout_with_a_low_fee), CASE(every_direction_is_signed_again_the_same_way), CASE(the_old_payout_comes_back),
+        CASE(restarts_in_the_middle), CASE(the_other_side_does_not_sign_again), CASE(a_false_loss_opens_nothing),
+        CASE(lost_more_than_once),
+        CASE(old_backup_reuses_nonces),
     };
     int unsafe = 0;
     for(const auto& test : cases) {
-        const bool known = test.run == K01_old_backup_reuses_nonces;
+        const bool known = test.run == old_backup_reuses_nonces;
         bool broken = false;
         if(argc > 1 && std::strncmp(argv[1], test.name, std::strlen(argv[1])) != 0) continue;
         current = test.name;

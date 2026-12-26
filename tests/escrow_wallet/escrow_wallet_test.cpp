@@ -215,7 +215,7 @@ void exchange_info(Parties& all, int first, int second) {
     all[second].escrow->save();
 }
 
-// The comparison a co-signer has to make, as in IFACE rule 1. The first payout carries the network fee.
+// The comparison a co-signer has to make before signing. The first payout carries the network fee.
 std::string problem(const TxSummary& tx, std::vector<Payout> expected) {
     if(tx.fee == 0 || tx.fee > MAX_NETWORK_FEE) return "fee";
     // Anybody can pay a little extra into the escrow. Change may exist, but only back to the escrow.

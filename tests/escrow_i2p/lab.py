@@ -9,7 +9,7 @@ Adapted from tests/escrow_tor/lab.py.
 
 Usage (root, Linux, throw-away machine): lab.py SCENARIO BIN_DIR OUT_DIR
 SCENARIO: hello           everybody joins, publishes a user record and finds the records of the others; no order
-          release_2of3 dispute_2of3 refund_2of2            nothing goes wrong
+          release_2of2 release_2of3 dispute_2of3 refund_2of2   nothing goes wrong
           restart_seller  the seller closes neroshop, back after 180 s (GUI and daemon; the router is a service and stays up)
 The last one is a release of a 2-of-3 order. The trouble starts when both see the deposit, and the buyer clicks
 release right after that. SIMULATED: a block every BLOCK seconds instead of 120, clicks without thinking time."""

@@ -4,14 +4,23 @@ These tests drive `MoneroMultisigWallet` (`src/core/wallet/monero/multisig_walle
 They use throw-away wallets on a private `monerod --regtest --offline` chain and never touch
 stagenet or mainnet.
 
-    # build external/monero-cpp first, see .github/workflows/escrow.yml
-    cmake -S tests/escrow_wallet -B build/escrow_wallet && cmake --build build/escrow_wallet
-    LD_LIBRARY_PATH=external/monero-cpp/build tests/escrow_wallet/run.sh \
-        /path/to/monerod build/escrow_wallet/escrow_wallet_test two_of_two out/two_of_two
+These need Linux, the Boost, libsodium and other packages that monero-cpp builds with, `libsqlite3-dev`,
+`curl`, and a `monerod` binary from an official Monero release.
+
+    git submodule update --init --recursive external/monero-cpp
+    # build monero-cpp as a shared library: external/monero-cpp/build/libmonero-cpp.so,
+    # see https://github.com/woodser/monero-cpp#building-monero-cpp
+    cmake -S tests/escrow_wallet -B build/escrow_wallet -D CMAKE_BUILD_TYPE=Release
+    cmake --build build/escrow_wallet -j4
+    export LD_LIBRARY_PATH=$PWD/external/monero-cpp/build
+    tests/escrow_wallet/run.sh /path/to/monerod build/escrow_wallet/escrow_wallet_test two_of_two out/two_of_two
+
+    # whole orders: controller, state machine and wallet together, for example release_2of3
+    tests/escrow_wallet/run.sh /path/to/monerod build/escrow_wallet/escrow_real_flow_test release_2of3 out/release_2of3
 
     # the wallet file alone, needs only OpenSSL
     cmake -S tests/escrow_wallet -B build/file_test -D FILE_TEST_ONLY=ON && cmake --build build/file_test
-    mkdir out/file && build/file_test/multisig_file_test out/file
+    mkdir -p out/file && build/file_test/multisig_file_test out/file
 
 | Scenario | What has to hold |
 | --- | --- |
@@ -37,4 +46,4 @@ stagenet or mainnet.
 | `files` | separate from the user's own wallet, encrypted, owner-only, locked, opt-in |
 | `cost` | prints time, memory and file size on a chain of about 1600 blocks |
 
-`run.sh` also fails if a seed, password, setup message or address appears in the output.
+The scenarios of `escrow_real_flow_test` are listed in the table in `tests/escrow/real_flow_test.cpp`.\n\n`run.sh` also fails if a seed, password, setup message or address appears in the output.

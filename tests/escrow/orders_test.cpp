@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <mutex>
 #include <set>
 
 using namespace neroshop;
@@ -161,7 +162,9 @@ struct FakeDht {
     size_t largest = 0;
     int puts = 0;
     bool online = true;
+    std::mutex mutex; // the worker test reads on another thread
     void put(const std::string& value) {
+        const std::lock_guard<std::mutex> lock(mutex);
         largest = std::max(largest, value.size());
         const std::string box = json::parse(value)["recipient_id"];
         const std::string key = digest(value);
@@ -180,14 +183,15 @@ public:
     explicit FakeTransport(FakeDht& d) : dht(d) {}
     bool publish(const std::string& value) override { if(!dht.online) return false; dht.put(value); return true; }
     std::vector<std::string> mailbox_keys(const std::string& box) override {
+        const std::lock_guard<std::mutex> lock(dht.mutex);
         std::vector<std::string> keys;
         for(const auto& item : dht.mail[box]) keys.insert(keys.begin(), item.first); // out of order
         return keys;
     }
-    std::string get(const std::string& key) override { gets++; return broken.count(key) ? "" : dht.values[key]; }
+    std::string get(const std::string& key) override { const std::lock_guard<std::mutex> lock(dht.mutex); gets++; return broken.count(key) ? "" : dht.values[key]; }
     std::string key_for(const std::string& value) override { return digest(value); }
-    std::vector<EscrowOrderInfo> lookup_order(const std::string& id) override { return dht.orders[id]; }
-    std::string lookup_public_key(const std::string& id) override { return dht.public_keys[id]; }
+    std::vector<EscrowOrderInfo> lookup_order(const std::string& id) override { const std::lock_guard<std::mutex> lock(dht.mutex); return dht.orders[id]; }
+    std::string lookup_public_key(const std::string& id) override { const std::lock_guard<std::mutex> lock(dht.mutex); return dht.public_keys[id]; }
     std::string now() override { return "2026-12-26T00:00:00Z"; }
     std::string expiration() override { return "2027-01-26T00:00:00Z"; }
 };
@@ -592,7 +596,7 @@ int main() {
         const EscrowSnapshot after = worker->snapshot();
         CHECK(after.pending.empty() && after.errors.empty() && after.records.size() == 1 && changes > 0);
         // without anybody asking: the seller's answer is picked up in the background
-        net.orders["w1"] = { { "buyer", "seller", 1000000 } };
+        { const std::lock_guard<std::mutex> lock(net.mutex); net.orders["w1"] = { { "buyer", "seller", 1000000 } }; }
         s1.escrow->poll();
         CHECK(s1.escrow->accept("w1").empty());
         bool active = false;

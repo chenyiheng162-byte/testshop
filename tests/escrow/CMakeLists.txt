@@ -32,7 +32,7 @@ function(escrow_test name program)
     add_test(NAME ${name} COMMAND ${program} ${ARGN} WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run/${name})
 endfunction()
 
-foreach(test orders_test review_test flow_test latency_test ../escrow_session_test ../escrow_loss_test)
+foreach(test orders_test adversarial_test flow_test latency_test ../escrow_session_test ../escrow_loss_test)
     get_filename_component(name ${test} NAME)
     if(NOT name MATCHES "^escrow_")
         set(name escrow_${name})

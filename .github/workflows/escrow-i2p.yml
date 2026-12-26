@@ -26,7 +26,9 @@ jobs:
         with:
           path: .ccache
           key: escrow-i2p-ccache-${{ github.run_id }}
-          restore-keys: escrow-tor-ccache-
+          restore-keys: |
+            escrow-i2p-ccache-
+            escrow-tor-ccache-
       - id: lib
         uses: actions/cache@v4
         with: { path: prebuilt, key: "escrow-i2p-prebuilt-51980752948" }
@@ -60,8 +62,8 @@ jobs:
       fail-fast: false
       max-parallel: 4 # leaves room for the other workflows of the account
       matrix:
-        r: [1]
-        s: [hello, refund_2of2, release_2of3, dispute_2of3, restart_seller]
+        r: [1, 2]
+        s: [release_2of2, refund_2of2, release_2of3, dispute_2of3, restart_seller]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

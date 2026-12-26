@@ -14,6 +14,7 @@ NeroShop is a decentralized peer-to-peer marketplace for trading goods and servi
 ## Table of Contents
 <!-- - [The history behind neroshop](#about)-->
 - [Demo](#demo) <!-- - [Documentation](#documentation)-->
+- [Download](#download)
 - [Building neroshop](#building-neroshop)
   - [Dependencies](#dependencies)
   - [Compiling neroshop from source](#compiling-neroshop-from-source)
@@ -56,6 +57,23 @@ NeroShop is a decentralized peer-to-peer marketplace for trading goods and servi
 ![MessagesPage](https://github.com/layters/testshop/blob/main/assets/images/screenshots/Messages_Page.png)
 
 </details>
+
+
+## Download
+
+AppImages for Ubuntu 24.04 (x86_64, aarch64) and 26.04 (x86_64) are on the [releases page](https://github.com/layters/testshop/releases).
+
+Install Tor and the libraries the AppImages take from your system:
+```bash
+sudo apt install tor libusb-1.0-0 qml-module-qt-labs-platform qml-module-qtgraphicaleffects qml-module-qtquick-controls2 qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtquick-shapes
+```
+
+Unpack and run it from inside the folder (`neroshop` looks for `neroshopd` in the current directory). For example, on 24.04 x86_64:
+```bash
+tar -xf neroshop-v0.0.3-ubuntu_24.04-amd64-AppImage.tar.xz
+cd neroshop-v0.0.3-ubuntu_24.04-amd64-AppImage
+./neroshop.AppImage
+```
 
 
 ## Building neroshop

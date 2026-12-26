@@ -1418,8 +1418,9 @@ EscrowStatus EscrowSession::status() const {
             if(opener_of(path) == self) s.text += " Sign it again with today's network fee: both spend the same money, so only one can be paid.";
         }
     }
+    if(self == EscrowRole::Seller && ruled_against_us && s.phase == EscrowPhase::Releasing) s.text += ". The arbiter ruled for the other side meanwhile. Do not ship.";
     s.may_ship = self == EscrowRole::Seller && state.setup_done && !state.halted && state.last_error.empty() && !signed_away() && (s.outcome == "release" ? s.finished :
-        s.outcome.empty() && state.kept.empty() && balance_current && !locked && state.balance >= terms.amount && !dispute_known() &&
+        s.outcome.empty() && state.kept.empty() && balance_current && !locked && state.balance >= terms.amount && !dispute_known() && !ruled_against_us &&
         (s.phase == EscrowPhase::Funded || s.phase == EscrowPhase::Releasing));
     if(can_stall && clock() - state.last_progress > policy.stall_after) {
         s.stalled = true;

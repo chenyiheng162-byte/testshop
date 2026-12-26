@@ -150,7 +150,7 @@ sh('dbus-send', '--session', '--print-reply', '--dest=org.a11y.Bus', '/org/a11y/
 # our own registry under gdb, so that a crash of it leaves a backtrace
 addr = sh('dbus-send', '--session', '--print-reply=literal', '--dest=org.a11y.Bus', '/org/a11y/bus', 'org.a11y.Bus.GetAddress').stdout.strip()
 registry = subprocess.Popen(['gdb', '-batch', '-ex', 'run', '-ex', 'bt', '--args', '/usr/libexec/at-spi2-registryd'],
-                            env=dict(os.environ, DBUS_SESSION_BUS_ADDRESS=addr), stdout=open(OUT + '/registry.log', 'w'), stderr=subprocess.STDOUT)
+                            env=dict(os.environ, DBUS_SESSION_BUS_ADDRESS=addr, AT_SPI_BUS_ADDRESS=addr), stdout=open(OUT + '/registry.log', 'w'), stderr=subprocess.STDOUT)
 time.sleep(4)
 orca = subprocess.Popen(['orca', '--replace', '--debug', '--debug-file=' + ORCA_LOG],
                         stdout=open(OUT + '/orca.out', 'w'), stderr=subprocess.STDOUT)
@@ -164,6 +164,8 @@ try:
 
     # before login
     page('01-login', 'mainStack().currentIndex = 0; pageStack.currentItem.forceActiveFocus()')
+    if os.environ.get('ONLY_FIRST'):
+        sys.exit(0)
     page('02-register-wallet', 'mainStack().currentIndex = 1; pageStack.currentItem.forceActiveFocus()', activation=False)
     page('03-register-user', 'mainStack().currentIndex = 2; pageStack.currentItem.forceActiveFocus()', activation=False)
     cmd('mainStack().currentIndex = 0')

@@ -10,9 +10,9 @@ mk() { # NAME targets...
   echo "BUILD PASS $n $(git log -1 --format=%h) $*"
   for t in "$@"; do cp "$(find build -name $t -type f -perm -u+x | head -1)" /tmp/bin/$t-$n; done
 }
-for v in "main origin/main neroshopd neroshop" "debounce origin/nf/y1-b-debounce neroshop" "replies origin/nf/y1-b-replies neroshopd neroshop" "keep origin/nf/y1-b-keep neroshopd" \
+for v in "main origin/nf/y1-main neroshopd neroshop" "debounce origin/nf/y1-b-debounce neroshop" "replies origin/nf/y1-b-replies neroshopd neroshop" "keep origin/nf/y1-b-keep neroshopd" \
   "peers origin/nf/y1-b-peers neroshopd" "keepport origin/nf/y1-b-keepport neroshopd" "haveno origin/nf/y1-b-haveno neroshopd neroshop" "windows origin/nf/y1-b-windows neroshopd neroshop" \
   "chain origin/nf/y1-chain neroshopd neroshop" "chainpeers origin/nf/y1-chain-peers neroshopd" "all origin/nf/y1-all neroshopd neroshop"; do
   set -- $v; n=$1; r=$2; shift 2; git checkout -qf $r; seed; mk $n "$@"
 done
-git checkout -qf origin/main; ls -l /tmp/bin
+git checkout -qf origin/nf/y1-main; ls -l /tmp/bin

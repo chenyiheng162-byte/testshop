@@ -17,7 +17,7 @@ jobs:
         with: { path: ns, fetch-depth: 0 }
       - name: submodules
         working-directory: ns
-        run: git config --global --add safe.directory '*' && git checkout -qf origin/main && { git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp; } && git submodule update --init external/fmt external/json external/cxxopts external/subprocess.h external/stduuid external/QR-Code-generator
+        run: git config --global --add safe.directory '*' && git checkout -qf origin/nf/y1-main && { git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp; } && git submodule update --init external/fmt external/json external/cxxopts external/subprocess.h external/stduuid external/QR-Code-generator
       - uses: actions/cache/restore@v4
         with: { path: ns/.ccache, key: "y1-ccache-${{ github.run_id }}", restore-keys: y1-ccache- }
       - name: monero, external libs

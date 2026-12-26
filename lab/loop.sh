@@ -4,7 +4,7 @@ mkdir -p /tmp/out /tmp/kp; git show origin/nf/y1-b-peers:tests/known_peers_test.
 git checkout -qf origin/nf/y1-b-peers
 cc -O1 -c external/sqlite/sqlite3.c -o /tmp/sqlite3.o
 for s in address,undefined thread; do g++ -std=c++17 -pthread -DFMT_HEADER_ONLY -fsanitize=$s -Iexternal/sqlite -Iexternal/json/single_include -Iexternal/fmt/include tests/peer_store_test.cpp src/core/database/sqlite3/sqlite3.cpp /tmp/sqlite3.o -ldl -o /tmp/t && { echo "== peer_store_test $s"; ASAN_OPTIONS=detect_leaks=0 setarch -R /tmp/t | tail -2; }; done
-git checkout -qf origin/main
+git checkout -qf origin/nf/y1-main
 run() { (cd /tmp; timeout 600 unshare -mn sh -c "ip link set lo up; mount -t tmpfs tmpfs /home; $1") > /tmp/out/$2.txt 2>&1; echo "== $2 exit $?"; grep -E '^(ok|FAIL)|passed|Error' /tmp/out/$2.txt | tail -14; }
 export ASAN_OPTIONS=detect_leaks=0
 for v in "main 3" "peers 10" "chain 3" "chainpeers 10" "all 3"; do set -- $v

@@ -99,15 +99,14 @@ std::vector<EscrowOrderInfo> DhtEscrowTransport::lookup_order(const std::string&
     if(known_orders.size() > 10000) known_orders.clear();
     // Anybody can store records under this id. Each is downloaded and checked once, and a
     // flood of them only takes a few seconds of every round until the right one is reached
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    for(const auto& key : mapped_keys(order_id, "order")) {
-        auto known = known_orders.find(key);
-        if(known == known_orders.end()) {
-            if(std::chrono::steady_clock::now() > until) continue;
-            const std::string value = get(key);
-            if(value.empty() || key_for(value) != key) continue; // not there yet
-            known = known_orders.emplace(key, order_seal::read_signed(value, order_id, verify_order)).first;
-        }
+    const auto fetch = [this](const std::string& key) {
+        const std::string value = get(key);
+        return key_for(value) == key ? value : std::string(); // empty: not there yet
+    };
+    for(const auto& [key, value] : inbox.collect(mapped_keys(order_id, "order"), fetch, std::chrono::seconds(10))) {
+        // The same key can be mapped to other ids too, where it says nothing
+        auto known = known_orders.find({ order_id, key });
+        if(known == known_orders.end()) known = known_orders.emplace(std::make_pair(order_id, key), order_seal::read_signed(value, order_id, verify_order)).first;
         if(known->second) orders.push_back({ known->second->customer_id, known->second->seller_id, known->second->total });
     }
     return orders;
@@ -116,7 +115,8 @@ std::vector<EscrowOrderInfo> DhtEscrowTransport::lookup_order(const std::string&
 std::string DhtEscrowTransport::lookup_public_key(const std::string& user_id) {
     for(const auto& key : mapped_keys(user_id, "user")) {
         const auto user = nlohmann::json::parse(get(key), nullptr, false);
-        if(user.is_object() && user.value("monero_address", "") == user_id) return user.value("public_key", "");
+        if(!user.is_object() || !user.contains("monero_address") || user["monero_address"] != user_id) continue;
+        if(user.contains("public_key") && user["public_key"].is_string()) return user["public_key"].get<std::string>();
     }
     return "";
 }

@@ -12,6 +12,7 @@
 
 #include "wallet_manager.hpp"
 #include "escrow_dht.hpp"
+#include "../core/market/order_inbox.hpp"
 
 #include "../core/market/seller.hpp"////"../core/market/user.hpp"
 
@@ -131,6 +132,7 @@ signals:
     void escrowBackupReady(const QString& order_id, const QString& seed); // secret
 private:
     std::unique_ptr<neroshop::User> _user;
+    mutable OrderInbox order_inbox; // of getOrders()
     void startEscrow(); // after login
     QString submitEscrow(const QString& order_id, EscrowWorker::Action action);
     std::unique_ptr<EscrowWorker> escrow_worker; // after _user: stopped before the user goes away

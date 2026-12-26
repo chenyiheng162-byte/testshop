@@ -321,19 +321,24 @@ QVariantList neroshop::UserManager::getOrders() const {
         return orders;
     }
     sqlite3_bind_text(stmt, 1, user_id.c_str(), user_id.length(), SQLITE_STATIC);
+    std::vector<std::string> keys;
+    while(sqlite3_step(stmt) == SQLITE_ROW) keys.emplace_back(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0)));
+    sqlite3_finalize(stmt);
     Client * client = Client::get_main_client();
-    while(sqlite3_step(stmt) == SQLITE_ROW) {
+    const auto get = [client](const std::string& key) -> std::string {
         std::vector<uint8_t> response;
-        client->get(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0)), response);
+        client->get(key, response);
         #if defined(NEROSHOP_USE_PROTOBUF)
         neroshop::DhtMessage resp_msg;
-        if (response.empty() || !resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) || resp_msg.has_error()) continue;
+        if (response.empty() || !resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) || resp_msg.has_error()) return "";
         const auto& data_map = resp_msg.response().response().data();
         const auto it = data_map.find("value");
-        if (it != data_map.end()) add(it->second, "seller");
+        if (it != data_map.end()) return it->second;
         #endif
-    }
-    sqlite3_finalize(stmt);
+        return "";
+    };
+    // This runs on the GUI thread. What does not fit into the time is there after the next refresh
+    for(const auto& [key, value] : order_inbox.collect(keys, get, std::chrono::seconds(2))) add(value, "seller");
     return orders;
 }
 //----------------------------------------------------------------

@@ -199,7 +199,7 @@ def buy(buyer, option):
     buyer.click(id='cartButton', nth=0) if len(buyer.find(id='cartButton')) == 1 else buyer.click(id='cartButtonText')
     buyer.wait(text='checkout'); buyer.shot('cart'); buyer.click(text='checkout')
     radio = {'Multisig': 'Multisig, 2-of-2', 'Finalize': 'Finalize, pay', 'Escrow': 'Escrow, 2-of-3'}[option]
-    buyer.click(120, has=radio, type='RadioButton'); buyer.click(id='riskAccepted'); buyer.shot('checkout')
+    buyer.click(120, has=radio, type='RadioButton'); buyer.click(id='riskAccepted') if option != 'Escrow' else None; buyer.shot('checkout')
     buyer.click(text='Place order', type='Button'); buyer.wait(120, has='Order placed.'); buyer.shot('order-placed')
     buyer.click(id='ordersButton')
 
@@ -209,12 +209,13 @@ def backup(p):
 def addresses(p): return [x for x in p.texts() if re.fullmatch(r'4[0-9A-Za-z]{94}', x)]
 
 def multisig(buyer, seller, arbiter=None, restart=False):
+    ask = lambda p: None if arbiter else p.confirm() # only 2-of-2 asks first
     seller.click(id='ordersButton')
-    buyer.orders(lambda t: any_has(t, 'Open escrow'), 120, 'no order'); buyer.shot('order'); buyer.click(text='Open escrow (experimental)', type='Button'); buyer.shot('open-escrow'); buyer.confirm()
-    seller.orders(lambda t: 'Accept' in t, 300, 'no offer'); seller.shot('offer'); seller.click(text='Accept', type='Button'); seller.shot('accept'); seller.confirm()
+    buyer.orders(lambda t: any_has(t, 'Open escrow'), 120, 'no order'); buyer.shot('order'); buyer.click(text='Open escrow (experimental)', type='Button'); buyer.shot('open-escrow'); ask(buyer)
+    seller.orders(lambda t: 'Accept' in t, 300, 'no offer'); seller.shot('offer'); seller.click(text='Accept', type='Button'); seller.shot('accept'); ask(seller)
     if arbiter:
         arbiter.click(id='ordersButton'); arbiter.orders(lambda t: 'Accept' in t, 300, 'no offer'); arbiter.shot('offer')
-        arbiter.click(text='Accept', type='Button'); arbiter.shot('accept'); arbiter.confirm()
+        arbiter.click(text='Accept', type='Button'); arbiter.shot('accept')
     for p in (buyer, seller): p.orders(lambda t: 'Back up to see the address' in t, 600, 'no escrow address'); backup(p)
     a, b = addresses(buyer), addresses(seller); need(len(a) == 1 and a == b, f'different escrow addresses: {len(a)} {len(b)}'); R['same_address'] = True
     exact = until(lambda: any_has(buyer.texts(), 'Send exactly'), 60, 'no amount'); amount = re.search(r'exactly ([0-9.]+) XMR', exact)[1]; R['asked_for'] = amount

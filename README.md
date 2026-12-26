@@ -248,6 +248,8 @@ Add the key to `settings.json` next to the existing ones, then log in again. ner
 "escrow_arbiter": { "id": "<user id>", "fee_address": "<Monero address>" }
 ```
 
+Quit a `neroshopd` of an older version that still runs in the background: it answers only one connection, and escrow needs its own.
+
 `escrow_arbiter` is only needed for 2-of-3, and buyer, seller and arbiter have to enter the same one. The user id of an account is the primary address of its wallet; the arbiter can copy it from the Wallet page. `fee_address` is where the fee is paid: a standard address or a subaddress (not an integrated one) of the same Monero network. The arbiter has to switch escrow on too, and accepts each order before the buyer pays.
 
 ### Payment options
@@ -285,6 +287,12 @@ None of these touch stagenet or mainnet. From a fresh clone, with a C++17 compil
     cmake -S tests/order_seal -B build-order
     cmake --build build-order
     ctest --test-dir build-order --output-on-failure
+
+On Linux, with `libprotobuf-dev protobuf-compiler` too, the connection between neroshop and neroshopd:
+
+    cmake -S tests/ipc -B build-ipc
+    cmake --build build-ipc
+    ctest --test-dir build-ipc --output-on-failure
 
 Three more checkout and linking tests are Python scripts that compile what they need (Python 3):
 

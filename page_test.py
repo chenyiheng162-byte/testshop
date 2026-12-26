@@ -113,11 +113,21 @@ for n in (0, 3, 2000, 22000):
         check("details open on click", d.height() == 300)
         click_chevron(); check("details close on click", d.height() == 75)
         click_chevron()
-        s.setProperty("contentY", s.property("contentY") + 50000.0); spin(200)
-        y = s.property("contentY")
-        wallet.data = rows(n + 2); wallet.transfersChanged.emit(); spin(200)
-        print("RESULT %s scroll before=%.0f after_update=%.0f" % (mode, y, s.property("contentY")))
-        check("scroll position kept on update", abs(s.property("contentY") - y) < 2)
+        def top_row():
+            top = s.mapToScene(QPointF(0, 0)).y()
+            for d in delegates(find_list()):
+                y = d.mapToScene(QPointF(0, 0)).y()
+                if y <= top + 7 and y + d.height() > top + 7:
+                    ids = [i.property("text") for i in walk(d) if cls(i).startswith("QQuickText") and str(i.property("text")).startswith("Transaction ID")]
+                    return int(ids[0].split()[-1], 16), round(top - y)
+        for where, target in (("middle", 50000.0), ("near the start", 130.0), ("end", None)):
+            if target is None: target = s.property("originY") + s.property("contentHeight") - s.height()
+            s.setProperty("contentY", float(target)); spin(300)
+            a = top_row()
+            wallet.data = rows(n + 2); wallet.transfersChanged.emit(); spin(300)
+            b = top_row()
+            print("RESULT %s top row and offset, %s: before=%s after=%s" % (mode, where, a, b))
+            check("same row stays on top after an update (%s)" % where, a is not None and b is not None and abs(a[0] - b[0]) <= (1 if where == "end" else 0) and (where == "end" or abs(a[1] - b[1]) <= 2))
         s.setProperty("contentY", s.property("originY")); spin(200)
         first = min(delegates(lv), key=lambda d: d.y())
         check("opened row still open after scrolling away", first.height() == (300 if mode == "new" else 75))

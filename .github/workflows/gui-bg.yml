@@ -69,17 +69,16 @@ jobs:
       - name: the GUI starts and loads its QML
         run: |
           for k in base new; do
-            (cd /tmp/bins/$k; timeout 25 xvfb-run -a ./neroshop > /tmp/gbg-out/start-$k.log 2>&1 || true)
+            (cd /tmp/bins/$k; sudo unshare -n bash -c 'ip link set lo up; exec sudo -u runner HOME=/home/runner timeout 25 xvfb-run -a ./neroshop' > /tmp/gbg-out/start-$k.log 2>&1 || true)
             echo "== $k"; tail -30 /tmp/gbg-out/start-$k.log
           done
-          pkill -x neroshopd || true
           ! grep -E "is not a type|not installed|Cannot assign|Binding loop|Model.*(Error|error)|Segmentation|ReferenceError|TypeError" /tmp/gbg-out/start-new.log
       - name: pages and actions against a real daemon on loopback
         if: always()
         run: |
           sudo apt-get install -yq iproute2 > /dev/null
           sudo modprobe sch_netem || { sudo apt-get install -yq linux-modules-extra-$(uname -r) >/dev/null && sudo modprobe sch_netem; }
-          sudo timeout -k 30 3600 unshare -n bash /tmp/gbg/run.sh /tmp/bins /tmp/gbg-out
+          timeout -k 30 3600 bash /tmp/gbg/run.sh /tmp/bins /tmp/gbg-out
       - if: always()
         run: |
           sudo chmod -R a+rX /tmp/gbg-out

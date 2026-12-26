@@ -13,6 +13,9 @@ Driver {
         {name: "register", limit: 90000, start: function() {
             if (driver.isNew) Backend.registerUser(Wallet, "benchfresh", User, "", driver)
             else driver.events.registered = Backend.registerUser(Wallet, "benchfresh", User, {})
-        }, done: function() { return !!driver.events.registered && driver.events.registered[0] && User.logged }}
+        }, done: function() { return !!driver.events.registered && driver.events.registered[0] && User.logged }},
+        {name: "result", settle: 100, start: function() {
+            Bench.log("register result=" + JSON.stringify(driver.events.registered) + " generated=" + driver.events.generated + " logged=" + User.logged)
+        }, done: function() { return true }}
     ]
 }

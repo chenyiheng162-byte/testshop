@@ -185,6 +185,23 @@ void dht_server(Node& node) {
         node.run();
     });
 
+    // The hash table is empty after a restart, so peers would not get our data back.
+    // This has its own thread because joining may keep running for as long as the node does
+    std::thread restore_thread([&node]() {
+        if (node.is_hardcoded()) return;
+        // Wait until there are peers and the routing table has not changed for 10 seconds
+        for (int peers = 0, quiet = 0; peers == 0 || quiet < 50; ) {
+            if (!node.is_running()) return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            const int count = node.get_peer_count();
+            quiet = (count == peers) ? quiet + 1 : 0;
+            peers = count;
+        }
+        if (node.restore_cache() > 0) {
+            node.republish_once();
+        }
+    });
+
     // Join the DHT network
     if (!node.is_hardcoded()) {
         node.join(); // A seed node cannot join the network
@@ -194,12 +211,8 @@ void dht_server(Node& node) {
         node.rebuild_routing_table();
     }
 
-    // The hash table is empty after a restart, so peers would not get our data back
-    if(!node.is_hardcoded() && node.restore_cache() > 0) {
-        node.republish_once();
-    }
-
     run_thread.join(); // Wait for the run thread to finish
+    restore_thread.join();
     
     neroshop::log_info("[dht_server] Closing DHT server");
 }

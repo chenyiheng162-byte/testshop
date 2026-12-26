@@ -55,7 +55,7 @@ std::string seal(nlohmann::json& order, const std::string& seller_public_key, co
     if(notes.size() > NOTES_BLOCK * NOTES_MAX_BLOCKS) return "the shipping note is too long";
     sealed["notes"] = ""; // old nodes require the field
     sealed["notes_encrypted"] = nlohmann::json::array();
-    if(!notes.empty() && seller_public_key.empty()) return "the seller has no public key";
+    if(!notes.empty() && seller_public_key.empty()) return "the seller has no public key, or several";
     for(size_t offset = 0; offset < notes.size(); offset += NOTES_BLOCK) {
         const std::string encrypted = neroshop::crypto::rsa_public_encrypt(seller_public_key, notes.substr(offset, NOTES_BLOCK));
         if(encrypted.empty()) return "could not encrypt the shipping note";
@@ -134,6 +134,19 @@ std::optional<Parties> read_signed(const std::string& value, const std::string& 
     } catch(const nlohmann::json::exception&) { // malformed order from the network
         return std::nullopt;
     }
+}
+
+std::string agreed_public_key(const std::vector<std::string>& records, const std::string& user_id) {
+    std::string agreed;
+    for(const auto& record : records) {
+        const auto user = nlohmann::json::parse(record, nullptr, false);
+        if(!user.is_object() || !user.contains("monero_address") || user["monero_address"] != user_id) continue;
+        if(!user.contains("public_key") || !user["public_key"].is_string()) continue;
+        const std::string key = user["public_key"].get<std::string>();
+        if(!agreed.empty() && key != agreed) return "";
+        agreed = key;
+    }
+    return agreed;
 }
 
 std::optional<std::string> open_notes(const nlohmann::json& order, const std::string& private_key) {

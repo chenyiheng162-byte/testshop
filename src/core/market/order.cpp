@@ -118,7 +118,7 @@ static bool send_order(const Order& order, const std::string& key, const std::st
     return false;
 }
 ////////////////////
-// RSA public key of the seller's account on the DHT. That record is not authenticated
+// RSA public key of the seller's account on the DHT, see agreed_public_key()
 static std::string get_seller_public_key(const std::string& seller_id) {
     db::Sqlite3 * database = neroshop::get_database();
     if(!database) return "";
@@ -130,6 +130,7 @@ static std::string get_seller_public_key(const std::string& seller_id) {
     }
     sqlite3_finalize(stmt);
 
+    std::vector<std::string> records;
     neroshop::Client * client = neroshop::Client::get_main_client();
     for(const auto& key : keys) {
         std::vector<uint8_t> response;
@@ -139,13 +140,10 @@ static std::string get_seller_public_key(const std::string& seller_id) {
         if (response.empty() || !resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) || resp_msg.has_error()) continue;
         const auto& data_map = resp_msg.response().response().data();
         const auto it = data_map.find("value");
-        if (it == data_map.end()) continue;
-        const nlohmann::json user = nlohmann::json::parse(it->second, nullptr, false);
-        if(!user.is_object() || !user.contains("monero_address") || user["monero_address"] != seller_id) continue;
-        if(user.contains("public_key") && user["public_key"].is_string()) return user["public_key"].get<std::string>();
+        if (it != data_map.end()) records.push_back(it->second);
         #endif
     }
-    return "";
+    return order_seal::agreed_public_key(records, seller_id);
 }
 ////////////////////
 // The key and value to put in the DHT: note encrypted for the seller, signed by the buyer.

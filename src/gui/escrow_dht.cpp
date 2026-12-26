@@ -113,12 +113,9 @@ std::vector<EscrowOrderInfo> DhtEscrowTransport::lookup_order(const std::string&
 }
 
 std::string DhtEscrowTransport::lookup_public_key(const std::string& user_id) {
-    for(const auto& key : mapped_keys(user_id, "user")) {
-        const auto user = nlohmann::json::parse(get(key), nullptr, false);
-        if(!user.is_object() || !user.contains("monero_address") || user["monero_address"] != user_id) continue;
-        if(user.contains("public_key") && user["public_key"].is_string()) return user["public_key"].get<std::string>();
-    }
-    return "";
+    std::vector<std::string> records;
+    for(const auto& key : mapped_keys(user_id, "user")) records.push_back(get(key));
+    return order_seal::agreed_public_key(records, user_id);
 }
 
 std::string DhtEscrowTransport::now() { return neroshop::timestamp::get_current_utc_timestamp(); }

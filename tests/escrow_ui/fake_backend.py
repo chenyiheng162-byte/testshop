@@ -1,7 +1,7 @@
 """Fake `User` and `Settings` context objects, mirroring the maps built by
 UserManager::getOrders() / getEscrows(). No wallet, DHT or daemon involved."""
 
-from PyQt5.QtCore import QObject, pyqtProperty, pyqtSlot
+from PyQt5.QtCore import QObject, QTimer, pyqtProperty, pyqtSignal, pyqtSlot
 
 
 class Settings(QObject):
@@ -19,6 +19,9 @@ class Settings(QObject):
 
 
 class User(QObject):
+    escrowsChanged = pyqtSignal()
+    escrowBackupReady = pyqtSignal(str, str, arguments=["order_id", "seed"])
+
     def __init__(self, orders=(), escrows=(), enabled=True, failure=""):
         super().__init__()
         self.orders, self.escrows = list(orders), list(escrows)
@@ -40,6 +43,20 @@ class User(QObject):
     @pyqtSlot(result="QVariantList")
     def getEscrows(self):
         return self.escrows
+
+    @pyqtSlot(str, result=bool)
+    def isEscrowPending(self, order_id):
+        return any(e["order_id"] == order_id and e["pending"] for e in self.escrows)
+
+    @pyqtSlot(str, result=str)
+    def escrowError(self, order_id):
+        return ""
+
+    @pyqtSlot(str, result=str)
+    def escrowBackup(self, order_id):
+        seed = "restore height 3210000\n" + "0123456789abcdef" * 30
+        QTimer.singleShot(0, lambda: self.escrowBackupReady.emit(order_id, seed))
+        return ""
 
     def _call(self, *call):
         self.calls.append(list(call))

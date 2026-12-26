@@ -39,21 +39,24 @@ Page {
         modal: true
         closePolicy: Popup.NoAutoClose
         title: qsTr("Escrow wallet backup")
-        contentItem: ColumnLayout {
+        Column {
+            width: parent.width
+            spacing: 10
             Label {
-                Layout.fillWidth: true
+                width: parent.width
                 wrapMode: Text.WordWrap
                 text: qsTr("Write this down and keep it secret. The seed of your main wallet does not restore this escrow wallet. If its file is lost without this backup, your share of the escrow is lost. Never put back an older copy of the file, use this seed.")
             }
             TextEdit {
                 id: backupText
-                Layout.fillWidth: true
+                width: parent.width
                 readOnly: true
                 selectByMouse: true
                 wrapMode: TextEdit.WrapAnywhere
-                color: "#808080"
+                color: "#000000"
             }
-            RowLayout {
+            Row {
+                spacing: 6
                 Button {
                     text: qsTr("I saved it")
                     onClicked: {
@@ -185,14 +188,18 @@ Page {
                         + (modelData.signed ? "" : qsTr("  |  unsigned (old format)"))
                 }
                 TextEdit {
+                    width: parent.width
+                    wrapMode: TextEdit.Wrap
                     visible: !!modelData.shipping_address
                     readOnly: true
                     selectByMouse: true
                     textFormat: TextEdit.PlainText
-                    color: "#808080"
+                    color: ordersPage.textColor
                     text: modelData.shipping_address || ""
                 }
                 Label {
+                    width: parent.width
+                    wrapMode: Text.Wrap
                     visible: text.length > 0
                     color: "#e05050"
                     text: ordersPage.escrowTick >= 0 && ordersPage.escrowEnabled ? User.escrowError(modelData.id) : ""

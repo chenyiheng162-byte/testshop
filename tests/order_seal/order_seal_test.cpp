@@ -1,0 +1,165 @@
+// Offline tests for order_seal. The Monero signature is replaced by an RSA one
+// (address -> key), everything else is the real code.
+
+#include "core/market/order_seal.hpp"
+#include "core/crypto/rsa.hpp"
+#include "core/tools/base64.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <map>
+
+using namespace neroshop;
+using order_seal::Status;
+
+static int failures = 0;
+#define CHECK(condition) do { if(!(condition)) { std::printf("FAIL line %d: %s\n", __LINE__, #condition); failures++; } } while(0)
+
+struct Keys { std::string public_key, private_key; };
+static std::map<std::string, Keys> users;
+
+static void add_user(const std::string& address) {
+    EVP_PKEY * pkey = crypto::rsa_generate_keys_get();
+    users[address] = { crypto::rsa_get_public_key(pkey), crypto::rsa_get_private_key(pkey) };
+    EVP_PKEY_free(pkey);
+}
+
+static order_seal::Signer signer_of(const std::string& address) {
+    return [address](const std::string& message) { return base64_encode(crypto::rsa_private_sign(users.at(address).private_key, message)); };
+}
+
+static bool verify(const std::string& message, const std::string& address, const std::string& signature) {
+    const auto user = users.find(address);
+    return user != users.end() && crypto::rsa_public_verify(user->second.public_key, message, base64_decode(signature));
+}
+
+// Same fields as Serializer::serialize
+static nlohmann::json plain_order(double subtotal = 1.5, double discount = 0.25, double shipping = 0.000000000003,
+    const std::string& notes = "Jane Doe, 1 Example Street, Springfield") {
+    return { {"id", "0f8fad5b-d9cb-469f-a165-70867728950e"}, {"created_at", "2026-01-01T00:00:00Z"}, {"status", "New"},
+        {"customer_id", "buyer"}, {"subtotal", subtotal}, {"discount", discount}, {"shipping_cost", shipping},
+        {"total", subtotal - discount + shipping}, {"payment_coin", "XMR"}, {"payment_option", "Escrow"},
+        {"delivery_option", "Shipping"}, {"notes", notes}, {"metadata", "order"}, {"expiration_date", "2028-01-01T00:00:00Z"},
+        {"items", { { {"listing_key", "abc"}, {"quantity", 1}, {"seller_id", "seller"} } }} };
+}
+
+static nlohmann::json sealed_order() {
+    nlohmann::json order = plain_order();
+    CHECK(order_seal::seal(order, users["seller"].public_key, signer_of("buyer")).empty());
+    return order;
+}
+
+int main() {
+    add_user("buyer"); add_user("seller"); add_user("other");
+
+    { // normal order, after the same dump/parse a DHT node does
+        const auto order = nlohmann::json::parse(sealed_order().dump());
+        CHECK(order_seal::check(order, verify) == Status::Signed);
+        CHECK(order["subtotal_piconero"].get<uint64_t>() == 1500000000000ULL);
+        CHECK(order["discount_piconero"].get<uint64_t>() == 250000000000ULL);
+        CHECK(order["shipping_cost_piconero"].get<uint64_t>() == 3);
+        CHECK(order["total_piconero"].get<uint64_t>() == 1250000000003ULL);
+        CHECK(order["notes"] == "");
+        CHECK(order.dump().find("Example Street") == std::string::npos);
+        CHECK(order_seal::open_notes(order, users["seller"].private_key) == std::optional<std::string>("Jane Doe, 1 Example Street, Springfield"));
+        // nobody else reads the note, not even the buyer
+        CHECK(!order_seal::open_notes(order, users["other"].private_key));
+        CHECK(!order_seal::open_notes(order, users["buyer"].private_key));
+        CHECK(!order_seal::open_notes(order, ""));
+    }
+    { // altered signature or content
+        auto order = sealed_order();
+        std::string signature = order["signature"];
+        signature[10] = (signature[10] == 'A') ? 'B' : 'A';
+        order["signature"] = signature;
+        CHECK(order_seal::check(order, verify) == Status::Invalid);
+        order = sealed_order(); order["signature"] = "";
+        CHECK(order_seal::check(order, verify) == Status::Invalid);
+        order = sealed_order(); order["signature"] = 7;
+        CHECK(order_seal::check(order, verify) == Status::Invalid);
+        order = sealed_order(); order["total_piconero"] = 1; // integers and doubles disagree
+        CHECK(order_seal::check(order, verify) == Status::Invalid);
+        order = sealed_order(); order["total_piconero"] = 1; order["total"] = 1e-12; // no longer the sum
+        CHECK(order_seal::check(order, verify) == Status::Invalid);
+        order = sealed_order(); order["subtotal"] = 2.5; order["subtotal_piconero"] = 2500000000000ULL;
+        order["total"] = 2.250000000003; order["total_piconero"] = 2250000000003ULL; // consistent but not signed
+        CHECK(order_seal::check(order, verify) == Status::Invalid);
+        order = sealed_order(); order["items"][0]["quantity"] = 2;
+        CHECK(order_seal::check(order, verify) == Status::Invalid);
+        order = sealed_order(); order["notes_encrypted"] = nlohmann::json::array();
+        CHECK(order_seal::check(order, verify) == Status::Invalid);
+        order = sealed_order(); order["notes"] = "send it elsewhere";
+        CHECK(order_seal::check(order, verify) == Status::Invalid);
+        order = sealed_order(); order.erase("signature"); // stripping it does not make an old order
+        CHECK(order_seal::check(order, verify) == Status::Invalid);
+    }
+    { // another buyer identity
+        auto order = sealed_order();
+        order["customer_id"] = "other";
+        CHECK(order_seal::check(order, verify) == Status::Invalid);
+        order = plain_order(); // signed by somebody who is not customer_id
+        CHECK(order_seal::seal(order, users["seller"].public_key, signer_of("other")).empty());
+        CHECK(order_seal::check(order, verify) == Status::Invalid);
+    }
+    { // order in the old format
+        const auto order = plain_order();
+        CHECK(order_seal::check(order, verify) == Status::Unsigned);
+        CHECK(order_seal::open_notes(order, users["seller"].private_key) == std::optional<std::string>("Jane Doe, 1 Example Street, Springfield"));
+        CHECK(order_seal::check(nlohmann::json::array(), verify) == Status::Invalid);
+    }
+    { // conversion and rounding
+        using order_seal::to_piconero;
+        CHECK(to_piconero(0.0) == std::optional<uint64_t>(0));
+        CHECK(to_piconero(1e-12) == std::optional<uint64_t>(1));
+        CHECK(to_piconero(4e-13) == std::optional<uint64_t>(0));
+        CHECK(to_piconero(6e-13) == std::optional<uint64_t>(1));
+        CHECK(to_piconero(0.1) == std::optional<uint64_t>(100000000000ULL));
+        CHECK(to_piconero(0.000000123457) == std::optional<uint64_t>(123457)); // truncation could give 123456
+        CHECK(to_piconero(18000000.0) == std::optional<uint64_t>(18000000000000000000ULL));
+        CHECK(!to_piconero(std::nextafter(18000000.0, 1e18)));
+        CHECK(!to_piconero(-1e-12));
+        CHECK(!to_piconero(std::numeric_limits<double>::infinity()));
+        CHECK(!to_piconero(std::numeric_limits<double>::quiet_NaN()));
+    }
+    { // smallest and largest orders
+        const double amounts[] = { 0.0, 1e-12, 0.000000000003, 9007.199254740993, 1234567.890123456789, 17999999.999999, 18000000.0 };
+        for(const double amount : amounts) {
+            auto order = plain_order(amount, 0.0, 0.0);
+            CHECK(order_seal::seal(order, users["seller"].public_key, signer_of("buyer")).empty());
+            const auto parsed = nlohmann::json::parse(order.dump());
+            CHECK(order_seal::check(parsed, verify) == Status::Signed);
+            CHECK(parsed["total_piconero"] == parsed["subtotal_piconero"]);
+        }
+        const auto rejected = [](double subtotal, double discount, double shipping) {
+            auto order = plain_order(subtotal, discount, shipping);
+            const auto before = order;
+            const bool refused = !order_seal::seal(order, users["seller"].public_key, signer_of("buyer")).empty();
+            return refused && order == before; // left untouched
+        };
+        CHECK(rejected(-1.0, 0.0, 0.0));
+        CHECK(rejected(std::numeric_limits<double>::infinity(), 0.0, 0.0));
+        CHECK(rejected(18000001.0, 0.0, 0.0));
+        CHECK(rejected(1.0, 2.0, 0.0));         // discount above the order
+        CHECK(rejected(10000000.0, 0.0, 10000000.0)); // sum above the limit
+    }
+    { // length of the note and missing keys
+        auto order = plain_order(1, 0, 0, std::string(940, 'x')); // two RSA blocks
+        CHECK(order_seal::seal(order, users["seller"].public_key, signer_of("buyer")).empty());
+        CHECK(order["notes_encrypted"].size() == 2);
+        CHECK(order_seal::check(order, verify) == Status::Signed);
+        CHECK(order_seal::open_notes(order, users["seller"].private_key) == std::optional<std::string>(std::string(940, 'x')));
+        std::printf("largest one item order: %zu bytes\n", order.dump().size());
+        order = plain_order(1, 0, 0, std::string(941, 'x'));
+        CHECK(!order_seal::seal(order, users["seller"].public_key, signer_of("buyer")).empty());
+        order = plain_order();
+        CHECK(!order_seal::seal(order, "", signer_of("buyer")).empty());
+        CHECK(!order_seal::seal(order, "not a key", signer_of("buyer")).empty());
+        CHECK(!order_seal::seal(order, users["seller"].public_key, [](const std::string&) { return std::string(); }).empty());
+        CHECK(!order_seal::seal(order, users["seller"].public_key, nullptr).empty());
+        CHECK(order == plain_order());
+    }
+
+    std::printf(failures ? "%d check(s) failed\n" : "all order_seal checks passed\n", failures);
+    return failures ? 1 : 0;
+}

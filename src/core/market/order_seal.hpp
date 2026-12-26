@@ -1,0 +1,53 @@
+#pragma once
+
+#ifndef ORDER_SEAL_HPP_NEROSHOP
+#define ORDER_SEAL_HPP_NEROSHOP
+
+// Protects the JSON value of an order before it is put in the DHT:
+// integer piconero amounts, a shipping note only the seller can read and
+// a signature made by the buyer.
+
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+
+#include <nlohmann/json.hpp>
+
+namespace neroshop {
+
+namespace order_seal {
+
+inline constexpr uint64_t PICONERO_PER_XMR = 1000000000000ULL;
+inline constexpr double MAX_XMR = 18000000.0; // still fits in uint64_t piconero
+
+// Rounds to the nearest piconero; nothing for negative, non-finite or too large values
+std::optional<uint64_t> to_piconero(double xmr);
+
+// Signs a text with the buyer's spend key
+using Signer = std::function<std::string(const std::string& message)>;
+// Checks such a signature against a Monero primary address
+using Verifier = std::function<bool(const std::string& message, const std::string& address, const std::string& signature)>;
+
+enum class Status {
+    Signed,   // made by customer_id and unchanged since
+    Unsigned, // order in the old format, nothing in it can be trusted
+    Invalid,
+};
+
+// Rewrites a serialized order in place. Returns an empty string on success, otherwise the reason
+std::string seal(nlohmann::json& order, const std::string& seller_public_key, const Signer& signer);
+
+Status check(const nlohmann::json& order, const Verifier& verifier);
+
+// The note of an order: decrypted with the seller's private key, or as is for an old order.
+// Nothing if it cannot be decrypted
+std::optional<std::string> open_notes(const nlohmann::json& order, const std::string& private_key);
+
+// The text that is signed: every field but the signature
+std::string signed_text(const nlohmann::json& order);
+
+}
+
+}
+#endif

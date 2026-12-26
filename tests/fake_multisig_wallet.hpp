@@ -25,7 +25,7 @@ struct FakeChain {
     std::map<std::string, uint64_t> paid;                 // address -> received
     std::map<std::string, std::set<std::string>> nonces;  // nonce -> transactions it was used for
     std::vector<std::string> relayed;
-    uint64_t fee = 30000000;
+    uint64_t fee = 30000000, min_fee = 0;                 // min_fee: what the nodes accept
     std::map<std::string, uint64_t> locked;               // escrow address -> deposits with less than 10 confirmations
     bool online = true, confirmed = false; // confirmed: what was relayed is 10 blocks deep
     int counter = 0;
@@ -36,6 +36,7 @@ struct FakeChain {
         for(const auto& coin : coins[address]) if(!coin.spent) sum += coin.amount;
         return sum;
     }
+    void unlock(const std::string& address) { deposit(address, locked[address]); locked.erase(address); }
     // Call when a (partly) signed transaction leaves a participant
     void reveal(const std::string& hex) {
         nlohmann::json tx = nlohmann::json::parse(hex, nullptr, false);
@@ -163,6 +164,7 @@ public:
         if(!chain.online) fail("no daemon");
         nlohmann::json tx = nlohmann::json::parse(hex);
         const std::string from = tx.at("from");
+        if(tx.at("fee").get<uint64_t>() < chain.min_fee) fail("fee too low");
         uint64_t total = tx.at("fee").get<uint64_t>() + tx.at("change").get<uint64_t>();
         for(const auto& output : tx.at("outputs")) total += output.at(1).get<uint64_t>();
         if(tx.at("signers").size() != 2 || chain.balance(from) < total) fail("double spend");

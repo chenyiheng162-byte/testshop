@@ -571,6 +571,18 @@ static void dead_keys() {
     check(polls <= 2, "the offer does not wait for all of them");
 }
 
+// The buyer signs an order for the full price, then another one with the same id and offers escrow for that
+static void two_totals() {
+    context = "two totals";
+    World world;
+    EscrowController& seller = *world.seller().escrow;
+    world.dht.orders["order-1"] = { { "buyer", "seller", 10 * AMOUNT }, { "buyer", "seller", AMOUNT } };
+    check(world.buyer().escrow->offer("order-1", AMOUNT, EscrowMode::TwoOfTwo, "seller", world.buyer().trusted, 1).empty(), "offered");
+    rounds(world, 1);
+    check(!seller.accept("order-1").empty() && world.seller().record("order-1").stage == "offered", "the seller cannot accept the cheap one");
+    check(seller.decline("order-1").empty(), "but decline it");
+}
+
 int main() {
     std::cout << std::unitbuf;
     files = "escrow-review-"; // flow_test may run at the same time
@@ -587,6 +599,7 @@ int main() {
     private_file();
     newer_version();
     dead_keys();
+    two_totals();
     std::cout << checks << " checks, " << failures << " failed\n";
     return failures ? 1 : 0;
 }

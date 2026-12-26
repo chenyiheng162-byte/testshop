@@ -141,7 +141,7 @@ private:
     // Calls into the session outside of any transaction (it stores its own state), then
     // stores the messages it wants to send together with the new status
     void drive(const std::string& ref, const std::function<std::vector<EscrowMessage>(EscrowSessionPort&)>& action,
-        const std::vector<std::string>& seen = {}, const std::function<void()>& also = {});
+        const std::vector<std::string>& seen = {}, const std::function<void()>& also = {}, bool reopen = false);
     void activate_if_ready(Row& row); // negotiation is complete once everybody's key is known
     void start_session(const std::string& ref);
     std::string act(const std::string& ref, const std::function<std::vector<EscrowMessage>(EscrowSessionPort&)>& action);

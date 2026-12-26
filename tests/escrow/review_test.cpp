@@ -760,6 +760,102 @@ static void early_done() {
     }
 }
 
+// Everybody has closed the order and its wallet. Then the network loses the payout and refuses it from then on.
+static void lost_payout() {
+    slow_blocks = true;
+    for(const Case& test : cases) for(const bool dispute : { false, true }) {
+        const bool ruling = test.goal >= Goal::RuleForBuyer, to_buyer = test.goal == Goal::Refund || test.goal == Goal::RuleForBuyer;
+        if(dispute && (ruling || test.mode == EscrowMode::TwoOfTwo)) continue;
+        context = std::string("lost payout, ") + test.name + (dispute ? ", then a dispute" : "");
+        World world;
+        Order order = funded(world, test.mode);
+        const uint64_t deposit = world.chain.balance(order.address);
+        Party& winner = to_buyer ? world.buyer() : world.seller(), & opener = ruling ? world.arbiter() : to_buyer ? world.seller() : world.buyer();
+        const EscrowRole favoured = to_buyer ? EscrowRole::Buyer : EscrowRole::Seller;
+        const auto sign = [&](bool by_ruling) {
+            return by_ruling ? world.arbiter().escrow->rule_dispute(order.id, favoured)
+                : to_buyer ? world.seller().escrow->request_refund(order.id) : world.buyer().escrow->approve_release(order.id);
+        };
+        const auto shown = [&](Party& p) { return p.record(order.id); };
+        const auto offers = [&](Party& p, const char * action) {
+            const auto list = p.escrow->list().at(0).status.actions;
+            return std::find(list.begin(), list.end(), action) != list.end();
+        };
+        if(ruling) { check(world.buyer().escrow->open_dispute(order.id).empty(), "dispute"); rounds(world, 3); }
+        check(sign(ruling).empty(), "signed");
+        rounds(world, 8);
+        check(shown(opener).finished, "the opener is done");
+        // Being told so is not enough
+        EscrowMessage lie;
+        lie.order_id = order.id; lie.round = 1; lie.payload = json{ {"round", 1}, {"txids", json::array()} }.dump();
+        lie.type = std::string(ruling ? "ruling" : to_buyer ? "refund" : "release") + ".revised";
+        lie.terms_hash = escrow_terms_hash(shown(opener).terms, EscrowPolicy{}.arbiter_fee_always);
+        if(dispute) { // here it was true: the message is the one the winner is going to send
+            check(!sign(false).empty(), "a closed order cannot be paid twice");
+        } else {
+            deliver(world.dht, *winner.identity, *opener.identity, lie);
+            rounds(world, 2);
+            check(contains(shown(opener).status.state, "Settled") && !sign(ruling).empty(), "still settled: " + shown(opener).status.state);
+            lie.round = 2; lie.payload = json{ {"round", 1}, {"txids", json::array({ "txid-n" })} }.dump();
+            deliver(world.dht, *winner.identity, *opener.identity, lie);
+            rounds(world, 2);
+            check(shown(opener).finished, "and closed again");
+            continue;
+        }
+        world.chain.coins[order.address] = { { deposit, false } };
+        world.chain.paid.clear(); world.chain.relayed.clear();
+        world.chain.fee *= 3; world.chain.min_fee = world.chain.fee - 1;
+        rounds(world, 3);
+        for(auto& party : world.parties) { party->restart(); }
+        rounds(world, 1);
+        check(shown(winner).status.phase == "broadcasting" && offers(winner, "cancel"), "the winner sees that it is not paid: " + shown(winner).status.state);
+        check(winner.escrow->cancel_attempt(order.id).empty(), "asks for a new payout");
+        check(winner.escrow->open_dispute(order.id).empty(), "and for the arbiter");
+        rounds(world, 8);
+        check(!shown(world.arbiter()).finished && offers(world.arbiter(), to_buyer ? "rule_buyer" : "rule_seller"), "the arbiter can rule: " + shown(world.arbiter()).status.state);
+        check(sign(true).empty(), "ruled");
+        rounds(world, 12);
+        check(world.chain.paid[to_buyer ? "payout-buyer" : "payout-seller"] == AMOUNT - FEE - world.chain.fee, "paid by the ruling");
+        check(world.chain.relayed.size() == 1 && !world.chain.nonce_reused(), "once");
+    }
+    // Without a dispute, with the program closed at both sides in between
+    for(const Case& test : cases) {
+        const bool ruling = test.goal >= Goal::RuleForBuyer, to_buyer = test.goal == Goal::Refund || test.goal == Goal::RuleForBuyer;
+        context = std::string("lost payout signed again, ") + test.name;
+        World world;
+        Order order = funded(world, test.mode);
+        Party& winner = to_buyer ? world.buyer() : world.seller(), & opener = ruling ? world.arbiter() : to_buyer ? world.seller() : world.buyer();
+        const auto sign = [&] {
+            return ruling ? world.arbiter().escrow->rule_dispute(order.id, to_buyer ? EscrowRole::Buyer : EscrowRole::Seller)
+                : to_buyer ? world.seller().escrow->request_refund(order.id) : world.buyer().escrow->approve_release(order.id);
+        };
+        if(ruling) { check(world.buyer().escrow->open_dispute(order.id).empty(), "dispute"); rounds(world, 3); }
+        check(sign().empty(), "signed");
+        rounds(world, 8);
+        world.chain.coins[order.address] = { { AMOUNT, false } };
+        world.chain.paid.clear(); world.chain.relayed.clear();
+        world.chain.fee *= 3; world.chain.min_fee = world.chain.fee - 1;
+        rounds(world, 3);
+        winner.restart();
+        rounds(world, 1);
+        check(winner.escrow->cancel_attempt(order.id).empty(), "asks for a new payout");
+        winner.restart(); opener.restart();
+        rounds(world, 6);
+        for(auto& party : world.parties) if(!party->record(order.id).stage.empty()) check(!party->record(order.id).finished, "open again");
+        const std::string error = sign();
+        check(error.empty(), "signed again: " + error);
+        rounds(world, 3);
+        winner.restart(); opener.restart();
+        rounds(world, 8);
+        slow_blocks = false;
+        rounds(world, 3);
+        for(auto& party : world.parties) if(!party->record(order.id).stage.empty()) check(party->record(order.id).finished, "over: " + party->record(order.id).status.state);
+        world.check_money(test.goal, test.mode);
+        slow_blocks = true;
+    }
+    slow_blocks = false;
+}
+
 int main() {
     std::cout << std::unitbuf;
     files = "escrow-review-"; // flow_test may run at the same time
@@ -780,6 +876,7 @@ int main() {
     dead_keys();
     two_totals();
     early_done();
+    lost_payout();
     std::cout << checks << " checks, " << failures << " failed\n";
     return failures ? 1 : 0;
 }

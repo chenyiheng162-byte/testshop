@@ -32,6 +32,7 @@ constexpr uint64_t MAX_NETWORK_FEE = 5000000000ULL;  // the limit in EscrowPolic
 constexpr uint64_t CRUMB = 500000000ULL;             // too small to be worth an output, stays in the escrow
 constexpr uint64_t SURPLUS = 10000000000ULL;         // goes back to the buyer
 constexpr uint64_t SHORT = 234567890123ULL;          // what the buyer forgets to pay
+constexpr int REORG = 30;                            // blocks. The ring of a new payout nearly always uses an output of these
 enum { BUYER, SELLER, ARBITER };
 const std::vector<std::string> ROLES { "buyer", "seller", "arbiter" };
 
@@ -151,7 +152,7 @@ public:
 
 struct Scenario {
     const char * name; EscrowMode mode; Goal goal;
-    enum What { Plain, Reopen, PowerCuts, Lossy, Crumb, Surplus, LateSurplus, TopUp, ShortRefund, Dropped, StaleHeight, TwoOrders } what = Plain;
+    enum What { Plain, Reopen, PowerCuts, Lossy, Crumb, Surplus, LateSurplus, TopUp, ShortRefund, Dropped, StaleHeight, TwoOrders, Lost } what = Plain;
     bool reopen = what == Reopen;
 };
 constexpr auto TWO = EscrowMode::TwoOfTwo;
@@ -182,6 +183,9 @@ const std::vector<Scenario> SCENARIOS {
     { "dropped_reopen_2of2", TWO, Goal::Release, Scenario::Dropped, true },
     { "stale_height_2of3", THREE, Goal::Release, Scenario::StaleHeight },
     { "two_orders", THREE, Goal::Release, Scenario::TwoOrders },
+    { "lost_release_2of3", THREE, Goal::Release, Scenario::Lost },
+    { "lost_refund_2of2", TWO, Goal::Refund, Scenario::Lost, true },
+    { "lost_ruling_buyer", THREE, Goal::RuleForBuyer, Scenario::Lost },
 };
 
 // The transaction ids this client knows for the payout: its own, or those the winner reported
@@ -251,7 +255,8 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
     uint64_t deposited = 0, mature_at = 0, late_until = 0;
     double address_after = 0, paid_after = 0, dropped_after = 0, resent_after = 0;
     std::chrono::steady_clock::time_point paid_at;
-    bool second = false;
+    bool second = false, asked = false;
+    std::string lost_payout; // its transaction id
     std::mt19937 random { seed };
     Order order { "order-1", scenario.mode, scenario.goal, AMOUNT };
     const auto pay = [&](const std::string& address, uint64_t amount) {
@@ -268,6 +273,7 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
         pay(address, incomplete ? amount - SHORT : amount);
         if(scenario.what == Scenario::Crumb) stranger_pays(CRUMB);
         if(scenario.what == Scenario::Surplus) stranger_pays(SURPLUS);
+        if(scenario.what == Scenario::Lost) chain.mine(REORG + 15); // the reorganization does not reach the deposit
     };
     order.after_round = [&] {
         const std::string buyer_sees = buyer.record(order.id).status.state, seller_sees = seller.record(order.id).status.state;
@@ -312,6 +318,25 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
             else if(dropped_after) std::this_thread::sleep_for(std::chrono::seconds(5));
             if(dropped_after) check(!winner.record(order.id).finished, "a payout that is not in the chain is not the end for the one who gets it");
         }
+        if(scenario.what == Scenario::Lost) {
+            const auto pool = chain.daemon.get_tx_pool();
+            if(lost_payout.empty() && !pool.empty()) { // everybody closes the order now, or has done so
+                check(pool.size() == 1, "one payout in the pool");
+                lost_payout = pool[0]->m_hash.get();
+                chain.daemon.flush_tx_pool();
+                chain.daemon.pop_blocks(REORG);
+                chain.mine(REORG + 1); // other rewards: the outputs in the ring of the payout are gone, no node takes it again
+            } else if(!lost_payout.empty() && !asked) {
+                check(pool.empty(), "the lost payout cannot be sent again"); // or its ring had only older outputs, about 1 in 100 runs
+                const auto actions = winner.record(order.id).status.actions;
+                if(std::find(actions.begin(), actions.end(), "cancel") != actions.end()) {
+                    const std::string error = winner.escrow->cancel_attempt(order.id);
+                    check(error.empty(), "the one who was not paid asks for a new payout: " + error);
+                    asked = true;
+                } else std::this_thread::sleep_for(std::chrono::seconds(5));
+            }
+            if(!lost_payout.empty() && !asked) check(!winner.record(order.id).finished, "a lost payout is not the end for the one who gets it");
+        }
         if(scenario.what == Scenario::PowerCuts) for(auto& p : parties) if(!p->power.cut_at) p->power.cut_at = p->power.events + 1 + static_cast<int>(random() % (1 + random() % 60)); // mostly soon
         chain.mine(stale && !chain.daemon.get_tx_pool().empty() ? 12 : 1);
         if(scenario.reopen) for(size_t i = 0; i < count; ++i) { // everybody closes and starts neroshop
@@ -335,9 +360,10 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
     const uint64_t network_fee = payouts[0]->m_fee.get();
     check(network_fee > 0 && network_fee <= MAX_NETWORK_FEE, "a normal network fee");
     say("one payout, network fee " + std::to_string(network_fee));
+    if(scenario.what == Scenario::Lost) check(asked && payouts[0]->m_hash.get() != lost_payout, "it is the new one, the first was lost for good");
 
     // What everybody sees
-    const bool quiet = scenario.what != Scenario::PowerCuts && scenario.what != Scenario::Lossy;
+    const bool quiet = scenario.what != Scenario::PowerCuts && scenario.what != Scenario::Lossy && scenario.what != Scenario::Lost;
     for(size_t i = 0; i < count; ++i) {
         const EscrowRecord r = parties[i]->record(order.id);
         const std::string shown = ROLES[i] + " sees: " + r.status.state + " | " + r.status.notice + " | " + r.error;

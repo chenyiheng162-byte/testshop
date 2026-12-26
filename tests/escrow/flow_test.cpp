@@ -19,6 +19,7 @@ static void check(bool ok, const std::string& what) {
 }
 
 static const uint64_t AMOUNT = 1234567890123;
+static bool slow_blocks = false; // payouts stay without 10 confirmations
 
 // Like MoneroMultisigWallet: create_payout() and sign() save before they return
 class Wallet : public FakeMultisigWallet {
@@ -47,7 +48,7 @@ public:
     }
     PayoutState payout_state(const std::vector<std::string>& txids) override {
         const PayoutState state = FakeMultisigWallet::payout_state(txids);
-        return state == PayoutState::Pending ? PayoutState::Final : state; // a minute is a long time here
+        return state == PayoutState::Pending && !slow_blocks ? PayoutState::Final : state; // a minute is a long time here
     }
 };
 

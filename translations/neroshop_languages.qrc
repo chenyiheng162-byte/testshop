@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/i18n">
+        <file>neroshop_zh_CN.qm</file>
+        <file>neroshop_ja_JP.qm</file>
+    </qresource>
+</RCC>

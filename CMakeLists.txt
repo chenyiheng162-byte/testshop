@@ -670,6 +670,9 @@ if(Qt5_FOUND)
             target_link_libraries(${neroshop_gui} Qt5::Widgets)
         endif()
     
+        add_subdirectory(translations)
+        target_link_libraries(${neroshop_gui} neroshop_translations)
+
         message(STATUS "Using Qt5::Qml Qt5::Quick Qt5::Gui Qt5::Concurrent")
         target_compile_definitions(${neroshop_gui} PRIVATE NEROSHOP_USE_QT)
         target_link_libraries(${neroshop_gui} Qt5::Qml Qt5::Quick Qt5::Gui Qt5::Concurrent #[[Qt5::QuickControls2]])

@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.16)
+project(neroshop_translation_test LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+find_package(Qt5 5.15 REQUIRED COMPONENTS Qml)
+add_subdirectory(../../translations translations)
+add_executable(translation_test translation_test.cpp)
+target_link_libraries(translation_test PRIVATE neroshop_translations Qt5::Qml)
+enable_testing()
+add_test(NAME translation_test COMMAND translation_test)

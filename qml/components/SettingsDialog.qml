@@ -79,7 +79,7 @@ Popup {
             preferred_currency: currencyBox.currentText,
             dark_theme: NeroshopComponents.Style.darkTheme,//(themeBox.currentText != "DefaultLight"),
             theme: themeBox.currentText,
-            language: languageBox.currentText,//currentIndex,
+            language: Languages.code,
             hide_homepage_button: hideHomepageButtonSwitch.checked,
             hide_price_display: priceDisplaySwitch.checked,
             hide_wallet_sync_bar_on_full: walletSyncBarSwitch.checked,
@@ -145,7 +145,7 @@ Popup {
         if(themeBox.currentText.length > 0) {
             Settings.setString("theme", themeBox.currentText)
         }
-        Settings.setString("language", languageBox.currentText)
+        Settings.setString("language", Languages.code)
         Settings.setBool("hide_homepage_button", hideHomepageButtonSwitch.checked)
         Settings.setBool("hide_price_display", priceDisplaySwitch.checked)
         Settings.setBool("hide_wallet_sync_bar_on_full", walletSyncBarSwitch.checked)
@@ -592,9 +592,14 @@ Popup {
                     id: languageBox
                     anchors.right: parent.right//Layout.alignment: Qt.AlignRight; Layout.rightMargin: 0
                     width: settingsStack.comboBoxWidth
-                    currentIndex: model.indexOf(Settings.getString("language"))
-                    model: ["English"]
-                    onCurrentTextChanged: settingsDialog.save()
+                    model: Languages.names
+                    currentIndex: Languages.currentIndex
+                    onActivated: {
+                        Languages.select(index)
+                        // A missing catalog resets the selection to English.
+                        currentIndex = Languages.currentIndex
+                        settingsDialog.save()
+                    }
                     indicatorWidth: settingsStack.comboBoxButtonWidth
                     indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                     color: "#f2f2f2"

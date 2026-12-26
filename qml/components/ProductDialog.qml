@@ -846,6 +846,12 @@ Popup {
                             }
                             return match
                         }
+                        // The old text and new labels can briefly disagree on
+                        // retranslation. Only a valid key changes delivery defaults.
+                        property bool onlineLocation: false
+                        onLocationKeyChanged: {
+                            if (locationKey) onlineLocation = locationKey === "Online"
+                        }
                         onAccepted: {
                             if (locationKey) currentIndex = find(locationKey)
                         }
@@ -1061,10 +1067,11 @@ Popup {
                 Layout.alignment: Qt.AlignHCenter
                 Layout.preferredWidth: childrenRect.width
                 Layout.preferredHeight: childrenRect.height
-                property var deliveryOptions: [
-                    { name: "Shipping", selected: false, value: 0 },
-                    { name: "Pickup", selected: false, value: 1 },
-                    { name: "Digital", selected: (productLocationBox.locationKey == "Online") ? true : false, value: 2 }
+                // Keep delegates and shipping costs intact when labels change.
+                readonly property var deliveryOptions: [
+                    { name: "Shipping", value: 0 },
+                    { name: "Pickup", value: 1 },
+                    { name: "Digital", value: 2 }
                 ]
                 function isDeliveryOptionSelected() {
                     // Check if at least one checkbox is checked
@@ -1145,7 +1152,8 @@ Popup {
                                 delegate: NeroshopComponents.CheckBox {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: productDialog.optionLabels[modelData.name] || modelData.name
-                                    checked: modelData.selected
+                                    readonly property bool digitalDefault: modelData.name === "Digital" && productLocationBox.onlineLocation
+                                    onDigitalDefaultChanged: checked = digitalDefault
                                     textColor: productDialog.inputTextColor
                                     color: "transparent"
                                     property int value: modelData.value

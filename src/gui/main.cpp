@@ -17,6 +17,7 @@
 #include "proxy_manager.hpp"
 #include "wallet_manager.hpp"
 #include "settings_manager.hpp"
+#include "language_manager.hpp"
 #include "user_manager.hpp"
 #include "enum_wrapper.hpp"
 #include "wallet_node_provider.hpp"
@@ -78,7 +79,13 @@ int main(int argc, char *argv[])
     qmlRegisterSingletonType(QUrl("qrc:/qml/components/CurrencyExchangeRates.qml"),
         "neroshop.CurrencyExchangeRates", 1, 0, "CurrencyExchangeRates");
 
+    SettingsManager& settingsManager = SettingsManager::instance();
+    settingsManager.initializeDefaults();
+    LanguageManager languages(settingsManager.getString("language"));
     QQmlApplicationEngine engine;
+    QObject::connect(&languages, &LanguageManager::languageChanged,
+                     &engine, &QQmlEngine::retranslate);
+    engine.rootContext()->setContextProperty("Languages", &languages);
     //--------------------------
     // Configuration file must be loaded right after Qt Application object has been created so that we can get the correct config location
     // open configuration script
@@ -163,8 +170,6 @@ int main(int argc, char *argv[])
     walletNodeProvider->startUpdates();
     engine.rootContext()->setContextProperty("WalletNodeProvider", walletNodeProvider);//qmlRegisterSingletonInstance("neroshop", 1, 0, "WalletNodeProvider", WalletNodeProvider::instance());
     // Register settings - used in both QML and C++, so had to make it a singleton
-    SettingsManager& settingsManager = SettingsManager::instance();//qDebug() << "QSettings file path:" << settingsManager.fileName();
-    settingsManager.initializeDefaults();
     engine.rootContext()->setContextProperty("Settings", &settingsManager);
     // Register backend
     engine.rootContext()->setContextProperty("Backend", new Backend(&engine));

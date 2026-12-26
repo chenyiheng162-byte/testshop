@@ -1,0 +1,29 @@
+name: leak-diag
+# fork only: how often does LeakSanitizer report in the model test, with and without paging
+on:
+  push:
+    branches: [nf/catalog-pagination-diag]
+permissions:
+  contents: read
+jobs:
+  repeat:
+    strategy: { fail-fast: false, max-parallel: 1, matrix: { stack: [".", "base377"] } }
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ci }
+      - uses: actions/checkout@v4
+        with: { repository: layters/testshop, ref: 5ea9b01b34319ccf08356b6710b59c91bff4dd96, path: ns }
+      - run: sudo apt-get update -q && sudo apt-get install -yq qtbase5-dev qtdeclarative5-dev qttools5-dev-tools libsqlite3-dev qtbase5-dev-tools >/dev/null
+      - run: cd ns && git apply ../ci/${{ matrix.stack }}/stack.patch
+      - run: python3 ci/${{ matrix.stack }}/test/build.py ns w/qt qtmodel address
+      - name: run 60 times
+        run: |
+          leak=0; other=0
+          for i in $(seq 60); do
+            if ! QT_QPA_PLATFORM=offscreen timeout 60 w/qt/qtmodel > run.log 2>&1; then
+              if grep -q "LeakSanitizer" run.log && grep -q "^0 failed" run.log; then leak=$((leak+1)); grep -A8 "^Direct leak\|^Indirect leak" run.log | head -30; else other=$((other+1)); grep -v ERROR run.log | tail -30; fi
+            fi
+          done
+          echo "RESULT stack=${{ matrix.stack }} runs=60 leak=$leak other=$other"

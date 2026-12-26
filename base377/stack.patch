@@ -1,0 +1,2750 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 2391eb8..27fc778 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -554,7 +554,7 @@ if(NEROSHOP_BUILD_GUI)
+     set(neroshop_gui "neroshop")
+     add_executable(${neroshop_gui})
+     install(TARGETS ${neroshop_gui} DESTINATION bin)
+-    target_sources(${neroshop_gui} PRIVATE ${neroshop_res} ${neroshop_proto_src} src/gui/main.cpp src/gui/settings_manager.cpp src/gui/wallet_manager.cpp src/gui/user_manager.cpp src/gui/image_loader.cpp src/gui/image_provider.cpp src/gui/wallet_qr_provider.cpp src/gui/currency_rate_provider.cpp src/gui/daemon_manager.cpp src/gui/enum_wrapper.cpp src/gui/proxy_manager.cpp src/gui/notification_manager.cpp src/gui/wallet_node_provider.cpp src/gui/backend.cpp ${neroshop_client_src})
++    target_sources(${neroshop_gui} PRIVATE ${neroshop_res} ${neroshop_proto_src} src/gui/main.cpp src/gui/settings_manager.cpp src/gui/wallet_manager.cpp src/gui/user_manager.cpp src/gui/image_loader.cpp src/gui/image_provider.cpp src/gui/wallet_qr_provider.cpp src/gui/currency_rate_provider.cpp src/gui/daemon_manager.cpp src/gui/enum_wrapper.cpp src/gui/proxy_manager.cpp src/gui/notification_manager.cpp src/gui/wallet_node_provider.cpp src/gui/backend.cpp src/gui/listings_model.cpp src/gui/value_loader.cpp ${neroshop_client_src})
+     if(NOT CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
+         target_compile_definitions(${neroshop_gui} PRIVATE NEROSHOP_DEBUG)
+     endif()
+diff --git a/meson.build b/meson.build
+index b66b219..0c44c24 100644
+--- a/meson.build
++++ b/meson.build
+@@ -255,6 +255,7 @@ if get_option('NEROSHOP_BUILD_GUI')
+         'src/gui/daemon_manager.hpp',
+         'src/gui/enum_wrapper.hpp',
+         'src/gui/image_loader.hpp',
++        'src/gui/listings_model.hpp',
+         'src/gui/proxy_manager.hpp',
+         'src/gui/settings_manager.hpp',
+         'src/gui/user_manager.hpp',
+@@ -266,6 +267,7 @@ if get_option('NEROSHOP_BUILD_GUI')
+         'src/gui/daemon_manager.cpp',
+         'src/gui/enum_wrapper.cpp',
+         'src/gui/image_loader.cpp',
++        'src/gui/listings_model.cpp',
+         'src/gui/proxy_manager.cpp',
+         'src/gui/settings_manager.cpp',
+         'src/gui/user_manager.cpp',
+@@ -403,7 +405,7 @@ endif
+ 
+ if get_option('NEROSHOP_BUILD_GUI')
+     neroshop_gui = 'neroshop'
+-    neroshop_gui_srcs = qt5_resources + moc_output + [neroshop_gui_src_dir + '/main.cpp', 'src/gui/settings_manager.cpp', 'src/gui/wallet_manager.cpp', 'src/gui/user_manager.cpp', 'src/gui/image_loader.cpp', 'src/gui/image_provider.cpp', 'src/gui/wallet_qr_provider.cpp', 'src/gui/currency_rate_provider.cpp', 'src/gui/daemon_manager.cpp', 'src/gui/enum_wrapper.cpp', 'src/gui/proxy_manager.cpp', 'src/gui/notification_manager.cpp', 'src/gui/backend.cpp'] + neroshop_client_srcs
++    neroshop_gui_srcs = qt5_resources + moc_output + [neroshop_gui_src_dir + '/main.cpp', 'src/gui/settings_manager.cpp', 'src/gui/wallet_manager.cpp', 'src/gui/user_manager.cpp', 'src/gui/image_loader.cpp', 'src/gui/image_provider.cpp', 'src/gui/wallet_qr_provider.cpp', 'src/gui/currency_rate_provider.cpp', 'src/gui/daemon_manager.cpp', 'src/gui/enum_wrapper.cpp', 'src/gui/proxy_manager.cpp', 'src/gui/notification_manager.cpp', 'src/gui/backend.cpp', 'src/gui/listings_model.cpp', 'src/gui/value_loader.cpp'] + neroshop_client_srcs
+     executable(neroshop_gui, neroshop_gui_srcs,
+         include_directories: [monero_inc, monero_cpp_inc, sqlite3_inc, json_inc, zlib_inc, i2pd_inc, fmt_inc, lua_inc, qrcodegen_inc],
+         cpp_args: ['-DNEROSHOP_DEBUG', '-DNEROSHOP_USE_SYSTEM_SOCKETS', '-DNEROSHOP_BUILD_GUI', '-DNEROSHOP_USE_QT'] + qt5_widgets_arg,
+diff --git a/proto/message.proto b/proto/message.proto
+index fb4c11f..2c462fb 100644
+--- a/proto/message.proto
++++ b/proto/message.proto
+@@ -34,6 +34,7 @@ message Error {
+   int32 code = 1;
+   string message = 2;
+   string data = 3; // optional additional error data
++  string tid = 4;   // transaction id of the query that failed (local IPC only)
+ }
+ 
+ message NodeInfo {
+diff --git a/qml/components/CatalogGrid.qml b/qml/components/CatalogGrid.qml
+index fd355b1..f8c3db6 100644
+--- a/qml/components/CatalogGrid.qml
++++ b/qml/components/CatalogGrid.qml
+@@ -19,13 +19,6 @@ GridView {
+     property int spacing: 5//rowSpacing: 5; columnSpacing: 5
+     property int columns: Math.round(width / cellWidth)
+     property int rows: Math.round(height / cellHeight)
+-    Component.onCompleted: {
+-        width = contentItem.childrenRect.width
+-        height = contentItem.childrenRect.height
+-        console.log("grid size", width, height)
+-        console.log("grid columns", columns)
+-        console.log("grid rows", rows)
+-    }
+     ScrollBar.vertical: ScrollBar {
+         policy: ScrollBar.AsNeeded
+     }    
+@@ -35,7 +28,6 @@ GridView {
+     function getBoxCount() {
+         return catalogGridRepeater.count; // count is really just the number of items in the model :O
+     }
+-    model: Backend.getListings()//(rows * columns)//// rows and columns already set so this is useless (I think)
+     // product box (GridBox)
+     delegate: Rectangle { // delegates have a readonly "index" property that indicates the index of the delegate within the repeater
+         id: productBox
+@@ -311,7 +303,7 @@ GridView {
+                 Layout.preferredWidth: childrenRect.width
+                 Layout.preferredHeight: childrenRect.height
+                 property bool hovered: false
+-                property var product_ratings_model: Backend.getProductRatings(modelData.listing_uuid)
++                property var product_ratings_model: ratings // from ListingsModel
+                 property real avg_stars: Backend.getProductAverageStars(starsRect.product_ratings_model)
+                 property int star_ratings_count: Backend.getProductStarCount(starsRect.product_ratings_model)
+                 Row { 
+diff --git a/qml/components/CatalogList.qml b/qml/components/CatalogList.qml
+index d58ef29..046ea70 100644
+--- a/qml/components/CatalogList.qml
++++ b/qml/components/CatalogList.qml
+@@ -12,17 +12,9 @@ ListView {
+     spacing: 5
+     property real boxWidth: 910
+     property real boxHeight: 300
+-    Component.onCompleted: {
+-        width = catalogList.boxWidth
+-        height = (catalogList.boxHeight * count) + (spacing * (count - 1))// + footerItem.height + mainWindow.footer.height
+-        // size and children size should match
+-        /*console.log("catalogList size", width, height)
+-        console.log("catalogList children size", childrenRect.width, childrenRect.height)*/
+-    }
+     ScrollBar.vertical: ScrollBar {
+         policy: ScrollBar.AsNeeded
+     }    
+-    model: Backend.getListings()//10
+     delegate: Rectangle {
+         id: productBox
+         width: catalogList.boxWidth; height: catalogList.boxHeight // The height of each individual model item/ list element
+diff --git a/qml/components/SearchBar.qml b/qml/components/SearchBar.qml
+index 63bc722..8e6b56f 100644
+--- a/qml/components/SearchBar.qml
++++ b/qml/components/SearchBar.qml
+@@ -2,14 +2,25 @@ import QtQuick 2.12
+ import QtQuick.Controls 2.12
+ //import QtQuick.Layouts 1.12
+ 
+-import neroshop.Enums 1.0
++import neroshop.ListingsModel 1.0
+ 
+ import "." as NeroshopComponents
+ 
+ Item {
+     id: searchBar
+     width: childrenRect.width; height: childrenRect.height
+-    property var model: Backend.getListingsBySearchTerm(searchField.text, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts)
++    property string searchTerm
++    property var model: ListingsModel {
++        active: searchBar.searchTerm.length > 0
++        searchTerm: searchBar.searchTerm
++        hideNsfw: settingsDialog.hideNsfwProducts
++        hideIllicit: settingsDialog.hideIllicitProducts
++    }
++    Timer { // Search when the user stops typing
++        id: searchTimer
++        interval: 300
++        onTriggered: searchBar.searchTerm = searchField.text
++    }
+     property alias searchButton: searchButton
+     TextField {
+         id: searchField
+@@ -22,6 +33,7 @@ Item {
+             color: (NeroshopComponents.Style.darkTheme) ? "#101010" : "#efefef"
+             radius: 5
+         }
++        onTextChanged: searchTimer.restart()
+         Keys.onEnterPressed: searchButton.activate()
+         Keys.onReturnPressed: searchButton.activate()
+     }
+@@ -51,7 +63,7 @@ Item {
+             console.log("Searching for " + searchField.text)
+             navBar.uncheckAllButtons()
+             suggestionsPopup.close()
+-            pageStack.pushPageWithProperties("qrc:/qml/pages/CatalogPage.qml", {"model": (searchField.text.length < 1) ? Backend.getListings(Enum.Sorting.SortNone, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts) : searchBar.model }, StackView.Immediate)//, {"model": [""]})
++            pageStack.pushPageWithProperties("qrc:/qml/pages/CatalogPage.qml", {"searchTerm": searchField.text}, StackView.Immediate)
+             //console.log("page Loader Item (CatalogPage):", pageLoader.item)
+             //console.log("page Loader Item (CatalogPage.catalog):", pageLoader.catalog)//.item)
+         
+@@ -95,9 +107,9 @@ Item {
+             property real delegateHeight: 32
+             model: {
+                 let uniqueProductNames = [];
+-                let items = suggestionsPopup.baseModel || [];
+-                for (let i = 0; i < items.length/*searchBar.model.length*/; i++) {
+-                    let item = items[i];//searchBar.model[i];
++                let items = suggestionsPopup.baseModel;
++                for (let i = 0; i < items.count && uniqueProductNames.length < suggestionsPopup.maxSuggestions; i++) { // The list does not scroll
++                    let item = items.get(i);
+                     let lowercaseName = item.product_name.toLowerCase(); // Convert to lowercase
+                     if (uniqueProductNames.indexOf(lowercaseName) === -1) {
+                         uniqueProductNames.push(lowercaseName);
+@@ -105,7 +117,7 @@ Item {
+                 }
+ 
+                 return uniqueProductNames;
+-            }//.slice(0, suggestionsPopup.maxSuggestions) // Limit to the first 10 items
++            }
+             delegate: Rectangle {
+                 width: suggestionsList.width
+                 height: suggestionsList.delegateHeight
+diff --git a/qml/main.qml b/qml/main.qml
+index 948505c..694c20c 100644
+--- a/qml/main.qml
++++ b/qml/main.qml
+@@ -133,7 +133,7 @@ ApplicationWindow {
+             } else if(pageStack.currentItem instanceof CatalogPage) {
+                 console.log("Current page is Catalog (on back clicked)")
+                 lastPushedSource = "qrc:/qml/pages/CatalogPage.qml"
+-                lastPushedProperties = pageStack.get(depth - 1).model // still pushes to StackView (:/) but that's ok // Note: pageStack.currentItem.model returns false when compared to `lastPushedProperties` whereas pageStack.get(depth - 1) returns true
++                lastPushedProperties = null
+             } else if(pageStack.currentItem instanceof MessagesPage) {
+                 console.log("Current page is Messages (on back clicked)")
+                 navBar.checkButtonByIndex(2)
+diff --git a/qml/pages/CatalogPage.qml b/qml/pages/CatalogPage.qml
+index 5dc07c4..ab1ca4e 100644
+--- a/qml/pages/CatalogPage.qml
++++ b/qml/pages/CatalogPage.qml
+@@ -8,6 +8,7 @@ import QtGraphicalEffects 1.12//Qt5Compat.GraphicalEffects 1.15//= Qt6// ColorOv
+ import FontAwesome 1.0
+ 
+ import neroshop.Enums 1.0
++import neroshop.ListingsModel 1.0
+ 
+ import "../components" as NeroshopComponents
+ 
+@@ -48,10 +49,17 @@ Page {
+         return catalogStack.pages.currentIndex;
+     }
+     function getItemsCount() {
+-        return catalogPage.model.length;// ... boxesPerGrid * pageCount
++        return catalogPage.model.count;// ... boxesPerGrid * pageCount
+     }    
+     //property alias catalogIndex: catalogStack.currentIndex
+-    property var model: null
++    property string searchTerm: "" // Shows all listings if neither this nor the category is set
++    property int categoryId: -1
++    property var model: ListingsModel {
++        searchTerm: catalogPage.searchTerm
++        categoryId: catalogPage.categoryId
++        hideNsfw: settingsDialog.hideNsfwProducts
++        hideIllicit: settingsDialog.hideIllicitProducts
++    }
+ 
+         Rectangle {
+             id: topPanel
+@@ -63,7 +71,7 @@ Page {
+             // Text that displays current page results information
+             Text {
+                 id: pageResultsDisplay
+-                text: qsTr("Page %1 of %2 (Results: %3)").arg(catalogStack.pages.currentIndex + 1).arg(catalogStack.pages.count).arg(catalogPage.model.length)
++                text: qsTr("Page %1 of %2 (Results: %3)").arg(catalogStack.pages.currentIndex + 1).arg(catalogStack.pages.count).arg(catalogPage.model.count)
+                 font.bold: true
+                 anchors.left: parent.left
+                 anchors.verticalCenter: viewToggle.verticalCenter//anchors.top: viewToggle.top
+@@ -137,23 +145,23 @@ Page {
+                     indicatorDoNotPassBorder: true
+                     onActivated: {
+                         if(currentIndex == find("Default")) {
+-                            catalogPage.model = Backend.sortBy(catalogPage.model, Enum.Sorting.SortByOldest)//Enum.Sorting.SortNone)
++                            catalogPage.model.sorting = Enum.Sorting.SortByOldest//Enum.Sorting.SortNone)
+                             settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByOldest//Enum.Sorting.SortNone
+                         }
+                         if(currentIndex == find("Most Recent")) {
+-                            catalogPage.model = Backend.sortBy(catalogPage.model, Enum.Sorting.SortByMostRecent)
++                            catalogPage.model.sorting = Enum.Sorting.SortByMostRecent
+                             settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByMostRecent
+                         }
+                         if(currentIndex == find("Name - A to Z")) {
+-                            catalogPage.model = Backend.sortBy(catalogPage.model, Enum.Sorting.SortByAlphabeticalOrder)
++                            catalogPage.model.sorting = Enum.Sorting.SortByAlphabeticalOrder
+                             settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByAlphabeticalOrder
+                         }
+                         if(currentIndex == find("Price - Low to High")) {
+-                            catalogPage.model = Backend.sortBy(catalogPage.model, Enum.Sorting.SortByPriceLowest)
++                            catalogPage.model.sorting = Enum.Sorting.SortByPriceLowest
+                             settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByPriceLowest
+                         }
+                         if(currentIndex == find("Price - High to Low")) {
+-                            catalogPage.model = Backend.sortBy(catalogPage.model, Enum.Sorting.SortByPriceHighest)
++                            catalogPage.model.sorting = Enum.Sorting.SortByPriceHighest
+                             settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByPriceHighest
+                         }
+                     }
+@@ -177,7 +185,7 @@ Page {
+             clip: true // because this is clipped, I cannot see all the grid/list items
+ 
+             NeroshopComponents.CatalogGrid {
+-                model: (catalogPage.model != null) ? catalogPage.model : this.model
++                model: catalogPage.model
+                 footer: Item {
+                     visible: false // <- hide this for now
+                     width: parent.width
+@@ -191,7 +199,7 @@ Page {
+             }    
+             
+             NeroshopComponents.CatalogList {
+-                model: (catalogPage.model != null) ? catalogPage.model : this.model
++                model: catalogPage.model
+             }
+         }        
+         // Custom pagination bar
+diff --git a/qml/pages/HomePage.qml b/qml/pages/HomePage.qml
+index a5d6960..17c8c00 100644
+--- a/qml/pages/HomePage.qml
++++ b/qml/pages/HomePage.qml
+@@ -5,6 +5,9 @@ import QtQuick.Layouts 1.12 // GridLayout
+ import QtQuick.Shapes 1.3 // (since Qt 5.10) // Shape
+ import QtGraphicalEffects 1.12//Qt5Compat.GraphicalEffects 1.15//= Qt6// ColorOverlay
+ 
++import neroshop.Enums 1.0
++import neroshop.ListingsModel 1.0
++
+ import "../components" as NeroshopComponents // Tooltip
+ 
+ Page {
+@@ -146,7 +149,7 @@ Page {
+                             onClicked: {
+                                 if(Backend.getCategoryProductCount(modelData.id) <= 0) return;
+                                 navBar.uncheckAllButtons()
+-                                pageStack.pushPageWithProperties("qrc:/qml/pages/CatalogPage.qml", { "model": Backend.getListingsByCategory(modelData.id, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts) }, StackView.Immediate)
++                                pageStack.pushPageWithProperties("qrc:/qml/pages/CatalogPage.qml", { "categoryId": modelData.id }, StackView.Immediate)
+                             }
+                             cursorShape: Qt.PointingHandCursor
+                         }
+@@ -177,7 +180,12 @@ Page {
+                         spacing: 5
+                         Repeater {
+                             id: itemsRepeater
+-                            model: Backend.getListingsByMostRecent(6, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts)
++                            model: ListingsModel {
++                                limit: 6
++                                sorting: Enum.Sorting.SortByMostRecent
++                                hideNsfw: settingsDialog.hideNsfwProducts
++                                hideIllicit: settingsDialog.hideIllicitProducts
++                            }
+                             delegate: Rectangle {
+                                 implicitWidth: 200
+                                 implicitHeight: implicitWidth
+diff --git a/src/core/protocol/p2p/node.cpp b/src/core/protocol/p2p/node.cpp
+index 2f0c28c..8da4dc0 100644
+--- a/src/core/protocol/p2p/node.cpp
++++ b/src/core/protocol/p2p/node.cpp
+@@ -49,7 +49,7 @@ static std::string generate_transaction_id() {
+     for (const auto& b : tid_bytes) {
+         ss << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(b);
+     }
+-    return ss.str().substr(0, 4); // take the first 4 characters only
++    return ss.str(); // 4 characters are too few when there are many requests at once
+ }
+ 
+ //-----------------------------------------------------------------------------
+@@ -1296,7 +1296,7 @@ std::string Node::send_get(const std::string& key) {
+     #endif
+ 
+     // First, check to see if we have the key before performing any other operations
+-    if((data.count(key) > 0)) { return get(key); }
++    if(has_key(key)) { return get(key); }
+ 
+     if(has_key_cached(key)) {
+         return get_cached(key); // Validate is slow so don't validate our cached hash table (for now)
+@@ -2883,7 +2883,7 @@ void Node::run_tor() {
+         timeval timeout = {0, 100000}; // 100ms
+         int ready = select(maxfd + 1, &readfds, nullptr, nullptr, &timeout);
+         if (ready < 0) {
+-            if (errno == EINTR) continue; // Interrupted, retry
++            if (errno == EINTR || errno == EBADF) continue; // Interrupted, or a connection was just replaced
+             log_error("select() failed: {}", strerror(errno));
+             break;
+         }
+@@ -2934,8 +2934,7 @@ void Node::run_tor() {
+                     } else {
+                         log_warn("Recv error from peer {}: {}", peer, strerror(errno));
+                     }
+-                    close(sockfd);
+-                    peers_to_remove.push_back(peer);
++                    peers_to_remove.push_back(peer); // ~Socks5Client() closes the socket
+                     continue;
+                 }
+ 
+diff --git a/src/core/protocol/rpc/protobuf.cpp b/src/core/protocol/rpc/protobuf.cpp
+index 56550d1..e14cd45 100644
+--- a/src/core/protocol/rpc/protobuf.cpp
++++ b/src/core/protocol/rpc/protobuf.cpp
+@@ -161,7 +161,7 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
+             code = static_cast<int>(DhtResultCode::ParseError);
+         } else {
+             std::string key = it->second;
+-            if (!ipc_mode) {
++            if (!ipc_mode || args_map.count("local") > 0) { // Only what this node has, without asking other nodes
+                 std::string value;
+                 if (!node.has_key(key)) {
+                     if (node.has_key_cached(key)) {
+@@ -359,6 +359,11 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
+ 
+     // After building response_msg...
+     
++    // The GUI matches answers to requests by tid, so errors need it too
++    if (ipc_mode && response_msg.has_error()) {
++        response_msg.mutable_error()->set_tid(tid);
++    }
++    
+     int size = response_msg.ByteSizeLong();
+     response.resize(size);
+     response_msg.SerializeToArray(response.data(), size);
+diff --git a/src/core/protocol/transport/client.cpp b/src/core/protocol/transport/client.cpp
+index 4ea35f4..9cf7a6e 100644
+--- a/src/core/protocol/transport/client.cpp
++++ b/src/core/protocol/transport/client.cpp
+@@ -17,7 +17,7 @@ Client::Client() : sockfd(-1), socket_type(SocketType::Socket_TCP) {
+ 
+ //-----------------------------------------------------------------------------
+ 
+-Client::Client(int sockfd, struct sockaddr_in client_addr) {
++Client::Client(int sockfd, struct sockaddr_in client_addr) : socket_type(SocketType::Socket_TCP) {
+     this->sockfd = sockfd;
+     this->addr = client_addr;
+ }
+@@ -82,6 +82,10 @@ bool Client::connect(uint16_t port, std::string address) {
+             continue;
+         }
+         freeaddrinfo(result);
++        std::lock_guard<std::mutex> lock(mutex);
++        inbox.clear();
++        awaiting_reply = false;
++        connection_lost = false;
+         return true;  // Return true immediately after a successful connection
+     }
+ 
+@@ -147,9 +151,20 @@ std::string Client::read()
+ void Client::send(const std::vector<uint8_t>& message) {
+     assert(socket_type == SocketType::Socket_TCP && "Socket is not TCP");
+     // ::send - instead of sending to a specific destination like sendto, send on SOCK_STREAM (TCP) socket sends the data to the connected socket, and returns the number of bytes sent.
+-    ssize_t sent_bytes = ::send(sockfd, message.data(), message.size(), 0);
+-    if (sent_bytes < 0) {
+-        perror("send");
++    int flags = 0;
++    #ifdef MSG_NOSIGNAL
++    flags = MSG_NOSIGNAL; // report a closed connection as an error instead of dying from SIGPIPE
++    #endif
++    size_t total_sent = 0;
++    while (total_sent < message.size()) {
++        ssize_t sent_bytes = ::send(sockfd, message.data() + total_sent, message.size() - total_sent, flags);
++        if (sent_bytes < 0) {
++            if (errno == EINTR) continue;
++            perror("send");
++            connection_lost = true;
++            return;
++        }
++        total_sent += sent_bytes;
+     }
+ }
+ 
+@@ -166,37 +181,40 @@ void Client::send_to(const std::vector<uint8_t>& message, const struct sockaddr_
+ 
+ //-----------------------------------------------------------------------------
+ 
+-ssize_t Client::receive(std::vector<uint8_t>& message) {
++ssize_t Client::receive(std::vector<uint8_t>& message, int timeout_ms) {
+     assert(socket_type == SocketType::Socket_TCP && "Socket is not TCP");
+ 
+-    const int BUFFER_SIZE = 4096;
+-
+-    std::vector<uint8_t> buffer(BUFFER_SIZE);
+     message.clear(); // clear the message vector before receiving new data
++    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
++    std::vector<uint8_t> buffer(4096);
+     // keep reading from the socket until the entire message is received
+-    size_t total_recv = 0;
+-    while (true) {
+-        ssize_t recv_bytes = ::recv(sockfd, buffer.data() + total_recv, BUFFER_SIZE - total_recv, 0);
+-        if (recv_bytes == -1) {
+-            perror("recv");
+-            return recv_bytes;
++    while (!connection_lost) {
++        size_t size = get_message_size(inbox);
++        if (size == SIZE_MAX) {
++            neroshop::log_error("Client::receive: invalid data from server");
++            connection_lost = true;
++            break;
+         }
+-        if (recv_bytes == 0) {
+-            break; // connection closed by server
++        if (size != 0 && inbox.size() >= size) {
++            message.assign(inbox.begin(), inbox.begin() + size);
++            inbox.erase(inbox.begin(), inbox.begin() + size); // what follows belongs to the next message
++            return size;
+         }
+-        total_recv += recv_bytes;
+-        if (total_recv == BUFFER_SIZE) {
+-            message.insert(message.end(), buffer.begin(), buffer.end());
+-            total_recv = 0;
++        auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
++        struct pollfd pfd = { sockfd, POLLIN, 0 };
++        int ready = ::poll(&pfd, 1, (remaining > 0) ? static_cast<int>(remaining) : 0);
++        if (ready < 0 && errno == EINTR) continue;
++        if (ready <= 0) break; // timed out: a partial message stays in the inbox
++        ssize_t recv_bytes = ::recv(sockfd, buffer.data(), buffer.size(), 0);
++        if (recv_bytes <= 0) {
++            if (recv_bytes < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
++            neroshop::log_error("Client::receive: connection to server lost");
++            connection_lost = true;
++            break;
+         }
+-        if (total_recv >= message.size()) {
+-            break; // entire message received
+-        }
+-    }
+-    if (total_recv > 0) {
+-        message.insert(message.end(), buffer.begin(), buffer.begin() + total_recv);
++        inbox.insert(inbox.end(), buffer.begin(), buffer.begin() + recv_bytes);
+     }
+-    return total_recv;
++    return -1;
+ }
+ 
+ //-----------------------------------------------------------------------------
+@@ -222,49 +240,27 @@ ssize_t Client::receive_from(std::vector<uint8_t>& message, const struct sockadd
+ 
+ //-----------------------------------------------------------------------------
+ 
+-void Client::put(const std::string& key, const std::string& value, std::vector<uint8_t>& reply) {
++void Client::request(const std::string& method, const std::vector<std::pair<std::string, std::string>>& args, std::vector<uint8_t>& reply, int busy_timeout_ms, int timeout_ms) {
++    reply.clear();
+     #if defined(NEROSHOP_USE_PROTOBUF)
+-    neroshop::Query query;
+-    query.set_version(NEROSHOP_DHT_VERSION);
+-    query.set_query("put");
+-    auto* args_map = query.mutable_args();
+-    (*args_map)["key"] = key;
+-    (*args_map)["value"] = value;
+-
+-    neroshop::DhtMessage msg;
+-    *msg.mutable_query() = query;
++    std::lock_guard<std::mutex> lock(mutex);
++    if (connection_lost) return;
+ 
+-    // Serialize to bytes
+-    std::vector<uint8_t> packed_data(msg.ByteSizeLong());
+-    msg.SerializeToArray(packed_data.data(), packed_data.size());
+-
+-    // Send the message
+-    send(packed_data);
+-
+-    // Receive response
+     std::vector<uint8_t> response;
+-    receive(response);
+-
+-    // Parse the response
+-    neroshop::DhtMessage resp_msg;
+-    if (resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
+-        reply.resize(resp_msg.ByteSizeLong());
+-        resp_msg.SerializeToArray(reply.data(), reply.size());
+-    } else {
+-        reply.clear();
++    // Never have two requests in flight: an older daemon reads two that are queued as one.
++    // So first take the late answer to a request that timed out, and throw it away.
++    if (awaiting_reply) {
++        if (receive(response, busy_timeout_ms) < 0) return;
++        awaiting_reply = false;
+     }
+-    #endif
+-}
+-
+-//-----------------------------------------------------------------------------
+ 
+-void Client::get(const std::string& key, std::vector<uint8_t>& reply) {
+-    #if defined(NEROSHOP_USE_PROTOBUF)
+     neroshop::Query query;
+     query.set_version(NEROSHOP_DHT_VERSION);
+-    query.set_query("get");
+-    auto* args_map = query.mutable_args();
+-    (*args_map)["key"] = key;
++    query.set_query(method);
++    query.set_tid(std::to_string(++last_tid));
++    for (const auto& [name, value] : args) {
++        (*query.mutable_args())[name] = value;
++    }
+ 
+     neroshop::DhtMessage msg;
+     *msg.mutable_query() = query;
+@@ -277,127 +273,72 @@ void Client::get(const std::string& key, std::vector<uint8_t>& reply) {
+     send(packed_data);
+ 
+     // Receive response
+-    std::vector<uint8_t> response;
+-    receive(response);
++    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
++    while (true) {
++        auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
++        if (receive(response, (remaining > 0) ? static_cast<int>(remaining) : 0) < 0) {
++            awaiting_reply = !connection_lost;
++            return;
++        }
+ 
+-    // Parse the response
+-    neroshop::DhtMessage resp_msg;
+-    if (resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
+-        reply.resize(resp_msg.ByteSizeLong());
+-        resp_msg.SerializeToArray(reply.data(), reply.size());
+-    } else {
+-        reply.clear();
++        // Parse the response
++        neroshop::DhtMessage resp_msg;
++        if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) return;
++        // An older daemon leaves the tid out of errors; such an answer can only be to this request
++        const std::string tid = resp_msg.has_error() ? resp_msg.error().tid() : resp_msg.response().tid();
++        if (!tid.empty() && tid != query.tid()) continue;
++        reply = response;
++        return;
+     }
+     #endif
+ }
+ 
+ //-----------------------------------------------------------------------------
+ 
+-void Client::set(const std::string& key, const std::string& value, std::vector<uint8_t>& reply) {
+-    #if defined(NEROSHOP_USE_PROTOBUF)
+-    neroshop::Query query;
+-    query.set_version(NEROSHOP_DHT_VERSION);
+-    query.set_query("set");
+-    auto* args_map = query.mutable_args();
+-    (*args_map)["key"] = key;
+-    (*args_map)["value"] = value;
+-
+-    neroshop::DhtMessage msg;
+-    *msg.mutable_query() = query;
++void Client::put(const std::string& key, const std::string& value, std::vector<uint8_t>& reply) {
++    request("put", {{"key", key}, {"value", value}}, reply, 60000);
++}
+ 
+-    // Serialize to bytes
+-    std::vector<uint8_t> packed_data(msg.ByteSizeLong());
+-    msg.SerializeToArray(packed_data.data(), packed_data.size());
++//-----------------------------------------------------------------------------
+ 
+-    // Send the message
+-    send(packed_data);
++void Client::get(const std::string& key, std::vector<uint8_t>& reply) {
++    request("get", {{"key", key}}, reply, 5000);
++}
+ 
+-    // Receive response
+-    std::vector<uint8_t> response;
+-    receive(response);
++//-----------------------------------------------------------------------------
+ 
+-    // Parse the response
+-    neroshop::DhtMessage resp_msg;
+-    if (resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
+-        reply.resize(resp_msg.ByteSizeLong());
+-        resp_msg.SerializeToArray(reply.data(), reply.size());
+-    } else {
+-        reply.clear();
+-    }
+-    #endif
++void Client::get_local(const std::string& key, std::vector<uint8_t>& reply) {
++    request("get", {{"key", key}, {"local", "1"}}, reply, 5000);
+ }
+ 
+ //-----------------------------------------------------------------------------
+ 
+-void Client::remove(const std::string& key, std::vector<uint8_t>& reply) {
+-    #if defined(NEROSHOP_USE_PROTOBUF)
+-    neroshop::Query query;
+-    query.set_version(NEROSHOP_DHT_VERSION);
+-    query.set_query("remove");
+-    auto* args_map = query.mutable_args();
+-    (*args_map)["key"] = key;
+-
+-    neroshop::DhtMessage msg;
+-    *msg.mutable_query() = query;
++void Client::get(const std::string& key, std::vector<uint8_t>& reply, int timeout_ms) {
++    request("get", {{"key", key}}, reply, timeout_ms, timeout_ms);
++}
+ 
+-    // Serialize to bytes
+-    std::vector<uint8_t> packed_data(msg.ByteSizeLong());
+-    msg.SerializeToArray(packed_data.data(), packed_data.size());
++//-----------------------------------------------------------------------------
+ 
+-    // Send the message
+-    send(packed_data);
++void Client::set(const std::string& key, const std::string& value, std::vector<uint8_t>& reply) {
++    request("set", {{"key", key}, {"value", value}}, reply, 60000);
++}
+ 
+-    // Receive response
+-    std::vector<uint8_t> response;
+-    receive(response);
++//-----------------------------------------------------------------------------
+ 
+-    // Parse the response
+-    neroshop::DhtMessage resp_msg;
+-    if (resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
+-        reply.resize(resp_msg.ByteSizeLong());
+-        resp_msg.SerializeToArray(reply.data(), reply.size());
+-    } else {
+-        reply.clear();
+-    }
+-    #endif
++void Client::remove(const std::string& key, std::vector<uint8_t>& reply) {
++    request("remove", {{"key", key}}, reply, 60000);
+ }
+ 
+ //-----------------------------------------------------------------------------
+ 
+ void Client::clear(std::vector<uint8_t>& reply) {
+-    #if defined(NEROSHOP_USE_PROTOBUF)
+-    neroshop::Query query;
+-    query.set_version(NEROSHOP_DHT_VERSION);
+-    query.set_query("clear");
+-    // No args needed
+-
+-    neroshop::DhtMessage msg;
+-    *msg.mutable_query() = query;
+-
+-    // Serialize to bytes
+-    std::vector<uint8_t> packed_data(msg.ByteSizeLong());
+-    msg.SerializeToArray(packed_data.data(), packed_data.size());
+-
+-    // Send the message
+-    send(packed_data);
+-
+-    // Receive response
+-    std::vector<uint8_t> response;
+-    receive(response);
+-
+-    // Parse the response
+-    neroshop::DhtMessage resp_msg;
+-    if (resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
+-        reply.resize(resp_msg.ByteSizeLong());
+-        resp_msg.SerializeToArray(reply.data(), reply.size());
+-    } else {
+-        reply.clear();
+-    }
+-    #endif
++    request("clear", {}, reply, 60000);
+ }
+ 
+ //-----------------------------------------------------------------------------
+ 
++//-----------------------------------------------------------------------------
++
+ void Client::close() {
+ 	::close(sockfd);
+ }
+@@ -454,7 +395,7 @@ int Client::get_max_buffer_recv_size() const {
+ //-----------------------------------------------------------------------------
+ 
+ bool Client::is_connected() const { // https://stackoverflow.com/a/4142038 // can only work when close() is called
+-    return (sockfd != -1);
++    return (sockfd != -1) && !connection_lost;
+ }
+ 
+ //-----------------------------------------------------------------------------
+diff --git a/src/core/protocol/transport/client.hpp b/src/core/protocol/transport/client.hpp
+index 0c20456..efcddf9 100644
+--- a/src/core/protocol/transport/client.hpp
++++ b/src/core/protocol/transport/client.hpp
+@@ -29,9 +29,13 @@
+ #include <uv.h>
+ #endif
+ 
++#include <chrono>
++#include <cstdint>
+ #include <iostream>
+ #include <string>
++#include <utility> // std::pair
+ #include <memory> // std::unique_ptr
++#include <mutex>
+ #include <vector>
+ 
+ namespace neroshop {
+@@ -41,6 +45,20 @@ enum class SocketType {
+     Socket_UDP = 2,//SOCK_DGRAM,
+ };
+ 
++// An IPC message is a serialized DhtMessage: a oneof, so always exactly one length-delimited field.
++// That gives its size without adding anything to the wire format.
++// Returns 0 if more bytes are needed to tell, or SIZE_MAX if the data is not a DhtMessage.
++inline size_t get_message_size(const std::vector<uint8_t>& data) {
++    if(data.empty()) return 0;
++    if(data[0] != 0x0A && data[0] != 0x12 && data[0] != 0x1A) return SIZE_MAX; // query, response, error
++    uint64_t length = 0;
++    for(size_t i = 1; i < data.size() && i <= 4; i++) { // 4 bytes: lengths below 256 MB
++        length |= static_cast<uint64_t>(data[i] & 0x7F) << (7 * (i - 1));
++        if(!(data[i] & 0x80)) return i + 1 + length;
++    }
++    return (data.size() > 4) ? SIZE_MAX : 0;
++}
++
+ class Client {
+ public:
+     Client();
+@@ -53,11 +71,13 @@ public:
+ 	std::string read();
+ 	void send(const std::vector<uint8_t>& message); // tcp
+ 	void send_to(const std::vector<uint8_t>& message, const struct sockaddr_in& addr); // udp
+-    ssize_t receive(std::vector<uint8_t>& message); // tcp
++    ssize_t receive(std::vector<uint8_t>& message, int timeout_ms = 5000); // tcp // one whole message
+     ssize_t receive_from(std::vector<uint8_t>& message, const struct sockaddr_in& addr); // udp
+ 	// Interactions with the DHT node, which only exists on the client side via IPC server
+ 	void put(const std::string& key, const std::string& value, std::vector<uint8_t>& response);
+ 	void get(const std::string& key, std::vector<uint8_t>& response);
++	void get(const std::string& key, std::vector<uint8_t>& response, int timeout_ms); // for background threads, which can wait until the whole network has been asked
++	void get_local(const std::string& key, std::vector<uint8_t>& response); // only what our own node has, so the answer is immediate
+ 	void set(const std::string& key, const std::string& value, std::vector<uint8_t>& response);
+ 	void remove(const std::string& key, std::vector<uint8_t>& response);
+ 	void clear(std::vector<uint8_t>& response);
+@@ -76,6 +96,13 @@ private:
+ 	struct sockaddr_in addr;
+ 	struct sockaddr_in6 addr6;
+ 	SocketType socket_type;
++	std::mutex mutex; // one request and its answer at a time
++	std::vector<uint8_t> inbox; // received bytes that are not yet a whole message
++	uint64_t last_tid = 0;
++	bool awaiting_reply = false; // a request timed out and its answer is still to come
++	bool connection_lost = false;
++	// Sends a query and waits for the answer to that query; reply is left empty otherwise
++	void request(const std::string& method, const std::vector<std::pair<std::string, std::string>>& args, std::vector<uint8_t>& reply, int busy_timeout_ms, int timeout_ms = 5000);
+ 	friend class Server;
+ };
+ }
+diff --git a/src/core/protocol/transport/server.cpp b/src/core/protocol/transport/server.cpp
+index c2efc2d..3331232 100644
+--- a/src/core/protocol/transport/server.cpp
++++ b/src/core/protocol/transport/server.cpp
+@@ -140,11 +140,19 @@ bool Server::accept() {
+     // Add the new client to the list of connected clients
+     auto client = std::make_unique<Client>(client_fd, client_addr);
+     clients.emplace_back(std::move(client));
++    inbox.clear();
+     
+     neroshop::log_info("Received connection from {}:{}{}{}", std::string(inet_ntoa(client_addr.sin_addr)), "\033[0;36m", std::to_string(ntohs(client_addr.sin_port)), color_reset);
+     return true;
+ }
+ ////////////////////
++std::unique_ptr<Client> Server::take_client() {
++    if (clients.empty()) return nullptr;
++    auto client = std::move(clients.back());
++    clients.pop_back();
++    return client;
++}
++////////////////////
+ void Server::write(const std::string& message) {
+     #if defined(__gnu_linux__) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
+ 	ssize_t write_result = ::write(clients.back()->sockfd, message.c_str(), message.length()/*buffer, strlen(buffer)*/);
+@@ -230,22 +238,34 @@ ssize_t Server::receive(std::vector<uint8_t>& message) {
+ 
+     const int BUFFER_SIZE = 4096;
+     std::vector<uint8_t> buffer(BUFFER_SIZE);
+-    
+-    ssize_t recv_bytes = ::recv(clients.back()->sockfd, buffer.data(), BUFFER_SIZE, 0); // In the case of TCP, the server should receive from the client's sockfd, as this is the socket that is connected to the client and is used to communicate with the client.
+-    if (recv_bytes == -1) {
+-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+-            // No clients connected, return received bytes
++
++    // Returns one whole request: a large one takes several reads, and one read can hold two
++    size_t size = get_message_size(inbox);
++    if (size == 0 || (size != SIZE_MAX && inbox.size() < size)) {
++        ssize_t recv_bytes = ::recv(clients.back()->sockfd, buffer.data(), BUFFER_SIZE, 0); // In the case of TCP, the server should receive from the client's sockfd, as this is the socket that is connected to the client and is used to communicate with the client.
++        if (recv_bytes == -1) {
++            if (errno == EAGAIN || errno == EWOULDBLOCK) {
++                // No clients connected, return received bytes
++                return recv_bytes;
++            }
++            perror("recv");
+             return recv_bytes;
+         }
+-        perror("recv");
+-        return recv_bytes;
+-    }
+-    
+-    if (recv_bytes > 0) {
+-        message.assign(buffer.data(), buffer.data() + recv_bytes);
++        if (recv_bytes == 0) return 0;
++
++        inbox.insert(inbox.end(), buffer.begin(), buffer.begin() + recv_bytes);
++        size = get_message_size(inbox);
++        if (size == 0 || (size != SIZE_MAX && inbox.size() < size)) {
++            errno = EAGAIN; // the rest of the request has not arrived yet
++            return -1;
++        }
+     }
+-    
+-    return recv_bytes;
++    if (size == SIZE_MAX) size = inbox.size(); // not protobuf (msgpack build): pass it on as it came
++
++    message.assign(inbox.begin(), inbox.begin() + size);
++    inbox.erase(inbox.begin(), inbox.begin() + size);
++
++    return size;
+ }
+ 
+ ssize_t Server::receive_from(std::vector<uint8_t>& message, const struct sockaddr_in& addr) {
+diff --git a/src/core/protocol/transport/server.hpp b/src/core/protocol/transport/server.hpp
+index e7d8e4d..3b1118a 100644
+--- a/src/core/protocol/transport/server.hpp
++++ b/src/core/protocol/transport/server.hpp
+@@ -57,6 +57,7 @@ public:
+ 	bool bind(const std::string& address, uint16_t port);
+ 	bool listen(int backlog = DEFAULT_BACKLOG);
+ 	bool accept();
++	std::unique_ptr<Client> take_client(); // hands over the client that was accepted last, so that a thread can own it
+ 	
+ 	/*read and write are system calls used for performing I/O operations on file descriptors in Unix-like systems. They can be used for both TCP and UDP sockets, as well as other types of file descriptors such as pipes and regular files.
+     For sockets, read and write can be used for both connection-oriented (TCP) and connectionless (UDP) protocols. However, they have some differences in behavior compared to recv and send, which are socket-specific functions. For example, read and write do not have flags like MSG_DONTWAIT or MSG_WAITALL, which can be useful in certain socket scenarios.*/
+@@ -88,6 +89,7 @@ private:
+     struct sockaddr_in6 addr6;
+     struct sockaddr_storage storage;
+     std::vector<std::unique_ptr<Client>> clients;
++    std::vector<uint8_t> inbox; // bytes from the current client that are not yet a whole request
+     std::string public_ip_address;
+     //raft_server_t* raft;
+     friend class Node; // node can now access the server's private members
+diff --git a/src/daemon/main.cpp b/src/daemon/main.cpp
+index 17bd2fc..5cb0972 100644
+--- a/src/daemon/main.cpp
++++ b/src/daemon/main.cpp
+@@ -117,6 +117,27 @@ void rpc_server(const std::string& address) {
+ 
+ //-----------------------------------------------------------------------------
+ 
++void ipc_session(Node& node, Client& client) {
++    while (node.is_running() && client.is_connected()) { // Keep accepting messages from the client until running is false
++        std::vector<uint8_t> request;
++        // wait for incoming message from client
++        if (client.receive(request, 500) < 0) continue; // No data available right now, or connection closed by client
++        std::vector<uint8_t> response;
++        // Perform both read and write operations on the node object (Node should be thread-safe internally)
++        #if defined(NEROSHOP_USE_MSGPACK)
++        response = neroshop::rpc::msgpack_process(request, node, true);
++        #elif defined(NEROSHOP_USE_PROTOBUF)
++        response = neroshop::rpc::protobuf_process(request, node, true);
++        #else
++        #error "Serialization backend not defined"
++        #endif
++        // Send response to client
++        client.send(response);
++    }
++}
++
++//-----------------------------------------------------------------------------
++
+ void ipc_server(Node& node) {
+     // Prevent seed node from being accepted by IPC server 
+     // since its only meant to act as an initial contact point for new nodes joining the network
+@@ -128,42 +149,36 @@ void ipc_server(Node& node) {
+     Server server("127.0.0.1", NEROSHOP_IPC_DEFAULT_PORT);
+     server.listen();
+     
++    // Each connection has its own thread, so a slow "get" only holds up the connection that asked for it
++    std::atomic<int> connections(0);
++    bool had_client = false;
++    auto last_connected = std::chrono::steady_clock::now();
++    
+     while (node.is_running()) {
+-        if(server.accept()) { // ONLY accepts a single client
+-            while (node.is_running()) { // Keep accepting messages from the client until running is false
+-                std::vector<uint8_t> request;
+-                // wait for incoming message from client
+-                int recv_size = server.receive(request);
+-                if (recv_size == -1) {
+-                    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+-                        // No data available right now, continue to the next loop iteration
+-                        continue;
+-                    }
+-                }
+-                if (recv_size == 0) {
+-                    // Republish data before exiting (or in case of client app crashes)
+-                    node.republish_once();
+-                    // Send signal to stop both DHT and IPC servers
+-                    raise(SIGINT);
+-                    // Connection closed by client, break out of loop (so we don't process invalid bytes)
+-                    break;
+-                }
+-                std::vector<uint8_t> response;
+-                {
+-                    // Perform both read and write operations on the node object (Node should be thread-safe internally)
+-                    #if defined(NEROSHOP_USE_MSGPACK)
+-                    response = neroshop::rpc::msgpack_process(request, node, true);
+-                    #elif defined(NEROSHOP_USE_PROTOBUF)
+-                    response = neroshop::rpc::protobuf_process(request, node, true);
+-                    #else
+-                    #error "Serialization backend not defined"
+-                    #endif
+-                }      
+-                // Send response to client
+-                server.send(response);
+-            }
++        if (connections > 0) last_connected = std::chrono::steady_clock::now();
++        // The client app was closed (or has crashed). It may only be replacing a connection, so wait a little
++        if (had_client && std::chrono::steady_clock::now() - last_connected > std::chrono::seconds(2)) {
++            // Republish data before exiting
++            node.republish_once();
++            // Send signal to stop both DHT and IPC servers
++            raise(SIGINT);
++            break;
+         }
+-    }  
++        if (connections >= NEROSHOP_IPC_MAX_CONNECTIONS) { // Others wait until one is closed
++            std::this_thread::sleep_for(std::chrono::milliseconds(100));
++            continue;
++        }
++        struct pollfd pfd = { server.get_socket(), POLLIN, 0 };
++        if (::poll(&pfd, 1, 500) <= 0 || !server.accept()) continue;
++        had_client = true;
++        ++connections;
++        std::thread([&node, &connections, client = server.take_client()]() mutable {
++            ipc_session(node, *client);
++            client.reset();
++            --connections; // Nothing after this line, since ipc_server() may return now
++        }).detach();
++    }
++    while (connections > 0) std::this_thread::sleep_for(std::chrono::milliseconds(50)); // They use the node
+     // Close the server socket before exiting // TODO: implement SIGINT (Ctrl+C)
+     neroshop::log_info("[ipc_server] Closing local IPC server");
+     server.close();
+diff --git a/src/gui/backend.cpp b/src/gui/backend.cpp
+index af0d383..3af98cc 100644
+--- a/src/gui/backend.cpp
++++ b/src/gui/backend.cpp
+@@ -659,6 +659,7 @@ QVariantList neroshop::Backend::getProductRatings(const QString& product_id) {
+                 }
+             }
+             
++            if(product_rating_obj.isEmpty()) continue; // the answer had no value
+             product_ratings.append(product_rating_obj);
+         }
+     }
+@@ -807,6 +808,7 @@ QVariantList neroshop::Backend::getSellerRatings(const QString& user_id) {
+                 seller_rating_obj.insert("score", value_obj["score"].get<int>());
+             }
+             
++            if(seller_rating_obj.isEmpty()) continue; // the answer had no value
+             seller_ratings.append(seller_rating_obj);
+         }
+     }
+@@ -1207,6 +1209,7 @@ QVariantList neroshop::Backend::getInventory(const QString& userId, bool hideNsf
+                     if(isIllicitItem(inventory_object)) continue;
+                 }
+             }
++            if(inventory_object.isEmpty()) continue; // the answer had no value
+             inventory_array.append(inventory_object);
+         }
+     }
+@@ -1217,741 +1220,6 @@ QVariantList neroshop::Backend::getInventory(const QString& userId, bool hideNsf
+ }
+ //----------------------------------------------------------------
+ //----------------------------------------------------------------
+-QVariantList neroshop::Backend::getListingsBySearchTerm(const QString& searchTerm, bool hideNsfw, bool hideIllicit) {
+-    CurrencyExchangeRatesProvider *rateProvider = CurrencyExchangeRatesProvider::instance();
+-    // Transition from Sqlite to DHT:
+-    Client * client = Client::get_main_client();
+-    db::Sqlite3 * database = neroshop::get_database();
+-    if(!database) throw std::runtime_error("database is NULL");
+-    
+-    std::string command = "SELECT DISTINCT key FROM mappings WHERE (search_term MATCH ?1 OR search_term MATCH ?1 || '*') AND (content = 'listing') LIMIT ?2;";//"SELECT DISTINCT key FROM mappings WHERE (search_term MATCH ? OR search_term LIKE '%' || ? || '%' COLLATE NOCASE) AND (content MATCH 'listing');";//"SELECT DISTINCT key FROM mappings WHERE search_term MATCH ? AND content MATCH 'listing';";
+-    sqlite3_stmt * stmt = nullptr;
+-    // Prepare (compile) statement
+-    if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+-        neroshop::log_error("sqlite3_prepare_v2: " + std::string(sqlite3_errmsg(database->get_handle())));
+-        return {};
+-    }
+-    //-------------------------------------------------------
+-    // Bind value to parameter arguments
+-    QByteArray searchTermByteArray = searchTerm.toUtf8(); // Convert QString to std::string equivalent
+-    // Wrap searchTerm in double quotes for exact matching tokens with colon
+-    std::string quotedSearchTerm = std::string("\"") + searchTermByteArray.constData() + "\"";
+-    if(sqlite3_bind_text(stmt, 1, quotedSearchTerm.c_str(), quotedSearchTerm.length(), SQLITE_STATIC) != SQLITE_OK) {
+-        neroshop::log_error("sqlite3_bind_text: " + std::string(sqlite3_errmsg(database->get_handle())));
+-        sqlite3_finalize(stmt);
+-        return {};//database->execute("ROLLBACK;"); return {};
+-    }        
+-    
+-    if(sqlite3_bind_int(stmt, 2, NEROSHOP_MAX_SEARCH_RESULTS) != SQLITE_OK) {
+-        neroshop::log_error("sqlite3_bind_int: " + std::string(sqlite3_errmsg(database->get_handle())));
+-        sqlite3_finalize(stmt);
+-        return {};//database->execute("ROLLBACK;"); return {};
+-    }            
+-    //-------------------------------------------------------
+-    // Check whether the prepared statement returns no data (for example an UPDATE)
+-    if(sqlite3_column_count(stmt) == 0) {
+-        neroshop::log_error("No data found. Be sure to use an appropriate SELECT statement");
+-        return {};
+-    }
+-    
+-    QVariantList catalog;
+-    // Get all table values row by row
+-    while(sqlite3_step(stmt) == SQLITE_ROW) {
+-        for(int i = 0; i < sqlite3_column_count(stmt); i++) {
+-            QVariantMap listing; // Create an object for each row
+-            QVariantList product_images;
+-            QStringList product_categories;
+-            
+-            std::string column_value = (sqlite3_column_text(stmt, i) == nullptr) ? "NULL" : reinterpret_cast<const char *>(sqlite3_column_text(stmt, i));//std::cout << column_value  << " (" << i << ")" << std::endl;
+-            if(column_value == "NULL") continue; // Skip invalid columns
+-            QString key = QString::fromStdString(column_value);
+-            
+-            // Get the value of the corresponding key from the DHT
+-            std::vector<uint8_t> response;
+-            client->get(key.toStdString(), response);
+-            // Skip empty and invalid responses
+-            if(response.empty()) continue;
+-            #if defined(NEROSHOP_USE_PROTOBUF)
+-            neroshop::DhtMessage resp_msg;
+-            if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
+-                continue; // Parsing error, skip to next iteration
+-            }
+-            if (resp_msg.has_error()) {
+-                log_trace("Received error (get): {}", resp_msg.error().DebugString());
+-                // Remove obsolete keys from our datastore
+-                std::vector<uint8_t> response2;
+-                client->remove(key.toStdString(), response2);
+-                neroshop::DhtMessage resp_msg2;
+-                if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
+-                    if(resp_msg2.has_response()) log_info("Removed key {}", key.toStdString());//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
+-                }
+-                //emit categoryProductCountChanged();
+-                //emit searchResultsChanged();
+-                continue; // Key is lost or missing from DHT, skip to next iteration
+-            } else if(resp_msg.has_response()) {
+-                log_trace("Received response (get): {}", resp_msg.response().DebugString());
+-            }
+-            
+-            const auto& payload = resp_msg.response().response();
+-            const auto& data_map = payload.data();
+-            if (data_map.find("value") != data_map.end()) {
+-                std::string value = data_map.at("value");
+-            #endif
+-                nlohmann::json value_obj = nlohmann::json::parse(value);
+-                assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
+-                std::string metadata = value_obj["metadata"].get<std::string>();
+-                listing.insert("key", key);
+-                listing.insert("listing_uuid", QString::fromStdString(value_obj["id"].get<std::string>()));
+-                listing.insert("seller_id", QString::fromStdString(value_obj["seller_id"].get<std::string>()));
+-                listing.insert("quantity", value_obj["quantity"].get<int>());
+-                double price = value_obj["price"].get<double>();
+-                listing.insert("price", price);
+-                QString currency = QString::fromStdString(value_obj["currency"].get<std::string>());
+-                listing.insert("currency", currency);
+-                // Convert price to XMR equivalent for sorting
+-                double priceXmr = price;
+-                if (currency != "XMR") { 
+-                    double rate = rateProvider->getPrice("XMR", currency); // 1 XMR = ? currency
+-                    if(rate > 0.0) {
+-                        priceXmr = price / rate;
+-                    } else {
+-                        priceXmr = 0.0;
+-                    }
+-                }
+-                listing.insert("price_xmr", priceXmr);
+-                listing.insert("condition", QString::fromStdString(value_obj["condition"].get<std::string>()));
+-                if(value_obj.contains("location") && value_obj["location"].is_string()) {
+-                    listing.insert("location", QString::fromStdString(value_obj["location"].get<std::string>()));
+-                }
+-                listing.insert("date", QString::fromStdString(value_obj["date"].get<std::string>()));
+-                if(value_obj.contains("quantity_per_order") && value_obj["quantity_per_order"].is_number_integer()) {
+-                    listing.insert("quantity_per_order", value_obj["quantity_per_order"].get<int>());
+-                }
+-                if(value_obj.contains("payment_coins") && value_obj["payment_coins"].is_array()) {
+-                    const auto& payment_coins_array = value_obj["payment_coins"];
+-                    QStringList paymentCoinsList;
+-                    for (const auto& payment_coin : payment_coins_array) {
+-                        if(payment_coin.is_string()) {
+-                            paymentCoinsList << QString::fromStdString(payment_coin);
+-                        }
+-                    }
+-                    listing.insert("payment_coins", paymentCoinsList);
+-                }
+-                if(value_obj.contains("payment_options") && value_obj["payment_options"].is_array()) {
+-                    const auto& payment_options_array = value_obj["payment_options"];
+-                    QStringList paymentOptionsList;
+-                    for (const auto& payment_option : payment_options_array) {
+-                        if(payment_option.is_string()) {
+-                            paymentOptionsList << QString::fromStdString(payment_option);
+-                        }
+-                    }
+-                    listing.insert("payment_options", paymentOptionsList);
+-                }
+-                if(value_obj.contains("delivery_options") && value_obj["delivery_options"].is_array()) {
+-                    const auto& delivery_options_array = value_obj["delivery_options"];
+-                    QStringList deliveryOptionsList;
+-                    for (const auto& delivery_option : delivery_options_array) {
+-                        if(delivery_option.is_string()) {
+-                            deliveryOptionsList << QString::fromStdString(delivery_option);
+-                        }
+-                    }
+-                    listing.insert("delivery_options", deliveryOptionsList);
+-                }                
+-                if(value_obj.contains("shipping_options") && value_obj["shipping_options"].is_array()) {
+-                    const auto& shipping_options_array = value_obj["shipping_options"];
+-                    QStringList shippingOptionsList;
+-                    for (const auto& shipping_option : shipping_options_array) {
+-                        if(shipping_option.is_string()) {
+-                            shippingOptionsList << QString::fromStdString(shipping_option);
+-                        }
+-                    }
+-                    listing.insert("shipping_options", shippingOptionsList);
+-                }
+-                if(value_obj.contains("expiration_date") && value_obj["expiration_date"].is_string()) {
+-                    listing.insert("expiration_date", QString::fromStdString(value_obj["expiration_date"].get<std::string>()));
+-                }
+-                assert(value_obj["product"].is_object());
+-                const auto& product_obj = value_obj["product"];
+-                ////listing.insert("product_uuid", QString::fromStdString(product_obj["id"].get<std::string>()));
+-                listing.insert("product_name", QString::fromStdString(product_obj["name"].get<std::string>()));
+-                listing.insert("product_description", QString::fromStdString(product_obj["description"].get<std::string>()));
+-                // product category and subcategories
+-                std::string category = product_obj["category"].get<std::string>();
+-                product_categories.append(QString::fromStdString(category));
+-                if (product_obj.contains("subcategories") && product_obj["subcategories"].is_array()) {
+-                    const auto& subcategories_array = product_obj["subcategories"];
+-                    for (const auto& subcategory : subcategories_array) {
+-                        if (subcategory.is_string()) {
+-                            product_categories.append(QString::fromStdString(subcategory.get<std::string>()));
+-                        }
+-                    }
+-                }
+-                listing.insert("product_categories", product_categories);
+-                //listing.insert("", QString::fromStdString(product_obj[""].get<std::string>()));
+-                // product tags
+-                if (product_obj.contains("tags") && product_obj["tags"].is_array()) {
+-                    const auto& tagsArray = product_obj["tags"];
+-                    QStringList tagsList;
+-                    for (const auto& tag : tagsArray) {
+-                        if(tag.is_string()) {
+-                            tagsList << QString::fromStdString(tag.get<std::string>());
+-                        }
+-                    }
+-                    listing.insert("product_tags", tagsList);
+-                }
+-                // product images
+-                if (product_obj.contains("images") && product_obj["images"].is_array()) {
+-                    const auto& images_array = product_obj["images"];
+-                    for (const auto& image : images_array) {
+-                        if (image.contains("name") && image.contains("id")) {
+-                            const auto& image_name = image["name"].get<std::string>();
+-                            const auto& image_id = image["id"].get<int>();
+-                            
+-                            QVariantMap image_map;
+-                            image_map.insert("name", QString::fromStdString(image_name));
+-                            image_map.insert("id", image_id);
+-                            product_images.append(image_map);
+-                        }
+-                    }
+-                    listing.insert("product_images", product_images);
+-                }
+-                
+-                // Skip products with NSFW tags
+-                if(hideNsfw) {
+-                    if(hasNsfwTag(listing)) continue;
+-                }
+-                // Skip products with illicit categories/subcategories
+-                if (hideIllicit) {
+-                    if(isIllicitItem(listing)) continue;
+-                }
+-            }
+-            // Append to catalog only if the key was found successfully
+-            catalog.append(listing);
+-        }
+-    }
+-    
+-    sqlite3_finalize(stmt);
+-
+-    return catalog;
+-}
+-//----------------------------------------------------------------
+-QVariantList neroshop::Backend::getListings(bool hideNsfw, bool hideIllicit) {
+-    CurrencyExchangeRatesProvider *rateProvider = CurrencyExchangeRatesProvider::instance();
+-    // Transition from Sqlite to DHT:
+-    Client * client = Client::get_main_client();
+-    db::Sqlite3 * database = neroshop::get_database();
+-    if(!database) throw std::runtime_error("database is NULL");
+-    
+-    std::string command = "SELECT DISTINCT key FROM mappings WHERE content = 'listing';";
+-    sqlite3_stmt * stmt = nullptr;
+-    // Prepare (compile) statement
+-    if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+-        neroshop::log_error("sqlite3_prepare_v2: " + std::string(sqlite3_errmsg(database->get_handle())));
+-        return {};
+-    }
+-    // Check whether the prepared statement returns no data (for example an UPDATE)
+-    if(sqlite3_column_count(stmt) == 0) {
+-        neroshop::log_error("No data found. Be sure to use an appropriate SELECT statement");
+-        return {};
+-    }
+-    
+-    QVariantList catalog;
+-    // Get all table values row by row
+-    while(sqlite3_step(stmt) == SQLITE_ROW) {
+-        QVariantMap listing; // Create an object for each row
+-        QVariantList product_images;
+-        QStringList product_categories;
+-
+-        for(int i = 0; i < sqlite3_column_count(stmt); i++) {
+-            std::string column_value = (sqlite3_column_text(stmt, i) == nullptr) ? "NULL" : reinterpret_cast<const char *>(sqlite3_column_text(stmt, i));//std::cout << column_value  << " (" << i << ")" << std::endl;
+-            if(column_value == "NULL") continue; // Skip invalid columns
+-            QString key = QString::fromStdString(column_value);
+-            
+-            // Get the value of the corresponding key from the DHT
+-            std::vector<uint8_t> response;
+-            client->get(key.toStdString(), response);
+-            // Skip empty and invalid responses
+-            if(response.empty()) continue;
+-            #if defined(NEROSHOP_USE_PROTOBUF)
+-            neroshop::DhtMessage resp_msg;
+-            if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
+-                continue; // Parsing error, skip to next iteration
+-            }
+-            if (resp_msg.has_error()) {
+-                log_trace("Received error (get): {}", resp_msg.error().DebugString());
+-                // Remove obsolete keys from our datastore
+-                std::vector<uint8_t> response2;
+-                client->remove(key.toStdString(), response2);
+-                neroshop::DhtMessage resp_msg2;
+-                if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
+-                    if(resp_msg2.has_response()) log_info("Removed key {}", key.toStdString());//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
+-                }
+-                //emit categoryProductCountChanged();
+-                //emit searchResultsChanged();
+-                continue; // Key is lost or missing from DHT, skip to next iteration
+-            } else if(resp_msg.has_response()) {
+-                log_trace("Received response (get): {}", resp_msg.response().DebugString());
+-            }
+-            
+-            const auto& payload = resp_msg.response().response();
+-            const auto& data_map = payload.data();
+-            if (data_map.find("value") != data_map.end()) {
+-                std::string value = data_map.at("value");
+-            #endif
+-                nlohmann::json value_obj = nlohmann::json::parse(value);
+-                assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
+-                std::string metadata = value_obj["metadata"].get<std::string>();
+-                if (metadata != "listing") { std::cerr << "Invalid metadata. \"listing\" expected, got \"" << metadata << "\" instead\n"; continue; }
+-                listing.insert("key", key);
+-                listing.insert("listing_uuid", QString::fromStdString(value_obj["id"].get<std::string>()));
+-                listing.insert("seller_id", QString::fromStdString(value_obj["seller_id"].get<std::string>()));
+-                listing.insert("quantity", value_obj["quantity"].get<int>());
+-                double price = value_obj["price"].get<double>();
+-                listing.insert("price", price);
+-                QString currency = QString::fromStdString(value_obj["currency"].get<std::string>());
+-                listing.insert("currency", currency);
+-                // Convert price to XMR equivalent for sorting
+-                double priceXmr = price;
+-                if (currency != "XMR") { 
+-                    double rate = rateProvider->getPrice("XMR", currency); // 1 XMR = ? currency
+-                    if(rate > 0.0) {
+-                        priceXmr = price / rate;
+-                    } else {
+-                        priceXmr = 0.0;
+-                    }
+-                }
+-                listing.insert("price_xmr", priceXmr);
+-                listing.insert("condition", QString::fromStdString(value_obj["condition"].get<std::string>()));
+-                if(value_obj.contains("location") && value_obj["location"].is_string()) {
+-                    listing.insert("location", QString::fromStdString(value_obj["location"].get<std::string>()));
+-                }
+-                listing.insert("date", QString::fromStdString(value_obj["date"].get<std::string>()));
+-                if(value_obj.contains("quantity_per_order") && value_obj["quantity_per_order"].is_number_integer()) {
+-                    listing.insert("quantity_per_order", value_obj["quantity_per_order"].get<int>());
+-                }
+-                if(value_obj.contains("payment_coins") && value_obj["payment_coins"].is_array()) {
+-                    const auto& payment_coins_array = value_obj["payment_coins"];
+-                    QStringList paymentCoinsList;
+-                    for (const auto& payment_coin : payment_coins_array) {
+-                        if(payment_coin.is_string()) {
+-                            paymentCoinsList << QString::fromStdString(payment_coin);
+-                        }
+-                    }
+-                    listing.insert("payment_coins", paymentCoinsList);
+-                }
+-                if(value_obj.contains("payment_options") && value_obj["payment_options"].is_array()) {
+-                    const auto& payment_options_array = value_obj["payment_options"];
+-                    QStringList paymentOptionsList;
+-                    for (const auto& payment_option : payment_options_array) {
+-                        if(payment_option.is_string()) {
+-                            paymentOptionsList << QString::fromStdString(payment_option);
+-                        }
+-                    }
+-                    listing.insert("payment_options", paymentOptionsList);
+-                }
+-                if(value_obj.contains("delivery_options") && value_obj["delivery_options"].is_array()) {
+-                    const auto& delivery_options_array = value_obj["delivery_options"];
+-                    QStringList deliveryOptionsList;
+-                    for (const auto& delivery_option : delivery_options_array) {
+-                        if(delivery_option.is_string()) {
+-                            deliveryOptionsList << QString::fromStdString(delivery_option);
+-                        }
+-                    }
+-                    listing.insert("delivery_options", deliveryOptionsList);
+-                }                
+-                if(value_obj.contains("shipping_options") && value_obj["shipping_options"].is_array()) {
+-                    const auto& shipping_options_array = value_obj["shipping_options"];
+-                    QStringList shippingOptionsList;
+-                    for (const auto& shipping_option : shipping_options_array) {
+-                        if(shipping_option.is_string()) {
+-                            shippingOptionsList << QString::fromStdString(shipping_option);
+-                        }
+-                    }
+-                    listing.insert("shipping_options", shippingOptionsList);
+-                }
+-                if(value_obj.contains("expiration_date") && value_obj["expiration_date"].is_string()) {
+-                    listing.insert("expiration_date", QString::fromStdString(value_obj["expiration_date"].get<std::string>()));
+-                }
+-                assert(value_obj["product"].is_object());
+-                const auto& product_obj = value_obj["product"];
+-                ////listing.insert("product_uuid", QString::fromStdString(product_obj["id"].get<std::string>()));
+-                listing.insert("product_name", QString::fromStdString(product_obj["name"].get<std::string>()));
+-                listing.insert("product_description", QString::fromStdString(product_obj["description"].get<std::string>()));
+-                // product category and subcategories
+-                std::string category = product_obj["category"].get<std::string>();//int product_category_id = get_category_id_by_name(product_category_name);
+-                product_categories.append(QString::fromStdString(category));
+-                if (product_obj.contains("subcategories") && product_obj["subcategories"].is_array()) {
+-                    const auto& subcategories_array = product_obj["subcategories"];
+-                    for (const auto& subcategory : subcategories_array) {
+-                        if (subcategory.is_string()) {
+-                            product_categories.append(QString::fromStdString(subcategory.get<std::string>()));
+-                        }
+-                    }
+-                }
+-                listing.insert("product_categories", product_categories);
+-                //listing.insert("", QString::fromStdString(product_obj[""].get<std::string>()));
+-                // product tags
+-                if (product_obj.contains("tags") && product_obj["tags"].is_array()) {
+-                    const auto& tagsArray = product_obj["tags"];
+-                    QStringList tagsList;
+-                    for (const auto& tag : tagsArray) {
+-                        if(tag.is_string()) {
+-                            tagsList << QString::fromStdString(tag.get<std::string>());
+-                        }
+-                    }
+-                    listing.insert("product_tags", tagsList);
+-                }
+-                // product images
+-                if (product_obj.contains("images") && product_obj["images"].is_array()) {
+-                    const auto& images_array = product_obj["images"];
+-                    for (const auto& image : images_array) {
+-                        if (image.contains("name") && image.contains("id")) {
+-                            const auto& image_name = image["name"].get<std::string>();
+-                            const auto& image_id = image["id"].get<int>();
+-                            QVariantMap image_map;
+-                            image_map.insert("name", QString::fromStdString(image_name));
+-                            image_map.insert("id", image_id);
+-                            product_images.append(image_map);
+-                        }
+-                    }
+-                    listing.insert("product_images", product_images);
+-                }
+-                // product thumbnail
+-                if (product_obj.contains("thumbnail") && product_obj["thumbnail"].is_string()) {
+-                    listing.insert("product_thumbnail", QString::fromStdString(product_obj["thumbnail"].get<std::string>()));
+-                }
+-                
+-                // Skip products with NSFW tags
+-                if(hideNsfw) {
+-                    if(hasNsfwTag(listing)) continue;
+-                }
+-                // Skip products with illicit categories/subcategories
+-                if (hideIllicit) {
+-                    if(isIllicitItem(listing)) continue;
+-                }
+-            }
+-            catalog.append(listing);
+-        }
+-    }
+-    
+-    sqlite3_finalize(stmt);
+-    
+-    return catalog;
+-}
+-//----------------------------------------------------------------
+-QVariantList neroshop::Backend::getListingsByCategory(int categoryId, bool hideNsfw, bool hideIllicit) {
+-    CurrencyExchangeRatesProvider *rateProvider = CurrencyExchangeRatesProvider::instance();
+-    // Transition from Sqlite to DHT:
+-    Client * client = Client::get_main_client();
+-    db::Sqlite3 * database = neroshop::get_database();
+-    if(!database) throw std::runtime_error("database is NULL");
+-    
+-    std::string command = "SELECT DISTINCT key FROM mappings WHERE search_term = ? AND content = 'listing';";
+-    sqlite3_stmt * stmt = nullptr;
+-    // Prepare (compile) statement
+-    if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+-        neroshop::log_error("sqlite3_prepare_v2: " + std::string(sqlite3_errmsg(database->get_handle())));
+-        return {};
+-    }
+-    //-------------------------------------------------------
+-    std::string category = get_category_name_by_id(categoryId);
+-    // Bind value to parameter arguments
+-    if(sqlite3_bind_text(stmt, 1, category.c_str(), category.length(), SQLITE_STATIC) != SQLITE_OK) {
+-        neroshop::log_error("sqlite3_bind_text: " + std::string(sqlite3_errmsg(database->get_handle())));
+-        sqlite3_finalize(stmt);
+-        return {};//database->execute("ROLLBACK;"); return {};
+-    }        
+-    //-------------------------------------------------------
+-    // Check whether the prepared statement returns no data (for example an UPDATE)
+-    if(sqlite3_column_count(stmt) == 0) {
+-        neroshop::log_error("No data found. Be sure to use an appropriate SELECT statement");
+-        return {};
+-    }
+-    
+-    QVariantList catalog;
+-    // Get all table values row by row
+-    while(sqlite3_step(stmt) == SQLITE_ROW) {
+-        QVariantMap listing; // Create an object for each row
+-        QVariantList product_images;
+-        QStringList product_categories;
+-
+-        for(int i = 0; i < sqlite3_column_count(stmt); i++) {
+-            std::string column_value = (sqlite3_column_text(stmt, i) == nullptr) ? "NULL" : reinterpret_cast<const char *>(sqlite3_column_text(stmt, i));//std::cout << column_value  << " (" << i << ")" << std::endl;
+-            if(column_value == "NULL") continue; // Skip invalid columns
+-            QString key = QString::fromStdString(column_value);
+-            
+-            // Get the value of the corresponding key from the DHT
+-            std::vector<uint8_t> response;
+-            client->get(key.toStdString(), response);
+-            // Skip empty and invalid responses
+-            if(response.empty()) continue;
+-            #if defined(NEROSHOP_USE_PROTOBUF)
+-            neroshop::DhtMessage resp_msg;
+-            if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
+-                continue; // Parsing error, skip to next iteration
+-            }
+-            if (resp_msg.has_error()) {
+-                log_trace("Received error (get): {}", resp_msg.error().DebugString());
+-                // Remove obsolete keys from our datastore
+-                std::vector<uint8_t> response2;
+-                client->remove(key.toStdString(), response2);
+-                neroshop::DhtMessage resp_msg2;
+-                if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
+-                    if(resp_msg2.has_response()) log_info("Removed key {}", key.toStdString());//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
+-                }
+-                continue; // Key is lost or missing from DHT, skip to next iteration
+-            } else if(resp_msg.has_response()) {
+-                log_trace("Received response (get): {}", resp_msg.response().DebugString());
+-            }
+-            
+-            const auto& payload = resp_msg.response().response();
+-            const auto& data_map = payload.data();
+-            if (data_map.find("value") != data_map.end()) {
+-                std::string value = data_map.at("value");
+-            #endif
+-                nlohmann::json value_obj = nlohmann::json::parse(value);
+-                assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
+-                std::string metadata = value_obj["metadata"].get<std::string>();
+-                if (metadata != "listing") { std::cerr << "Invalid metadata. \"listing\" expected, got \"" << metadata << "\" instead\n"; continue; }
+-                listing.insert("key", key);
+-                listing.insert("listing_uuid", QString::fromStdString(value_obj["id"].get<std::string>()));
+-                listing.insert("seller_id", QString::fromStdString(value_obj["seller_id"].get<std::string>()));
+-                listing.insert("quantity", value_obj["quantity"].get<int>());
+-                double price = value_obj["price"].get<double>();
+-                listing.insert("price", price);
+-                QString currency = QString::fromStdString(value_obj["currency"].get<std::string>());
+-                listing.insert("currency", currency);
+-                // Convert price to XMR equivalent for sorting
+-                double priceXmr = price;
+-                if (currency != "XMR") { 
+-                    double rate = rateProvider->getPrice("XMR", currency); // 1 XMR = ? currency
+-                    if(rate > 0.0) {
+-                        priceXmr = price / rate;
+-                    } else {
+-                        priceXmr = 0.0;
+-                    }
+-                }
+-                listing.insert("price_xmr", priceXmr);
+-                listing.insert("condition", QString::fromStdString(value_obj["condition"].get<std::string>()));
+-                if(value_obj.contains("location") && value_obj["location"].is_string()) {
+-                    listing.insert("location", QString::fromStdString(value_obj["location"].get<std::string>()));
+-                }
+-                listing.insert("date", QString::fromStdString(value_obj["date"].get<std::string>()));
+-                if(value_obj.contains("quantity_per_order") && value_obj["quantity_per_order"].is_number_integer()) {
+-                    listing.insert("quantity_per_order", value_obj["quantity_per_order"].get<int>());
+-                }
+-                if(value_obj.contains("payment_coins") && value_obj["payment_coins"].is_array()) {
+-                    const auto& payment_coins_array = value_obj["payment_coins"];
+-                    QStringList paymentCoinsList;
+-                    for (const auto& payment_coin : payment_coins_array) {
+-                        if(payment_coin.is_string()) {
+-                            paymentCoinsList << QString::fromStdString(payment_coin);
+-                        }
+-                    }
+-                    listing.insert("payment_coins", paymentCoinsList);
+-                }
+-                if(value_obj.contains("payment_options") && value_obj["payment_options"].is_array()) {
+-                    const auto& payment_options_array = value_obj["payment_options"];
+-                    QStringList paymentOptionsList;
+-                    for (const auto& payment_option : payment_options_array) {
+-                        if(payment_option.is_string()) {
+-                            paymentOptionsList << QString::fromStdString(payment_option);
+-                        }
+-                    }
+-                    listing.insert("payment_options", paymentOptionsList);
+-                }
+-                if(value_obj.contains("delivery_options") && value_obj["delivery_options"].is_array()) {
+-                    const auto& delivery_options_array = value_obj["delivery_options"];
+-                    QStringList deliveryOptionsList;
+-                    for (const auto& delivery_option : delivery_options_array) {
+-                        if(delivery_option.is_string()) {
+-                            deliveryOptionsList << QString::fromStdString(delivery_option);
+-                        }
+-                    }
+-                    listing.insert("delivery_options", deliveryOptionsList);
+-                }                
+-                if(value_obj.contains("shipping_options") && value_obj["shipping_options"].is_array()) {
+-                    const auto& shipping_options_array = value_obj["shipping_options"];
+-                    QStringList shippingOptionsList;
+-                    for (const auto& shipping_option : shipping_options_array) {
+-                        if(shipping_option.is_string()) {
+-                            shippingOptionsList << QString::fromStdString(shipping_option);
+-                        }
+-                    }
+-                    listing.insert("shipping_options", shippingOptionsList);
+-                }
+-                if(value_obj.contains("expiration_date") && value_obj["expiration_date"].is_string()) {
+-                    listing.insert("expiration_date", QString::fromStdString(value_obj["expiration_date"].get<std::string>()));
+-                }
+-                assert(value_obj["product"].is_object());
+-                const auto& product_obj = value_obj["product"];
+-                ////listing.insert("product_uuid", QString::fromStdString(product_obj["id"].get<std::string>()));
+-                listing.insert("product_name", QString::fromStdString(product_obj["name"].get<std::string>()));
+-                listing.insert("product_description", QString::fromStdString(product_obj["description"].get<std::string>()));
+-                // product category and subcategories
+-                std::string category = product_obj["category"].get<std::string>();
+-                product_categories.append(QString::fromStdString(category));
+-                if (product_obj.contains("subcategories") && product_obj["subcategories"].is_array()) {
+-                    const auto& subcategories_array = product_obj["subcategories"];
+-                    for (const auto& subcategory : subcategories_array) {
+-                        if (subcategory.is_string()) {
+-                            product_categories.append(QString::fromStdString(subcategory.get<std::string>()));
+-                        }
+-                    }
+-                }
+-                listing.insert("product_categories", product_categories);
+-                //listing.insert("", QString::fromStdString(product_obj[""].get<std::string>()));
+-                //listing.insert("code", QString::fromStdString(product_obj[""].get<std::string>()));
+-                // product tags
+-                if (product_obj.contains("tags") && product_obj["tags"].is_array()) {
+-                    const auto& tagsArray = product_obj["tags"];
+-                    QStringList tagsList;
+-                    for (const auto& tag : tagsArray) {
+-                        if(tag.is_string()) {
+-                            tagsList << QString::fromStdString(tag.get<std::string>());
+-                        }
+-                    }
+-                    listing.insert("product_tags", tagsList);
+-                }
+-                // product images
+-                if (product_obj.contains("images") && product_obj["images"].is_array()) {
+-                    const auto& images_array = product_obj["images"];
+-                    for (const auto& image : images_array) {
+-                        if (image.contains("name") && image.contains("id")) {
+-                            const auto& image_name = image["name"].get<std::string>();
+-                            const auto& image_id = image["id"].get<int>();//source,data, etc.
+-                            
+-                            QVariantMap image_map;
+-                            image_map.insert("name", QString::fromStdString(image_name));
+-                            image_map.insert("id", image_id);
+-                            product_images.append(image_map);
+-                        }
+-                    }
+-                    listing.insert("product_images", product_images);
+-                }
+-                
+-                // Skip products with NSFW tags
+-                if(hideNsfw) {
+-                    if(hasNsfwTag(listing)) continue;
+-                }
+-                // Skip products with illicit categories/subcategories
+-                if (hideIllicit) {
+-                    if(isIllicitItem(listing)) continue;
+-                }
+-            }
+-            catalog.append(listing);
+-        }
+-    }
+-    
+-    sqlite3_finalize(stmt);
+-
+-    return catalog;
+-}
+-//----------------------------------------------------------------
+-QVariantList neroshop::Backend::getListingsByMostRecent(int limit, bool hideNsfw, bool hideIllicit) {
+-    auto catalog = getListings(hideNsfw, hideIllicit);
+-    auto catalogSorted = sortBy(catalog, static_cast<int>(EnumWrapper::Sorting::SortByMostRecent));
+-    if (catalogSorted.size() > limit) {
+-        catalogSorted = catalogSorted.mid(0, limit);
+-    }
+-    return catalogSorted;
+-}
+-//----------------------------------------------------------------
+-QVariantList neroshop::Backend::sortBy(const QVariantList& catalog, int sorting) {
+-    // Make a copy of the catalog to work with
+-    QVariantList sortedCatalog = catalog;
+-    
+-    switch(sorting) {
+-        case static_cast<int>(EnumWrapper::Sorting::SortNone):
+-            // Code for sorting by none - do nothing
+-            break;
+-        case static_cast<int>(EnumWrapper::Sorting::SortByCategory):
+-            // Code for sorting by category - unavailable. Use getListingsByCategory() instead
+-            break;
+-        case static_cast<int>(EnumWrapper::Sorting::SortByMostRecent):
+-            // Perform the sorting operation on the catalog based on the "most recent" criteria
+-            std::sort(sortedCatalog.begin(), sortedCatalog.end(), [](const QVariant& a, const QVariant& b) {
+-                QVariantMap listingA = a.toMap();
+-                QVariantMap listingB = b.toMap();
+-                QString dateA = listingA["date"].toString();
+-                QString dateB = listingB["date"].toString();
+-                
+-                // Convert 'Z' to UTC+0 offset
+-                if (dateA.endsWith("Z")) {
+-                    dateA.replace(dateA.length() - 1, 1, "+00:00");
+-                }
+-                if (dateB.endsWith("Z")) {
+-                    dateB.replace(dateB.length() - 1, 1, "+00:00");
+-                }
+-                
+-                QDateTime dateTimeA = QDateTime::fromString(dateA, Qt::ISODateWithMs);
+-                QDateTime dateTimeB = QDateTime::fromString(dateB, Qt::ISODateWithMs);
+-
+-                return dateTimeA > dateTimeB;
+-            });
+-            break;
+-        case static_cast<int>(EnumWrapper::Sorting::SortByOldest):
+-            std::sort(sortedCatalog.begin(), sortedCatalog.end(), [](const QVariant& a, const QVariant& b) {
+-                QVariantMap listingA = a.toMap();
+-                QVariantMap listingB = b.toMap();
+-                QString dateA = listingA["date"].toString();
+-                QString dateB = listingB["date"].toString();
+-                
+-                // Convert 'Z' to UTC+0 offset
+-                if (dateA.endsWith("Z")) {
+-                    dateA.replace(dateA.length() - 1, 1, "+00:00");
+-                }
+-                if (dateB.endsWith("Z")) {
+-                    dateB.replace(dateB.length() - 1, 1, "+00:00");
+-                }
+-                
+-                QDateTime dateTimeA = QDateTime::fromString(dateA, Qt::ISODateWithMs);
+-                QDateTime dateTimeB = QDateTime::fromString(dateB, Qt::ISODateWithMs);
+-
+-                return dateTimeA < dateTimeB;
+-            });
+-            break;
+-        case static_cast<int>(EnumWrapper::Sorting::SortByAlphabeticalOrder):
+-            // Sort the catalog list by product name (alphabetically)
+-            std::sort(sortedCatalog.begin(), sortedCatalog.end(), [](const QVariant& listing1, const QVariant& listing2) {
+-                QString productName1 = listing1.toMap()["product_name"].toString();
+-                QString productName2 = listing2.toMap()["product_name"].toString();
+-                return QString::compare(productName1, productName2, Qt::CaseInsensitive) < 0;
+-            });
+-            break;
+-        case static_cast<int>(EnumWrapper::Sorting::SortByPriceLowest):
+-            // Perform the sorting operation on the catalog based on the "price lowest" criteria
+-            std::sort(sortedCatalog.begin(), sortedCatalog.end(), [](const QVariant& a, const QVariant& b) {
+-                QVariantMap listingA = a.toMap();
+-                QVariantMap listingB = b.toMap();
+-                return listingA["price_xmr"].toDouble() < listingB["price_xmr"].toDouble();
+-            });
+-            break;
+-        case static_cast<int>(EnumWrapper::Sorting::SortByPriceHighest):
+-            // Perform the sorting operation on the catalog based on the "price highest" criteria
+-            std::sort(sortedCatalog.begin(), sortedCatalog.end(), [](const QVariant& a, const QVariant& b) {
+-                QVariantMap listingA = a.toMap();
+-                QVariantMap listingB = b.toMap();
+-                return listingA["price_xmr"].toDouble() > listingB["price_xmr"].toDouble();
+-            });
+-            break;
+-        case static_cast<int>(EnumWrapper::Sorting::SortByAverageRating):
+-            // Code for sorting by average rating
+-            break;    
+-        case static_cast<int>(EnumWrapper::Sorting::SortByMostFavorited):
+-            // Code for sorting by most favorited
+-            break;
+-        case static_cast<int>(EnumWrapper::Sorting::SortByMostSales):
+-            // Code for sorting by most sales
+-            break;
+-        default:
+-            // Code for handling unknown sorting value - do nothing
+-            break;
+-    }
+-    
+-    return sortedCatalog;
+-}
+-
+ //----------------------------------------------------------------
+ //----------------------------------------------------------------
+ 
+diff --git a/src/gui/backend.hpp b/src/gui/backend.hpp
+index e9288e2..e70bb58 100644
+--- a/src/gui/backend.hpp
++++ b/src/gui/backend.hpp
+@@ -21,7 +21,6 @@ public:
+     ~Backend();
+ 
+     //Q_PROPERTY(int categoryProductCount READ getCategoryProductCount NOTIFY categoryProductCountChanged)
+-    //Q_PROPERTY(QVariantList searchResults READ getListingsBySearchTerm NOTIFY searchResultsChanged)
+ 
+     Q_INVOKABLE QString urlToLocalFile(const QUrl& url) const;
+     Q_INVOKABLE void copyTextToClipboard(const QString& text);
+@@ -66,13 +65,6 @@ public:
+     Q_INVOKABLE int loginWithMnemonic(WalletManager* wallet_manager, const QString& mnemonic, unsigned int restore_height, UserManager * user_manager);
+     Q_INVOKABLE int loginWithKeys(WalletManager* wallet_manager, UserManager * user_manager);
+     Q_INVOKABLE int loginWithHW(WalletManager* wallet_manager, UserManager * user_manager);
+-    
+-    Q_INVOKABLE QVariantList getListings(bool hideNsfw = false, bool hideIllicit = true); // Products listed by sellers
+-    Q_INVOKABLE QVariantList getListingsByCategory(int categoryId, bool hideNsfw = false, bool hideIllicit = true);
+-    Q_INVOKABLE QVariantList getListingsByMostRecent(int limit, bool hideNsfw = false, bool hideIllicit = true);
+-    Q_INVOKABLE QVariantList getListingsBySearchTerm(const QString& searchTerm, bool hideNsfw = false, bool hideIllicit = true); // count is the maximum number of search results (total). The search results (per page) can be between 10-100 or 50-100
+-
+-    Q_INVOKABLE QVariantList sortBy(const QVariantList& catalog, int sorting = 0);
+ 
+     Q_INVOKABLE bool saveAvatarImage(const QString& fileName, const QString& userAccountKey);
+         
+@@ -115,8 +107,8 @@ public:
+     
+     Q_INVOKABLE void createOrder(UserManager * user_manager, const QString& shipping_address);
+ 
+-    bool hasNsfwTag(const QVariantMap& listing);
+-    bool isIllicitItem(const QVariantMap& listing);
++    static bool hasNsfwTag(const QVariantMap& listing);
++    static bool isIllicitItem(const QVariantMap& listing);
+     
+     Q_INVOKABLE QString getPaymentCoinAsString(int paymentCoin);
+     Q_INVOKABLE QString getShippingOptionAsString(int shippingOption);
+diff --git a/src/gui/daemon_manager.cpp b/src/gui/daemon_manager.cpp
+index b4dc1b9..29e07ab 100644
+--- a/src/gui/daemon_manager.cpp
++++ b/src/gui/daemon_manager.cpp
+@@ -162,7 +162,7 @@ void neroshop::DaemonManager::onConnectionFailure() {
+ 
+ void neroshop::DaemonManager::disconnect() {
+     Client * client = Client::get_main_client();
+-    if(client->is_connected()) {
++    if(client->get_socket() != -1) { // also after the daemon dropped the connection
+         client->disconnect();
+         setDaemonConnected(false);
+         setDaemonRunning(false);
+diff --git a/src/gui/listings_model.cpp b/src/gui/listings_model.cpp
+new file mode 100644
+index 0000000..4f4b12c
+--- /dev/null
++++ b/src/gui/listings_model.cpp
+@@ -0,0 +1,504 @@
++#include "listings_model.hpp"
++
++#include "../core/database/database.hpp"
++#include "../core/market/category.hpp"
++#include "../core/tools/logger.hpp"
++#include "../neroshop_config.hpp"
++#include "backend.hpp"
++#include "currency_rate_provider.hpp"
++
++#include <QCoreApplication>
++#include <QDateTime>
++#include <QTimer>
++
++#include <nlohmann/json.hpp>
++
++#include <algorithm>
++
++namespace neroshop {
++
++//-----------------------------------------------------------------------------
++
++static bool parseListing(const QString& key, const QByteArray& json, QVariantMap& listing) {
++    CurrencyExchangeRatesProvider *rateProvider = CurrencyExchangeRatesProvider::instance();
++    QVariantList product_images;
++    QStringList product_categories;
++    const std::string value = json.toStdString();
++    try {
++        nlohmann::json value_obj = nlohmann::json::parse(value);
++        std::string metadata = value_obj["metadata"].get<std::string>();
++        if (metadata != "listing") { std::cerr << "Invalid metadata. \"listing\" expected, got \"" << metadata << "\" instead\n"; return false; }
++        listing.insert("key", key);
++        listing.insert("listing_uuid", QString::fromStdString(value_obj["id"].get<std::string>()));
++        listing.insert("seller_id", QString::fromStdString(value_obj["seller_id"].get<std::string>()));
++        listing.insert("quantity", value_obj["quantity"].get<int>());
++        double price = value_obj["price"].get<double>();
++        listing.insert("price", price);
++        QString currency = QString::fromStdString(value_obj["currency"].get<std::string>());
++        listing.insert("currency", currency);
++        // Convert price to XMR equivalent for sorting
++        double priceXmr = price;
++        if (currency != "XMR") { 
++            double rate = rateProvider->getPrice("XMR", currency); // 1 XMR = ? currency
++            if(rate > 0.0) {
++                priceXmr = price / rate;
++            } else {
++                priceXmr = 0.0;
++            }
++        }
++        listing.insert("price_xmr", priceXmr);
++        listing.insert("condition", QString::fromStdString(value_obj["condition"].get<std::string>()));
++        if(value_obj.contains("location") && value_obj["location"].is_string()) {
++            listing.insert("location", QString::fromStdString(value_obj["location"].get<std::string>()));
++        }
++        listing.insert("date", QString::fromStdString(value_obj["date"].get<std::string>()));
++        if(value_obj.contains("quantity_per_order") && value_obj["quantity_per_order"].is_number_integer()) {
++            listing.insert("quantity_per_order", value_obj["quantity_per_order"].get<int>());
++        }
++        if(value_obj.contains("payment_coins") && value_obj["payment_coins"].is_array()) {
++            const auto& payment_coins_array = value_obj["payment_coins"];
++            QStringList paymentCoinsList;
++            for (const auto& payment_coin : payment_coins_array) {
++                if(payment_coin.is_string()) {
++                    paymentCoinsList << QString::fromStdString(payment_coin);
++                }
++            }
++            listing.insert("payment_coins", paymentCoinsList);
++        }
++        if(value_obj.contains("payment_options") && value_obj["payment_options"].is_array()) {
++            const auto& payment_options_array = value_obj["payment_options"];
++            QStringList paymentOptionsList;
++            for (const auto& payment_option : payment_options_array) {
++                if(payment_option.is_string()) {
++                    paymentOptionsList << QString::fromStdString(payment_option);
++                }
++            }
++            listing.insert("payment_options", paymentOptionsList);
++        }
++        if(value_obj.contains("delivery_options") && value_obj["delivery_options"].is_array()) {
++            const auto& delivery_options_array = value_obj["delivery_options"];
++            QStringList deliveryOptionsList;
++            for (const auto& delivery_option : delivery_options_array) {
++                if(delivery_option.is_string()) {
++                    deliveryOptionsList << QString::fromStdString(delivery_option);
++                }
++            }
++            listing.insert("delivery_options", deliveryOptionsList);
++        }                
++        if(value_obj.contains("shipping_options") && value_obj["shipping_options"].is_array()) {
++            const auto& shipping_options_array = value_obj["shipping_options"];
++            QStringList shippingOptionsList;
++            for (const auto& shipping_option : shipping_options_array) {
++                if(shipping_option.is_string()) {
++                    shippingOptionsList << QString::fromStdString(shipping_option);
++                }
++            }
++            listing.insert("shipping_options", shippingOptionsList);
++        }
++        if(value_obj.contains("expiration_date") && value_obj["expiration_date"].is_string()) {
++            listing.insert("expiration_date", QString::fromStdString(value_obj["expiration_date"].get<std::string>()));
++        }
++        auto& product_obj = value_obj["product"];
++        ////listing.insert("product_uuid", QString::fromStdString(product_obj["id"].get<std::string>()));
++        listing.insert("product_name", QString::fromStdString(product_obj["name"].get<std::string>()));
++        listing.insert("product_description", QString::fromStdString(product_obj["description"].get<std::string>()));
++        // product category and subcategories
++        std::string category = product_obj["category"].get<std::string>();//int product_category_id = get_category_id_by_name(product_category_name);
++        product_categories.append(QString::fromStdString(category));
++        if (product_obj.contains("subcategories") && product_obj["subcategories"].is_array()) {
++            const auto& subcategories_array = product_obj["subcategories"];
++            for (const auto& subcategory : subcategories_array) {
++                if (subcategory.is_string()) {
++                    product_categories.append(QString::fromStdString(subcategory.get<std::string>()));
++                }
++            }
++        }
++        listing.insert("product_categories", product_categories);
++        //listing.insert("", QString::fromStdString(product_obj[""].get<std::string>()));
++        // product tags
++        if (product_obj.contains("tags") && product_obj["tags"].is_array()) {
++            const auto& tagsArray = product_obj["tags"];
++            QStringList tagsList;
++            for (const auto& tag : tagsArray) {
++                if(tag.is_string()) {
++                    tagsList << QString::fromStdString(tag.get<std::string>());
++                }
++            }
++            listing.insert("product_tags", tagsList);
++        }
++        // product images
++        if (product_obj.contains("images") && product_obj["images"].is_array()) {
++            const auto& images_array = product_obj["images"];
++            for (const auto& image : images_array) {
++                if (image.contains("name") && image.contains("id")) {
++                    const auto& image_name = image["name"].get<std::string>();
++                    const auto& image_id = image["id"].get<int>();
++                    QVariantMap image_map;
++                    image_map.insert("name", QString::fromStdString(image_name));
++                    image_map.insert("id", image_id);
++                    product_images.append(image_map);
++                }
++            }
++            listing.insert("product_images", product_images);
++        }
++        // product thumbnail
++        if (product_obj.contains("thumbnail") && product_obj["thumbnail"].is_string()) {
++            listing.insert("product_thumbnail", QString::fromStdString(product_obj["thumbnail"].get<std::string>()));
++        }
++    } catch (const nlohmann::json::exception& e) {
++        log_error("Invalid listing {}: {}", key.toStdString(), std::string(e.what()));
++        return false;
++    }
++    return true;
++}
++
++//-----------------------------------------------------------------------------
++
++static bool parseRating(const QString& key, const QByteArray& json, QVariantMap& rating) {
++    try {
++        nlohmann::json value_obj = nlohmann::json::parse(json.toStdString());
++        if (value_obj["metadata"].get<std::string>() != "product_rating") return false;
++        rating.insert("key", key);
++        rating.insert("rater_id", QString::fromStdString(value_obj["rater_id"].get<std::string>()));
++        rating.insert("comments", QString::fromStdString(value_obj["comments"].get<std::string>()));
++        rating.insert("signature", QString::fromStdString(value_obj["signature"].get<std::string>()));
++        rating.insert("stars", value_obj["stars"].get<int>());
++        if (value_obj.contains("expiration_date") && value_obj["expiration_date"].is_string()) {
++            rating.insert("expiration_date", QString::fromStdString(value_obj["expiration_date"].get<std::string>()));
++        }
++    } catch (const nlohmann::json::exception& e) {
++        log_error("Invalid rating {}: {}", key.toStdString(), std::string(e.what()));
++        return false;
++    }
++    return true;
++}
++
++//-----------------------------------------------------------------------------
++
++static QStringList selectKeys(const std::string& command, const QList<QByteArray>& args) {
++    db::Sqlite3 * database = get_database();
++    if(!database) throw std::runtime_error("database is NULL");
++    sqlite3_stmt * stmt = nullptr;
++    // Prepare (compile) statement
++    if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
++        log_error("sqlite3_prepare_v2: " + std::string(sqlite3_errmsg(database->get_handle())));
++        return {};
++    }
++    // Bind value to parameter arguments
++    for(int i = 0; i < args.size(); i++) {
++        if(sqlite3_bind_text(stmt, i + 1, args[i].constData(), args[i].length(), SQLITE_STATIC) != SQLITE_OK) {
++            log_error("sqlite3_bind_text: " + std::string(sqlite3_errmsg(database->get_handle())));
++            sqlite3_finalize(stmt);
++            return {};
++        }
++    }
++    // Get all table values row by row
++    QStringList keys;
++    while(sqlite3_step(stmt) == SQLITE_ROW) {
++        const auto * key = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
++        if(key != nullptr) keys << QString::fromUtf8(key);
++    }
++    sqlite3_finalize(stmt);
++    return keys;
++}
++
++//-----------------------------------------------------------------------------
++
++ListingsLoader::ListingsLoader(QObject * parent) : QObject(parent), loader(
++    [this](const std::string& key, const std::string& value, ValueLoader::Result result) {
++        // Called in a background thread, so Qt delivers this to the models later, in the GUI thread
++        emit loaded(QString::fromStdString(key), QByteArray::fromStdString(value), result == ValueLoader::Result::NotFound);
++    }, NEROSHOP_IPC_DEFAULT_PORT) {}
++
++//-----------------------------------------------------------------------------
++
++ListingsLoader * ListingsLoader::instance() {
++    static ListingsLoader * loader = new ListingsLoader(QCoreApplication::instance()); // Deleted together with the application
++    return loader;
++}
++
++//-----------------------------------------------------------------------------
++
++QByteArray ListingsLoader::load(const QString& key) {
++    return QByteArray::fromStdString(loader.load(key.toStdString()));
++}
++
++//-----------------------------------------------------------------------------
++
++void ListingsLoader::cancel(const QString& key) {
++    loader.cancel(key.toStdString());
++}
++
++//-----------------------------------------------------------------------------
++
++ListingsModel::ListingsModel(QObject * parent) : QAbstractListModel(parent) {
++    // Several properties may change at once, so wait until all of them have their new value
++    auto * timer = new QTimer(this);
++    timer->setSingleShot(true);
++    timer->setInterval(0);
++    connect(timer, &QTimer::timeout, this, &ListingsModel::reload);
++    connect(this, &ListingsModel::activeChanged, this, &ListingsModel::queryChanged);
++    connect(this, &ListingsModel::queryChanged, timer, [this, timer] { if(complete) timer->start(); });
++    connect(this, &ListingsModel::sortingChanged, this, &ListingsModel::sort);
++    connect(ListingsLoader::instance(), &ListingsLoader::loaded, this, &ListingsModel::onLoaded);
++}
++
++//-----------------------------------------------------------------------------
++
++ListingsModel::~ListingsModel() {
++    cancelAll();
++}
++
++//-----------------------------------------------------------------------------
++
++void ListingsModel::componentComplete() {
++    complete = true;
++    reload();
++}
++
++//-----------------------------------------------------------------------------
++
++int ListingsModel::rowCount(const QModelIndex& parent) const {
++    return parent.isValid() ? 0 : visibleCount;
++}
++
++//-----------------------------------------------------------------------------
++
++int ListingsModel::getCount() const {
++    return visibleCount;
++}
++
++//-----------------------------------------------------------------------------
++
++QHash<int, QByteArray> ListingsModel::roleNames() const {
++    return { { ModelDataRole, "modelData" }, { RatingsRole, "ratings" } };
++}
++
++//-----------------------------------------------------------------------------
++
++QVariant ListingsModel::data(const QModelIndex& index, int role) const {
++    if(!index.isValid() || index.row() >= visibleCount) return {};
++    const Row& row = rows[index.row()];
++    if(role == ModelDataRole) return row.listing;
++    if(role == RatingsRole) {
++        if(!row.ratingsRequested) { // Only for listings that are on the screen
++            const QString key = row.key;
++            auto * model = const_cast<ListingsModel *>(this);
++            QTimer::singleShot(0, model, [model, key] { model->requestRatings(model->findRow(key)); });
++        }
++        return QVariant(row.ratings.values());
++    }
++    return {};
++}
++
++//-----------------------------------------------------------------------------
++
++QVariantMap ListingsModel::get(int row) const {
++    return (row >= 0 && row < visibleCount) ? rows[row].listing : QVariantMap();
++}
++
++//-----------------------------------------------------------------------------
++
++QStringList ListingsModel::findKeys() const {
++    if(!active) return {};
++    if(categoryId >= 0) {
++        return selectKeys("SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'listing';",
++            { QByteArray::fromStdString(get_category_name_by_id(categoryId)) });
++    }
++    if(!searchTerm.isEmpty()) {
++        // Wrap searchTerm in double quotes for exact matching tokens with colon
++        return selectKeys("SELECT DISTINCT key FROM mappings WHERE (search_term MATCH ?1 OR search_term MATCH ?1 || '*') AND (content = 'listing') LIMIT "
++            + std::to_string(NEROSHOP_MAX_SEARCH_RESULTS) + ";", { "\"" + searchTerm.toUtf8().replace('"', "\"\"") + "\"" });
++    }
++    return selectKeys("SELECT DISTINCT key FROM mappings WHERE content = 'listing';", {});
++}
++
++//-----------------------------------------------------------------------------
++
++QStringList ListingsModel::findRatingKeys(const QString& listingUuid) {
++    return selectKeys("SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'product_rating'", { listingUuid.toUtf8() });
++}
++
++//-----------------------------------------------------------------------------
++
++void ListingsModel::cancelAll() {
++    auto * loader = ListingsLoader::instance();
++    for(auto it = positions.constBegin(); it != positions.constEnd(); ++it) loader->cancel(it.key());
++    for(auto it = ratingListings.constBegin(); it != ratingListings.constEnd(); ++it) loader->cancel(it.key());
++    positions.clear();
++    ratingListings.clear();
++}
++
++//-----------------------------------------------------------------------------
++
++void ListingsModel::reload() {
++    const QStringList keys = findKeys();
++    QHash<QString, int> newPositions;
++    for(const QString& key : keys) newPositions.insert(key, newPositions.size());
++
++    beginResetModel();
++    rows.clear();
++    visibleCount = 0;
++    endResetModel();
++    emit countChanged();
++
++    // Request the new keys before the old ones are cancelled, so that those in both lists keep their place
++    QVector<QByteArray> known;
++    for(const QString& key : keys) known << ListingsLoader::instance()->load(key);
++    cancelAll();
++    positions = newPositions;
++    for(int i = 0; i < keys.size(); i++) {
++        if(!known[i].isEmpty()) setListing(keys[i], known[i]);
++    }
++}
++
++//-----------------------------------------------------------------------------
++
++void ListingsModel::onLoaded(const QString& key, const QByteArray& value, bool lost) {
++    if(positions.contains(key)) {
++        if(!value.isEmpty()) {
++            setListing(key, value);
++        } else if(lost) {
++            removeRow(findRow(key));
++        }
++    } else if(!value.isEmpty() && ratingListings.contains(key)) {
++        setRating(key, value);
++    }
++}
++
++//-----------------------------------------------------------------------------
++
++void ListingsModel::setListing(const QString& key, const QByteArray& value) {
++    Row row;
++    row.key = key;
++    row.position = positions.value(key);
++    if(!parseListing(key, value, row.listing)) return;
++    row.date = QDateTime::fromString(row.listing["date"].toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
++
++    const int old = findRow(key);
++    if(old >= 0) {
++        if(rows[old].listing == row.listing) return; // Nothing new
++        row.ratingKeys = rows[old].ratingKeys;
++        row.ratings = rows[old].ratings;
++        row.ratingsRequested = rows[old].ratingsRequested;
++        removeRow(old);
++    }
++    // Skip products with NSFW tags
++    if(hideNsfw && Backend::hasNsfwTag(row.listing)) return;
++    // Skip products with illicit categories/subcategories
++    if(hideIllicit && Backend::isIllicitItem(row.listing)) return;
++    insertRow(row);
++}
++
++//-----------------------------------------------------------------------------
++
++void ListingsModel::requestRatings(int row) {
++    if(row < 0 || rows[row].ratingsRequested) return;
++    rows[row].ratingsRequested = true;
++    rows[row].ratingKeys = findRatingKeys(rows[row].listing["listing_uuid"].toString());
++    const QStringList keys = rows[row].ratingKeys;
++    for(const QString& key : keys) {
++        if(ratingListings.contains(key)) continue;
++        ratingListings.insert(key, rows[row].key);
++        const QByteArray value = ListingsLoader::instance()->load(key);
++        if(!value.isEmpty()) setRating(key, value);
++    }
++}
++
++//-----------------------------------------------------------------------------
++
++void ListingsModel::setRating(const QString& key, const QByteArray& value) {
++    const int row = findRow(ratingListings.value(key));
++    QVariantMap rating;
++    if(row < 0 || !parseRating(key, value, rating) || rows[row].ratings.value(key) == rating) return;
++    rows[row].ratings.insert(key, rating);
++    if(row < visibleCount) emit dataChanged(index(row), index(row), { RatingsRole });
++}
++
++//-----------------------------------------------------------------------------
++
++int ListingsModel::findRow(const QString& key) const {
++    for(int i = 0; i < rows.size(); i++) {
++        if(rows[i].key == key) return i;
++    }
++    return -1;
++}
++
++//-----------------------------------------------------------------------------
++
++void ListingsModel::insertRow(Row row) {
++    const int i = std::upper_bound(rows.begin(), rows.end(), row, [this](const Row& a, const Row& b) { return isBefore(a, b); }) - rows.begin();
++    if(limit >= 0 && i >= limit) { // Not shown
++        rows.insert(i, row);
++        return;
++    }
++    if(visibleCount == limit) { // The last one has to go
++        beginRemoveRows(QModelIndex(), limit - 1, limit - 1);
++        visibleCount--;
++        endRemoveRows();
++    }
++    beginInsertRows(QModelIndex(), i, i);
++    rows.insert(i, row);
++    visibleCount++;
++    endInsertRows();
++    emit countChanged();
++}
++
++//-----------------------------------------------------------------------------
++
++void ListingsModel::removeRow(int row) {
++    if(row < 0) return;
++    if(row >= visibleCount) {
++        rows.remove(row);
++        return;
++    }
++    beginRemoveRows(QModelIndex(), row, row);
++    rows.remove(row);
++    visibleCount--;
++    endRemoveRows();
++    if(visibleCount < rows.size()) { // There is room for the next one
++        beginInsertRows(QModelIndex(), visibleCount, visibleCount);
++        visibleCount++;
++        endInsertRows();
++    }
++    emit countChanged();
++}
++
++//-----------------------------------------------------------------------------
++
++void ListingsModel::sort() {
++    beginResetModel();
++    std::sort(rows.begin(), rows.end(), [this](const Row& a, const Row& b) { return isBefore(a, b); });
++    endResetModel();
++}
++
++//-----------------------------------------------------------------------------
++
++bool ListingsModel::isBefore(const Row& a, const Row& b) const {
++    switch(static_cast<EnumWrapper::Sorting>(sorting)) {
++        case EnumWrapper::Sorting::SortByMostRecent:
++            if(a.date != b.date) return a.date > b.date;
++            break;
++        case EnumWrapper::Sorting::SortByOldest:
++            if(a.date != b.date) return a.date < b.date;
++            break;
++        case EnumWrapper::Sorting::SortByAlphabeticalOrder: {
++            const int order = QString::compare(a.listing["product_name"].toString(), b.listing["product_name"].toString(), Qt::CaseInsensitive);
++            if(order != 0) return order < 0;
++            break;
++        }
++        case EnumWrapper::Sorting::SortByPriceLowest:
++            if(a.listing["price_xmr"] != b.listing["price_xmr"]) return a.listing["price_xmr"].toDouble() < b.listing["price_xmr"].toDouble();
++            break;
++        case EnumWrapper::Sorting::SortByPriceHighest:
++            if(a.listing["price_xmr"] != b.listing["price_xmr"]) return a.listing["price_xmr"].toDouble() > b.listing["price_xmr"].toDouble();
++            break;
++        default:
++            break;
++    }
++    return a.position < b.position; // Otherwise keep the order of the search result
++}
++
++//-----------------------------------------------------------------------------
++
++}
+diff --git a/src/gui/listings_model.hpp b/src/gui/listings_model.hpp
+new file mode 100644
+index 0000000..2d11c7e
+--- /dev/null
++++ b/src/gui/listings_model.hpp
+@@ -0,0 +1,115 @@
++#pragma once
++
++#ifndef LISTINGS_MODEL_HPP_NEROSHOP
++#define LISTINGS_MODEL_HPP_NEROSHOP
++
++#include <QAbstractListModel>
++#include <QByteArray>
++#include <QHash>
++#include <QQmlParserStatus>
++#include <QString>
++#include <QStringList>
++#include <QVariantList>
++#include <QVariantMap>
++#include <QVector>
++
++#include "enum_wrapper.hpp"
++#include "value_loader.hpp"
++
++namespace neroshop {
++
++// Loads values from the daemon without blocking the GUI. Shared by all models
++class ListingsLoader : public QObject {
++    Q_OBJECT
++public:
++    static ListingsLoader * instance();
++    QByteArray load(const QString& key); // Returns the last known value. loaded() follows in any case
++    void cancel(const QString& key);
++
++signals:
++    void loaded(const QString& key, const QByteArray& value, bool lost); // value is empty if there is none
++
++private:
++    explicit ListingsLoader(QObject * parent);
++
++    ValueLoader loader;
++};
++
++// A list of listings that fills up while they are being loaded. The delegates get each listing as "modelData"
++// and its product ratings as "ratings"
++class ListingsModel : public QAbstractListModel, public QQmlParserStatus {
++    Q_OBJECT
++    Q_INTERFACES(QQmlParserStatus)
++    Q_PROPERTY(bool active MEMBER active NOTIFY activeChanged) // Set to false to keep the list empty
++    Q_PROPERTY(QString searchTerm MEMBER searchTerm NOTIFY queryChanged) // All listings if empty
++    Q_PROPERTY(int categoryId MEMBER categoryId NOTIFY queryChanged) // -1 for all categories
++    Q_PROPERTY(bool hideNsfw MEMBER hideNsfw NOTIFY queryChanged)
++    Q_PROPERTY(bool hideIllicit MEMBER hideIllicit NOTIFY queryChanged)
++    Q_PROPERTY(int limit MEMBER limit NOTIFY queryChanged) // Shows only the first ones. -1 for no limit
++    Q_PROPERTY(int sorting MEMBER sorting NOTIFY sortingChanged)
++    Q_PROPERTY(int count READ getCount NOTIFY countChanged)
++public:
++    enum Roles { ModelDataRole = Qt::UserRole + 1, RatingsRole };
++
++    explicit ListingsModel(QObject * parent = nullptr);
++    ~ListingsModel();
++
++    int rowCount(const QModelIndex& parent = QModelIndex()) const override;
++    QVariant data(const QModelIndex& index, int role) const override;
++    QHash<int, QByteArray> roleNames() const override;
++
++    void classBegin() override {}
++    void componentComplete() override;
++
++    int getCount() const;
++    Q_INVOKABLE QVariantMap get(int row) const;
++
++signals:
++    void activeChanged(); // Not queryChanged(), so that it can be bound to the search term
++    void queryChanged();
++    void sortingChanged();
++    void countChanged();
++
++private:
++    struct Row {
++        QString key;
++        QVariantMap listing;
++        qint64 date = 0; // For sorting
++        int position = 0; // Position of the key in the search result
++        QStringList ratingKeys;
++        QVariantMap ratings; // By key
++        bool ratingsRequested = false;
++    };
++
++    void reload(); // Forgets the old results
++    void cancelAll();
++    void sort();
++    bool isBefore(const Row& a, const Row& b) const;
++    QStringList findKeys() const;
++    static QStringList findRatingKeys(const QString& listingUuid);
++    void onLoaded(const QString& key, const QByteArray& value, bool lost);
++    void setListing(const QString& key, const QByteArray& value);
++    void setRating(const QString& key, const QByteArray& value);
++    void requestRatings(int row);
++    void insertRow(Row row);
++    void removeRow(int row);
++    int findRow(const QString& key) const;
++
++    bool active = true;
++    QString searchTerm;
++    int categoryId = -1;
++    bool hideNsfw = false;
++    bool hideIllicit = true;
++    int limit = -1;
++    int sorting = static_cast<int>(EnumWrapper::Sorting::SortNone);
++
++    bool complete = false;
++    QVector<Row> rows; // Sorted. May contain more than the limit
++    int visibleCount = 0;
++    QHash<QString, int> positions; // The keys of all listings in the search result
++    QHash<QString, QString> ratingListings; // Rating key -> listing key
++};
++
++}
++
++#endif
+diff --git a/src/gui/main.cpp b/src/gui/main.cpp
+index 7610237..2d41478 100644
+--- a/src/gui/main.cpp
++++ b/src/gui/main.cpp
+@@ -12,6 +12,7 @@
+ 
+ #include "currency_rate_provider.hpp"
+ #include "backend.hpp"
++#include "listings_model.hpp"
+ #include "daemon_manager.hpp"
+ #include "proxy_manager.hpp"
+ #include "wallet_manager.hpp"
+@@ -175,6 +176,7 @@ int main(int argc, char *argv[])
+     // TableModel
+     ////qmlRegisterType<TableModel>("neroshop.TableModel", 1, 0, "TableModel"); // Usage: import neroshop.TableModel  ...  TableModel { id: tableModel }
+     // Register enums
++    qmlRegisterType<ListingsModel>("neroshop.ListingsModel", 1, 0, "ListingsModel");
+     qmlRegisterUncreatableType<EnumWrapper>("neroshop.Enums", 1, 0, "Enum", "Enums cannot be created.");//neroshop::EnumWrapper::registerEnums(&engine);
+ 
+     engine.addImageProvider(WALLET_QR_PROVIDER, new WalletQrProvider(WALLET_QR_PROVIDER));
+diff --git a/src/gui/user_manager.cpp b/src/gui/user_manager.cpp
+index ddde6f3..9d0c791 100644
+--- a/src/gui/user_manager.cpp
++++ b/src/gui/user_manager.cpp
+@@ -608,6 +608,7 @@ QVariantList neroshop::UserManager::getInventory(int sorting) const {
+                     inventory_object.insert("product_thumbnail", QString::fromStdString(product_obj["thumbnail"].get<std::string>()));
+                 }
+             }
++            if(inventory_object.isEmpty()) continue; // the answer had no value
+             inventory_array.append(inventory_object);
+         }
+     }
+@@ -787,6 +788,7 @@ QVariantList neroshop::UserManager::getMessages() const {
+                 auto verified = _user->get_wallet()->get_monero_wallet()->verify_message(message_decrypted.first, message_decrypted.second, signature).m_is_good;
+                 message_object.insert("verified", verified);
+             }
++            if(message_object.isEmpty()) continue; // the answer had no value
+             messages_array.append(message_object);
+         }
+     }
+diff --git a/src/gui/value_loader.cpp b/src/gui/value_loader.cpp
+new file mode 100644
+index 0000000..87fa989
+--- /dev/null
++++ b/src/gui/value_loader.cpp
+@@ -0,0 +1,168 @@
++#include "value_loader.hpp"
++
++#include "../core/protocol/transport/client.hpp"
++#include "../core/protocol/rpc/protobuf.hpp"
++#include "../core/tools/logger.hpp"
++
++#include <algorithm>
++#include <memory>
++
++namespace {
++constexpr int LOADER_THREADS = 6; // The first one never waits for other nodes
++constexpr int LOADER_TIMEOUT = 60000; // In milliseconds. The daemon needs this long if it has to ask many nodes that are offline
++constexpr size_t LOADER_MAX_VALUES = 5000;
++constexpr std::chrono::minutes LOADER_REFRESH_INTERVAL{5}; // Values from other nodes are requested again after this time
++}
++
++namespace neroshop {
++
++//-----------------------------------------------------------------------------
++
++ValueLoader::ValueLoader(Callback callback, uint16_t port) : callback(std::move(callback)), port(port) {
++    for (int i = 0; i < LOADER_THREADS; ++i) {
++        threads.emplace_back([this, i] { run(i == 0); });
++    }
++}
++
++//-----------------------------------------------------------------------------
++
++ValueLoader::~ValueLoader() {
++    {
++        std::scoped_lock lock(mutex);
++        stopped = true;
++        for (auto * client : clients) client->shutdown(); // Ends their requests
++    }
++    cv.notify_all();
++    for (auto& thread : threads) thread.join();
++}
++
++//-----------------------------------------------------------------------------
++
++std::string ValueLoader::load(const std::string& key) {
++    std::scoped_lock lock(mutex);
++    ++wanted[key];
++    if (pending.insert(key).second) {
++        local_queue.push_back(key);
++        cv.notify_all();
++    }
++    auto it = values.find(key);
++    return (it != values.end()) ? it->second.text : "";
++}
++
++//-----------------------------------------------------------------------------
++
++void ValueLoader::cancel(const std::string& key) {
++    std::scoped_lock lock(mutex);
++    auto it = wanted.find(key);
++    if (it != wanted.end() && --it->second <= 0) wanted.erase(it); // run() skips it
++}
++
++//-----------------------------------------------------------------------------
++
++void ValueLoader::run(bool is_first) {
++    std::unique_ptr<Client> client;
++
++    std::unique_lock<std::mutex> lock(mutex);
++    while (true) {
++        // Until the daemon is up only the first thread tries to connect
++        cv.wait(lock, [&] {
++            return stopped || ((is_first || connected) && (!local_queue.empty() || (!is_first && !network_queue.empty())));
++        });
++        if (stopped) break;
++
++        const bool local = !local_queue.empty();
++        auto& queue = local ? local_queue : network_queue;
++        const std::string key = queue.front();
++        queue.pop_front();
++        if (wanted.count(key) == 0) { // Cancelled
++            pending.erase(key);
++            continue;
++        }
++
++        std::string value;
++        Result result = Result::NoReply;
++        lock.unlock();
++        const bool sent = request(client, key, local, value, result);
++        lock.lock();
++        if (stopped) break;
++
++        connected = sent;
++        if (!sent) { // The daemon is not running yet, so try again later
++            local_queue.push_front(key);
++            cv.wait_for(lock, std::chrono::seconds(1), [&] { return stopped; });
++            continue;
++        }
++        cv.notify_all();
++
++        auto it = values.find(key);
++        if (local && result != Result::Found) {
++            // If our own node had it before, it was probably removed
++            if (it == values.end() || it->second.local || std::chrono::steady_clock::now() - it->second.time > LOADER_REFRESH_INTERVAL) {
++                network_queue.push_back(key);
++                continue;
++            }
++            value = it->second.text; // From another node, but still new
++            result = Result::Found;
++        } else if (result == Result::Found) {
++            if (values.size() >= LOADER_MAX_VALUES) values.clear();
++            values[key] = Value{ value, std::chrono::steady_clock::now(), local };
++        } else if (result == Result::NotFound) {
++            values.erase(key);
++        }
++        pending.erase(key);
++
++        lock.unlock();
++        callback(key, value, result);
++        lock.lock();
++    }
++
++    if (client) clients.erase(client.get()); // Still locked, so the destructor can't use it anymore
++}
++
++//-----------------------------------------------------------------------------
++
++// Returns false if there is no connection to the daemon
++bool ValueLoader::request(std::unique_ptr<Client>& client, const std::string& key, bool local, std::string& value, Result& result) {
++    if (!client) {
++        auto new_client = std::make_unique<Client>();
++        if (!new_client->connect(port, "127.0.0.1")) return false;
++        std::scoped_lock lock(mutex);
++        if (stopped) return false;
++        client = std::move(new_client);
++        clients.insert(client.get());
++    }
++
++    std::vector<uint8_t> response;
++    if (local) {
++        client->get_local(key, response);
++    } else {
++        client->get(key, response, LOADER_TIMEOUT);
++    }
++
++    #if defined(NEROSHOP_USE_PROTOBUF)
++    neroshop::DhtMessage resp_msg;
++    if (!response.empty() && resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
++        if (resp_msg.has_error()) {
++            result = Result::NotFound; // The seller may just be offline, so the key is not removed
++        } else {
++            const auto& data_map = resp_msg.response().response().data();
++            auto it = data_map.find("value");
++            if (it != data_map.end()) {
++                value = it->second;
++                result = Result::Found;
++            }
++        }
++    }
++    #endif
++
++    if (response.empty()) { // A late answer must not end up at the next request, so use a new connection for that
++        std::scoped_lock lock(mutex);
++        clients.erase(client.get());
++        client.reset();
++    }
++    return true;
++}
++
++//-----------------------------------------------------------------------------
++
++}
+diff --git a/src/gui/value_loader.hpp b/src/gui/value_loader.hpp
+new file mode 100644
+index 0000000..9d9287b
+--- /dev/null
++++ b/src/gui/value_loader.hpp
+@@ -0,0 +1,66 @@
++#pragma once
++
++#ifndef VALUE_LOADER_HPP_NEROSHOP
++#define VALUE_LOADER_HPP_NEROSHOP
++
++#include <chrono>
++#include <condition_variable>
++#include <deque>
++#include <functional>
++#include <mutex>
++#include <set>
++#include <string>
++#include <thread>
++#include <unordered_map>
++#include <vector>
++
++namespace neroshop {
++
++class Client;
++
++// Gets values from the daemon in background threads, several at once, each over its own connection.
++// What our own node has comes first. Does not use Qt, so that it can be tested without it.
++class ValueLoader {
++public:
++    enum class Result {
++        Found,
++        NotFound, // Neither we nor any provider has it
++        NoReply, // The daemon did not answer, so we don't know
++    };
++    using Callback = std::function<void(const std::string& key, const std::string& value, Result result)>;
++
++    explicit ValueLoader(Callback callback, uint16_t port); // callback is called in the background threads
++    ~ValueLoader(); // Does not wait for unanswered requests
++
++    // Returns the last known value or an empty string. The callback follows in both cases
++    std::string load(const std::string& key);
++    void cancel(const std::string& key); // Undoes one load(). Requests that were already sent are not interrupted
++
++private:
++    struct Value {
++        std::string text;
++        std::chrono::steady_clock::time_point time;
++        bool local; // It came from our own node
++    };
++
++    void run(bool is_first);
++    bool request(std::unique_ptr<Client>& client, const std::string& key, bool local, std::string& value, Result& result);
++
++    Callback callback;
++    uint16_t port;
++    std::mutex mutex; // Guards everything below
++    std::condition_variable cv;
++    std::deque<std::string> local_queue; // To be looked up in our own node
++    std::deque<std::string> network_queue; // Not found there
++    std::set<std::string> pending; // Queued or being requested
++    std::unordered_map<std::string, int> wanted; // Number of load() calls without a cancel()
++    std::unordered_map<std::string, Value> values;
++    std::set<Client *> clients;
++    bool connected = false;
++    bool stopped = false;
++    std::vector<std::thread> threads; // Last member, since they use the others
++};
++
++}
++
++#endif
+diff --git a/src/neroshop_config.hpp b/src/neroshop_config.hpp
+index 50ec1a6..00d3eec 100644
+--- a/src/neroshop_config.hpp
++++ b/src/neroshop_config.hpp
+@@ -28,6 +28,8 @@ inline constexpr uint16_t RETICULUM_UDP_PORT        = 4242;
+ inline constexpr const char* NEROSHOP_LOOPBACK_ADDRESS = "127.0.0.1";
+ inline constexpr const char* NEROSHOP_ANY_ADDRESS      = "0.0.0.0";
+ 
++inline constexpr int NEROSHOP_IPC_MAX_CONNECTIONS      = 16; // The GUI uses several connections to load listings at once
++
+ // Buffer size
+ inline constexpr size_t NEROSHOP_RECV_BUFFER_SIZE      = 4096;//8192// no IP packet can be above 64000 (64 KB), not even with fragmentation, thus recv on an UDP socket can at most return 64 KB (and what is not returned is discarded for the current packet!)
+ 

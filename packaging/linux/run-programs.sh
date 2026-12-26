@@ -79,6 +79,10 @@ if [[ $mode == xvfb ]]; then
     xdotool mousemove 973 340 click 1
     sleep 5
     import -window root /out/account-page.png
+    xdotool mousemove 511 478 click 1
+    sleep 20
+    import -window root /out/home-page.png
+    kill -0 "$client" || fail "the client exited after registering"
 fi
 kill "$client"
 pkill -x neroshopd || true

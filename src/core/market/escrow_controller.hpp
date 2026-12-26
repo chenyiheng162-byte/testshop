@@ -61,6 +61,13 @@ struct EscrowLimits {
     int64_t round_budget = 20;                       // seconds of network calls per poll()
     int64_t message_ttl = 31 * 24 * 60 * 60;         // local bookkeeping older than this is dropped
     int64_t republish = 60, republish_max = 6 * 3600; // until the recipient acknowledges
+    // Anybody can write to a mailbox. What does not fit is left on the DHT and tried again after `later`
+    size_t stranger_chunks = 2000;                   // stored chunks that belong to no known escrow
+    size_t escrow_chunks = 4096;                     // stored chunks of one escrow
+    size_t offer_chunks = 16;                        // longest first message of somebody unknown
+    size_t waiting = 200, waiting_per_sender = 5;    // offers whose order has not arrived yet
+    size_t open_offers = 500, open_per_buyer = 20;   // offers the user has not answered yet
+    int64_t later = 6 * 3600;
     EscrowPolicy policy;                             // must be the one of the session factory
 };
 
@@ -110,6 +117,9 @@ private:
     void set_error(const std::string& ref, const std::string& error);
     void close(const std::string& ref); // the session, it is read from the database again when needed
     void finish(const std::vector<std::string>& keys); // handled: never read these again
+    void postpone(const std::vector<std::string>& keys); // drops them here, reads them again later
+    void trim(const std::string& owner, size_t limit); // postpones the oldest messages above the limit
+    bool room_for_offer(const EscrowTerms& terms);
     bool receive(const EscrowEnvelope& envelope, const std::vector<std::string>& keys); // false: try again later
     bool receive_offer(const EscrowEnvelope& envelope);
     bool receive_accept(const EscrowEnvelope& envelope);

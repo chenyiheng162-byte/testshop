@@ -276,6 +276,78 @@ static void broken_messages() {
     dropped("no key", offer_of(terms), "");
 }
 
+// Strangers fill the mailbox. Little of it is kept, and it does not push out what matters
+static void flood() {
+    context = "flood";
+    World world({ "buyer", "seller", "arbiter", "mallory" });
+    Party& buyer = world.buyer(), & seller = world.seller();
+    EscrowIdentity& mallory = *world.parties[3]->identity;
+    seller.limits.stranger_chunks = 40; seller.limits.waiting = 8; seller.limits.open_per_buyer = 3;
+    seller.restart();
+    Dht& dht = world.dht;
+    const std::string box = escrow_mailbox("seller");
+    const auto stored = [&](const std::string& where = "1") { return number(seller, "SELECT COUNT(*) FROM escrow_chunk WHERE " + where + ";"); };
+
+    for(int i = 0; i < 200; ++i) dht.store(json{ {"recipient_id", box}, {"content", "junk" + std::to_string(i)} }.dump());
+    for(const auto& value : escrow_split(std::string(ESCROW_CHUNK_SIZE * 17, 'x'), box, "t", "x")) dht.store(value);
+    seller.escrow->poll();
+    check(stored() == 0, "no chunks, or too many for an offer: nothing is kept");
+    check(number(seller, "SELECT COUNT(*) FROM escrow_seen;") == 217, "and nothing is read twice");
+
+    // Half of a real message, then a flood of halves, then the rest
+    Order order = world.order("order-1", EscrowMode::TwoOfTwo, Goal::Release);
+    dht.orders[order.id] = { { "buyer", "seller", AMOUNT } };
+    check(buyer.escrow->offer(order.id, AMOUNT, order.mode, "seller", buyer.trusted, 1).empty(), "offered");
+    rounds(world, 1);
+    check(seller.escrow->accept(order.id).empty(), "accepted");
+    seller.escrow->poll();
+    const size_t before = dht.mail[box].size();
+    buyer.escrow->poll(); // the accept arrives, the setup starts
+    buyer.escrow->poll();
+    check(dht.mail[box].size() > before + 1, "a message in several parts");
+    const std::string last = dht.mail[box].back();
+    dht.mail[box].pop_back();
+    seller.escrow->poll();
+    const int half = stored("owner = 'order-1@buyer'");
+    check(half > 0, "the first part is here and known to belong to the order");
+    for(int i = 0; i < 300; ++i) {
+        now += 1;
+        dht.store(escrow_split(std::string(ESCROW_CHUNK_SIZE + 1, 'a') + std::to_string(i), box, "t", "x")[0]);
+        if(i % 50 == 49) seller.escrow->poll();
+    }
+    check(stored("owner = ''") <= 40, "a limited part of the flood is kept");
+    check(stored("owner = 'order-1@buyer'") == half, "and all of the real message");
+    dht.mail[box].push_back(last);
+    order.goal = Goal::Release;
+    const std::string problem = world.play(order);
+    check(problem.empty(), problem);
+    if(problem.empty()) world.check_money(Goal::Release);
+
+    // Offers for orders that do not exist, then offers for many real orders of one buyer
+    for(int i = 0; i < 30; ++i) deliver(dht, mallory, *seller.identity, offer_of(terms_of("none-" + std::to_string(i), "mallory", EscrowMode::TwoOfTwo)));
+    seller.escrow->poll();
+    check(number(seller, "SELECT COUNT(DISTINCT message) FROM escrow_chunk WHERE owner = '';") <= 5 + 40, "few of them wait");
+    now += seller.limits.later + 1;
+    for(int i = 0; i < 30; ++i) {
+        const std::string id = "many-" + std::to_string(i);
+        dht.orders[id] = { { "mallory", "seller", AMOUNT } };
+        deliver(dht, mallory, *seller.identity, offer_of(terms_of(id, "mallory", EscrowMode::TwoOfTwo)));
+    }
+    rounds(world, 3);
+    check(number(seller, "SELECT COUNT(*) FROM escrow_session WHERE buyer_id = 'mallory';") == 3, "one buyer has a limited number of open offers");
+    dht.orders["order-2"] = { { "buyer", "seller", AMOUNT } };
+    check(buyer.escrow->offer("order-2", AMOUNT, EscrowMode::TwoOfTwo, "seller", buyer.trusted, 1).empty(), "another buyer");
+    rounds(world, 1);
+    check(seller.record("order-2").stage == "offered", "still gets through");
+    // Once there is room again the others follow
+    for(int i = 0; i < 3; ++i) {
+        const std::string ref = column(seller, "SELECT order_id FROM escrow_session WHERE buyer_id = 'mallory' AND stage = 'offered';") + "@mallory";
+        check(seller.escrow->decline(ref).empty(), "declined " + ref);
+    }
+    for(int i = 0; i < 3; ++i) { now += seller.limits.later + 1; seller.escrow->poll(); }
+    check(number(seller, "SELECT COUNT(*) FROM escrow_session WHERE buyer_id = 'mallory';") == 6, "nothing real was lost");
+}
+
 int main() {
     std::cout << std::unitbuf;
     second_accept();
@@ -283,6 +355,7 @@ int main() {
     same_order_id();
     payout_addresses();
     broken_messages();
+    flood();
     std::cout << checks << " checks, " << failures << " failed\n";
     return failures ? 1 : 0;
 }

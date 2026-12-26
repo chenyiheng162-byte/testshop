@@ -79,7 +79,10 @@ jobs:
           iconutil -c icns icon.iconset -o $APP/Resources/neroshop.icns
           cp neroshopd $APP/MacOS/
           cp ../LICENSE $APP/Resources/licenses/
-          $(brew --prefix qt@5)/bin/macdeployqt neroshop.app -qmldir=../qml -executable=$APP/MacOS/neroshopd
+          # macdeployqt does not pick up the SVG image plugin, and the logo button is an SVG
+          mkdir -p $APP/PlugIns/imageformats
+          cp $(brew --prefix qt@5)/plugins/imageformats/libqsvg.dylib $APP/PlugIns/imageformats/
+          $(brew --prefix qt@5)/bin/macdeployqt neroshop.app -qmldir=../qml -executable=$APP/MacOS/neroshopd -executable=$APP/PlugIns/imageformats/libqsvg.dylib
           # Tor from the Tor Project, neroshopd looks for tor/tor
           curl -fsSL -o tor.tar.gz https://archive.torproject.org/tor-package-archive/torbrowser/$TOR_VERSION/tor-expert-bundle-macos-aarch64-$TOR_VERSION.tar.gz
           echo "$TOR_SHA256  tor.tar.gz" | shasum -a 256 -c
@@ -239,6 +242,8 @@ jobs:
           echo "== processes"; for n in neroshop neroshopd tor; do echo "$n: $(pgrep -x $n)"; done
           lsof -nP -c neroshop -c tor | grep -E 'dylib|/tor$' | awk '{print $1, $NF}' | grep -vE ' /(usr|System|Library|private/var)' | sort -u | tee out/loaded.txt
           echo "== gui.log"; cat out/gui.log
+          grep imageformats/libqsvg out/loaded.txt
+          if grep 'Unsupported image format' out/gui.log; then exit 1; fi
           for n in neroshop neroshopd tor; do for p in $(pgrep -x $n); do kill $p; done; done; sleep 10
           for n in neroshop neroshopd tor; do for p in $(pgrep -x $n); do kill -9 $p; done; done
       - name: neroshopd starts and answers

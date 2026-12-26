@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
   push:
     tags: ['v*']
+    branches: ['ci/win-r2-review']
 
 permissions:
   contents: read

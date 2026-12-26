@@ -225,7 +225,9 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
             }
         }
     }
-    else if (method == "put") {
+    // "set" is the local client's update of an existing value (stock quantity, ratings).
+    // put() already handles a changed value, so it shares this path. Other nodes only see "put".
+    else if (method == "put" || (method == "set" && ipc_mode)) {
         auto it_key = args_map.find("key");
         auto it_val = args_map.find("value");
         if (it_key == args_map.end() || it_val == args_map.end()) {

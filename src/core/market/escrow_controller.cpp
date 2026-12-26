@@ -235,7 +235,17 @@ std::optional<EscrowController::Row> EscrowController::row_for(const EscrowMessa
     return std::nullopt;
 }
 
-static const char * const OTHER_FEE_RULE = "the buyer's version of neroshop has another rule for the arbiter fee, both need the same version";
+// Why the seller or the arbiter cannot accept this offer here, empty if they can
+static std::string refusal(const EscrowTerms& terms, const std::string& offer, const EscrowArbiter& trusted, const EscrowPolicy& policy) {
+    if(terms.mode == EscrowMode::TwoOfThree) {
+        if(trusted.id != terms.arbiter_id || trusted.fee_address != terms.arbiter_fee_address) return "the arbiter or fee address in this offer is not the one configured here";
+        // The session only knows the upper limit. Without this a buyer could offer the arbiter nothing
+        if(terms.arbiter_fee != escrow_fee(terms.amount, trusted.fee_basis_points)) return "the arbiter fee in this offer is not the one configured here";
+    }
+    // The sessions would refuse to talk to each other, better say so now
+    if(fee_always(offer) != policy.arbiter_fee_always) return "the buyer's version of neroshop has another rule for the arbiter fee, both need the same version";
+    return "";
+}
 
 // The rules of the session, applied before anybody agrees to terms it would refuse.
 // Payout addresses may still be missing at this point.
@@ -478,7 +488,7 @@ std::string EscrowController::offer(const std::string& order_id, uint64_t amount
         if(arbiter.id == identity.id() || arbiter.id == seller_id) return "the arbiter must be a third party";
         row.terms.arbiter_id = arbiter.id;
         row.terms.arbiter_fee_address = arbiter.fee_address;
-        row.terms.arbiter_fee = amount / 10000 * arbiter.fee_basis_points + amount % 10000 * arbiter.fee_basis_points / 10000;
+        row.terms.arbiter_fee = escrow_fee(amount, arbiter.fee_basis_points);
     }
     if(!acceptable(row.terms, limits.policy)) return BAD_TERMS;
     try {
@@ -530,12 +540,8 @@ std::string EscrowController::accept(const std::string& ref) {
     try {
         row = load(ref);
         if(!row || row->stage != "offered" || row->role == EscrowRole::Buyer) return "there is no offer to accept";
-        if(row->terms.mode == EscrowMode::TwoOfThree
-            && (trusted.id != row->terms.arbiter_id || trusted.fee_address != row->terms.arbiter_fee_address)) {
-            return "the arbiter or fee address in this offer is not the one configured here";
-        }
-        // The sessions would refuse to talk to each other, better say so now
-        if(fee_always(row->offer) != limits.policy.arbiter_fee_always) return OTHER_FEE_RULE;
+        const std::string reason = refusal(row->terms, row->offer, trusted, limits.policy);
+        if(!reason.empty()) return reason;
         if(row->role == EscrowRole::Seller) {
             // The seller may have seen the other one and ship for less than its total
             for(const auto& order : transport.lookup_order(row->terms.order_id)) {
@@ -669,9 +675,7 @@ bool EscrowController::receive_offer(const EscrowEnvelope& e) {
     row.stage = "offered";
     row.keys[terms.buyer_id] = e.sender_key;
     row.offer = escrow_envelope_to_json(e).dump();
-    if(terms.mode == EscrowMode::TwoOfThree && (trusted.id != terms.arbiter_id || trusted.fee_address != terms.arbiter_fee_address)) {
-        row.error = "the buyer names an arbiter that is not the one configured here";
-    } else if(fee_always(row.offer) != limits.policy.arbiter_fee_always) row.error = OTHER_FEE_RULE;
+    row.error = refusal(terms, row.offer, trusted, limits.policy);
     save(row);
     return true;
 }
@@ -699,6 +703,7 @@ bool EscrowController::receive_accept(const EscrowEnvelope& e) {
         joined.keys[terms.buyer_id] = offer.sender_key;
         joined.keys[terms.seller_id] = e.sender_key;
         joined.offer = escrow_envelope_to_json(offer).dump();
+        joined.error = refusal(terms, joined.offer, trusted, limits.policy);
         save(joined);
         return true;
     }

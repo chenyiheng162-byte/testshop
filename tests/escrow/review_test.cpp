@@ -144,6 +144,34 @@ static void bad_terms() {
         if(mode == EscrowMode::TwoOfThree) check(world.arbiter().record(id).arbiter_fee_always, "the arbiter sees it too");
     }
 
+    // A buyer cannot talk the arbiter down: less than the configured fee is shown with the reason and nobody can accept it
+    for(uint64_t fee : { uint64_t(0), FEE - 1 }) {
+        const std::string id = "fee-" + std::to_string(fee);
+        EscrowTerms terms = terms_of(id, "buyer", EscrowMode::TwoOfThree);
+        terms.arbiter_fee = fee;
+        world.dht.orders[id] = { { terms.buyer_id, terms.seller_id, terms.amount } };
+        const EscrowMessage offer = offer_of(terms);
+        deliver(world.dht, *world.buyer().identity, *world.seller().identity, offer);
+        world.seller().escrow->poll();
+        check(!world.seller().record(id).error.empty(), "the seller sees what is wrong with " + id);
+        check(!world.seller().escrow->accept(id).empty(), "the seller cannot accept " + id);
+        // A seller who agrees with the buyer about it does not get past the arbiter either
+        EscrowEnvelope signed_offer;
+        signed_offer.message = offer;
+        signed_offer.message.sender_id = "buyer";
+        signed_offer.recipient_id = "seller";
+        signed_offer.sender_key = world.buyer().identity->public_key();
+        signed_offer.signature = world.buyer().identity->sign(escrow_signing_text(signed_offer));
+        terms.seller_payout = "payout-seller";
+        EscrowMessage accept;
+        accept.order_id = id; accept.type = "accept"; accept.terms_hash = escrow_negotiation_hash(terms);
+        accept.payload = json{ {"terms", escrow_terms_to_json(terms)}, {"offer", escrow_envelope_to_json(signed_offer)} }.dump();
+        deliver(world.dht, *world.seller().identity, *world.arbiter().identity, accept);
+        world.arbiter().escrow->poll();
+        check(world.arbiter().record(id).stage == "offered", "it reaches the arbiter, " + id);
+        check(!world.arbiter().escrow->accept(id).empty(), "the arbiter cannot join " + id);
+    }
+
     // An accept that the session would refuse does not reach the buyer's terms
     EscrowTerms bad = world.buyer().record("fair").terms;
     bad.seller_payout = bad.buyer_refund;

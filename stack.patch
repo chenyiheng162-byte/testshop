@@ -1,0 +1,283 @@
+diff --git a/qml/pages/subpages/WalletPage.qml b/qml/pages/subpages/WalletPage.qml
+index a3e6576..b5a9d17 100644
+--- a/qml/pages/subpages/WalletPage.qml
++++ b/qml/pages/subpages/WalletPage.qml
+@@ -15,6 +15,10 @@ Page {
+         color: "transparent"//"#0a0a0a"
+     }
+     
++    // The history is read in the background; ask for it whenever the page is shown
++    Component.onCompleted: if(Wallet.opened) Wallet.refreshTransfers()
++    onVisibleChanged: if(visible && Wallet.opened) Wallet.refreshTransfers()
++    
+     ColumnLayout {
+         id: balanceTxColumn
+         anchors.margins: 20
+diff --git a/src/gui/wallet_manager.cpp b/src/gui/wallet_manager.cpp
+index ddbe757..9983a69 100644
+--- a/src/gui/wallet_manager.cpp
++++ b/src/gui/wallet_manager.cpp
+@@ -9,6 +9,7 @@ neroshop::WalletManager::WalletManager(QObject *parent) : QObject(parent)
+ }
+ 
+ neroshop::WalletManager::~WalletManager() {
++    if(_transfers_thread.joinable()) _transfers_thread.join(); // it is still using the wallet
+     #ifdef NEROSHOP_DEBUG
+     std::cout << "wallet manager deleted\n";
+     #endif
+@@ -22,6 +23,7 @@ neroshop::Wallet * neroshop::WalletManager::getWallet() const {
+ int neroshop::WalletManager::createRandomWallet(const QString& password, const QString& confirm_pwd, const QString& path) {
+     if (!_wallet)
+         throw std::runtime_error("neroshop::Wallet is not initialized");
++    dropTransfers();
+     auto error = _wallet->create_random(password.toStdString(),
+                                         confirm_pwd.toStdString(),
+                                         path.toStdString());
+@@ -33,6 +35,7 @@ int neroshop::WalletManager::createRandomWallet(const QString& password, const Q
+ int neroshop::WalletManager::restoreFromSeed(const QString& seed, unsigned int restore_height) {
+     if (!_wallet)
+         throw std::runtime_error("neroshop::Wallet is not initialized");
++    dropTransfers();
+     auto error = _wallet->restore_from_seed(seed.toStdString(), restore_height);
+     emit walletChanged();
+     if(error == static_cast<int>(WalletError::Ok)) emit isOpenedChanged();
+@@ -42,6 +45,7 @@ int neroshop::WalletManager::restoreFromSeed(const QString& seed, unsigned int r
+ int neroshop::WalletManager::restoreFromKeys(const QString& primary_address, const QString& private_view_key, const QString& private_spend_key) {
+     if (!_wallet)
+         throw std::runtime_error("neroshop::Wallet is not initialized");
++    dropTransfers();
+     auto error = _wallet->restore_from_keys(primary_address.toStdString(),
+                                                private_view_key.toStdString(),
+                                                private_spend_key.toStdString());
+@@ -53,6 +57,7 @@ int neroshop::WalletManager::restoreFromKeys(const QString& primary_address, con
+ int neroshop::WalletManager::open(const QString& path, const QString& password) {
+     if (!_wallet)
+         throw std::runtime_error("neroshop::Wallet is not initialized");
++    dropTransfers();
+     auto error = _wallet->open(path.toStdString(), password.toStdString());
+     emit walletChanged();
+     if(error == static_cast<int>(WalletError::Ok)) emit isOpenedChanged();
+@@ -62,6 +67,7 @@ int neroshop::WalletManager::open(const QString& path, const QString& password)
+ void neroshop::WalletManager::close(bool save) {
+     if (!_wallet)
+         throw std::runtime_error("neroshop::Wallet is not initialized");
++    dropTransfers();
+     _wallet->close(save);
+     // set monero_wallet to nullptr so that we know it has been deleted
+     _wallet->monero_wallet_obj.reset();
+@@ -278,65 +284,108 @@ double neroshop::WalletManager::getBalanceUnlocked(unsigned int account_index, u
+ }
+ 
+ 
+-QVariantList neroshop::WalletManager::getTransfers() const {
+-    if (!_wallet.get()) throw std::runtime_error("neroshop::Wallet is not initialized");
+-    if (!_wallet->get_monero_wallet()) throw std::runtime_error("monero_wallet_full is not opened");
+-    // TODO: make this function async or put in a separate thread
+-    std::packaged_task<QVariantList(void)> get_transfers_task([this]() -> QVariantList {
+-        monero_transfer_query transfer_query; // optional
+-        auto transfers = _wallet->get_monero_wallet()->get_transfers(transfer_query);
+-        //auto txs = _wallet->get_monero_wallet()->get_txs();//(transfer_query);
+-
+-        QVariantList transfers_list;
+-
+-        for (auto transfer : transfers) { /*for(int i = 0; i < transfers.size(); i++) {
+-            monero_transfer * transfer = transfers[i].get();*/
+-
+-            QVariantMap transfer_object;
+-            transfer_object.insert("amount", (transfer->m_amount.get() * PICONERO));
+-            transfer_object.insert("account_index", transfer->m_account_index.get()); // obviously account index 0
+-            transfer_object.insert("is_incoming", transfer->is_incoming().get());
+-            transfer_object.insert("is_outgoing", transfer->is_outgoing().get());
+-            monero_tx_wallet * tx_wallet = transfer->m_tx.get(); // refer to: https://woodser.github.io/monero-cpp/doxygen/structmonero_1_1monero__tx__wallet.html
+-            ////transfer_object.insert("", tx_wallet->);
+-            //std::cout << ": " << tx_wallet-> << "\n";
+-            //--------------------------------------------------------
+-            rapidjson::Document doc;
+-            doc.SetObject(); // Set it as an empty object
+-            rapidjson::Value value = tx_wallet->to_rapidjson_val(doc.GetAllocator());
+-            
+-            rapidjson::StringBuffer buffer;
+-            rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+-            value.Accept(writer);
+-
+-            std::string jsonStr = buffer.GetString();
+-            doc.Parse(jsonStr.c_str());
+-            //--------------------------------------------------------
+-            if (doc.HasMember("fee") && doc["fee"].IsInt()) {
+-                uint64_t fee = doc["fee"].GetInt();
+-                std::string feeStr = neroshop::string_tools::precision((fee * PICONERO), 12);
+-                transfer_object.insert("fee", QString::fromStdString(feeStr));
+-            }
+-            if (doc.HasMember("hash") && doc["hash"].IsString()) {
+-                std::string txId = doc["hash"].GetString();
+-                transfer_object.insert("tx_id", QString::fromStdString(txId));
+-                transfer_object.insert("hash", QString::fromStdString(txId));
+-            }
+-
+-            // TODO: get block height, note, and timestamp
++static QVariantList readTransfers(monero::monero_wallet_full* monero_wallet) {
++    monero_transfer_query transfer_query; // optional
++    auto transfers = monero_wallet->get_transfers(transfer_query);
++    //auto txs = monero_wallet->get_txs();//(transfer_query);
++
++    QVariantList transfers_list;
++
++    for (auto transfer : transfers) { /*for(int i = 0; i < transfers.size(); i++) {
++        monero_transfer * transfer = transfers[i].get();*/
++
++        QVariantMap transfer_object;
++        transfer_object.insert("amount", (transfer->m_amount.get() * PICONERO));
++        transfer_object.insert("account_index", transfer->m_account_index.get()); // obviously account index 0
++        transfer_object.insert("is_incoming", transfer->is_incoming().get());
++        transfer_object.insert("is_outgoing", transfer->is_outgoing().get());
++        monero_tx_wallet * tx_wallet = transfer->m_tx.get(); // refer to: https://woodser.github.io/monero-cpp/doxygen/structmonero_1_1monero__tx__wallet.html
++        ////transfer_object.insert("", tx_wallet->);
++        //std::cout << ": " << tx_wallet-> << "\n";
++        //--------------------------------------------------------
++        rapidjson::Document doc;
++        doc.SetObject(); // Set it as an empty object
++        rapidjson::Value value = tx_wallet->to_rapidjson_val(doc.GetAllocator());
+         
+-            transfers_list.append(transfer_object);
++        rapidjson::StringBuffer buffer;
++        rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
++        value.Accept(writer);
++
++        std::string jsonStr = buffer.GetString();
++        doc.Parse(jsonStr.c_str());
++        //--------------------------------------------------------
++        if (doc.HasMember("fee") && doc["fee"].IsInt()) {
++            uint64_t fee = doc["fee"].GetInt();
++            std::string feeStr = neroshop::string_tools::precision((fee * PICONERO), 12);
++            transfer_object.insert("fee", QString::fromStdString(feeStr));
+         }
+-        return transfers_list;
+-    });
+-    
+-    std::future<QVariantList> future_result = get_transfers_task.get_future();
+-    // move the task (function) to a separate thread to prevent blocking of the main thread
+-    std::thread worker(std::move(get_transfers_task));
+-    worker.detach(); // join may block but detach won't
+-    QVariantList transfers_result = future_result.get();
++        if (doc.HasMember("hash") && doc["hash"].IsString()) {
++            std::string txId = doc["hash"].GetString();
++            transfer_object.insert("tx_id", QString::fromStdString(txId));
++            transfer_object.insert("hash", QString::fromStdString(txId));
++        }
++
++        // TODO: get block height, note, and timestamp
+     
+-    return transfers_result;
++        transfers_list.append(transfer_object);
++    }
++    return transfers_list;
++}
++
++QVariantList neroshop::WalletManager::getTransfers() const {
++    return _transfers;
++}
++
++// Reading the history converts every transfer and may wait for the sync thread, so it is not done in the GUI thread.
++// monero_wallet_full locks its own wallet2 against syncing; we only have to keep the object alive (see dropTransfers)
++void neroshop::WalletManager::refreshTransfers() {
++    if(_transfers_dropped) {
++        _transfers_dropped = false;
++        emit transfersChanged();
++    }
++    if(_transfers_thread.joinable()) { // one read at a time; read once more when it is done
++        _transfers_outdated = true;
++        return;
++    }
++    if(!_wallet || !_wallet->get_monero_wallet()) return;
++    monero::monero_wallet_full* monero_wallet = _wallet->get_monero_wallet();
++    const unsigned int generation = _transfers_generation;
++    _transfers_thread = std::thread([this, monero_wallet, generation]() {
++        QVariantList transfers;
++        bool ok = false;
++        try {
++            transfers = readTransfers(monero_wallet);
++            ok = true;
++        } catch(const std::exception& e) {
++            std::cerr << "failed to read transfers: " << e.what() << std::endl;
++        }
++        QMetaObject::invokeMethod(this, [this, generation, ok, transfers]() {
++            onTransfersRead(generation, ok, transfers);
++        }, Qt::QueuedConnection);
++    });
++}
++
++void neroshop::WalletManager::onTransfersRead(unsigned int generation, bool ok, const QVariantList& transfers) {
++    if(generation != _transfers_generation) return; // the wallet was closed or replaced meanwhile
++    _transfers_thread.join();
++    if(ok && transfers != _transfers) {
++        _transfers = transfers;
++        emit transfersChanged();
++    }
++    if(_transfers_outdated) {
++        _transfers_outdated = false;
++        refreshTransfers();
++    }
++}
++
++void neroshop::WalletManager::dropTransfers() {
++    ++_transfers_generation;
++    if(_transfers_thread.joinable()) _transfers_thread.join(); // it is still using the wallet
++    _transfers.clear();
++    _transfers_outdated = false;
++    _transfers_dropped = true;
++    // runs after the caller is done with the wallet, in the GUI thread
++    QMetaObject::invokeMethod(this, [this]() { refreshTransfers(); }, Qt::QueuedConnection);
+ }
+ 
+ 
+@@ -496,10 +545,11 @@ void neroshop::WalletManager::on_output_received(const monero_output_wallet& out
+         }
+     }
+     
+-    emit transfersChanged();
++    // called from the sync thread
++    QMetaObject::invokeMethod(this, [this]() { refreshTransfers(); }, Qt::QueuedConnection);
+ }
+ 
+ void neroshop::WalletManager::on_output_spent (const monero_output_wallet &output) {
+-    emit transfersChanged();
++    QMetaObject::invokeMethod(this, [this]() { refreshTransfers(); }, Qt::QueuedConnection);
+ }
+ 
+diff --git a/src/gui/wallet_manager.hpp b/src/gui/wallet_manager.hpp
+index e836b26..fb41c72 100644
+--- a/src/gui/wallet_manager.hpp
++++ b/src/gui/wallet_manager.hpp
+@@ -10,6 +10,7 @@
+ #include <QVariant>
+ #endif
+ #include <memory> // std::unique_ptr
++#include <thread>
+ 
+ #include "../core/wallet/wallet.hpp"
+ 
+@@ -65,7 +66,8 @@ public:
+     Q_INVOKABLE double getBalanceUnlocked() const;
+     Q_INVOKABLE double getBalanceUnlocked(unsigned int account_index) const;
+     Q_INVOKABLE double getBalanceUnlocked(unsigned int account_index, unsigned int subaddress_index) const;
+-    Q_INVOKABLE QVariantList getTransfers() const;
++    Q_INVOKABLE QVariantList getTransfers() const; // returns the last list that was read
++    Q_INVOKABLE void refreshTransfers(); // reads the list in the background, then emits transfersChanged
+     Q_INVOKABLE neroshop::Wallet * getWallet() const;
+     
+     Q_INVOKABLE void setWalletType(unsigned int wallet_type);
+@@ -97,6 +99,14 @@ signals:
+     void transfersChanged();
+ private:
+     std::unique_ptr<neroshop::Wallet> _wallet;
++    // Transfer history. Only the GUI thread uses these (or a thread it is waiting for)
++    void dropTransfers(); // must be called before the monero wallet is replaced or closed
++    void onTransfersRead(unsigned int generation, bool ok, const QVariantList& transfers);
++    QVariantList _transfers;
++    std::thread _transfers_thread;
++    unsigned int _transfers_generation = 0;
++    bool _transfers_outdated = false; // asked again while reading
++    bool _transfers_dropped = false; // the list was cleared and QML has not been told
+ 
+ public:
+     WalletManager(QObject *parent = nullptr);

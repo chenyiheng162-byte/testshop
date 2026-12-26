@@ -2876,7 +2876,9 @@ void Node::run_tor() {
     log_info("[run] Listening for Tor TCP framed messages...");
 
     // Writing to a connection that the other side has closed must fail with EPIPE instead of killing the daemon
+    #if defined(SIGPIPE) // Windows has no SIGPIPE
     std::signal(SIGPIPE, SIG_IGN);
+    #endif
 
     unsigned int threads = std::thread::hardware_concurrency();
     ThreadPool pool(threads);

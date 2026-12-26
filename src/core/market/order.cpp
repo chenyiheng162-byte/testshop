@@ -3,7 +3,7 @@
 #include "cart.hpp"
 #include "../price_api/currency_converter.hpp" // currency converter, enums.hpp
 #include "../settings.hpp" // neroshop::lua_state
-////#include "../database/database.hpp"
+#include "../database/database.hpp"
 #include "../tools/logger.hpp"
 #include "../tools/string.hpp"
 #include "../tools/uuid.hpp" // neroshop::uuid::generate()
@@ -13,8 +13,10 @@
 #include "../protocol/rpc/protobuf.hpp"
 
 #include <unordered_set>
+#include <algorithm>
 
 #include <nlohmann/json.hpp>
+#include <limits>
 
 namespace neroshop {
 ////////////////////
@@ -38,48 +40,41 @@ Order::~Order() {
 }
 ////////////////////
 ////////////////////
-static nlohmann::json get_listing_object(const std::string& listing_key) {
-    neroshop::Client * client = neroshop::Client::get_main_client();
-    
-    // Get the value of the corresponding key from the DHT
+static nlohmann::json get_listing_object(const std::string& listing_key, const std::string& seller_id,
+                                         unsigned int requested) {
+    if (requested == 0 || requested > std::numeric_limits<int>::max()) return {};
     std::vector<uint8_t> response;
-    client->get(listing_key, response);
-    // Skip empty and invalid responses
-    if(response.empty()) return nlohmann::json();
+    Client::get_main_client()->get(listing_key, response);
     #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return nlohmann::json(); // Parsing error, return empty object
+    DhtMessage msg;
+    if (response.empty() || !msg.ParseFromArray(response.data(), static_cast<int>(response.size())) ||
+        !msg.has_response()) return {};
+
+    const auto& data = msg.response().response().data();
+    const auto value = data.find("value");
+    if (value == data.end()) return {};
+    const auto listing = nlohmann::json::parse(value->second, nullptr, false);
+    // Existing carts can predate the current per-order limit.
+    const auto limit = listing.find("quantity_per_order");
+    if (limit != listing.end() && (!limit->is_number_integer() || *limit < 0 ||
+        (*limit > 0 && *limit < requested))) return {};
+
+    // A missing or incomplete reply is not permission to omit this line, or
+    // to remove its local mapping. The buyer can retry the original cart.
+    if (listing.is_object() && listing.contains("metadata") && listing["metadata"] == "listing" &&
+        !seller_id.empty() && listing.contains("seller_id") && listing["seller_id"] == seller_id &&
+        listing.contains("product") && listing["product"].contains("name") && listing["product"]["name"].is_string() &&
+        listing.contains("quantity") && listing["quantity"].is_number_integer() &&
+        listing["quantity"] >= 0 && listing["quantity"] <= std::numeric_limits<int>::max() &&
+        listing.contains("currency") && listing["currency"].is_string() && listing["currency"] != "" &&
+        listing.contains("price") && listing["price"].is_number() && listing["price"] >= 0) {
+        return listing;
     }
-    if (resp_msg.has_error()) {
-        log_trace("Received error (get): {}", resp_msg.error().DebugString());
-        // Remove obsolete key from local storage
-        std::vector<uint8_t> response2;
-        client->remove(listing_key, response2);
-        neroshop::DhtMessage resp_msg2;
-        if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-            if(resp_msg2.has_response()) log_info("Removed key {}", listing_key);//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-        }
-        return nlohmann::json(); // Key is lost or missing from DHT, return empty object
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (get): {}", resp_msg.response().DebugString());
-    }
-    
-    const auto& payload = resp_msg.response().response();
-    const auto& data_map = payload.data();
-    if (data_map.find("value") != data_map.end()) {
-        std::string value = data_map.at("value");
     #endif
-        nlohmann::json value_obj = nlohmann::json::parse(value);
-        assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
-        std::string metadata = value_obj["metadata"].get<std::string>();
-        if (metadata != "listing") { std::cerr << "Invalid metadata. \"listing\" expected, got \"" << metadata << "\" instead\n"; return nlohmann::json(); }
-        return value_obj;
-    }
-    return nlohmann::json(); // Return an empty JSON object if "value" is not found or not a string
+    return {};
 }
 ////////////////////
-void Order::create_order(const neroshop::Cart& cart, const std::string& shipping_address) {
+void Order::create_order(Cart& cart, const std::string& shipping_address, History* submitted) {
     // Transition from Sqlite to DHT:
     if(cart.is_empty()) {
         neroshop::log_error("You are unable to place an order because your cart is empty");
@@ -93,21 +88,14 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     std::string first_seller_id;
     //----------------------------------------------------------------------------
     for (const auto& [listing_key, listing_qty, seller_id] : cart.contents) {
-        nlohmann::json listing_obj = get_listing_object(listing_key);
-        if(listing_obj.contains("metadata")) {
-            if(!listing_obj.contains("metadata")) { std::cout << "No metadata found"; return; }
-            std::string metadata = listing_obj["metadata"].get<std::string>();
-            if(metadata != "listing") { neroshop::log_error("Invalid metadata\n"); return; }
+        const auto listing_obj = get_listing_object(listing_key, seller_id, listing_qty);
+        if (listing_obj.is_null()) {
+            log_error("Order stopped. Could not confirm listing {}", listing_key);
+            return;
+        } else {
             listing_cache.insert({listing_key, listing_obj});
             std::string product_name = listing_obj["product"]["name"].get<std::string>();
         
-            // Make sure there is a seller for the item
-            if(seller_id.empty()) {
-                neroshop::log_error("No seller found for the following item: " + product_name);
-                // TODO: Remove this item from cart
-                return;
-            }
-            
             // Prevent customer from purchasing their own products
             if(cart.owner_id == seller_id) {
                 neroshop::log_error("You cannot order from yourself");
@@ -123,7 +111,7 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
                 ////neroshop::log_error("You cannot order items from different sellers in a single order");
                 // TODO: Switch to batch mode (create order in batches)
                 std::cout << "Order contains items from different sellers.\n\033[1;35mSwitching to batch mode\033[0m\n";
-                create_order_batch(cart, shipping_address);
+                create_order_batch(cart, shipping_address, submitted);
                 return;
             }
             
@@ -193,32 +181,12 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
         notes, order_items
     };
 
-    auto data = Serializer::serialize(order);
-    std::string key = data.first;
-    std::string value = data.second;
-    std::cout << "key: " << data.first << "\nvalue: " << data.second << "\n";
-    
-    // Send put request to neighboring nodes (and your node too JIC)
-    Client * client = Client::get_main_client();
-    std::vector<uint8_t> response;
-    client->put(key, value, response);
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return;
-    }
+    if (order.items.size() != cart.contents.size() || !order.submit(cart, submitted)) return;
 
-    if (resp_msg.has_error()) {
-        log_trace("Received error (put): {}", resp_msg.error().DebugString());
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (put): {}", resp_msg.response().DebugString());
-    }
-    #endif
-    //----------------------------------------------------------------------------
     // Print order message
     neroshop::log_info("Thank you for using neroshop.");
     neroshop::log_info("You have ordered: ");
-    for (const auto& [listing_key, listing_qty, seller_id] : cart.contents) {
+    for (const auto& [listing_key, listing_qty, seller_id] : order.items) {
         nlohmann::json listing_obj = listing_cache.at(listing_key);
         std::string product_name = listing_obj["product"]["name"].get<std::string>();
         std::cout << "\033[0;94m" + product_name << " (x" << listing_qty << ")\033[0m" << std::endl;
@@ -235,12 +203,9 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     std::cout << "Shipping: " << std::fixed << std::setprecision(12) << shipping_cost_monero << " xmr" << std::fixed << std::setprecision(2) << " (" << neroshop::Converter::get_currency_sign(your_currency) << (neroshop::Converter::get_price(from, to) * shipping_cost) << " " << neroshop::string_tools::upper(your_currency) << ")" <<  std::endl;
     std::cout << "Order total: " << std::fixed << std::setprecision(12) << total_monero << " xmr" << std::fixed << std::setprecision(2) << " (" << neroshop::Converter::get_currency_sign(your_currency) << (neroshop::Converter::get_price(from, to) * total) << " " << neroshop::string_tools::upper(your_currency) << ")" <<  std::endl;
     //std::cout << "Estimated delivery date: " << delivery_date_est << std::endl;    
-
-    // Empty cart after completing order
-    const_cast<neroshop::Cart&>(cart).empty();
 }
 ////////////////////
-void Order::create_order_batch(const neroshop::Cart& cart, const std::string& shipping_address) {
+void Order::create_order_batch(Cart& cart, const std::string& shipping_address, History* submitted) {
     if(cart.is_empty()) {
         neroshop::log_error("You are unable to place an order because your cart is empty");
         return;
@@ -276,10 +241,11 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         for (const auto& [listing_key, listing_qty] : items) {
             ////std::cout << "\tItem: " << listing_key << " Quantity: " << listing_qty << std::endl;
             // Look up listing_obj and perform calculations for each item in the seller's vector
-            nlohmann::json listing_obj = get_listing_object(listing_key);
-            if(!listing_obj.contains("metadata")) { std::cout << "No metadata found"; return; }
-            std::string metadata = listing_obj["metadata"].get<std::string>();
-            if(metadata != "listing") { neroshop::log_error("Invalid metadata\n"); return; }
+            const auto listing_obj = get_listing_object(listing_key, seller_id, listing_qty);
+            if (listing_obj.is_null()) {
+                log_error("Order stopped. Could not confirm listing {}", listing_key);
+                return;
+            }
             listing_cache.insert({listing_key, listing_obj});
             // Get product name
             std::string product_name = listing_obj["product"]["name"].get<std::string>();
@@ -352,33 +318,13 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         orders.push_back(order);
     } // for loop
     //----------------------------------------------------------------------------
-    Client * client = Client::get_main_client();
     for (const auto& order : orders) {
-        auto data = Serializer::serialize(order);
-        std::string key = data.first;
-        std::string value = data.second;
-        std::cout << "key: " << data.first << "\nvalue: " << data.second << "\n";
-    
-        // Send put request to neighboring nodes (and your node too JIC)
-        std::vector<uint8_t> response;
-        client->put(key, value, response);
-        #if defined(NEROSHOP_USE_PROTOBUF)
-        neroshop::DhtMessage resp_msg;
-        if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-            return;
-        }
+        if (!order.submit(cart, submitted)) return;
 
-        if (resp_msg.has_error()) {
-            log_trace("Received error (put): {}", resp_msg.error().DebugString());
-        } else if(resp_msg.has_response()) {
-            log_trace("Received response (put): {}", resp_msg.response().DebugString());
-        }
-        #endif
-        //----------------------------------------------------------------------------
         // Print order message
         neroshop::log_info("Thank you for using neroshop.");
         neroshop::log_info("You have ordered: ");
-        for (const auto& [listing_key, listing_qty, seller_id] : cart.contents) {
+        for (const auto& [listing_key, listing_qty, seller_id] : order.items) {
             nlohmann::json listing_obj = listing_cache.at(listing_key);
             std::string product_name = listing_obj["product"]["name"].get<std::string>();
             std::cout << "\033[0;94m" + product_name << " (x" << listing_qty << ")\033[0m" << std::endl;
@@ -396,9 +342,53 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         std::cout << "Order total: " << std::fixed << std::setprecision(12) << total_monero << " xmr" << std::fixed << std::setprecision(2) << " (" << neroshop::Converter::get_currency_sign(your_currency) << (neroshop::Converter::get_price(from, to) * order.total) << " " << neroshop::string_tools::upper(your_currency) << ")" <<  std::endl;*/
         //std::cout << "Estimated delivery date: " << delivery_date_est << std::endl;
     }
-    //----------------------------------------------------------------------------
-    // Empty cart after completing order
-    const_cast<neroshop::Cart&>(cart).empty();    
+}
+
+bool Order::submit(Cart& cart, History* submitted) const {
+    if (items.empty()) return false;
+    auto* database = get_client_database();
+    if (!database) return false;
+    const auto cart_id = cart.id.empty()
+        ? database->get_text_params("SELECT uuid FROM cart WHERE user_id = ?1", {cart.owner_id})
+        : cart.id;
+    if (cart_id.empty()) return false;
+
+    const auto data = Serializer::serialize(*this);
+    std::vector<uint8_t> reply;
+    Client::get_main_client()->put(data.first, data.second, reply);
+    #if defined(NEROSHOP_USE_PROTOBUF)
+    DhtMessage message;
+    if (reply.empty() || !message.ParseFromArray(reply.data(), static_cast<int>(reply.size())) ||
+        !message.has_response()) {
+        log_error("Could not confirm order {}. Check with the seller before retrying.", id);
+        return false;
+    }
+    #else
+    return false;
+    #endif
+
+    // Each order covers one seller. A later failure must not put already
+    // confirmed sellers back in the cart or discard unsent lines.
+    if (submitted) submitted->push_back(std::make_shared<Order>(*this));
+    const auto& seller = items.front().seller_id;
+    std::vector<std::string> args{cart_id, seller};
+    std::string keys;
+    for (const auto& item : items) {
+        if (!keys.empty()) keys += ",";
+        keys += "?";
+        args.push_back(item.key);
+    }
+    const auto sql = "DELETE FROM cart_item WHERE cart_id = ? AND seller_id = ? AND listing_key IN (" + keys + ")";
+    if (database->execute_params(sql, args) != SQLITE_OK) {
+        log_error("Order {} was submitted but the cart could not be updated", id);
+        return false;
+    }
+    auto& rows = cart.contents;
+    rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const CartItem& row) {
+        return row.seller_id == seller && std::any_of(items.begin(), items.end(),
+            [&](const OrderItem& item) { return row.key == item.key; });
+    }), rows.end());
+    return true;
 }
 ////////////////////
 void Order::cancel_order()

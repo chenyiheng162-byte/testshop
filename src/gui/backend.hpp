@@ -105,7 +105,7 @@ public:
     // Inventory model
     Q_INVOKABLE QVariantList getInventory(const QString& userId, bool hideNsfw = false, bool hideIllicit = true);
     
-    Q_INVOKABLE void createOrder(UserManager * user_manager, const QString& shipping_address);
+    Q_INVOKABLE bool createOrder(UserManager * user_manager, const QString& shipping_address);
 
     static bool hasNsfwTag(const QVariantMap& listing);
     static bool isIllicitItem(const QVariantMap& listing);

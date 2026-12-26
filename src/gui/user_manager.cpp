@@ -256,10 +256,11 @@ int neroshop::UserManager::addToCart(const QString& listing_key, int quantity) {
 //void removeFromCart(const QString& listing_key, int quantity) {}
 //----------------------------------------------------------------
 //----------------------------------------------------------------
-Q_INVOKABLE void neroshop::UserManager::createOrder(const QString& shipping_address) {
-    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
-    _user->create_order(shipping_address.toStdString());
+bool neroshop::UserManager::createOrder(const QString& shipping_address) {
+    if (!_user) return false;
+    const bool completed = _user->create_order(shipping_address.toStdString());
     emit cartQuantityChanged();
+    return completed;
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------

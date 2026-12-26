@@ -1,0 +1,171 @@
+name: y2-retest
+on:
+  push:
+    branches: [nf/y2-ci]
+permissions:
+  contents: read
+jobs:
+  full:
+    name: "full ${{ matrix.v }}"
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    strategy: { fail-fast: false, matrix: { v: [main, m370, m371, m372, mall] } }
+    steps:
+      - name: packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libcurl4-openssl-dev tor pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev python3 ccache bison flex libnorm-dev qtdeclarative5-dev qml-module-qt-labs-platform qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtquick-window2 qml-module-qtgraphicaleffects qml-module-qtquick2 qttools5-dev-tools >/dev/null
+      - uses: actions/checkout@v4
+        with: { path: ci }
+      - uses: actions/checkout@v4
+        with: { path: ns, ref: "nf/y2-${{ matrix.v }}", fetch-depth: 0 }
+      - name: submodules
+        working-directory: ns
+        run: git log -1 --format='%h %s'; git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - name: SAM tests x3
+        working-directory: ns
+        run: for i in 1 2 3; do for t in client control; do python3 tests/sam_${t}_regression.py > /tmp/sam.log 2>&1; echo "RESULT sam_$t run $i exit $?"; tail -3 /tmp/sam.log; done; done
+        shell: bash {0}
+      - name: expat and unbound
+        run: |
+          mkdir dl; cd dl
+          curl -fsSLO https://github.com/libexpat/libexpat/releases/download/R_2_4_8/expat-2.4.8.tar.bz2 && tar xf expat-2.4.8.tar.bz2
+          curl -fsSLO https://www.nlnetlabs.nl/downloads/unbound/unbound-1.22.0.tar.gz && tar xf unbound-1.22.0.tar.gz
+          (cd expat-2.4.8 && ./configure --enable-static --disable-shared >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          (cd unbound-1.22.0 && ./configure --with-libexpat=/usr --with-ssl=/usr --enable-static-exe >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          sudo ldconfig
+      - name: monero and external libraries
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          cd ns/external/monero-cpp/external/monero-project
+          make release-static -j4 > /tmp/monero.log 2>&1 || { grep -n 'error\|Error' /tmp/monero.log | head -40; tail -40 /tmp/monero.log; exit 1; }
+          cd $GITHUB_WORKSPACE/ns/external; (cmake . && (make -j4 || make)) > /tmp/external.log 2>&1 || { tail -30 /tmp/external.log; exit 1; }
+      - name: neroshopd, GUI and tests
+        run: |
+          export PATH=/usr/lib/ccache:$PATH; mkdir -p ns/build logs bin; cd ns/build
+          cmake .. -DNEROSHOP_BUILD_GUI=ON -DNEROSHOP_BUILD_TESTS=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON > ../../logs/cmake.log 2>&1 || { tail -30 ../../logs/cmake.log; exit 1; }
+          make -j4 -k > ../../logs/make.log 2>&1; echo "RESULT make all targets exit $?"
+          grep -nE '(error:|\*\*\* )' ../../logs/make.log | head -30
+          for t in neroshopd neroshop search_query_test; do f=$(find . -name $t -type f -perm -u+x | head -1); echo "RESULT built $t: ${f:-no}"; [ -n "$f" ] && cp $f ../../bin/; done; true
+      - name: warnings in the touched files
+        if: ${{ !cancelled() }}
+        run: |
+          cat > w.py <<'PY'
+          import json,subprocess,shlex,re,collections
+          files=['core/protocol/p2p/node.cpp','core/protocol/p2p/key_mapper.cpp','core/network/socks5_client.cpp','daemon/main.cpp','gui/backend.cpp','search_query_test.cpp']
+          seen=set(); got=collections.Counter()
+          for e in json.load(open('ns/build/compile_commands.json')):
+              k=next((f for f in files if e['file'].endswith(f)),None)
+              if not k or k in seen: continue
+              seen.add(k); a=shlex.split(e['command']); i=a.index('-o'); del a[i:i+2]; a=[x for x in a if x!='-w']+['-Wall','-Wextra','-fsyntax-only']
+              r=subprocess.run(a,cwd=e['directory'],capture_output=True,text=True)
+              if r.returncode: print('RESULT compile failed',k,r.stderr[-1500:])
+              for l in r.stderr.splitlines():
+                  m=re.match(r'.*/ns/(src|tests)/(\S+?):\d+:\d+: warning: (.*)',l)
+                  if m: got[m[1]+'/'+m[2]+': '+m[3]]+=1
+          print('RESULT checked',sorted(seen))
+          for k,v in sorted(got.items()): print('WARN',v,k)
+          PY
+          python3 w.py | tee logs/warnings.txt
+      - name: search_query_test x3
+        if: ${{ !cancelled() }}
+        run: if [ -x bin/search_query_test ]; then for i in 1 2 3; do bin/search_query_test > logs/sq$i.log 2>&1; echo "RESULT search_query_test run $i exit $? ok=$(grep -c '^ok' logs/sq$i.log) fail=$(grep -c '^FAIL' logs/sq$i.log)"; done; else echo "no search_query_test in this build"; fi
+        shell: bash {0}
+      - name: GUI starts headless x3
+        if: ${{ !cancelled() }}
+        run: |
+          g=$(find $PWD/ns/build -name neroshop -type f -perm -u+x | head -1); [ -n "$g" ] || { echo "RESULT no GUI binary"; exit 1; }
+          for i in 1 2 3; do
+            h=$(mktemp -d); (cd $(dirname $g) && HOME=$h QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software timeout -s INT -k 5 30 sudo unshare -n env HOME=$h QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $g > $GITHUB_WORKSPACE/logs/gui$i.log 2>&1); c=$?
+            echo "RESULT gui run $i exit $c (124 = still running after 30 s) qml_errors=$(grep -ciE 'qml.*(error|is not a type|not installed)|TypeError|ReferenceError' logs/gui$i.log)"; tail -5 logs/gui$i.log
+          done
+        shell: bash {0}
+      - name: netlab i2pd x3
+        if: ${{ !cancelled() && matrix.v != 'm372' }}
+        run: |
+          sudo sysctl -qw vm.mmap_rnd_bits=28
+          for i in 1 2 3; do python3 ci/tools/netlab.py bin/neroshopd --network i2pd --out logs/i2pd-$i > logs/i2pd-$i.out 2>&1; echo "RESULT netlab i2pd run $i exit $?"; cat logs/i2pd-$i/table.md; done
+        shell: bash {0}
+      - name: netlab tor x3 (own seed node)
+        if: ${{ !cancelled() && (matrix.v == 'main' || matrix.v == 'm370' || matrix.v == 'mall') }}
+        run: |
+          for i in 1 2 3; do timeout 2400 python3 ci/tools/netlab.py bin/neroshopd --network tor --out logs/tor-$i > logs/tor-$i.out 2>&1; echo "RESULT netlab tor run $i exit $?"; cat logs/tor-$i/table.md; done
+        shell: bash {0}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "full-${{ matrix.v }}", path: logs }
+  lab371:
+    name: "lab371 ${{ matrix.v }} ${{ matrix.r }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy: { fail-fast: false, matrix: { v: [main, m370, m371, mall], r: [1, 2, 3] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libprotobuf-dev protobuf-compiler libssl-dev >/dev/null; nproc
+      - name: build
+        run: |
+          v=${{ matrix.v }}; case $v in m370|mall) export X='-DJOIN=node.join_until_connected()';; esac
+          p7lab/build.sh origin/nf/y2-$v out-x 2>&1 | tail -20; BUCKET=2 p7lab/build.sh origin/nf/y2-$v out-full 2>&1 | tail -20; ls -l out-x/labd out-full/labd
+      - name: scenarios
+        run: |
+          r=${{ matrix.r }}; o() { p7lab/one.sh "$@"; }
+          o pool pool x hb=40 n=8 k=200 gap=0.15 wait=300
+          o pool16 pool x hb=40 n=16 k=200 gap=0.15 wait=300
+          o join19 add x hb=40 n=19 k=200 wait=600
+          o both both x hb=40 n=6 k=100 wait=200
+          o midfreeze midfreeze x hb=40 n=5 k=200 wait=160 who=$r
+          o full pool full hb=40 n=8 k=50 gap=0.5 wait=300
+          o lostping add x hb=40 n=2 k=5 dropping=1 wait=200 adds=1
+          o loss bad x hb=40 n=5 k=200 loss=0.02 rounds=6 seed=$r
+          o restart restart x hb=40 n=5 k=200
+      - if: always()
+        run: sudo chmod -R a+rX run; sudo rm -rf run/*/*/~; tar czf logs.tgz run
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "lab371-${{ matrix.v }}-${{ matrix.r }}", path: logs.tgz }
+  tsan:
+    name: "tsan ${{ matrix.v }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy: { fail-fast: false, matrix: { v: [main, m370, m371, mall] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libprotobuf-dev protobuf-compiler libssl-dev >/dev/null
+      - run: |
+          v=${{ matrix.v }}; J=; case $v in m370|mall) J='-DJOIN=node.join_until_connected()';; esac
+          X="-fsanitize=thread $J" p7lab/build.sh origin/nf/y2-$v out-tsan 2>&1 | tail -20; ls -l out-tsan/labd
+      - run: |
+          o() { p7lab/one.sh "$@"; }; sudo sysctl -qw vm.mmap_rnd_bits=28
+          for i in 1 2 3; do o tsan-both$i both tsan hb=40 n=4 k=30 gap=3 wait=120; o tsan-add$i add tsan hb=40 n=4 k=30 wait=200 adds=2; o tsan-frozen$i midfreeze tsan hb=40 n=4 k=30 wait=100; done
+          sudo chmod -R a+rX run; echo "RESULT reports:"; grep -rh -A0 'SUMMARY: ThreadSanitizer' run/*/*/out.txt | sed 's/.*SUMMARY: //; s/ (.*+0x[0-9a-f]*)//' | sort | uniq -c | sort -rn
+      - if: always()
+        run: sudo chmod -R a+rX run; sudo rm -rf run/*/*/~; tar czf logs.tgz run
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "tsan-${{ matrix.v }}", path: logs.tgz }
+  lab370:
+    name: "lab370 ${{ matrix.v }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy: { fail-fast: false, matrix: { v: [main, m370, mall] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libprotobuf-dev protobuf-compiler libssl-dev strace >/dev/null
+      - run: |
+          v=${{ matrix.v }}; case $v in m370|mall) export X='-DJOIN=node.join_until_connected()';; esac
+          sed -i '/signal(SIGPIPE, SIG_IGN); \/\/ LAB/d' p7lab/daemon.cpp
+          HB=300 p7lab/build.sh origin/nf/y2-$v out-x 2>&1 | tail -20; ls -l out-x/labd
+      - run: |
+          for i in 1 2 3; do for s in late30 both40 seedlate sigpipe cuts; do
+            sudo timeout 400 unshare -n sh -c "ip link set lo up; exec python3 lab/lab370.py out-x/labd run/$s$i 41090 $s" > /tmp/$s$i.log 2>&1 || echo "RESULT $s run $i harness exit $?"
+            echo "== $s run $i"; grep -a RESULT /tmp/$s$i.log || tail -15 /tmp/$s$i.log; sudo mkdir -p run/$s$i; sudo cp /tmp/$s$i.log run/$s$i/lab.log
+          done; done
+        shell: bash {0}
+      - if: always()
+        run: sudo chmod -R a+rX run; sudo rm -rf run/*/*/~; tar czf logs.tgz run
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "lab370-${{ matrix.v }}", path: logs.tgz }

@@ -133,8 +133,8 @@ public:
         static std::map<std::string, std::pair<std::string, std::string>> all;
         auto& pair = all[me.role];
         if(pair.first.empty()) {
-            EVP_PKEY * key = crypto::rsa_generate_keys_get();
-            pair = { crypto::rsa_get_public_key(key), crypto::rsa_get_private_key(key) };
+            EVP_PKEY * key = neroshop::crypto::rsa_generate_keys_get();
+            pair = { neroshop::crypto::rsa_get_public_key(key), neroshop::crypto::rsa_get_private_key(key) };
             EVP_PKEY_free(key);
         }
         return pair;

@@ -23,10 +23,13 @@ class ListingsLoader : public QObject {
     Q_OBJECT
 public:
     static ListingsLoader * instance();
+    quint64 loadFresh(const QString& key);
+    void cancelFresh(quint64 ticket);
     QByteArray load(const QString& key); // Returns the last known value. loaded() follows in any case
     void cancel(const QString& key);
 
 signals:
+    void freshLoaded(quint64 ticket, const QString& key, const QByteArray& value, bool lost);
     void loaded(const QString& key, const QByteArray& value, bool lost); // value is empty if there is none
 
 private:

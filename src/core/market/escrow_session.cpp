@@ -480,7 +480,8 @@ template <typename F> bool EscrowSession::try_wallet(const char * code, F&& call
 
 void EscrowSession::refresh_balance() {
     uint64_t balance = 0;
-    if(!try_wallet("unlocked_balance", [&] { balance = wallet.unlocked_balance(); locked = wallet.locked_balance(); }) || balance == state.balance) return;
+    balance_current = try_wallet("unlocked_balance", [&] { balance = wallet.unlocked_balance(); locked = wallet.locked_balance(); });
+    if(!balance_current || balance == state.balance) return;
     state.balance = balance;
     if(balance >= terms.amount) state.funded = true;
     progress();
@@ -561,6 +562,7 @@ bool EscrowSession::advance_setup() {
     // but must not stop us from signing once money or a payout request is there.
     if(!everyone_ready() && state.balance == 0 && !payout_requested()) return false;
     state.setup_done = true;
+    if(!balance_current) refresh_balance();
     progress();
     return true;
 }
@@ -1081,7 +1083,8 @@ bool EscrowSession::signed_away() const {
 }
 
 bool EscrowSession::safe_to_pay() const {
-    if(!state.setup_done || state.halted || !state.outcome.empty() || !everyone_ready() || attempt_live() || state.balance >= terms.amount) return false;
+    if(!state.setup_done || state.halted || !state.outcome.empty() || !everyone_ready() || attempt_live()) return false;
+    if(!balance_current || locked || state.funded) return false;
     for(const auto& entry : state.alerts) if(entry.code.compare(0, 15, "conflict:setup.") == 0) return false;
     // A signed payout does not cover money that arrives after it
     for(EscrowPath path : all_paths) if(mine(type_of(path, "tx")) || got(type_of(path, "tx"), opener_of(path))) return false;
@@ -1221,13 +1224,20 @@ EscrowStatus EscrowSession::status() const {
         if(self != EscrowRole::Buyer) s.waiting_on = { EscrowRole::Buyer };
         s.text = state.balance > 0 ? "The deposit is too small so far" : "Waiting for the deposit";
     }
+    if((!balance_current || locked) && (s.phase == EscrowPhase::AwaitingDeposit || s.phase == EscrowPhase::PartlyFunded || s.phase == EscrowPhase::Funded)) {
+        s.text = balance_current ? "A payment is awaiting confirmation. Do not pay again or ship yet."
+            : "Waiting for the wallet to sync. Do not pay or ship yet.";
+        s.waiting_on.clear();
+        can_stall = false;
+    }
     if(signed_away() && s.phase != EscrowPhase::Settled) {
         if(s.text.back() != '.') s.text += ".";
         s.text += self == EscrowRole::Seller ? " You signed a refund. The buyer can complete it at any time, whatever the buyer says. Do not ship."
             : " You signed a release. The seller can complete it at any time.";
     }
     s.may_ship = self == EscrowRole::Seller && state.setup_done && !state.halted && state.last_error.empty() && !signed_away() && (s.outcome == "release" ? s.finished :
-        s.outcome.empty() && state.balance >= terms.amount && !dispute_known() && (s.phase == EscrowPhase::Funded || s.phase == EscrowPhase::Releasing));
+        s.outcome.empty() && balance_current && !locked && state.balance >= terms.amount && !dispute_known() &&
+        (s.phase == EscrowPhase::Funded || s.phase == EscrowPhase::Releasing));
     if(can_stall && clock() - state.last_progress > policy.stall_after) {
         s.stalled = true;
         if(s.text.back() != '.') s.text += ".";

@@ -167,6 +167,7 @@ private:
     std::string hash;
     State state;
     bool dirty = false, broken = false;
+    bool balance_current = false; // a saved balance has to be checked again after a restart
     uint64_t locked = 0; // deposits without 10 confirmations, as of the last refresh_balance()
     bool not_accepted = false; // a node we can reach refused our signed payout
     EscrowReceipt receipt = EscrowReceipt::Accepted;

@@ -27,6 +27,7 @@ struct FakeChain {
     std::vector<std::string> relayed;
     uint64_t fee = 30000000, min_fee = 0;                 // min_fee: what the nodes accept
     std::map<std::string, uint64_t> locked;               // escrow address -> deposits with less than 10 confirmations
+    bool balance_unavailable = false; // daemon cannot provide a current balance
     bool online = true, confirmed = false; // confirmed: what was relayed is 10 blocks deep
     int counter = 0;
 
@@ -125,7 +126,10 @@ public:
         memory.peer = peers[0].substr(0, split);
         memory.peer_nonce = peers[0].substr(split + 1);
     }
-    uint64_t unlocked_balance() override { return lagging ? 0 : chain.balance(address()); }
+    uint64_t unlocked_balance() override {
+        if(chain.balance_unavailable) fail("no daemon");
+        return lagging ? 0 : chain.balance(address());
+    }
     uint64_t locked_balance() override { return lagging ? 0 : chain.locked[address()]; }
     std::string create_payout(const std::vector<neroshop::Payout>& payouts, bool subtract_fee_from_first) override {
         if(!chain.online) fail("no daemon");

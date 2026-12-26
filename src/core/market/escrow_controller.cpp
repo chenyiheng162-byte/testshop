@@ -391,6 +391,7 @@ EscrowSessionPort& EscrowController::session(const Row& row) {
     const std::string ref = ref_of(row.terms), order_id = row.terms.order_id, buyer_id = row.terms.buyer_id, user_id = identity.id();
     auto found = sessions.find(ref);
     if(found != sessions.end()) return *found->second;
+    refreshed.erase(ref);
     const EscrowPersist persist = [this, order_id, buyer_id, user_id](const std::string& state) {
         execute("UPDATE escrow_session SET session = ?1 WHERE order_id = ?2 AND buyer_id = ?3 AND user_id = ?4;", { base64_encode(state), order_id, buyer_id, user_id });
     };
@@ -466,7 +467,10 @@ void EscrowController::drive(const std::string& ref, const std::function<std::ve
         sessions.erase(ref_of(row->terms)); // it is ahead of what is stored
         throw std::runtime_error(error);
     }
-    if(done) sessions.erase(ref_of(row->terms)); // closes the escrow wallet
+    if(done) {
+        refreshed.erase(ref_of(row->terms));
+        sessions.erase(ref_of(row->terms)); // closes the escrow wallet
+    }
 }
 
 std::string EscrowController::offer(const std::string& order_id, uint64_t amount, EscrowMode mode,
@@ -921,8 +925,12 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
             auto row = load(ref);
             if(!row || row->stage != "active" || row->finished()) continue;
             if(row->blob.empty()) start_session(ref);
-            else drive(ref, [](EscrowSessionPort& s) { return s.poll(); });
+            else {
+                drive(ref, [](EscrowSessionPort& s) { return s.poll(); });
+                if(sessions.count(ref)) refreshed.insert(ref);
+            }
         } catch(const std::exception& e) { // e.g. the node is unreachable: keep the wallet open
+            refreshed.erase(ref);
             ok = false;
             set_error(ref, e.what());
         }
@@ -972,6 +980,13 @@ std::vector<EscrowRecord> EscrowController::list() {
     for(const auto& ref : refs()) {
         try {
             records.push_back(*find(ref));
+            // The worker publishes a snapshot before its first poll. An old payment or shipping
+            // instruction is also unsafe if opening or refreshing the wallet failed.
+            auto& r = records.back();
+            if(r.stage == "active" && !r.finished && (!sessions.count(ref) || !refreshed.count(ref))) {
+                r.status = {};
+                r.status.state = "Waiting for the escrow wallet to refresh. Do not pay or ship yet.";
+            }
         } catch(const std::exception&) { // one damaged row must not hide the others
             EscrowRecord broken;
             broken.terms.order_id = split(ref).at(0);

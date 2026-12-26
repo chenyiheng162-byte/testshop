@@ -58,6 +58,59 @@ static Order funded(World& world, EscrowMode mode) {
     return order;
 }
 
+// What the worker can show before and after a balance check, including the first snapshot after a restart.
+static void deposit_in_progress() {
+    for(const auto mode : { EscrowMode::TwoOfTwo, EscrowMode::TwoOfThree }) {
+        context = mode == EscrowMode::TwoOfTwo ? "deposit 2-of-2" : "deposit 2-of-3";
+        World world;
+        Party& buyer = world.buyer();
+        Party& seller = world.seller();
+        const auto shown = [](Party& p) { return p.escrow->list().at(0).status; };
+        world.dht.orders["order-1"] = { { "buyer", "seller", AMOUNT } };
+        check(buyer.escrow->offer("order-1", AMOUNT, mode, "seller", buyer.trusted, 1).empty(), "offered");
+        rounds(world, 2);
+        check(seller.escrow->accept("order-1").empty(), "accepted");
+        rounds(world, 2);
+        if(mode == EscrowMode::TwoOfThree) check(world.arbiter().escrow->accept("order-1").empty(), "joined");
+        rounds(world);
+        const std::string address = shown(buyer).address;
+        check(!address.empty(), "the address is available before the first payment");
+        buyer.restart();
+        check(shown(buyer).address.empty(), "the first snapshot cannot ask for payment");
+        world.chain.balance_unavailable = true;
+        rounds(world, 1);
+        check(shown(buyer).address.empty(), "no payment request without a balance");
+        world.chain.balance_unavailable = false;
+        world.chain.locked[address] = AMOUNT;
+        rounds(world, 1);
+        check(shown(buyer).address.empty() && contains(shown(buyer).state, "confirmation"), "first payment is arriving");
+        // A replacement payment covers only part of the total.
+        world.chain.locked[address] = AMOUNT / 2;
+        world.chain.unlock(address);
+        rounds(world, 1);
+        check(shown(buyer).address == address && shown(buyer).phase == "partly_funded", "only now ask for the difference");
+        world.chain.locked[address] = AMOUNT - AMOUNT / 2;
+        rounds(world, 1);
+        check(shown(buyer).address.empty() && contains(shown(buyer).state, "confirmation"), "the difference is arriving");
+        check(!contains(shown(seller).state, "You can ship"), "wait for the rest to unlock");
+        world.chain.unlock(address);
+        rounds(world, 1);
+        check(shown(buyer).address.empty() && contains(shown(seller).state, "You can ship"), "now fully paid");
+        seller.restart();
+        check(!contains(shown(seller).state, "You can ship"), "no stale shipping instruction at startup");
+        decltype(world.disk) unavailable;
+        unavailable.swap(world.disk);
+        check(!seller.escrow->poll() && !contains(shown(seller).state, "You can ship"), "cannot open the wallet");
+        unavailable.swap(world.disk);
+        world.chain.balance_unavailable = true;
+        rounds(world, 1);
+        check(!contains(shown(seller).state, "You can ship"), "no shipping instruction while offline");
+        world.chain.balance_unavailable = false;
+        rounds(world, 1);
+        check(contains(shown(seller).state, "You can ship"), "fresh balance after reconnect");
+    }
+}
+
 // The seller signs a second accept with another payout address once the money is in escrow
 static void second_accept() {
     for(const Case& test : cases) {
@@ -598,6 +651,13 @@ static void newer_version() {
         check(number(seller, "SELECT COUNT(*) FROM escrow_chunk;") > 0, "kept");
         check(number(seller, "SELECT seq FROM sqlite_sequence WHERE name = 'escrow_outbox';") == sent, "not acknowledged");
         check(contains(seller.record("order-1").error, "newer version"), "the user is told");
+        check(seller.escrow->list().at(0).status.phase == "funded", "a version warning keeps the live session visible");
+        world.refresh_unavailable = true;
+        check(!seller.escrow->poll() && !contains(seller.escrow->list().at(0).status.state, "You can ship"),
+            "a version warning does not conceal a failed wallet refresh");
+        world.refresh_unavailable = false;
+        seller.escrow->poll();
+        check(seller.escrow->list().at(0).status.phase == "funded", "the wallet caught up");
         // and does not disturb the rest
         check(buyer.escrow->approve_release("order-1").empty(), "release");
         rounds(world, 12);
@@ -671,6 +731,7 @@ static void early_done() {
 int main() {
     std::cout << std::unitbuf;
     files = "escrow-review-"; // flow_test may run at the same time
+    deposit_in_progress();
     second_accept();
     bad_terms();
     same_order_id();

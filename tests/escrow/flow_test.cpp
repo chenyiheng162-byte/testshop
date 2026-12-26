@@ -76,6 +76,7 @@ struct Handle : MultisigWallet {
 struct World {
     FakeChain chain;
     Dht dht;
+    bool refresh_unavailable = false;
     int open_wallets = 0, opened = 0; // now, and how often
     std::map<std::string, std::unique_ptr<Wallet>> disk; // wallet files
     std::vector<std::unique_ptr<Party>> parties;
@@ -85,6 +86,9 @@ struct World {
         for(const std::string& name : names) {
             const size_t index = parties.size();
             EscrowWalletSource source;
+            source.refresh = [this](MultisigWallet&) {
+                if(refresh_unavailable) throw std::runtime_error("cannot reach the wallet daemon");
+            };
             source.open = [this, name, index](const EscrowTerms& terms, EscrowRole, bool is_new) -> std::unique_ptr<MultisigWallet> {
                 Party& p = *parties.at(index);
                 const std::string file = name + "-" + escrow_negotiation_hash(terms).substr(0, 8);

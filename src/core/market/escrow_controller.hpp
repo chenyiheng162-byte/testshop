@@ -11,6 +11,7 @@
 
 #include <map>
 #include <optional>
+#include <set>
 
 namespace neroshop {
 
@@ -162,6 +163,7 @@ private:
     std::function<bool()> interrupt;
     std::map<std::string, std::pair<int64_t, int64_t>> missing; // key -> (retry at, delay)
     std::map<std::string, std::unique_ptr<EscrowSessionPort>> sessions;
+    std::set<std::string> refreshed; // live wallets that have completed a poll since opening
 };
 
 // The database holds multisig setup data, so only the owner of the file can read it. Throws

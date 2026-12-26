@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -yq cmake libssl-dev libsqlite3-dev
-      - run: cmake -S tests/escrow -B build-escrow && cmake --build build-escrow -j4 && ctest --test-dir build-escrow --output-on-failure
+      - run: cmake -S tests/escrow -B build-escrow -D CMAKE_CXX_FLAGS=-O1 && cmake --build build-escrow -j4 && ctest --test-dir build-escrow -j4 --timeout 900 --output-on-failure
       - run: cmake -S tests/order_seal -B build-order && cmake --build build-order -j4 && ctest --test-dir build-order --output-on-failure
   file: # needs no monero
     name: wallet file (${{ matrix.os }})
@@ -126,7 +126,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [two_of_two, two_of_three, restarts_2of2, restarts_2of3, one_signature_2of2, one_signature_2of3, changed_payout, two_deposits, extra_deposit, short_deposit, old_payout, subaddresses, dust, stale_height, dropped, reorg, bad_export, send_twice, lost_file, bad_setup, files, wrong_password, cost,
+        scenario: [two_of_two, two_of_three, restarts_2of2, restarts_2of3, one_signature_2of2, one_signature_2of3, changed_payout, two_deposits, extra_deposit, short_deposit, old_payout, subaddresses, dust, stale_height, dropped, dropped_late, reorg, bad_export, send_twice, lost_file, bad_setup, files, wrong_password, cost,
           order_2of2_release, order_2of2_refund, order_2of3_release, order_2of3_refund, order_ruling_buyer, order_ruling_seller]
     steps:
       - uses: actions/download-artifact@v4

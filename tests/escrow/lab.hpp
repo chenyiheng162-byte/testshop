@@ -12,6 +12,7 @@
 #include <openssl/evp.h>
 #include <openssl/rsa.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <iostream>
 #include <map>
@@ -186,6 +187,22 @@ inline void click(Order& order, Party& me, Party& buyer, Party& seller, Party& a
     }
 }
 
+// The orders page enables its buttons by the phase, so it has to fit what the text says
+inline bool phase_fits(const EscrowRecord& r) {
+    const std::string& phase = r.status.phase;
+    const auto is = [&](std::initializer_list<const char *> any) { return std::find(any.begin(), any.end(), phase) != any.end(); };
+    if(r.status.state.empty()) return true; // not started
+    if(contains(r.status.state, "Do not pay yet")) return is({ "key_exchange", "address_check" });
+    if(contains(r.status.state, "Waiting for the deposit")) return is({ "awaiting_deposit" });
+    if(contains(r.status.state, "Paid into escrow")) return is({ "funded", "signed_away" });
+    if(contains(r.status.state, "Dispute open")) return is({ "disputed" });
+    if(contains(r.status.state, "Releasing")) return is({ "releasing" });
+    if(contains(r.status.state, "Refunding")) return is({ "refunding" });
+    if(contains(r.status.state, "The arbiter ruled")) return is({ "ruling" });
+    if(r.finished || contains(r.status.state, "Paid out")) return is({ "settled" });
+    return !phase.empty();
+}
+
 // Runs an order until nobody has anything left to do. Empty on success, otherwise what everybody shows.
 inline std::string run(Order& order, Party& buyer, Party& seller, Party& arbiter, int max_rounds = 60, int64_t seconds = 61) {
     std::vector<Party *> all { &buyer, &seller };
@@ -202,6 +219,7 @@ inline std::string run(Order& order, Party& buyer, Party& seller, Party& arbiter
             step([&] { click(order, *p, buyer, seller, arbiter); });
             const EscrowRecord r = p->record(order.id);
             if(!r.status.alarm.empty()) return p->file + " stopped: " + r.status.alarm + " " + r.status.notice;
+            if(!phase_fits(r)) return p->file + ": phase \"" + r.status.phase + "\" does not fit \"" + r.status.state + "\"";
             if(!r.status.address.empty() && !order.address.empty() && r.status.address != order.address) return "different addresses";
             finished = finished && r.finished;
         }

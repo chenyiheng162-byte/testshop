@@ -275,7 +275,8 @@ static void L09_deposit_vanishes() {
     SAFE(w.status(S).phase == EscrowPhase::Funded);
     w.chain.coins.clear(); // reorg, or the node lied
     w.poll();
-    SAFE(w.status(S).phase != EscrowPhase::Funded); // the seller would ship
+    SAFE(w.status(S).phase == EscrowPhase::DepositMissing); // or the seller would ship
+    SAFE(w.status(B).phase == EscrowPhase::DepositMissing); // or the buyer would be asked to pay again
 }
 static void L10_update_changes_the_defaults() {
     const char * names[] = { "lower arbiter_fee_bps", "arbiter_fee_always", "higher max_network_fee" };

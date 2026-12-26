@@ -1242,7 +1242,7 @@ bool EscrowSession::signed_away() const {
 }
 
 bool EscrowSession::safe_to_pay() const {
-    if(!state.setup_done || state.halted || !state.outcome.empty() || !everyone_ready() || attempt_live()) return false;
+    if(!state.setup_done || state.halted || !state.outcome.empty() || !everyone_ready() || attempt_live() || dispute_known()) return false;
     if(!balance_current || locked || state.funded) return false;
     for(const auto& entry : state.alerts) if(entry.code.compare(0, 15, "conflict:setup.") == 0) return false;
     // A signed payout does not cover money that arrives after it

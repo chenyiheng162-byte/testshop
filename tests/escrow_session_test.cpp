@@ -747,8 +747,10 @@ static void test_money_edge_cases() {
         w.fund(amount / 2);
         CHECK(w[B].status().phase == EscrowPhase::PartlyFunded);
         CHECK(error_of([&] { w[B].approve_release(); }) == "not_funded");
+        CHECK(!w[B].status().deposit_address.empty()); // the rest can still be paid
         w.dispute(B);
         w.pump();
+        CHECK(w.all([](const EscrowStatus& s) { return s.deposit_address.empty(); })); // the arbiter decides about what is there
         CHECK(error_of([&] { w[A].rule_dispute(S); }) == "not_funded");
         CHECK(w[A].status().actions == std::vector<std::string>{"rule_buyer"});
         CHECK(w[B].status().actions.empty());

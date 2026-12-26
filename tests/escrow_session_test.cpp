@@ -68,6 +68,8 @@ struct World {
     int crash_at = -1, points = 0, crashes = 0;
     EscrowRole crash_role = B;
     bool restart_always = false, lossy = false, deposited = false;
+    int swallow_at = -1, batches = 0; // the crash_role stores its state, but this batch of messages never leaves it
+    bool swallowed = false, no_repeats = false, newest_first = false;
     std::function<void(EscrowMessage&)> intercept; // man in the middle inside a participant's own client
 
     explicit World(EscrowMode mode, EscrowPolicy policy = {}, unsigned seed = 1) : terms(make_terms(mode)), random(seed) {
@@ -113,6 +115,7 @@ struct World {
     void act(Party& party, const std::function<std::vector<EscrowMessage>(EscrowSession&)>& call) {
         std::vector<EscrowMessage> messages;
         try { messages = call(*party.session); } catch(const Crash&) { restart(party); return; }
+        if(party.role == crash_role && !messages.empty() && batches++ == swallow_at) { swallowed = true; restart(party); return; }
         for(auto message : messages) {
             if(intercept) intercept(message);
             put(party.id, message);
@@ -135,7 +138,7 @@ struct World {
     }
     void pump(size_t limit = 100000) {
         while(!network.empty() && limit--) {
-            size_t index = lossy ? random() % network.size() : 0;
+            size_t index = lossy ? random() % network.size() : newest_first ? network.size() - 1 : 0;
             auto entry = network[index];
             network.erase(network.begin() + static_cast<long>(index));
             if(lossy && random() % 100 < 35) continue;                    // lost
@@ -167,7 +170,7 @@ struct World {
         start();
         for(int turn = 0; turn < limit; ++turn) {
             pump();
-            if(turn == 0 || turn % 2) resend();
+            if(!no_repeats && (turn == 0 || turn % 2)) resend();
             const bool ready = all([](const EscrowStatus& s) { return !s.deposit_address.empty(); });
             if(ready && !deposited) { chain.deposit(at(B).wallet->address(), amount); deposited = true; }
             poll();
@@ -254,6 +257,29 @@ static int test_crash_everywhere() {
         }
     }
     CHECK(total > 200);
+    return total;
+}
+
+// The state is stored, then the power fails before the messages are. Nobody else repeats anything, because
+// what they sent was received: only what resend() says after the restart can keep the order going.
+static int test_swallowed_messages() {
+    int total = 0;
+    for(EscrowMode mode : modes) for(End end : ends_of(mode)) for(EscrowRole role : { B, S, A }) for(bool newest_first : { false, true }) {
+        if(role == A && mode == EscrowMode::TwoOfTwo) continue;
+        for(int at = 0;; ++at) {
+            World w(mode);
+            w.crash_role = role;
+            w.swallow_at = at;
+            w.no_repeats = true;
+            w.newest_first = newest_first; // then more happens in one step: ready is sent, and the setup is done
+            CHECK(w.play(end, 40));
+            CHECK(w.all([](const EscrowStatus& s) { return s.phase == EscrowPhase::Settled; }));
+            if(w.chain.relayed.size() == 1) check_money(w, end);
+            if(!w.swallowed) break;
+            total++;
+        }
+    }
+    CHECK(total > 60);
     return total;
 }
 
@@ -1044,6 +1070,7 @@ int main() {
     test_full_flows();                     std::printf("full flows done\n");
     test_restart_after_every_step();       std::printf("restart after every message done\n");
     int crashes = test_crash_everywhere(); std::printf("crash points tried: %d\n", crashes);
+    int swallowed = test_swallowed_messages(); std::printf("batches of messages swallowed by a crash: %d\n", swallowed);
     test_crash_with_early_wallet_writes();
     int lossy = test_bad_network();        std::printf("runs with lost, repeated and reordered messages: %d\n", lossy);
     test_wrong_senders_and_terms();        std::printf("impostors and changed terms done\n");

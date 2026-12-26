@@ -32,7 +32,8 @@ constexpr uint64_t MAX_NETWORK_FEE = 5000000000ULL;  // the limit in EscrowPolic
 constexpr uint64_t CRUMB = 500000000ULL;             // too small to be worth an output, stays in the escrow
 constexpr uint64_t SURPLUS = 10000000000ULL;         // goes back to the buyer
 constexpr uint64_t SHORT = 234567890123ULL;          // what the buyer forgets to pay
-constexpr int REORG = 30;                            // blocks. The ring of a new payout nearly always uses an output of these
+constexpr int REORG = 95;                            // blocks, wallets accept up to 100. Mining rewards are locked for 60 blocks and
+                                                     // not used in rings before, so with much less a lost payout would stay valid
 enum { BUYER, SELLER, ARBITER };
 const std::vector<std::string> ROLES { "buyer", "seller", "arbiter" };
 
@@ -297,10 +298,12 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
             if(!late_until && chain.height() >= mature_at - 5) {
                 stranger_pays(SURPLUS);
                 late_until = chain.height() + 10;
-            } else if(late_until && chain.height() < late_until && contains(buyer_sees, "Paid into escrow")) {
-                second = true;
+            } else if(!second && late_until && mature && chain.height() < late_until && contains(buyer_sees, "A payment is awaiting confirmation")) {
                 const std::string error = buyer.escrow->approve_release(order.id);
-                check(error == "deposit_still_arriving", "no release while the second payment is locked: " + error);
+                if(error != "not_funded") { // the wallet has seen that the first one is spendable
+                    second = true;
+                    check(error == "deposit_still_arriving", "no release while the second payment is locked: " + error);
+                }
                 check(chain.daemon.get_tx_pool().empty(), "nothing was sent meanwhile");
             }
         }
@@ -327,7 +330,7 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
                 chain.daemon.pop_blocks(REORG);
                 chain.mine(REORG + 1); // other rewards: the outputs in the ring of the payout are gone, no node takes it again
             } else if(!lost_payout.empty() && !asked) {
-                check(pool.empty(), "the lost payout cannot be sent again"); // or its ring had only older outputs, about 1 in 100 runs
+                check(pool.empty(), "the lost payout cannot be sent again"); // or its ring happened to have only older outputs, which should be rare
                 const auto actions = winner.record(order.id).status.actions;
                 if(std::find(actions.begin(), actions.end(), "cancel") != actions.end()) {
                     const std::string error = winner.escrow->cancel_attempt(order.id);
@@ -461,8 +464,12 @@ void play_two_orders(Chain& chain) {
     Order one { "order-1", THREE, Goal::Release, AMOUNT, pay }, two { "order-2", TWO, Goal::Refund, AMOUNT / 3, pay };
     bool both_paid = false;
     one.after_round = [&] {
-        both_paid = both_paid || (contains(parties[BUYER]->record(one.id).status.state, "Waiting for the deposit") && contains(parties[BUYER]->record(two.id).status.state, "Waiting for the deposit")
-            && !one.address.empty() && !two.address.empty());
+        // The text changes as soon as the buyer's own wallet sees the payment
+        const auto on_its_way = [&](const Order& order) {
+            const std::string state = parties[BUYER]->record(order.id).status.state;
+            return !order.address.empty() && (contains(state, "Waiting for the deposit") || contains(state, "A payment is awaiting confirmation"));
+        };
+        both_paid = both_paid || (on_its_way(one) && on_its_way(two));
         chain.mine(1);
         if(one.rounds % 5 == 0) for(size_t i = 0; i < 3; ++i) {
             parties[i]->stop();

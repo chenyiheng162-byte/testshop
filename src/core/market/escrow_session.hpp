@@ -155,6 +155,7 @@ private:
         std::vector<Attempt> kept;       // our own signed payouts that the network lost. They stay valid: whatever
                                          // is signed instead spends the same money, so only one of them can be paid
         uint64_t least_input = 0;        // the smallest sum spent by a payout we proposed
+        uint64_t money = 0;              // the most that was in the escrow since then, locked or not
         uint64_t balance = 0;
         bool funded = false;
         bool final = false;              // our payout is deep enough in the chain
@@ -217,6 +218,7 @@ private:
     void begin(EscrowPath path, EscrowRole winner, bool leave_surplus);
     bool signed_away() const;
     bool gone() const;
+    bool paid_out() const;
     bool payout_lost() const;
     bool own_payout_lost() const;
     void keep(const Attempt& attempt);

@@ -96,6 +96,13 @@ static void deposit_in_progress() {
         world.chain.unlock(address);
         rounds(world, 1);
         check(shown(buyer).address.empty() && contains(shown(seller).state, "You can ship"), "now fully paid");
+        // Enough is unlocked, but another payment is still arriving.
+        world.chain.locked[address] = 1000;
+        rounds(world, 1);
+        check(!contains(shown(seller).state, "You can ship"), "wait while anything is still arriving");
+        world.chain.unlock(address);
+        rounds(world, 1);
+        check(contains(shown(seller).state, "You can ship"), "the extra payment has unlocked");
         seller.restart();
         check(!contains(shown(seller).state, "You can ship"), "no stale shipping instruction at startup");
         decltype(world.disk) unavailable;

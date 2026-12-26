@@ -800,6 +800,31 @@ static void N07_the_new_payout_shares_a_deposit_with_the_old_one() {
     SAFE(w.chain.relayed.size() == 1 && w.chain.paid["buyer-refund"] == amount && w.chain.paid["seller-payout"] == amount - w.chain.fee);
     SAFE(!error_of([&] { mine_it(w, old); }).empty());
 }
+// The buyer paid twice and one deposit stayed behind. A seller who was paid says "lost" to get that one as well.
+static void N09_a_false_loss_does_not_reach_what_stayed_behind() {
+    for(const bool told : { true, false }) for(const bool restarted : { true, false }) { // told: "done" came first, with an invented transaction id
+        World w(EscrowMode::TwoOfTwo);
+        w.start(); w.fund(); w.fund();
+        int signed_again = 0;
+        w.filter = [&](World::Mail& mail) {
+            if(mail.from == B && mail.message.type == "release.tx" && mail.message.round > 1) signed_again++;
+            return mail.from != S || (mail.message.type != "release.done" && mail.message.type != "release.revised");
+        };
+        w.act(B, [](EscrowSession& s) { return s.approve_release(true); }); w.pump();
+        SAFE(w.chain.relayed.size() == 1);
+        if(told) w.act(B, [&](EscrowSession& s) { return s.on_message(w.forge(S, "release.done", 1, json { { "txids", json::array({ std::string(64, 'a') }) } }.dump()), "seller-id"); });
+        w.act(B, [&](EscrowSession& s) { return s.on_message(w.forge(S, "release.revised", 1, json { { "round", 1 }, { "txids", json::array() } }.dump()), "seller-id"); });
+        if(restarted) w.restart(B);
+        w.settle_down();
+        SAFE(w.status(B).phase == EscrowPhase::Settled);
+        SAFE(error_of([&] { w.act(B, [](EscrowSession& s) { return s.approve_release(true); }); }) == "already_settled");
+        // The client of this seller would answer
+        w.act(B, [&](EscrowSession& s) { return s.on_message(w.forge(S, "release.info", 2, json { { "info", w.at(S).wallet->export_info() } }.dump()), "seller-id"); });
+        w.pump();
+        SAFE(signed_again == 0);
+        SAFE(w.chain.relayed.size() == 1);
+    }
+}
 #endif
 // Lost again and again, and the arbiter's node or the opener learn of it late or in the wrong order
 static void N08_lost_more_than_once() {
@@ -854,6 +879,39 @@ static void L31_claimed_ruling_while_the_deposit_is_away() {
         w.poll();
         SAFE(!w.status(victim).finished && w.status(victim).phase == EscrowPhase::Funded);
     }
+}
+// The buyer opens a release, never finishes it, disputes and wins. The dispute message to the seller
+// is lost, the ruling is not. The seller must not be told to ship: the buyer can complete the ruling.
+static void L33_may_ship_after_a_ruling_against_the_seller() {
+    World w(EscrowMode::TwoOfThree);
+    w.start(); w.fund();
+    w.filter = [](World::Mail& mail) {
+        if(mail.to == S && (mail.message.type == "release.tx" || mail.message.type == "dispute.open")) return false;
+        return !(mail.to == A && mail.message.type == "ruling.info"); // the ruling is still under way
+    };
+    w.release();
+    SAFE(w.status(S).may_ship); // releasing, nothing disputed yet
+    w.act(B, [](EscrowSession& s) { return s.open_dispute("not delivered"); }); w.pump();
+    w.act(A, [](EscrowSession& s) { return s.rule_dispute(B); }); w.pump();
+    w.settle_down(); // nobody resends the dispute once the ruling is out
+    SAFE(!w.status(S).may_ship && says(w.status(S), "Do not ship"));
+}
+// The other way round: a ruling that comes too late takes nothing back from a seller who was paid.
+static void L34_paid_before_the_ruling() {
+    World w(EscrowMode::TwoOfThree);
+    w.start(); w.fund();
+    w.at(S).wallet->after_sign = [&] { w.chain.online = false; }; // signed, but not sent yet
+    w.release();
+    w.at(S).wallet->after_sign = nullptr;
+    w.chain.online = true;
+    w.filter = [](World::Mail& mail) { return !(mail.to == S && mail.message.type == "dispute.open") && !(mail.to == B && mail.message.type == "ruling.open"); };
+    w.act(B, [](EscrowSession& s) { return s.open_dispute("not delivered"); }); w.pump();
+    SAFE(w.status(S).outcome.empty());
+    w.act(A, [](EscrowSession& s) { return s.rule_dispute(B); }); w.pump();
+    w.chain.confirmed = true;
+    w.settle_down();
+    SAFE(w.chain.paid["seller-payout"] > 0 && w.status(S).outcome == "release" && w.status(S).finished);
+    SAFE(w.status(S).may_ship);
 }
 // Controls: the honest paths have to work in this very setup, or the checks above mean nothing
 static void C01_honest_paths() {
@@ -1058,11 +1116,13 @@ int main(int argc, char ** argv) {
         CASE(L19_node_hiccup_loses_the_surplus), CASE(L20_dust_locks_the_ruling), CASE(L21_crash_after_create),
 #ifndef NO_LEAVE_SURPLUS
         CASE(R01_random_orders_never_lock), CASE(R02_random_losses_never_lock_or_pay_twice), CASE(N07_the_new_payout_shares_a_deposit_with_the_old_one),
+        CASE(N09_a_false_loss_does_not_reach_what_stayed_behind),
 #endif
         CASE(L22_address_shown_when_paying_is_wrong), CASE(L23_network_fee_outgrows_the_old_limit), CASE(L24_worthless_release_blocks_the_ruling),
         CASE(L25_fee_rises_before_the_seller_is_back), CASE(L26_settled_while_money_is_still_locked), CASE(L27_crash_swallows_the_last_message),
         CASE(L28_settled_by_the_older_payout), CASE(L29_signed_release_cannot_be_replaced), CASE(L30_early_done_silences_the_arbiter),
-        CASE(L31_claimed_ruling_while_the_deposit_is_away),
+        CASE(L31_claimed_ruling_while_the_deposit_is_away), CASE(L33_may_ship_after_a_ruling_against_the_seller),
+        CASE(L34_paid_before_the_ruling),
         CASE(N01_dropped_payout_with_a_low_fee), CASE(N02_every_direction_is_signed_again_the_same_way), CASE(N03_the_old_payout_comes_back),
         CASE(N04_restarts_in_the_middle), CASE(N05_the_other_side_does_not_sign_again), CASE(N06_a_false_loss_opens_nothing),
         CASE(N08_lost_more_than_once),

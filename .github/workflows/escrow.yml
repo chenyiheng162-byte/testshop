@@ -28,8 +28,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -yq cmake libssl-dev libsqlite3-dev
-      - run: cmake -S tests/escrow -B build-escrow && cmake --build build-escrow -j4 && ctest --test-dir build-escrow --output-on-failure
-      - run: cmake -S tests/order_seal -B build-order && cmake --build build-order -j4 && ctest --test-dir build-order --output-on-failure
+      # -O1: thousands of simulated orders take minutes without it. Not Release, that would switch assert() off.
+      - run: cmake -S tests/escrow -B build-escrow -DCMAKE_CXX_FLAGS=-O1 && cmake --build build-escrow -j4 && ctest --test-dir build-escrow -j4 --timeout 300 --output-on-failure
+      - run: cmake -S tests/order_seal -B build-order && cmake --build build-order -j4 && ctest --test-dir build-order --timeout 300 --output-on-failure
   file: # needs no monero
     name: wallet file (${{ matrix.os }})
     strategy:

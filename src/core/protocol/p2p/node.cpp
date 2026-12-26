@@ -1912,8 +1912,9 @@ void Node::republish_once() {
     int successful_puts = 0;
     int partial_puts = 0;
     int failed_puts = 0;
-    int total_data = data.size();
-    for (const auto& [key, value] : data) {
+    const auto snapshot = get_data(); // other threads change the hash table while we are sending
+    int total_data = snapshot.size();
+    for (const auto& [key, value] : snapshot) {
         int put_responses = send_put(key, value); // returns number of nodes that responded to PUT
 
         if(put_responses >= NEROSHOP_DHT_REPLICATION_FACTOR) {  // A successful PUT query is one that has been responded to by the right number of nodes
@@ -1926,11 +1927,38 @@ void Node::republish_once() {
         total_responses += put_responses; // total number of replies received across all puts
     }
 
-    if(!data.empty()) {
+    if(total_data > 0) {
         log_info("{}Republished {} keys: {} succeeded (>={} reps), {} partial (<{}), {} failed (0 responses), {} total responses{}",
             "\033[93m", total_data, successful_puts, NEROSHOP_DHT_REPLICATION_FACTOR,
             partial_puts, NEROSHOP_DHT_REPLICATION_FACTOR, failed_puts, total_responses, color_reset);
     }
+}
+
+//-----------------------------------------------------------------------------
+
+int Node::restore_cache() {
+    db::Sqlite3 * database = neroshop::get_database();
+    if(!database) throw std::runtime_error("database is not opened");
+    if(!database->table_exists("hash_table")) { return 0; }
+
+    int restored = 0;
+    for (const auto& key : database->get_rows("SELECT key FROM hash_table;")) {
+        if(!running) break;
+        std::string value = get_cached(key);
+        if(value.empty()) continue;
+        try {
+            if(!put(key, value)) continue; // Invalid or expired (put deletes expired data from the cache)
+        } catch (const std::exception& e) {
+            log_warn("restore_cache: Skipping key {}: {}", key, e.what());
+            continue;
+        }
+        // It may have been removed by the local client in the meantime
+        if(!has_key_cached(key)) { remove(key); continue; }
+        restored++;
+    }
+
+    if(restored > 0) { log_info("Restored {} keys from cache", restored); }
+    return restored;
 }
 
 //-----------------------------------------------------------------------------
@@ -2175,17 +2203,24 @@ int Node::cache(const std::string& key, const std::string& value) {
 
 //-----------------------------------------------------------------------------
 
+void Node::purge_once() {
+    // expire() erases from the hash table, so we iterate over a copy of it
+    for (const auto& [key, value] : get_data()) {
+        expire(key, value);
+    }
+}
+
+//-----------------------------------------------------------------------------
+
 void Node::purge() {
     while (running) {
         std::unique_lock<std::mutex> lock(cv_mutex);
         cv.wait_for(lock, NEROSHOP_DHT_DATA_REMOVAL_INTERVAL);
         if (!running) break; // Exit if not running during wait
         //------------------------------------------------------------
-        if(!data.empty()) { log_info("Performing periodic data removal"); }
+        if(get_data_count() > 0) { log_info("Performing periodic data removal"); }
 
-        for (const auto& [key, value] : data) {
-            expire(key, value);
-        }
+        purge_once();
     }
 
     log_info("[purge] Exiting thread");

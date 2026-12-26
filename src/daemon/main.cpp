@@ -188,6 +188,11 @@ void dht_server(Node& node) {
     // Join the DHT network
     if (!node.is_hardcoded()) {
         node.join(); // A seed node cannot join the network
+
+        // The hash table is empty after a restart, so peers would not get our data back
+        if(node.restore_cache() > 0) {
+            node.republish_once();
+        }
     }
     
     if(node.is_hardcoded()) {

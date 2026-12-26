@@ -27,7 +27,7 @@ stagenet or mainnet.
 | `subaddresses` | payouts to subaddresses are exact; integrated addresses are refused up front |
 | `dust` | 30 tiny deposits do not block the payout |
 | `stale_height` | a new block does not look like a daemon that is not synced |
-| `dropped` | the node loses a sent payout: the open wallet notices (takes about 10 minutes) and sends it again |
+| `dropped`, `dropped_late` | the node loses a payout right after it was sent, or minutes later: the open wallet notices (takes about 10 minutes) and sends it again |
 | `reorg` | the chain changes under the deposit and under the payout: both count once |
 | `bad_export` | useless export data is refused and does no lasting harm |
 | `send_twice` | a crash between sending and saving: the same payout can be sent again |

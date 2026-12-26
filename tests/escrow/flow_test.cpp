@@ -8,7 +8,7 @@
 using namespace lab;
 
 static int checks = 0, failures = 0;
-static std::string context;
+static std::string context, files = "escrow-flow-";
 static void check(bool ok, const std::string& what) {
     ++checks;
     if(ok) return;
@@ -95,7 +95,7 @@ struct World {
                 ++opened;
                 return std::make_unique<Handle>(*wallet, open_wallets);
             };
-            parties.push_back(std::make_unique<Party>(dht, std::make_unique<Identity>(dht, name), "escrow-flow-" + name + ".sqlite3",
+            parties.push_back(std::make_unique<Party>(dht, std::make_unique<Identity>(dht, name), files + name + ".sqlite3",
                 make_escrow_session_factory(source, {}, [] { return now; }), market));
         }
     }
@@ -150,6 +150,7 @@ static const Case cases[] = {
 
 static void play_once(const Case& test, int party, int cut_at, std::vector<int> * events = nullptr) {
     World world;
+    world.dht.orders["order-1"].push_back({ "mallory", "seller", 1 }); // a stranger's record with the same id blocks nothing
     if(party >= 0) world.parties[party]->power.cut_at = world.parties[party]->power.events + cut_at;
     std::vector<int> before;
     for(const auto& p : world.parties) before.push_back(p->power.events);

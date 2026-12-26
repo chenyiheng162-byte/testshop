@@ -209,7 +209,7 @@ inline bool phase_fits(const EscrowRecord& r) {
 inline std::string run(Order& order, Party& buyer, Party& seller, Party& arbiter, int max_rounds = 60, int64_t seconds = 61) {
     std::vector<Party *> all { &buyer, &seller };
     if(order.mode == EscrowMode::TwoOfThree) all.push_back(&arbiter);
-    buyer.dht.orders[order.id] = { { buyer.identity->id(), seller.identity->id(), order.amount } };
+    buyer.dht.orders[order.id].push_back({ buyer.identity->id(), seller.identity->id(), order.amount });
     for(order.rounds = 1; order.rounds <= max_rounds; ++order.rounds) {
         bool finished = true;
         for(Party * p : all) {

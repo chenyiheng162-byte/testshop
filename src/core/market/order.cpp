@@ -93,15 +93,18 @@ static void remember_order(const std::string& order_id, const std::string& user_
 // Forgotten again if it was not sent.
 static bool send_order(const Order& order, const std::string& key, const std::string& value) {
     remember_order(order.get_id(), order.get_customer_id(), value);
-    std::vector<uint8_t> response;
-    Client::get_main_client()->put(key, value, response); // to neighboring nodes (and your node too JIC)
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    const bool sent = !response.empty() && resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) && resp_msg.has_response();
-    #else
-    const bool sent = !response.empty();
-    #endif
-    if(sent) return true;
+    for(int attempt = 0; attempt < 2; ++attempt) { // the same key and value, so sending twice does no harm
+        std::vector<uint8_t> response;
+        Client::get_main_client()->put(key, value, response); // to neighboring nodes (and your node too JIC)
+        if(response.empty()) continue; // no answer: it may or may not have arrived
+        #if defined(NEROSHOP_USE_PROTOBUF)
+        neroshop::DhtMessage resp_msg;
+        if(resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) && resp_msg.has_response()) return true;
+        break;
+        #else
+        return true;
+        #endif
+    }
     neroshop::get_client_database()->execute_params("DELETE FROM my_order WHERE order_id = ?1 AND user_id = ?2;", { order.get_id(), order.get_customer_id() });
     neroshop::log_error("Order request failed (Reason: the order could not be sent)");
     return false;
@@ -412,7 +415,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         orders.push_back(order);
     } // for loop
     //----------------------------------------------------------------------------
-    bool all_sent = true;
+    std::vector<std::string> sent; // listing keys
     std::vector<std::pair<std::string, std::string>> sealed; // seal all of them before any is sent
     for (const auto& order : orders) {
         sealed.push_back(seal_order(order, signer));
@@ -424,7 +427,8 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         std::string key = data.first;
         std::string value = data.second;
         
-        if(!send_order(order, key, value)) { all_sent = false; continue; }
+        if(!send_order(order, key, value)) continue; // stays in the cart
+        for(const auto& item : order.get_items()) sent.push_back(item.key);
         //----------------------------------------------------------------------------
         // Print order message
         neroshop::log_info("Thank you for using neroshop.");
@@ -448,8 +452,8 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         //std::cout << "Estimated delivery date: " << delivery_date_est << std::endl;
     }
     //----------------------------------------------------------------------------
-    // Empty cart after completing order
-    if(all_sent) const_cast<neroshop::Cart&>(cart).empty();    
+    // Only what was ordered leaves the cart
+    for(const auto& key : sent) const_cast<neroshop::Cart&>(cart).remove(key);    
 }
 ////////////////////
 void Order::set_signer(order_seal::Signer signer) {

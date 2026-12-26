@@ -7,6 +7,7 @@
 
 #include "../core/market/cart.hpp"
 #include "../core/market/category.hpp"
+#include "../core/market/escrow_session_adapter.hpp"
 #include "../core/database/database.hpp"
 #include "../core/market/order_seal.hpp"
 #include "../core/wallet/monero/signature.hpp"

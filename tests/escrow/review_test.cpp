@@ -524,6 +524,7 @@ static void private_file() {
 
 int main() {
     std::cout << std::unitbuf;
+    files = "escrow-review-"; // flow_test may run at the same time
     second_accept();
     bad_terms();
     same_order_id();

@@ -1,0 +1,28 @@
+name: y1-lab
+on: { push: { branches: [nf/y1-ci-lab] } }
+permissions: { contents: read }
+jobs:
+  index:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: git submodule update --init --depth 1 external/fmt external/json external/subprocess.h external/stduuid external/sqlite || git submodule update --init external/fmt external/json external/subprocess.h external/stduuid
+      - run: sudo apt-get update -q >/dev/null && sudo apt-get install -yq protobuf-compiler libprotobuf-dev libssl-dev >/dev/null
+      - run: bash lab-s2i/all.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: index, path: "lab-s2i/run/**/*.*" }
+  port:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: git submodule update --init --depth 1 external/fmt external/json external/subprocess.h external/stduuid external/sqlite || git submodule update --init external/fmt external/json external/subprocess.h external/stduuid
+      - run: sudo apt-get update -q >/dev/null && sudo apt-get install -yq protobuf-compiler libprotobuf-dev libssl-dev >/dev/null
+      - run: bash lab-p4/all.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: port, path: "lab-p4/run/**/*.log" }

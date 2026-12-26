@@ -1341,6 +1341,8 @@ std::string Node::send_get(const std::string& key) {
     //-----------------------------------------------
     // Second option is to check our providers to see if any holds the key we are looking for
     std::set<std::string> silent; // providers that did not answer this time
+    bool answered = false; // a provider replied, but not with a valid value
+    bool unreached = false; // a request could not be sent or its reply could not be read
     auto our_providers = get_providers(key);
     if(!our_providers.empty()) {
         log_info("Found {} providers for key ({})", our_providers.size(), key);
@@ -1372,6 +1374,7 @@ std::string Node::send_get(const std::string& key) {
                 log_error("send_query: {}", e.what());
                 std::scoped_lock lock(pending_mutex);
                 pending_requests.erase(transaction_id);
+                unreached = true;
                 continue;
             }
 
@@ -1391,6 +1394,7 @@ std::string Node::send_get(const std::string& key) {
                 get_response = future.get();
             } catch (const std::exception& e) {
                 std::cerr << "[ERROR] Failed to parse future result for node: " << peer.address << "\n";
+                unreached = true;
                 continue;
             }
 
@@ -1398,12 +1402,14 @@ std::string Node::send_get(const std::string& key) {
             neroshop::DhtMessage res_msg;
             if (!res_msg.ParseFromArray(get_response.data(), get_response.size())) {
                 log_error("Failed to parse protobuf message");
+                unreached = true;
                 continue;
             }
             heard_from(peer.address);
             // Handle error or response
             if(res_msg.has_error()) { // "Key not found"
                 remove_provider(key, peer.address, peer.port); // Data is lost, remove peer from providers
+                answered = true;
                 continue;
             }
             else if (res_msg.has_response()) {
@@ -1418,6 +1424,7 @@ std::string Node::send_get(const std::string& key) {
                         failed_gets.erase(key);
                         return value;
                     }
+                    answered = true; // Invalid or expired
                 } else {
                     // key "value" not found
                 }
@@ -1458,6 +1465,7 @@ std::string Node::send_get(const std::string& key) {
                 log_error("send_query: {}", e.what());
                 std::scoped_lock lock(pending_mutex);
                 pending_requests.erase(transaction_id);
+                unreached = true;
                 continue;
             }
 
@@ -1477,6 +1485,7 @@ std::string Node::send_get(const std::string& key) {
                 get_response = future.get();
             } catch (const std::exception& e) {
                 std::cerr << "[ERROR] Failed to parse future result for node: " << peer.address << "\n";
+                unreached = true;
                 continue;
             }
 
@@ -1484,12 +1493,14 @@ std::string Node::send_get(const std::string& key) {
             neroshop::DhtMessage res_msg;
             if (!res_msg.ParseFromArray(get_response.data(), get_response.size())) {
                 log_error("Failed to parse protobuf message");
+                unreached = true;
                 continue;
             }
             heard_from(peer.address);
             // Handle error or response
             if(res_msg.has_error()) { // "Key not found"
                 remove_provider(key, peer.address, peer.port); // Data is lost, remove peer from providers
+                answered = true;
                 continue;
             }
             else if (res_msg.has_response()) {
@@ -1502,6 +1513,7 @@ std::string Node::send_get(const std::string& key) {
                         failed_gets.erase(key);
                         return value;
                     }
+                    answered = true; // Invalid or expired
                 } else {
                     // key "value" not found
                 }
@@ -1519,6 +1531,8 @@ std::string Node::send_get(const std::string& key) {
     failed.retry_at = std::chrono::steady_clock::now() + std::min(delay, NEROSHOP_DHT_MAX_GET_DELAY);
     failed.silent.insert(silent.begin(), silent.end());
     failed.count++;
+    // Everyone we asked replied without a valid value: it was delisted or has expired, so don't keep it
+    if(answered && !unreached && silent.empty()) failed.count = std::max(failed.count, NEROSHOP_DHT_MAX_FAILED_GETS);
     return "";
 }
 

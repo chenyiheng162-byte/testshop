@@ -24,10 +24,17 @@ and CLI disabled, run `packaging/linux/build-deb.sh --package-only`.
 Set `NEROSHOP_DEB_VERSION` to override `0.1.0~alpha`. A rebuild of the same
 version replaces its file in `dist/`.
 
-The manual **Ubuntu 22.04 package** workflow uses a Jammy container and uploads
-the unsigned package as a workflow artifact. Verification checks the two ELF
-binaries, desktop entries, launcher and icon, and asks APT to simulate installation.
-It does not start the programs or test wallet or network operations.
+The **Ubuntu 22.04 package** workflow builds the package in a Jammy container,
+uploads it, and then runs `packaging/linux/test-install.sh` on a second runner.
+That script installs the package in a plain `ubuntu:22.04` container with
+`--no-install-recommends`, starts `neroshopd` and the client, creates a
+throwaway wallet, registers, takes screenshots of each page under Xvfb and
+removes the package again. The programs run with `--network none`, so nothing
+reaches the Tor network. It needs only Docker and can be run locally:
+
+```sh
+packaging/linux/test-install.sh dist/*.deb shots
+```
 
 To install one package, run `sudo apt install ./dist/neroshop_0.1.0~alpha_amd64.deb`
 with the filename you built. APT resolves Qt 5, QML modules, image plugins,

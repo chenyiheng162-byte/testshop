@@ -1,16 +1,8 @@
 # Windows installer
 
-The packager takes an existing 64-bit MSYS2 UCRT64 Release build and produces
-an unsigned, per-user NSIS installer. It does not build the application from
-source. The repository currently has no Windows build producing these inputs.
-
-The native port still needs work. For example, `src/core/network/socks5_client.cpp`
-includes POSIX socket headers unconditionally. Socket creation in
-`src/core/protocol/transport/client.cpp` and the address constructor's
-`init_socket` in `server.cpp` are guarded by `__gnu_linux__`.
-`src/gui/daemon_manager.cpp` checks for a running daemon with `pgrep`.
-The release producer needs a working Windows build that handles these paths,
-starts the daemon without Unix tools and embeds `qml.qrc`.
+`package.py` takes a 64-bit MSYS2 UCRT64 Release build and produces an
+unsigned, per-user NSIS installer. It needs the Windows port of the client and
+daemon; it does not build them itself.
 
 ## Inputs
 
@@ -60,23 +52,14 @@ uninstalling. Removal uses an explicit file list and leaves user data alone.
 
 ## GitHub Actions
 
-Run **Windows installer** manually. Leaving `run_id` empty builds a small Qt
-fixture and checks its installation, QML imports, image readers and removal
-on the runner. This mode never uploads an installer.
+The **Windows installer** workflow builds neroshop and neroshopd with MSYS2,
+adds the Tor expert bundle (checked against its published SHA-256) and the
+license files of the MSYS2 packages, and builds the installer. A second
+Windows runner then runs `packaging/windows/test-install.ps1`: silent install,
+start from the install folder with outbound traffic of the installed programs
+blocked, screenshot, close, silent uninstall.
 
-For a real installer, a trusted Windows build workflow must first upload the
-directory above, for example with this final step on a push or manual run
-
-```yaml
-- uses: actions/upload-artifact@v4
-  with:
-    name: neroshop-ucrt64-release
-    path: release/
-    if-no-files-found: error
-```
-
-Select the same commit and enter the successful producer's numeric run ID.
-The workflow checks the repository, event and commit, downloads the named
-artifact, and uploads the installer and SHA-256 file as a workflow artifact.
-It neither launches the supplied applications nor publishes a release.
-Verify the real installer on a clean Windows system before distributing it.
+The hosted runners have no OpenGL 2.0, so Qt shows its "Failed to create
+OpenGL context" box there and the client only comes up with
+`QT_QUICK_BACKEND=software`. The same applies to virtual machines without 3D
+acceleration.

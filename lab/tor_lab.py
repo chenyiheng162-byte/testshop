@@ -10,6 +10,7 @@ Usage: sudo python3 tor_lab.py NODE_BIN SEED_BIN OUT_DIR LIMIT
 "Seen" is the query of Backend::getListings() on the buyer's database, "get" is the IPC get the GUI sends for each hit."""
 import datetime, hashlib, json, os, pathlib, pty, re, signal, sqlite3, subprocess as sp, sys, threading, time, traceback, uuid
 HERE = pathlib.Path(__file__).resolve().parent; sys.path.insert(0, str(HERE)); import moneysig
+PAUSE, CLIMIT = int(os.environ.get('PAUSE', '30')), int(os.environ.get('CLIMIT', '900'))
 NODE, SEEDB, OUT, LIMIT = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve(), pathlib.Path(sys.argv[3]).resolve(), int(sys.argv[4])
 ROOT = pathlib.Path('/tmp/nodes')
 ONION = re.compile(rb'[a-z2-7]{56}\.onion'); ANSI = re.compile(r'\x1b\[[0-9;]*m')
@@ -214,21 +215,27 @@ def main():
 
     # --- C: the seller restarts ---
     item = item1 if buyer.sees(item1[0]) else item2 if buyer.sees(item2[0]) else None
-    if not item:
-        done('C', 'skipped: the buyer never saw a listing'); return
-    pre, pre_log = get(buyer, item, time.time(), tries=2)
-    seller.stop(); time.sleep(30)
+    pre = get(buyer, item, time.time(), tries=2)[0] if item else None
+    seller.stop(); time.sleep(PAUSE)
+    tw = run(*seller.ns('cat', '/proc/net/tcp')).stdout   # state 06 = TIME_WAIT on local port 50881 (C6C1)
+    time_wait = sum(1 for l in tw.splitlines() if len(l.split()) > 3 and l.split()[1].endswith(':C6C1') and l.split()[3] == '06')
     blog = buyer.log.stat().st_size
     seller.start(); t0 = seller.t
+    port = until(lambda: re.search(r'Listening on 127\.0\.0\.1:(\d+)', seller.text()), 30)
+    port = port and int(port.group(1))
+    say('seller is back after a pause of', PAUSE, 's, listening on port', port, 'TIME_WAIT sockets on 50881 before the start:', time_wait)
+    base = dict(start=utc(t0), pause=PAUSE, limit=CLIMIT, port_after_restart=port, time_wait_before_start=time_wait, get_before_restart=pre)
+    if not item:
+        done('C', f'port {port} after restart; get skipped (the buyer never saw a listing)', **base); return
     time.sleep(60); got = None; tries = []
-    while got is None and time.time() - t0 < LIMIT:
+    while got is None and time.time() - t0 < CLIMIT:
         seller.alive(); buyer.alive()
         got, log = get(buyer, item, t0, tries=1, every=0); tries += log
         if got is None: time.sleep(30)
     tail = buyer.log.read_bytes()[blog:].decode(errors='replace')
-    done('C', (f'get {got}s' if got else f'NOT GOT in {LIMIT}s') + f' ({len(tries)} tries, first at 60s)',
-         start=utc(t0), limit=LIMIT, get_before_restart=pre, got=got, got_at=got and utc(t0 + got), tries=tries,
-         still_listed=buyer.sees(item[0]), provider_timeouts=tail.count('did not respond'))
+    done('C', (f'get {got}s' if got else f'NOT GOT in {CLIMIT}s') + f' ({len(tries)} tries, first at 60s), pause {PAUSE}s, port {port}',
+         got=got, got_at=got and utc(t0 + got), tries=tries, still_listed=buyer.sees(item[0]),
+         provider_timeouts=tail.count('did not respond'), **base)
 
 try:
     OUT.mkdir(parents=True, exist_ok=True); ROOT.mkdir(parents=True, exist_ok=True)

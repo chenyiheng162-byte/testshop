@@ -1,0 +1,33 @@
+# Escrow wallet tests
+
+These tests drive `MoneroMultisigWallet` (`src/core/wallet/monero/multisig_wallet.hpp`).
+They use throw-away wallets on a private `monerod --regtest --offline` chain and never touch
+stagenet or mainnet.
+
+    # build external/monero-cpp first, see .github/workflows/escrow-wallet.yml
+    cmake -S tests/escrow_wallet -B build/escrow_wallet && cmake --build build/escrow_wallet
+    LD_LIBRARY_PATH=external/monero-cpp/build tests/escrow_wallet/run.sh \
+        /path/to/monerod build/escrow_wallet/escrow_wallet_test two_of_two out/two_of_two
+
+    # the wallet file alone, needs only OpenSSL
+    cmake -S tests/escrow_wallet -B build/file_test -D FILE_TEST_ONLY=ON && cmake --build build/file_test
+    mkdir out/file && build/file_test/multisig_file_test out/file
+
+| Scenario | What has to hold |
+| --- | --- |
+| `two_of_two` | buyer and seller release the funds, every balance is right to the piconero |
+| `two_of_three` | all three pairs of signers: release, refund and ruling, the last two minus 0.5 % for the arbiter |
+| `restarts_2of2`, `restarts_2of3` | every party dies before and after saving each setup round, and during the payout |
+| `one_signature_2of2`, `one_signature_2of3` | nobody can send a payout with one signature, and used nonces stay used after a restart |
+| `changed_payout` | another address, amount or number of outputs is visible before signing; damaged data and unseen payouts are not signed |
+| `two_deposits` | locked deposits do not count, one payout spends both |
+| `extra_deposit` | a stranger's deposit does not block the payout and stays in the escrow |
+| `short_deposit` | one piconero short: no full payout, but a refund of what is there |
+| `old_payout` | a fully signed payout can still be sent after the parties agree on another one |
+| `send_twice` | a crash between sending and saving: the same payout can be sent again |
+| `lost_file` | the backup seed brings back the wallet and it can still sign |
+| `bad_setup` | wrong, repeated or missing setup messages are refused and do no lasting harm |
+| `files` | separate from the user's own wallet, encrypted, owner-only, locked, opt-in |
+| `cost` | prints time, memory and file size on a chain of about 1600 blocks |
+
+`run.sh` also fails if a seed, password, setup message or address appears in the output.

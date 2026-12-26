@@ -306,12 +306,13 @@ static void flood() {
     rounds(world, 1);
     check(seller.escrow->accept(order.id).empty(), "accepted");
     seller.escrow->poll();
-    const size_t before = dht.mail[box].size();
     buyer.escrow->poll(); // the accept arrives, the setup starts
     buyer.escrow->poll();
-    check(dht.mail[box].size() > before + 1, "a message in several parts");
-    const std::string last = dht.mail[box].back();
-    dht.mail[box].pop_back();
+    auto& keys = dht.mail[box];
+    const auto part = std::find_if(keys.begin(), keys.end(), [&](const std::string& key) { return escrow_chunk(dht.values[key]).value().count > 1; });
+    check(part != keys.end(), "a message in several parts");
+    const std::string last = *part;
+    keys.erase(part);
     seller.escrow->poll();
     const int half = stored("owner = 'order-1@buyer'");
     check(half > 0, "the first part is here and known to belong to the order");

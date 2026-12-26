@@ -8,10 +8,16 @@ fail() { echo "FAIL: $*"; exit 1; }
 listening() { (exec 3<>/dev/tcp/127.0.0.1/50880) 2>/dev/null; }
 
 if [[ $mode == offscreen ]]; then
-    neroshopd > /out/neroshopd.log 2>&1 &
+    # Line-buffered, so the log survives if the daemon dies.
+    stdbuf -oL -eL neroshopd > /out/neroshopd.log 2>&1 &
     daemon=$!
-    for _ in $(seq 60); do listening && break; kill -0 "$daemon" || break; sleep 1; done
-    listening || { cat /out/neroshopd.log; fail "neroshopd does not accept local connections"; }
+    for _ in $(seq 60); do listening && break; kill -0 "$daemon" 2>/dev/null || break; sleep 1; done
+    if ! listening; then
+        status=running
+        kill -0 "$daemon" 2>/dev/null || { status=0; wait "$daemon" || status=$?; }
+        cat /out/neroshopd.log
+        fail "neroshopd does not accept local connections (status: $status)"
+    fi
     sleep 5
     kill -0 "$daemon" || { cat /out/neroshopd.log; fail "neroshopd exited"; }
     echo "neroshopd is running and listens on 127.0.0.1:50880"
@@ -25,7 +31,7 @@ else
 fi
 
 # The launcher starts neroshopd itself.
-neroshop > "/out/client-$mode.log" 2>&1 &
+stdbuf -oL -eL neroshop > "/out/client-$mode.log" 2>&1 &
 client=$!
 sleep 30
 kill -0 "$client" 2>/dev/null || { cat "/out/client-$mode.log"; fail "the client exited"; }

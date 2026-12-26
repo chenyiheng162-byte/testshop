@@ -37,15 +37,15 @@
 | replies | 1750b12 | 干净 | 整套 | 3/3 / 3/3 | 假 daemon 复现：迟到回复、20000 字节回复，main 3/3 失败，改后 3/3 通过 |
 | debounce | 8a840ea | 干净 | 整套 | 3/3 / 3/3 | 只过了 qmllint，没实际点界面 |
 | readme | 0acd96b | 干净 | 整套 | 3/3 / 3/3 | v0.0.3 资产文件名与 releases 页一致；安装命令本次没重跑 |
-| peers | 0d2f311 | 干净 | 整套 | 3/3 / 3/3 | peer_store_test 3/3；known_peers_test（本机脚本模拟 SAM）9/9 ×3；main 第 1 次 2/9 |
+| peers | 0d2f311 | 干净 | 整套 | 3/3 / 3/3 | peer_store_test 3/3；known_peers_test（本机脚本模拟 SAM）9/9 ×3；对照 main 2/9 ×3 |
 | peers + 三个 PR | 本地合并未推 | 干净 | neroshopd | — | known_peers_test 10/10 ×3 |
 | keep | b537ae8 | 干净 | 整套 | 3/3 / 3/3 | 没有行为测试 |
 | haveno | b35ab37 | 干净 | 整套 | 3/3 / 3/3 | haveno_price_test（手工编，离线）18/18 ×3；qmllint 过 |
 | windows | 74240dc | 干净 | Linux 整套 | 3/3 / 3/3 | MinGW 只做语法检查：sam_client、socks5_client、tor_manager、client、server、node.cpp 通过；**没在 Windows 上编译、链接、运行** |
 | 370-windows（#370 + windows + 修复） | dfaae82 | #370 上解过冲突 | 仅语法检查 | 没跑 | MinGW：node.cpp、socks5_client、daemon/main 通过 |
-| reservation | 2b455f4 | 干净（与 #372 冲突） | 整套 | 单测 3/3 / SAM 见注 | reservation_test 3/3（2066 项 0 失败） |
+| reservation | 2b455f4 | 干净（与 #372 冲突） | 整套 | 3/3 / 3/3 | reservation_test 3/3（2066 项 0 失败） |
 
-注：没有任何验证连过真实 Tor/I2P 或真实钱包。reservation 的 SAM 回归本次日志里没有打出计数，按未确认算（它不改网络代码）。
+注：没有任何验证连过真实 Tor/I2P 或真实钱包。
 
 ## 合并前该改
 **keepport**：没有阻塞项。PR 里要写明只做过本机回环测试，没在真实 Tor 上验证。
@@ -124,5 +124,5 @@ This change was written with AI assistance.
 
 ## 进度
 - 已完成：取分支、合并/变基、审读、编译、测试、推分支、排序、PR 草稿
-- 进行中：main 上 known_peers_test 第 2、3 次对照
+- 进行中：无
 - 没做：Windows 真机、界面点击、AppImage 安装步骤复跑

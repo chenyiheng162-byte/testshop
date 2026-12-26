@@ -8,6 +8,7 @@
 
 #include "../escrow/lab.hpp"
 #include "core/wallet/monero/multisig_wallet.hpp"
+#include "core/wallet/monero/signature.hpp"
 
 #include <daemon/monero_daemon_rpc.h>
 
@@ -81,7 +82,7 @@ public:
     std::string id() const override { return wallet.get_primary_address(); }
     std::string sign(const std::string& text) override { return wallet.sign_message(text, monero::monero_message_signature_type::SIGN_WITH_SPEND_KEY, 0, 0); }
     bool verify(const std::string& text, const std::string& address, const std::string& signature) override {
-        return wallet.verify_message(text, address, signature).m_is_good;
+        return is_spend_key_signature(wallet.verify_message(text, address, signature));
     }
     std::string public_key() const override { return keys_of(role).first; }
     std::string private_key() const override { return keys_of(role).second; }
@@ -109,6 +110,10 @@ void play(const Scenario& scenario, Chain& chain) {
         parties.push_back(std::make_unique<Party>(dht, std::make_unique<WalletIdentity>(*wallets[i], names[i]), (chain.dir / (names[i] + ".sqlite3")).string(),
             default_escrow_session_factory(*wallets[i], (chain.dir / names[i]).string(), true), market));
     }
+    EscrowIdentity& buyer = *parties[0]->identity, & seller = *parties[1]->identity;
+    check(seller.verify("text", buyer.id(), buyer.sign("text")), "a signature of the spend key counts");
+    const std::string view = wallets[0]->sign_message("text", monero::monero_message_signature_type::SIGN_WITH_VIEW_KEY, 0, 0);
+    check(wallets[1]->verify_message("text", buyer.id(), view).m_is_good && !seller.verify("text", buyer.id(), view), "one of the view key does not");
     Order order { "order-1", scenario.mode, scenario.goal, AMOUNT };
     order.deposit = [&](const std::string& address, uint64_t amount) {
         chain.pay(address, amount);

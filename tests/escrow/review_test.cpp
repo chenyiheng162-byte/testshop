@@ -7,6 +7,7 @@
 #undef main
 
 #include "core/market/order_seal.hpp"
+#include "core/wallet/monero/signature.hpp"
 
 static const uint64_t FEE = AMOUNT / 200;
 
@@ -412,6 +413,18 @@ static void long_absence() {
     }
 }
 
+// The fields of monero::monero_message_signature_result. With real wallets: escrow_wallet/escrow_order_test.cpp
+static void signature_kinds() {
+    context = "signatures";
+    enum Type { SIGN_WITH_SPEND_KEY, SIGN_WITH_VIEW_KEY };
+    struct Result { bool m_is_good; uint32_t m_version; bool m_is_old; Type m_signature_type; };
+    check(is_spend_key_signature(Result { true, 2, false, SIGN_WITH_SPEND_KEY }), "spend key");
+    check(!is_spend_key_signature(Result { true, 2, false, SIGN_WITH_VIEW_KEY }), "view key");
+    check(!is_spend_key_signature(Result { true, 1, true, SIGN_WITH_SPEND_KEY }), "old format");
+    check(!is_spend_key_signature(Result { false, 2, false, SIGN_WITH_SPEND_KEY }), "wrong");
+    check(!is_spend_key_signature(Result {}), "not a signature");
+}
+
 int main() {
     std::cout << std::unitbuf;
     second_accept();
@@ -421,6 +434,7 @@ int main() {
     broken_messages();
     flood();
     long_absence();
+    signature_kinds();
     std::cout << checks << " checks, " << failures << " failed\n";
     return failures ? 1 : 0;
 }

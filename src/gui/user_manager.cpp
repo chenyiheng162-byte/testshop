@@ -9,6 +9,7 @@
 #include "../core/market/category.hpp"
 #include "../core/database/database.hpp"
 #include "../core/market/order_seal.hpp"
+#include "../core/wallet/monero/signature.hpp"
 #include "../core/wallet/wallet.hpp"
 #include "../neroshop_config.hpp"
 #include "../core/protocol/transport/client.hpp"
@@ -272,7 +273,7 @@ QVariantList neroshop::UserManager::getOrders() const {
     const std::string user_id = _user->get_id();
     QVariantList orders;
     const auto verify = [&](const std::string& message, const std::string& address, const std::string& signature) {
-        return _user->get_wallet()->get_monero_wallet()->verify_message(message, address, signature).m_is_good;
+        return is_spend_key_signature(_user->get_wallet()->get_monero_wallet()->verify_message(message, address, signature));
     };
     const auto add = [&](const std::string& value, const QString& role) {
         const nlohmann::json order = nlohmann::json::parse(value, nullptr, false);

@@ -9,6 +9,7 @@
 #include "key_mapper.hpp"
 #include "../../crypto/sha3.hpp"
 #include "../../market/order_seal.hpp"
+#include "../../wallet/monero/signature.hpp"
 #include "../rpc/msgpack.hpp"
 #include "../rpc/protobuf.hpp"
 //#include "../rpc/lxmf.hpp"
@@ -2068,7 +2069,7 @@ static bool verify_order_signature(const std::string& message, const std::string
     wallet_config_obj.m_password = "";
     wallet_config_obj.m_network_type = network_type;
     std::unique_ptr<monero::monero_wallet_full> wallet(monero::monero_wallet_full::create_wallet(wallet_config_obj, nullptr));
-    bool verified = wallet->verify_message(message, address, signature).m_is_good;
+    bool verified = neroshop::is_spend_key_signature(wallet->verify_message(message, address, signature));
     wallet->close(false);
     return verified;
 }

@@ -154,6 +154,17 @@ std::string agreed_public_key(const std::vector<std::string>& records, const std
     return agreed;
 }
 
+bool has_usual_labels(const nlohmann::json& order) {
+    const auto text = [&](const char * field, size_t length, const std::string& allowed) {
+        if(!order.contains(field) || !order[field].is_string()) return false;
+        const std::string& value = order[field].get_ref<const std::string&>();
+        return !value.empty() && value.size() <= length && value.find_first_not_of(allowed) == std::string::npos;
+    };
+    const std::string digits = "0123456789", letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    if(!order.is_object() || !text("id", 64, digits + letters + "-") || !text("created_at", 40, digits + "-:. TZ")) return false;
+    return order.contains("payment_option") && (order["payment_option"] == "Escrow" || order["payment_option"] == "Multisig" || order["payment_option"] == "Finalize");
+}
+
 std::optional<std::string> open_notes(const nlohmann::json& order, const std::string& private_key) {
     if(!order.is_object()) return std::nullopt;
     if(!order.contains("notes_encrypted")) { // old order

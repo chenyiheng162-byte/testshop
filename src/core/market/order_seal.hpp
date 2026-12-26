@@ -58,6 +58,10 @@ std::optional<std::string> open_notes(const nlohmann::json& order, const std::st
 // values do not all have the same key
 std::string agreed_public_key(const std::vector<std::string>& records, const std::string& user_id);
 
+// Whether the texts that a list of orders shows look like what neroshop writes. Anybody can send an order, and a
+// date or a payment option that reads "paid, please ship" would be shown as if neroshop said so
+bool has_usual_labels(const nlohmann::json& order);
+
 // The text that is signed: every field but the signature
 std::string signed_text(const nlohmann::json& order);
 

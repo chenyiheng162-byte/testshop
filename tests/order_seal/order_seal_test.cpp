@@ -311,6 +311,22 @@ int main() {
         };
         CHECK(order_seal::check(resigned(nested(5)), verify) == Status::Signed); // room for new fields
     }
+    { // texts that the orders page shows
+        nlohmann::json order = { {"id", "2f1c8a8e-0c1b-4b56-9d2f-3b1f0c9a7e11"}, {"created_at", "2026-12-26T18:00:00Z"}, {"payment_option", "Escrow"} };
+        CHECK(order_seal::has_usual_labels(order));
+        order["created_at"] = "2026-12-26 18:00:00";
+        CHECK(order_seal::has_usual_labels(order));
+        for(const auto& [field, value] : std::map<std::string, nlohmann::json> { { "id", "1 | PAID" }, { "created_at", "today, paid" }, { "payment_option", "Paid, please ship" } }) {
+            for(const nlohmann::json& bad : { value, nlohmann::json(5), nlohmann::json("") }) {
+                nlohmann::json changed = order;
+                changed[field] = bad;
+                CHECK(!order_seal::has_usual_labels(changed));
+            }
+            nlohmann::json without = order;
+            without.erase(field);
+            CHECK(!order_seal::has_usual_labels(without));
+        }
+    }
     { // an order that does not fit into a request to the daemon
         auto order = plain_order();
         for(int i = 0; i < 20; i++) order["items"].push_back({ {"listing_key", std::string(64, 'a')}, {"quantity", 1}, {"seller_id", std::string(95, '5')} });

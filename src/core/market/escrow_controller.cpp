@@ -739,7 +739,7 @@ bool EscrowController::receive_join(const EscrowEnvelope& e) {
     if(e.message.sender_id != row->terms.arbiter_id) return true;
     if(row->terms.seller_payout.empty()) return false; // buyer still waits for the seller
     if(e.message.terms_hash != escrow_negotiation_hash(row->terms)) return true;
-    if(row->stage == "active" || !usable_key(e.sender_key)) return true;
+    if(row->stage != "waiting" || !usable_key(e.sender_key)) return true; // running, or declined for good
     row->keys[row->terms.arbiter_id] = e.sender_key;
     activate_if_ready(*row);
     save(*row);
@@ -880,6 +880,7 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
     });
     deadline = clock() + limits.round_budget;
     bool ok = flush(interrupted);
+    deadline = clock() + limits.round_budget; // its own time: slow puts must not keep us from reading what the others sent
     ok = fetch(interrupted) && ok;
     EscrowReassembler reassembler;
     for(const auto& item : query("SELECT dht_key, value FROM escrow_chunk WHERE user_id = ?1;", { identity.id() })) reassembler.add(item[0], item[1]);

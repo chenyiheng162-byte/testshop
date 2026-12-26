@@ -22,7 +22,7 @@ struct EscrowSnapshot {
 };
 
 struct EscrowSchedule {
-    std::chrono::milliseconds active{20000}, idle{20000}, retry{1000}, retry_max{300000}, soon{2000};
+    std::chrono::milliseconds active{20000}, idle{20000}, retry{1000}, retry_max{60000}, soon{2000};
 };
 
 // How long to wait for the next poll. Looking into the mailbox is a local lookup, the daemon is told

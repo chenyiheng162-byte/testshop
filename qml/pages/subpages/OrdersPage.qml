@@ -23,6 +23,11 @@ Page {
         function onEscrowsChanged() {
             ordersPage.escrows = User.getEscrows()
             ordersPage.escrowTick++
+            // The question on screen may no longer be true
+            if (ordersPage.pendingOrder && ordersPage.stateKey(ordersPage.pendingOrder) !== ordersPage.pendingKey) {
+                confirmDialog.close()
+                ordersPage.escrowMessage = qsTr("The order changed while you were deciding. Check it and try again.")
+            }
         }
         function onEscrowBackupReady(order_id, seed) {
             backupDialog.order = order_id
@@ -116,8 +121,23 @@ Page {
 
     // Actions that move money or cannot be undone ask first
     property var pendingAction: null
-    function confirm(question, action) {
+    property string pendingOrder: ""
+    property string pendingKey: ""
+    function stateKey(order_id) {
+        const found = escrows.filter(function(e) { return e.order_id === order_id })
+        return found.length ? JSON.stringify([found[0].stage, found[0].phase, found[0].alarm, found[0].needs_confirmation, found[0].finished]) : ""
+    }
+    // Built here and not in the delegate: a list rebuild destroys the delegate while the
+    // question is still open, and a function made there would do nothing
+    function action(method, order_id, buyerWins) {
+        return function() {
+            run(buyerWins === undefined ? User[method](order_id) : User[method](order_id, buyerWins))
+        }
+    }
+    function confirm(question, action, order_id) {
         pendingAction = action
+        pendingOrder = order_id
+        pendingKey = stateKey(order_id)
         confirmText.text = question
         confirmDialog.open()
     }
@@ -139,7 +159,10 @@ Page {
         anchors.centerIn: parent
         width: Math.min(480, ordersPage.width - 40)
         title: qsTr("Please confirm")
-        onClosed: ordersPage.pendingAction = null
+        onClosed: {
+            ordersPage.pendingAction = null
+            ordersPage.pendingOrder = ""
+        }
         Label {
             textFormat: Text.PlainText
             id: confirmText
@@ -254,9 +277,9 @@ Page {
                     text: busy ? qsTr("Processing...") : qsTr("Open escrow (experimental)")
                     onClicked: {
                         const id = modelData.id
-                        const open = function() { ordersPage.run(User.escrowOpen(id)) }
+                        const open = ordersPage.action("escrowOpen", id)
                         if (modelData.payment_option === "Multisig")
-                            ordersPage.confirm(qsTr("2-of-2 has no arbiter. If either side disappears or refuses to sign, the money stays locked forever. Open this escrow?"), open)
+                            ordersPage.confirm(qsTr("2-of-2 has no arbiter. If either side disappears or refuses to sign, the money stays locked forever. Open this escrow?"), open, id)
                         else open()
                     }
                 }
@@ -354,9 +377,9 @@ Page {
                         text: qsTr("Accept")
                         onClicked: {
                             const id = modelData.order_id
-                            const accept = function() { ordersPage.run(User.escrowAccept(id)) }
+                            const accept = ordersPage.action("escrowAccept", id)
                             if (modelData.mode === "2-of-2")
-                                ordersPage.confirm(qsTr("2-of-2 has no arbiter. If either side disappears or refuses to sign, the money stays locked forever. Accept?") + ordersPage.describe(modelData), accept)
+                                ordersPage.confirm(qsTr("2-of-2 has no arbiter. If either side disappears or refuses to sign, the money stays locked forever. Accept?") + ordersPage.describe(modelData), accept, id)
                             else accept()
                         }
                     }
@@ -366,7 +389,7 @@ Page {
                         onClicked: {
                             const id = modelData.order_id
                             ordersPage.confirm(qsTr("Decline this escrow offer?") + ordersPage.describe(modelData),
-                                function() { ordersPage.run(User.escrowDecline(id)) })
+                                ordersPage.action("escrowDecline", id), id)
                         }
                     }
                     Button {
@@ -376,7 +399,7 @@ Page {
                         onClicked: {
                             const id = modelData.order_id
                             ordersPage.confirm(qsTr("Release the money to the seller? Only do this after the order has arrived. The network fee is taken from the payout. It cannot be undone.") + ordersPage.describe(modelData),
-                                function() { ordersPage.run(User.escrowApproveRelease(id)) })
+                                ordersPage.action("escrowApproveRelease", id), id)
                         }
                     }
                     Button {
@@ -386,7 +409,7 @@ Page {
                         onClicked: {
                             const id = modelData.order_id
                             ordersPage.confirm(qsTr("Send the money back to the buyer? The network fee is taken from the refund. It cannot be undone. Do not ship afterwards.") + ordersPage.describe(modelData),
-                                function() { ordersPage.run(User.escrowRequestRefund(id)) })
+                                ordersPage.action("escrowRequestRefund", id), id)
                         }
                     }
                     Button {
@@ -396,7 +419,7 @@ Page {
                         onClicked: {
                             const id = modelData.order_id
                             ordersPage.confirm(qsTr("Open a dispute? The arbiter decides who gets the money. A dispute cannot be withdrawn.") + ordersPage.describe(modelData),
-                                function() { ordersPage.run(User.escrowOpenDispute(id)) })
+                                ordersPage.action("escrowOpenDispute", id), id)
                         }
                     }
                     Button {
@@ -406,7 +429,7 @@ Page {
                         onClicked: {
                             const id = modelData.order_id
                             ordersPage.confirm(qsTr("Rule for the BUYER, so the money goes back to the buyer? It cannot be undone.") + ordersPage.describe(modelData),
-                                function() { ordersPage.run(User.escrowRuleDispute(id, true)) })
+                                ordersPage.action("escrowRuleDispute", id, true), id)
                         }
                     }
                     Button {
@@ -416,7 +439,7 @@ Page {
                         onClicked: {
                             const id = modelData.order_id
                             ordersPage.confirm(qsTr("Rule for the SELLER, so the money is paid to the seller? It cannot be undone.") + ordersPage.describe(modelData),
-                                function() { ordersPage.run(User.escrowRuleDispute(id, false)) })
+                                ordersPage.action("escrowRuleDispute", id, false), id)
                         }
                     }
                     Button {
@@ -425,7 +448,7 @@ Page {
                         onClicked: {
                             const id = modelData.order_id
                             ordersPage.confirm(modelData.state + "\n\n" + qsTr("This cannot be undone.") + ordersPage.describe(modelData),
-                                function() { ordersPage.run(User.escrowConfirmRuling(id)) })
+                                ordersPage.action("escrowConfirmRuling", id), id)
                         }
                     }
                     Button {
@@ -435,7 +458,7 @@ Page {
                         onClicked: {
                             const id = modelData.order_id
                             ordersPage.confirm(qsTr("Cancel the pending payout? A payout that you already signed can still be completed by the other side.") + ordersPage.describe(modelData),
-                                function() { ordersPage.run(User.escrowCancelAttempt(id)) })
+                                ordersPage.action("escrowCancelAttempt", id), id)
                         }
                     }
                 }

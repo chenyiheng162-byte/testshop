@@ -573,6 +573,23 @@ static void signature_kinds() {
     check(!is_spend_key_signature(Result { true, 1, true, SIGN_WITH_SPEND_KEY }), "old format");
     check(!is_spend_key_signature(Result { false, 2, false, SIGN_WITH_SPEND_KEY }), "wrong");
     check(!is_spend_key_signature(Result {}), "not a signature");
+
+    // SIMULATED: a wallet that counts how often it is asked, and what counts as an address
+    struct FakeWallet {
+        mutable int asked = 0;
+        int get_network_type() const { return 0; }
+        Result verify_message(const std::string&, const std::string&, const std::string& signature) const {
+            ++asked;
+            if(signature == "throws") throw std::runtime_error("bad signature");
+            return { true, 2, false, SIGN_WITH_SPEND_KEY };
+        }
+    } wallet;
+    const auto is_address = [](const std::string& text, int) { return text == "4address"; };
+    for(const std::string name : { "name.example.com", "user@example.com", "" })
+        check(!is_signed_by(wallet, is_address, "text", name, "s"), "not an address: " + name);
+    check(wallet.asked == 0, "names are never looked up");
+    check(is_signed_by(wallet, is_address, "text", "4address", "s"), "signed by the address");
+    check(!is_signed_by(wallet, is_address, "text", "4address", "throws"), "an error is not a signature");
 }
 
 // The user turns escrow off, or the settings file is damaged, while money is in escrow
@@ -704,6 +721,28 @@ static void newer_version() {
     }
 }
 
+// Buyer and seller may have settled in another way after a refusal, it must not come back to life
+static void join_after_decline() {
+    context = "join after decline";
+    World world;
+    world.dht.orders["order-1"] = { { "buyer", "seller", AMOUNT } };
+    Party& buyer = world.buyer(), & seller = world.seller(), & arbiter = world.arbiter();
+    check(buyer.escrow->offer("order-1", AMOUNT, EscrowMode::TwoOfThree, "seller", buyer.trusted, 1).empty(), "offered");
+    rounds(world, 2);
+    check(seller.escrow->accept("order-1").empty(), "accepted");
+    rounds(world, 2);
+    check(arbiter.escrow->decline("order-1").empty(), "the arbiter declines");
+    rounds(world, 2);
+    check(buyer.record("order-1").stage == "declined" && seller.record("order-1").stage == "declined", "both know");
+    for(Party * party : { &buyer, &seller }) {
+        EscrowMessage join;
+        join.order_id = "order-1"; join.type = "join"; join.terms_hash = escrow_negotiation_hash(party->record("order-1").terms);
+        deliver(world.dht, *arbiter.identity, *party->identity, join);
+        party->escrow->poll();
+        check(party->record("order-1").stage == "declined", party->identity->id() + " stays declined");
+    }
+}
+
 // Keys without a value in the mailbox, each of them costs a timeout
 static void dead_keys() {
     context = "dead keys";
@@ -716,6 +755,21 @@ static void dead_keys() {
     while(!world.seller().escrow->find("order-1@buyer") && polls < 200) { world.seller().escrow->poll(); ++polls; }
     std::cout << "an offer behind 200 dead keys arrives with poll " << polls << "\n";
     check(polls <= 2, "the offer does not wait for all of them");
+}
+
+// The arbiter cannot be reached, so every put of the buyer takes longer than the time for a whole round
+// (35 seconds, seen over Tor) and seems to fail. What the seller sends still has to be read
+static void one_unreachable() {
+    context = "one unreachable";
+    World world;
+    Party& buyer = world.buyer();
+    world.dht.orders["order-1"] = { { "buyer", "seller", AMOUNT } };
+    buyer.transport.late = 35;
+    check(buyer.escrow->offer("order-1", AMOUNT, EscrowMode::TwoOfThree, "seller", buyer.trusted, 1).empty(), "offered");
+    for(int i = 0; i < 3; ++i) { buyer.escrow->poll(); world.seller().escrow->poll(); }
+    check(world.seller().escrow->accept("order-1").empty(), "accepted");
+    for(int i = 0; i < 3; ++i) buyer.escrow->poll();
+    check(buyer.record("order-1").stage == "waiting", "the buyer knows that the seller accepted: " + buyer.record("order-1").stage);
 }
 
 // The buyer signs an order for the full price, then another one with the same id and offers escrow for that
@@ -880,7 +934,9 @@ int main() {
     click_and_quit();
     private_file();
     newer_version();
+    join_after_decline();
     dead_keys();
+    one_unreachable();
     two_totals();
     early_done();
     lost_payout();

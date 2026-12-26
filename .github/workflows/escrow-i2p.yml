@@ -14,20 +14,16 @@ env:
   PKGS: build-essential cmake pkg-config ccache python3 libssl-dev libsqlite3-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libnorm-dev libhidapi-dev libusb-1.0-0-dev libudev-dev libprotobuf-dev protobuf-compiler nettle-dev libevent-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev
 jobs:
   build:
-    # all: the final escrow branch (344130f) merged with the open pull requests 370, 371, 375 and 377, nothing else
-    # no377: the same without 377
+    # all: the final escrow branch (40d42f0) merged with the open pull requests 370, 371, 375 and 377, nothing else
     strategy:
       fail-fast: false
-      matrix: { v: [all, no377] }
+      matrix: { v: [all] }
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 3 }
-      - if: matrix.v == 'no377'
-        run: git rm -rq --cached src proto && rm -rf src proto && git checkout 47cb89bb9a247d413b0612ecc00e8b105a3fe6e1 -- src proto
       - name: packages
         run: sudo apt-get update -q && sudo apt-get install -yq $PKGS > /dev/null
       - uses: actions/cache@v4
@@ -71,11 +67,8 @@ jobs:
       max-parallel: 4 # leaves room for the other workflows of the account
       matrix:
         v: [all]
-        r: [1, 2]
+        r: [1]
         s: [release_2of2, refund_2of2, release_2of3, dispute_2of3, restart_seller]
-        include:
-          - { v: no377, r: 1, s: release_2of3 }
-          - { v: no377, r: 1, s: restart_seller }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

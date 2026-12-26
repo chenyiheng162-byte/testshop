@@ -5,7 +5,7 @@ import sys
 
 from PyQt5.QtGui import QGuiApplication
 
-from render import CHECKOUT, ORDERS, SCENARIOS, Page
+from render import CHECKOUT, ORDERS, SCENARIOS, Page, wait
 
 app = QGuiApplication(sys.argv[:1])
 
@@ -39,6 +39,20 @@ page.click("Yes, do it")
 assert page.user.calls, "the click did nothing"
 assert page.user.order_reads == reads, "an escrow click reads all orders from the network again"
 page.close()
+
+# The list is rebuilt while a question is open: "yes" must still act, unless the order changed
+paid = SCENARIOS["08_paid_buyer_can_release"]["escrows"][0]
+for change, acts in (({"notice": "changed meanwhile"}, True), ({"phase": "halted", "alarm": "Stopped."}, False)):
+    page = Page(ORDERS, (1024, 600), **SCENARIOS["08_paid_buyer_can_release"])
+    page.click("Approve release")
+    page.user.escrows = [dict(paid, **change)]
+    page.user.escrowsChanged.emit()
+    wait(300)
+    if page.button("Yes, do it"):
+        page.click("Yes, do it")
+    assert bool(page.user.calls) == acts, change
+    assert acts or page.shows("changed while you were deciding")
+    page.close()
 
 for failure in ("", "not sent"):
     page = Page(CHECKOUT, (1024, 600), failure=failure)

@@ -29,11 +29,7 @@ std::string UserEscrowIdentity::sign(const std::string& text) {
 }
 
 bool UserEscrowIdentity::verify(const std::string& text, const std::string& address, const std::string& signature) {
-    try {
-        return is_spend_key_signature(user.get_wallet()->get_monero_wallet()->verify_message(text, address, signature));
-    } catch(const std::exception&) {
-        return false;
-    }
+    return is_signed_by(*user.get_wallet()->get_monero_wallet(), monero_utils::is_valid_address, text, address, signature);
 }
 
 std::string UserEscrowIdentity::public_key() const { return public_pem; }

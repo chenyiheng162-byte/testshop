@@ -9,6 +9,24 @@ import "." as NeroshopComponents
 
 Popup {
     id: productDialog
+    property bool pending: false
+    onClosed: pending = false
+    Connections {
+        target: User
+        function onListingSubmitted(ok, imageError) {
+            if (!productDialog.pending) return
+            productDialog.pending = false
+            if (ok) {
+                listProductButton.clearDraft()
+            } else if (imageError === 1) {
+                messageBox.text = "Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600"
+                messageBox.open()
+            } else if (imageError === 2) {
+                messageBox.text = "Image size must not exceed 2 MB"
+                messageBox.open()
+            }
+        }
+    }
     implicitWidth: 800////parent.width
     implicitHeight: 500//mainWindow.height - (mainWindow.header.height + mainWindow.footer.height)////500    
     visible: false
@@ -76,6 +94,7 @@ Popup {
     
     contentItem: ScrollView {
         id: mainScrollView
+        enabled: !productDialog.pending
         anchors.fill: parent
         anchors.topMargin: titleBar.height + 20; anchors.bottomMargin: 20//anchors.topMargin////anchors.margins: 20
         clip: true
@@ -1673,6 +1692,7 @@ Popup {
                         // listButton
                         Button {
                             id: listProductButton
+                            enabled: !User.publishing
                             width: 333.333333333; height: contentItem.contentHeight + 30
                             hoverEnabled: true
                             text: qsTr("Submit")
@@ -1778,29 +1798,21 @@ Popup {
                                     }
                                 }
                                 //---------------------------------------
-                                // Create image objects with properties
+                                // Preserve the original image indices. Hash and save the files
+                                // in the worker, using the same bytes for both operations.
                                 let productImages = []
-                                for(let i = 0; i < productImageRepeater.count; i++) {
+                                for (let i = 0; i < productImageRepeater.count; i++) {
                                     let productImage = productImageRepeater.itemAt(i).children[0].children[0]
-                                    if(productImage.status == Image.Ready) { // If image loaded
-                                        let image = Backend.uploadImageToObject(Backend.urlToLocalFile(productImage.source), i)
-                                        if(Object.keys(image).length === 0) { return }
-                                        if(!Backend.isSupportedImageDimension(image.width, image.height)) {
-                                            messageBox.text = "Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600"
-                                            messageBox.open()
-                                            return; // exit function
-                                        }
-                                        if(!Backend.isSupportedImageSizeBytes(image.size)) {
-                                            messageBox.text = "Image size must not exceed 2 MB"
-                                            messageBox.open()
-                                            return; // exit function
-                                        }
-                                        productImages.push(image);
+                                    if (productImage.status === Image.Null) {
+                                        productImages.push("")
+                                        continue
                                     }
+                                    if (productImage.status !== Image.Ready) return
+                                    const path = Backend.urlToLocalFile(productImage.source)
+                                    if (!path) return
+                                    productImages.push(path)
                                 }
-                                //---------------------------------------
-                                // List product
-                                let listing_key = User.listProduct(
+                                productDialog.pending = User.listProduct(
                                     productNameField.text, 
                                     productDescriptionEdit.text,
                                     weightValue,
@@ -1823,13 +1835,9 @@ Popup {
                                     shippingOptionsItem.visible ? shippingOptionsItem.getSelectedShippingOptionsValue() : [],
                                     shippingCostsItem.getShippingCosts(),
                                     customRatesItem.getCustomRates()
-                                )                       
-                                // Save product thumbnail
-                                Backend.saveProductThumbnail(productImages[0].source, listing_key)
-                                // Save product image(s) to datastore folder
-                                for (let i = 0; i < productImages.length; i++) {
-                                    Backend.saveProductImage(productImages[i].source, listing_key)
-                                }
+                                )
+                            }
+                            function clearDraft() {
                                 // Clear input fields after listing product
                                 productNameField.text = ""
                                 productPriceField.text = ""

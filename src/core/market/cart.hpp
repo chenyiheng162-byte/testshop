@@ -80,6 +80,9 @@ public:
 	friend class Serializer;
 	friend class Backend;
 private:
+    // Confirmed orders whose matching cart rows could not be removed yet.
+    // Scoped to this cart and copied into its next checkout snapshot.
+    std::map<std::string, CartItem> pending_removals;
     std::string id;
     std::string owner_id;
     std::vector<CartItem> contents;

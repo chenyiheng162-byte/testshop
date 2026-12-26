@@ -3,7 +3,7 @@
 #include "cart.hpp"
 #include "../price_api/currency_converter.hpp" // currency converter, enums.hpp
 #include "../settings.hpp" // neroshop::lua_state
-////#include "../database/database.hpp"
+#include "../database/database.hpp"
 #include "../tools/logger.hpp"
 #include "../tools/string.hpp"
 #include "../tools/uuid.hpp" // neroshop::uuid::generate()
@@ -19,7 +19,8 @@
 namespace neroshop {
 ////////////////////
 Order::Order() : status(OrderStatus::New), subtotal(0.00), discount(0.00), shipping_cost(0.00), total(0.00), 
-    payment_option(PaymentOption::Escrow), payment_coin(PaymentCoin::XMR), delivery_option(DeliveryOption::Shipping)
+    payment_method(PaymentMethod::Crypto), payment_option(PaymentOption::Escrow), payment_coin(PaymentCoin::XMR),
+    delivery_option(DeliveryOption::Shipping), shipping_option(ShippingOption::Standard)
 {}
 
 Order::Order(const std::string& id, const std::string& date, OrderStatus status, const std::string& customer_id,
@@ -27,8 +28,9 @@ Order::Order(const std::string& id, const std::string& date, OrderStatus status,
 	    PaymentCoin payment_coin, DeliveryOption delivery_option, const std::string& notes,
 	    const std::vector<OrderItem>& items)
 	: id(id), date(date), status(status), customer_id(customer_id), subtotal(subtotal), discount(discount),
-	  shipping_cost(shipping_cost), total(total), payment_option(payment_option), payment_coin(payment_coin),
-	  delivery_option(delivery_option), notes(notes), items(items)
+	  shipping_cost(shipping_cost), total(total), payment_method(PaymentMethod::Crypto), payment_option(payment_option),
+	  payment_coin(payment_coin), delivery_option(delivery_option), shipping_option(ShippingOption::Standard),
+	  notes(notes), items(items)
 {}
 
 Order::~Order() {
@@ -79,7 +81,14 @@ static nlohmann::json get_listing_object(const std::string& listing_key) {
     return nlohmann::json(); // Return an empty JSON object if "value" is not found or not a string
 }
 ////////////////////
-void Order::create_order(const neroshop::Cart& cart, const std::string& shipping_address) {
+// The DHT only indexes orders by order id and seller id, so the buyer keeps their own copy
+static void remember_order(const std::string& order_id, const std::string& user_id, const std::string& value) {
+    db::Sqlite3 * database = neroshop::get_client_database();
+    database->execute("CREATE TABLE IF NOT EXISTS my_order(order_id TEXT NOT NULL, user_id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(order_id, user_id));");
+    database->execute_params("INSERT OR REPLACE INTO my_order(order_id, user_id, value) VALUES(?1, ?2, ?3);", { order_id, user_id, value });
+}
+////////////////////
+void Order::create_order(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option) {
     // Transition from Sqlite to DHT:
     if(cart.is_empty()) {
         neroshop::log_error("You are unable to place an order because your cart is empty");
@@ -123,7 +132,7 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
                 ////neroshop::log_error("You cannot order items from different sellers in a single order");
                 // TODO: Switch to batch mode (create order in batches)
                 std::cout << "Order contains items from different sellers.\n\033[1;35mSwitching to batch mode\033[0m\n";
-                create_order_batch(cart, shipping_address);
+                create_order_batch(cart, shipping_address, option);
                 return;
             }
             
@@ -173,7 +182,7 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     std::string created_at = neroshop::timestamp::get_current_utc_timestamp();
     auto order_status = OrderStatus::New;
     std::string customer_id = cart.owner_id;
-    auto payment_option = PaymentOption::Escrow;
+    auto payment_option = option;
     auto payment_coin = PaymentCoin::XMR;
     auto delivery_option = DeliveryOption::Shipping;
     std::string notes = shipping_address;
@@ -196,12 +205,12 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     auto data = Serializer::serialize(order);
     std::string key = data.first;
     std::string value = data.second;
-    std::cout << "key: " << data.first << "\nvalue: " << data.second << "\n";
     
     // Send put request to neighboring nodes (and your node too JIC)
     Client * client = Client::get_main_client();
     std::vector<uint8_t> response;
     client->put(key, value, response);
+    remember_order(order_id, customer_id, value);
     #if defined(NEROSHOP_USE_PROTOBUF)
     neroshop::DhtMessage resp_msg;
     if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
@@ -240,7 +249,7 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     const_cast<neroshop::Cart&>(cart).empty();
 }
 ////////////////////
-void Order::create_order_batch(const neroshop::Cart& cart, const std::string& shipping_address) {
+void Order::create_order_batch(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option) {
     if(cart.is_empty()) {
         neroshop::log_error("You are unable to place an order because your cart is empty");
         return;
@@ -329,7 +338,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         std::string created_at = neroshop::timestamp::get_current_utc_timestamp();
         auto order_status = OrderStatus::New;
         std::string customer_id = cart.owner_id;
-        auto payment_option = PaymentOption::Escrow;
+        auto payment_option = option;
         auto payment_coin = PaymentCoin::XMR;
         auto delivery_option = DeliveryOption::Shipping;
         std::string notes = shipping_address;
@@ -357,11 +366,11 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         auto data = Serializer::serialize(order);
         std::string key = data.first;
         std::string value = data.second;
-        std::cout << "key: " << data.first << "\nvalue: " << data.second << "\n";
-    
+        
         // Send put request to neighboring nodes (and your node too JIC)
         std::vector<uint8_t> response;
         client->put(key, value, response);
+        remember_order(order.get_id(), order.get_customer_id(), value);
         #if defined(NEROSHOP_USE_PROTOBUF)
         neroshop::DhtMessage resp_msg;
         if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {

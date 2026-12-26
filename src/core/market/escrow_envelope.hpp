@@ -1,0 +1,58 @@
+#pragma once
+
+// Wire format of escrow messages: signed by the sender's Monero address,
+// encrypted to the recipient, split into DHT "message" values that are small
+// enough for the 4096 byte IPC buffers.
+
+#include "escrow_types.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <map>
+#include <optional>
+
+namespace neroshop {
+
+struct EscrowEnvelope {
+    EscrowMessage message;
+    std::string recipient_id;
+    std::string sender_key; // sender's RSA public key, covered by the signature
+    std::string signature;
+};
+
+nlohmann::json escrow_terms_to_json(const EscrowTerms& terms);
+EscrowTerms escrow_terms_from_json(const nlohmann::json& json);
+// Binds offer, accept and join. Session messages carry the session's own terms hash
+std::string escrow_negotiation_hash(const EscrowTerms& terms);
+
+std::string escrow_hash(const std::string& text); // SHA-256, hex
+std::string escrow_signing_text(const EscrowEnvelope& envelope);
+nlohmann::json escrow_envelope_to_json(const EscrowEnvelope& envelope);
+EscrowEnvelope escrow_envelope_from_json(const nlohmann::json& json);
+
+// Hybrid encryption: AES-256-GCM for the text, RSA-OAEP for the AES key
+std::string escrow_seal(const std::string& public_key, const std::string& recipient_id, const std::string& text);
+std::optional<std::string> escrow_open(const std::string& private_key, const std::string& recipient_id, const std::string& blob);
+
+// Mailbox tag; differs from the plain user id so chat inboxes do not show escrow data
+std::string escrow_mailbox(const std::string& user_id);
+
+constexpr size_t ESCROW_CHUNK_SIZE = 2200;
+constexpr size_t ESCROW_MAX_CHUNKS = 512; // about 800 KB of message text
+
+// Returns DHT values (JSON strings, without expiration)
+std::vector<std::string> escrow_split(const std::string& blob, const std::string& mailbox,
+    const std::string& timestamp, const std::string& expiration_date);
+
+class EscrowReassembler {
+public:
+    // Ignores anything that is not a well formed, self consistent chunk
+    void add(const std::string& dht_key, const std::string& value);
+    // Complete blobs with the DHT keys they came from
+    std::vector<std::pair<std::string, std::vector<std::string>>> complete() const;
+private:
+    struct Partial { std::map<size_t, std::string> data; std::vector<std::string> keys; size_t count = 0; };
+    std::map<std::string, Partial> partials;
+};
+
+}

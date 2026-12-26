@@ -1,6 +1,7 @@
 #include "escrow_worker.hpp"
 
 #include <algorithm>
+#include <stdexcept>
 
 namespace neroshop {
 

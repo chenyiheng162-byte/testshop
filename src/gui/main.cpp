@@ -12,6 +12,7 @@
 
 #include "currency_rate_provider.hpp"
 #include "backend.hpp"
+#include "inventory_model.hpp"
 #include "listings_model.hpp"
 #include "daemon_manager.hpp"
 #include "proxy_manager.hpp"
@@ -179,6 +180,8 @@ int main(int argc, char *argv[])
     qmlRegisterType<ListingsModel>("neroshop.ListingsModel", 1, 0, "ListingsModel");
     qmlRegisterType<SellerProfile>("neroshop.ListingsModel", 1, 0, "SellerProfile");
     qmlRegisterUncreatableType<EnumWrapper>("neroshop.Enums", 1, 0, "Enum", "Enums cannot be created.");//neroshop::EnumWrapper::registerEnums(&engine);
+
+    qmlRegisterType<InventoryModel>("neroshop.InventoryModel", 1, 0, "InventoryModel");
 
     engine.addImageProvider(WALLET_QR_PROVIDER, new WalletQrProvider(WALLET_QR_PROVIDER));
     engine.addImageProvider(AVATAR_IMAGE_PROVIDER, new ImageProvider(AVATAR_IMAGE_PROVIDER));

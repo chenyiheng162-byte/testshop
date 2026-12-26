@@ -2,11 +2,13 @@
 // (address -> key), everything else is the real code.
 
 #include "core/market/order_seal.hpp"
+#include "core/market/payment_choice.hpp"
 #include "core/crypto/rsa.hpp"
 #include "core/tools/base64.hpp"
 
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <map>
 
@@ -50,8 +52,80 @@ static nlohmann::json sealed_order() {
     return order;
 }
 
+// Which payment options a cart allows
+static void test_payment_choice() {
+    const auto listing = [](const std::string& seller, nlohmann::json options) {
+        nlohmann::json object = { {"id", "listing-" + seller}, {"seller_id", seller}, {"metadata", "listing"}, {"product", { {"name", "Mug"} }},
+            {"signature", signer_of(seller)("listing-" + seller)} };
+        if(!options.is_null()) object["payment_options"] = options;
+        return CartListing { seller, object };
+    };
+    const auto allowed = [](const PaymentChoice& choice) {
+        std::string result;
+        for(PaymentOption option : { PaymentOption::Escrow, PaymentOption::Multisig, PaymentOption::Finalize }) if(choice.allows(option)) result += get_payment_option_as_string(option)[0];
+        CHECK(choice.problem.empty() == !result.empty());
+        return result;
+    };
+    const auto all = nlohmann::json::array({ "Escrow", "Multisig", "Finalize" });
+    CHECK(allowed(payment_choice({ listing("seller", all) }, verify, true)) == "EMF");
+    CHECK(allowed(payment_choice({ listing("seller", all) }, verify, false)) == "MF"); // no arbiter configured
+    CHECK(allowed(payment_choice({ listing("seller", nullptr) }, verify, true)) == "E"); // listings that name none
+    CHECK(allowed(payment_choice({ listing("seller", nullptr) }, verify, false)) == "");
+    CHECK(allowed(payment_choice({ listing("seller", { "Finalize", "Barter" }) }, verify, true)) == "F");
+    // Two sellers: only what both accept
+    CHECK(allowed(payment_choice({ listing("seller", all), listing("other", { "Multisig", "Finalize" }) }, verify, true)) == "MF");
+    CHECK(allowed(payment_choice({ listing("seller", { "Escrow" }), listing("other", { "Finalize" }) }, verify, true)) == "");
+    CHECK(allowed(payment_choice({ listing("seller", nlohmann::json::array()) }, verify, true)) == "");
+    CHECK(allowed(payment_choice({}, verify, true)) == "");
+    CHECK(!payment_choice({ listing("seller", all) }, verify, true).allows(static_cast<PaymentOption>(3)));
+    CHECK(!payment_choice({ listing("seller", all) }, verify, true).allows(static_cast<PaymentOption>(-1)));
+    // Anything that does not prove who gets the money stops the order
+    const std::vector<std::function<void(CartListing&)>> damage {
+        [](CartListing& l) { l.listing = nullptr; },                        // not found
+        [](CartListing& l) { l.listing["metadata"] = "user"; },
+        [](CartListing& l) { l.listing["seller_id"] = "other"; },           // another payee than the cart shows
+        [](CartListing& l) { l.seller_id = "other"; },
+        [](CartListing& l) { l.seller_id = "other"; l.listing["seller_id"] = "other"; }, // signed by somebody else
+        [](CartListing& l) { l.listing["id"] = "listing-2"; },
+        [](CartListing& l) { l.listing.erase("signature"); },
+        [](CartListing& l) { l.listing["signature"] = 7; },
+        [](CartListing& l) { l.listing["payment_options"] = "Finalize"; l.listing.erase("product"); },
+        [](CartListing& l) { l.listing["metadata"] = 7; },
+        [](CartListing& l) { l.listing = nlohmann::json::array(); },
+    };
+    for(const auto& change : damage) {
+        auto bad = listing("seller", all);
+        change(bad);
+        CHECK(allowed(payment_choice({ listing("other", all), bad }, verify, true)) == "");
+    }
+    const auto throws = [](const std::string&, const std::string&, const std::string&) -> bool { throw std::runtime_error("not an address"); };
+    CHECK(allowed(payment_choice({ listing("seller", all) }, throws, true)) == "");
+}
+
 int main() {
     add_user("buyer"); add_user("seller"); add_user("other");
+    test_payment_choice();
+    CHECK(order_seal::format_piconero(0) == "0.000000000000");
+    CHECK(order_seal::format_piconero(1) == "0.000000000001");
+    CHECK(order_seal::format_piconero(1250000000003ULL) == "1.250000000003");
+    CHECK(order_seal::format_piconero(9999999999999999999ULL) == "9999999.999999999999");
+
+    { // an order must fit into one request to the daemon, a full cart has 10 items
+        const auto big = [](size_t items, size_t note) {
+            auto order = plain_order(1.5, 0.25, 0.5, std::string(note, 'n'));
+            order["customer_id"] = std::string(95, '4');
+            order["items"] = nlohmann::json::array();
+            for(size_t i = 0; i < items; i++) order["items"].push_back({ {"listing_key", std::string(64, 'a')}, {"quantity", 1}, {"seller_id", std::string(95, '5')} });
+            return order;
+        };
+        const auto monero_sized = [](const std::string&) { return std::string(93, 's'); }; // the RSA one used elsewhere here is much longer
+        auto fits = big(10, 470), too_big = big(10, 940);
+        const auto before = too_big;
+        CHECK(order_seal::seal(fits, users["seller"].public_key, monero_sized).empty());
+        std::printf("10 items and a long note: %zu bytes\n", fits.dump().size());
+        CHECK(!order_seal::seal(too_big, users["seller"].public_key, monero_sized).empty());
+        CHECK(too_big == before);
+    }
 
     { // normal order, after the same dump/parse a DHT node does
         const auto order = nlohmann::json::parse(sealed_order().dump());
@@ -158,6 +232,36 @@ int main() {
         CHECK(!order_seal::seal(order, users["seller"].public_key, [](const std::string&) { return std::string(); }).empty());
         CHECK(!order_seal::seal(order, users["seller"].public_key, nullptr).empty());
         CHECK(order == plain_order());
+    }
+    { // the seller's key: anybody can copy the seller's record and change the key in it
+        const auto record = [](const std::string& id, const nlohmann::json& key) { return nlohmann::json{ {"metadata", "user"}, {"monero_address", id}, {"public_key", key}, {"signature", "s"} }.dump(); };
+        const std::string real = record("seller", users["seller"].public_key), fake = record("seller", users["other"].public_key);
+        CHECK(order_seal::agreed_public_key({ real }, "seller") == users["seller"].public_key);
+        CHECK(order_seal::agreed_public_key({ "", "{", "[]", record("seller", 5), record("other", "x"), real, real }, "seller") == users["seller"].public_key);
+        CHECK(order_seal::agreed_public_key({ fake, real }, "seller").empty());
+        CHECK(order_seal::agreed_public_key({ real, fake }, "seller").empty());
+        CHECK(order_seal::agreed_public_key({}, "seller").empty());
+    }
+    { // what a stranger can put into an order
+        const auto nested = [](size_t depth) {
+            std::string text = sealed_order().dump();
+            text.insert(text.size() - 1, ",\"z\":" + std::string(depth, '[') + std::string(depth, ']'));
+            return nlohmann::json::parse(text);
+        };
+        CHECK(order_seal::check(nested(200000), verify) == Status::Invalid); // copying this would overflow the stack
+        const auto resigned = [&](nlohmann::json order) {
+            order.erase("signature");
+            order["signature"] = signer_of("buyer")(order_seal::signed_text(order));
+            return order;
+        };
+        CHECK(order_seal::check(resigned(nested(5)), verify) == Status::Signed); // room for new fields
+    }
+    { // an order that does not fit into a request to the daemon
+        auto order = plain_order();
+        for(int i = 0; i < 20; i++) order["items"].push_back({ {"listing_key", std::string(64, 'a')}, {"quantity", 1}, {"seller_id", std::string(95, '5')} });
+        const auto before = order;
+        CHECK(order_seal::seal(order, users["seller"].public_key, signer_of("buyer")) == "the order has too many items");
+        CHECK(order == before);
     }
 
     std::printf(failures ? "%d check(s) failed\n" : "all order_seal checks passed\n", failures);

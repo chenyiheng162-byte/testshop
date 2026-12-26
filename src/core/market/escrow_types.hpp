@@ -29,6 +29,7 @@ public:
     virtual std::string export_info() = 0;
     virtual void import_info(const std::vector<std::string>& peers) = 0;
     virtual uint64_t unlocked_balance() = 0;
+    virtual uint64_t locked_balance() = 0; // arrived, but not spendable yet; as of the last unlocked_balance()
     virtual std::string create_payout(const std::vector<Payout>&, bool subtract_fee_from_first) = 0; // does not relay
     virtual TxSummary describe(const std::string& hex) = 0;
     virtual SignResult sign(const std::string& hex) = 0;

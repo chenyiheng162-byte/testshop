@@ -3,6 +3,7 @@
 // Connects EscrowWorker to the logged in user: wallet signatures, the user's
 // RSA keys and the DHT through the local daemon.
 
+#include "../core/market/order_inbox.hpp"
 #include "../core/market/order_seal.hpp"
 #include "../core/market/escrow_worker.hpp"
 #include "../core/market/user.hpp"
@@ -43,7 +44,8 @@ private:
     std::vector<std::string> mapped_keys(const std::string& search_term, const std::string& content);
     sqlite3 * mappings = nullptr;
     order_seal::Verifier verify_order;
-    std::map<std::string, std::optional<order_seal::Parties>> known_orders; // DHT key -> what a signed order says
+    OrderInbox inbox;
+    std::map<std::pair<std::string, std::string>, std::optional<order_seal::Parties>> known_orders; // order id, DHT key -> what a signed order says
 };
 
 // Off unless settings.json has "experimental_escrow": true

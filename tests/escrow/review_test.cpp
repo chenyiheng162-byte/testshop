@@ -79,14 +79,16 @@ static void second_accept() {
         check(escrow_negotiation_hash(r.terms) == escrow_negotiation_hash(agreed), "the terms stay as agreed");
         const std::string problem = world.play(order); // release, refund and dispute all go on
         check(problem.empty(), problem);
-        if(problem.empty()) world.check_money(test.goal);
+        if(problem.empty()) world.check_money(test.goal, test.mode);
     }
 }
 
-static EscrowMessage offer_of(const EscrowTerms& terms) {
+static EscrowMessage offer_of(const EscrowTerms& terms, const json& fee_always = true) {
     EscrowMessage offer;
     offer.order_id = terms.order_id; offer.type = "offer"; offer.terms_hash = escrow_negotiation_hash(terms);
-    offer.payload = escrow_terms_to_json(terms).dump();
+    json payload = escrow_terms_to_json(terms);
+    if(!fee_always.is_null()) payload["arbiter_fee_always"] = fee_always;
+    offer.payload = payload.dump();
     return offer;
 }
 
@@ -124,6 +126,23 @@ static void bad_terms() {
     check(!offered("t5", [](EscrowTerms& t) { t.buyer_refund = t.arbiter_fee_address; }), "one address for two parties");
     check(!offered("t6", [](EscrowTerms& t) { t.arbiter_id = t.seller_id; }), "the seller as arbiter");
     check(!offered("t7", [](EscrowTerms& t) { t.created_at = 0; }), "no date");
+
+    // Another fee rule than ours, or none named: shown with the reason, and nobody can accept it
+    for(const json& rule : { json(true), json(false), json() }) for(EscrowMode mode : { EscrowMode::TwoOfTwo, EscrowMode::TwoOfThree }) {
+        const std::string id = "rule-" + rule.dump() + (mode == EscrowMode::TwoOfTwo ? "-2" : "-3");
+        const EscrowTerms terms = terms_of(id, "buyer", mode);
+        world.dht.orders[id] = { { terms.buyer_id, terms.seller_id, terms.amount } };
+        deliver(world.dht, *world.buyer().identity, *world.seller().identity, offer_of(terms, rule));
+        world.seller().escrow->poll();
+        const EscrowRecord r = world.seller().record(id);
+        const bool ours = rule == json(true);
+        check(r.stage == "offered" && r.arbiter_fee_always == ours && r.error.empty() == ours, "the seller sees the rule of " + id);
+        check(world.seller().escrow->accept(id).empty() == ours, "only our rule is accepted, " + id);
+        check(world.seller().record(id).stage == (ours ? "waiting" : "offered") || (ours && mode == EscrowMode::TwoOfTwo), "stage of " + id);
+        if(!ours) continue;
+        world.arbiter().escrow->poll();
+        if(mode == EscrowMode::TwoOfThree) check(world.arbiter().record(id).arbiter_fee_always, "the arbiter sees it too");
+    }
 
     // An accept that the session would refuse does not reach the buyer's terms
     EscrowTerms bad = world.buyer().record("fair").terms;
@@ -199,7 +218,8 @@ static void same_order_id() {
     check(world.buyer().escrow->approve_release(id).empty(), "the buyer releases");
     check(seller.request_refund(other).empty(), "Mallory is refunded");
     rounds(world, 12);
-    check(world.chain.paid == std::map<std::string, uint64_t> { { "payout-seller", AMOUNT - world.chain.fee }, { "payout-mallory", AMOUNT - world.chain.fee } }, "each escrow paid the right party");
+    check(world.chain.paid == std::map<std::string, uint64_t> { { "payout-seller", AMOUNT - AMOUNT / 200 - world.chain.fee },
+        { "payout-mallory", AMOUNT - AMOUNT / 200 - world.chain.fee }, { "payout-arbiter", 2 * (AMOUNT / 200) } }, "each escrow paid the right party");
     for(auto& party : world.parties) for(const auto& r : party->escrow->list()) check(r.finished && r.status.alarm.empty() && r.error.empty(), party->file + ": " + r.ref + " " + r.status.alarm + r.error);
     check(!world.chain.nonce_reused(), "no nonce was used twice");
 }
@@ -306,12 +326,21 @@ static void flood() {
     rounds(world, 1);
     check(seller.escrow->accept(order.id).empty(), "accepted");
     seller.escrow->poll();
-    const size_t before = dht.mail[box].size();
     buyer.escrow->poll(); // the accept arrives, the setup starts
     buyer.escrow->poll();
-    check(dht.mail[box].size() > before + 1, "a message in several parts");
-    const std::string last = dht.mail[box].back();
-    dht.mail[box].pop_back();
+    // The fake wallets only make short messages, so this long one is made here
+    EscrowEnvelope e;
+    e.message.order_id = order.id; e.message.type = "note"; e.message.payload = std::string(ESCROW_CHUNK_SIZE, 'p');
+    e.message.terms_hash = escrow_negotiation_hash(buyer.record(order.id).terms);
+    e.message.sender_id = "buyer"; e.recipient_id = "seller";
+    e.signature = buyer.identity->sign(escrow_signing_text(e));
+    const auto parts = escrow_split(escrow_seal(seller.identity->public_key(), "seller", escrow_envelope_to_json(e).dump()), box, "t", "x", escrow_secret(buyer.record(order.id).terms));
+    check(parts.size() > 1, "a message in several parts");
+    for(const auto& value : parts) dht.store(value);
+    auto& keys = dht.mail[box];
+    const auto part = keys.end() - 1;
+    const std::string last = *part;
+    keys.erase(part);
     seller.escrow->poll();
     const int half = stored("owner = 'order-1@buyer'");
     check(half > 0, "the first part is here and known to belong to the order");
@@ -323,10 +352,12 @@ static void flood() {
     check(stored("owner = ''") <= 40, "a limited part of the flood is kept");
     check(stored("owner = 'order-1@buyer'") == half, "and all of the real message");
     dht.mail[box].push_back(last);
+    seller.escrow->poll();
+    check(stored("owner = 'order-1@buyer'") == 0, "the message is read once it is complete");
     order.goal = Goal::Release;
     const std::string problem = world.play(order);
     check(problem.empty(), problem);
-    if(problem.empty()) world.check_money(Goal::Release);
+    if(problem.empty()) world.check_money(Goal::Release, order.mode);
 
     // Offers for orders that do not exist, then offers for many real orders of one buyer
     for(int i = 0; i < 30; ++i) deliver(dht, mallory, *seller.identity, offer_of(terms_of("none-" + std::to_string(i), "mallory", EscrowMode::TwoOfTwo)));
@@ -381,7 +412,7 @@ static void long_absence() {
         }
         if(!problem.empty()) problem = run(order, world.buyer(), world.seller(), world.arbiter());
         check(problem.empty(), problem);
-        if(problem.empty()) world.check_money(test.goal);
+        if(problem.empty()) world.check_money(test.goal, test.mode);
     }
     context = "40 days, nobody there";
     {
@@ -440,7 +471,7 @@ static void switched_off() {
         check(world.buyer().escrow->list().size() == 1 && world.buyer().escrow->has_ongoing(), "it is still shown");
         const std::string problem = world.play(order);
         check(problem.empty(), problem);
-        if(problem.empty()) world.check_money(test.goal);
+        if(problem.empty()) world.check_money(test.goal, test.mode);
     }
     context = "switched off, new escrows";
     World world;
@@ -522,8 +553,59 @@ static void private_file() {
 #endif
 }
 
+// A message of a later version waits, unanswered, until this side is updated
+static void newer_version() {
+    for(const std::string type : { "accept", "release.open", "ack", "something.new" }) {
+        context = "newer version, " + type;
+        World world;
+        funded(world, EscrowMode::TwoOfTwo);
+        Party& buyer = world.buyer(), & seller = world.seller();
+        rounds(world, 3);
+        const int seen = number(seller, "SELECT COUNT(*) FROM escrow_seen;"), sent = number(seller, "SELECT seq FROM sqlite_sequence WHERE name = 'escrow_outbox';");
+        EscrowMessage message;
+        message.version = 2; message.order_id = "order-1"; message.type = type; message.payload = "{}";
+        deliver(world.dht, *buyer.identity, *seller.identity, message);
+        for(int i = 0; i < 3; ++i) seller.escrow->poll();
+        check(number(seller, "SELECT COUNT(*) FROM escrow_seen;") == seen, "not marked as read");
+        check(number(seller, "SELECT COUNT(*) FROM escrow_chunk;") > 0, "kept");
+        check(number(seller, "SELECT seq FROM sqlite_sequence WHERE name = 'escrow_outbox';") == sent, "not acknowledged");
+        check(contains(seller.record("order-1").error, "newer version"), "the user is told");
+        // and does not disturb the rest
+        check(buyer.escrow->approve_release("order-1").empty(), "release");
+        rounds(world, 12);
+        check(buyer.record("order-1").finished && seller.record("order-1").finished, "the escrow goes on");
+    }
+}
+
+// Keys without a value in the mailbox, each of them costs a timeout
+static void dead_keys() {
+    context = "dead keys";
+    World world;
+    world.dht.timeout = 5;
+    for(int i = 0; i < 200; ++i) world.dht.mail[escrow_mailbox("seller")].push_back("dead " + std::to_string(i));
+    world.dht.orders["order-1"] = { { "buyer", "seller", AMOUNT } };
+    check(world.buyer().escrow->offer("order-1", AMOUNT, EscrowMode::TwoOfTwo, "seller", world.buyer().trusted, 1).empty(), "offered");
+    int polls = 0;
+    while(!world.seller().escrow->find("order-1@buyer") && polls < 200) { world.seller().escrow->poll(); ++polls; }
+    std::cout << "an offer behind 200 dead keys arrives with poll " << polls << "\n";
+    check(polls <= 2, "the offer does not wait for all of them");
+}
+
+// The buyer signs an order for the full price, then another one with the same id and offers escrow for that
+static void two_totals() {
+    context = "two totals";
+    World world;
+    EscrowController& seller = *world.seller().escrow;
+    world.dht.orders["order-1"] = { { "buyer", "seller", 10 * AMOUNT }, { "buyer", "seller", AMOUNT } };
+    check(world.buyer().escrow->offer("order-1", AMOUNT, EscrowMode::TwoOfTwo, "seller", world.buyer().trusted, 1).empty(), "offered");
+    rounds(world, 1);
+    check(!seller.accept("order-1").empty() && world.seller().record("order-1").stage == "offered", "the seller cannot accept the cheap one");
+    check(seller.decline("order-1").empty(), "but decline it");
+}
+
 int main() {
     std::cout << std::unitbuf;
+    files = "escrow-review-"; // flow_test may run at the same time
     second_accept();
     bad_terms();
     same_order_id();
@@ -535,6 +617,9 @@ int main() {
     switched_off();
     click_and_quit();
     private_file();
+    newer_version();
+    dead_keys();
+    two_totals();
     std::cout << checks << " checks, " << failures << " failed\n";
     return failures ? 1 : 0;
 }

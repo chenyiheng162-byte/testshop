@@ -11,6 +11,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -23,6 +24,8 @@ inline constexpr double MAX_XMR = 18000000.0; // still fits in uint64_t piconero
 
 // Rounds to the nearest piconero; nothing for negative, non-finite or too large values
 std::optional<uint64_t> to_piconero(double xmr);
+// Exact, with 12 decimals. A double would be off by some piconero for large amounts
+std::string format_piconero(uint64_t amount);
 
 // Signs a text with the buyer's spend key
 using Signer = std::function<std::string(const std::string& message)>;
@@ -47,6 +50,11 @@ std::optional<Parties> read_signed(const std::string& value, const std::string& 
 // The note of an order: decrypted with the seller's private key, or as is for an old order.
 // Nothing if it cannot be decrypted
 std::optional<std::string> open_notes(const nlohmann::json& order, const std::string& private_key);
+
+// The RSA key of a user, from the "user" values found in the DHT. Their signature does not cover the
+// key, so anybody can publish the record of a seller with another key. If the records disagree this
+// returns nothing: better no order than a home address encrypted for a stranger
+std::string agreed_public_key(const std::vector<std::string>& records, const std::string& user_id);
 
 // The text that is signed: every field but the signature
 std::string signed_text(const nlohmann::json& order);

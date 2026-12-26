@@ -47,6 +47,7 @@ public:
     std::string export_info() override { return "export"; }
     void import_info(const std::vector<std::string>&) override {}
     uint64_t unlocked_balance() override { return chain.balance[multisig_address]; }
+    uint64_t locked_balance() override { return 0; }
     std::string create_payout(const std::vector<Payout>& outputs, bool) override {
         return json{ {"to", outputs.at(0).address}, {"amount", outputs.at(0).amount}, {"signatures", 0} }.dump();
     }
@@ -539,6 +540,48 @@ int main() {
         CHECK(!worker->submit("w2", offer));
         CHECK(worst < 50);
         std::printf("worker: slowest call from the caller's thread %.2f ms (transport sleeps 5000 ms), stop took %.2f s\n", worst, stopped);
+    }
+    // the worker: stopping does not wait until every message that has arrived is processed
+    {
+        constexpr int ORDERS = 12;
+        FakeDht net; Party seller2(net, "seller");
+        struct State {
+            FakeIdentity identity; FakeTransport transport; sqlite3 * db = nullptr; std::unique_ptr<EscrowController> controller;
+            State(FakeDht& d) : identity(d, "buyer"), transport(d) {}
+            ~State() { controller.reset(); sqlite3_close(db); }
+        };
+        auto state = std::make_shared<State>(net);
+        std::atomic<bool> slow{false};
+        std::atomic<int> opened{0};
+        const EscrowSessionFactory slow_factory = [&](const EscrowTerms& t, EscrowRole r, const std::string& saved, EscrowPersist persist) {
+            if(slow) { opened++; std::this_thread::sleep_for(std::chrono::milliseconds(300)); } // opening a real wallet takes this long
+            return std::make_unique<FakeSession>(t, r, saved, std::move(persist));
+        };
+        sqlite3_open(":memory:", &state->db);
+        state->controller = std::make_unique<EscrowController>(state->db, state->identity, state->transport, slow_factory, true, EscrowArbiter{}, EscrowClock{}, small_amounts());
+        for(int i = 0; i < ORDERS; i++) {
+            const std::string id = "s" + std::to_string(i);
+            net.orders[id] = { { "buyer", "seller", 1000000 } };
+            CHECK(state->controller->offer(id, 1000000, EscrowMode::TwoOfTwo, "seller", {}, 1).empty());
+        }
+        state->controller->poll();
+        seller2.escrow->poll();
+        for(int i = 0; i < ORDERS; i++) CHECK(seller2.escrow->accept("s" + std::to_string(i)).empty());
+        seller2.escrow->poll();
+        slow = true;
+        EscrowWorker worker([state] { return std::shared_ptr<EscrowController>(state, state->controller.get()); }, [] {});
+        for(int i = 0; i < 500 && !opened; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(opened > 0);
+        const auto from = std::chrono::steady_clock::now();
+        worker.stop();
+        const double stopped = std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
+        std::printf("worker: stop with %d accepted offers waiting took %.2f s\n", ORDERS, stopped);
+        CHECK(stopped < 1.5);
+        slow = false;
+        for(int i = 0; i < 3; i++) state->controller->poll(); // nothing was lost
+        int active = 0;
+        for(const auto& record : state->controller->list()) active += record.stage == "active";
+        CHECK(active == ORDERS);
     }
     std::cout << (checks - failures) << "/" << checks << " checks passed\n";
     return failures ? 1 : 0;

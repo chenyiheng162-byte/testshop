@@ -44,7 +44,9 @@ struct Dht {
     std::map<std::string, std::vector<EscrowOrderInfo>> orders;
     std::mt19937 random { 1 };
     int lost = 0, doubled = 0, drop_percent = 0; // of all messages
+    int timeout = 0; // seconds it takes to find out that a value is not there
 
+    void wait(int seconds) { now += seconds; }
     bool chance(int percent) { return percent > 0 && static_cast<int>(random() % 100) < percent; }
     void store(const std::string& value) {
         const std::string key = escrow_hash(value);
@@ -77,7 +79,11 @@ public:
         if(dht.drop_percent) std::shuffle(keys.begin(), keys.end(), dht.random);
         return keys;
     }
-    std::string get(const std::string& key) override { return dht.chance(dht.drop_percent) ? "" : dht.values[key]; }
+    std::string get(const std::string& key) override {
+        if(dht.chance(dht.drop_percent)) return "";
+        if(!dht.values.count(key)) dht.wait(dht.timeout);
+        return dht.values[key];
+    }
     std::string key_for(const std::string& value) override { return escrow_hash(value); }
     std::vector<EscrowOrderInfo> lookup_order(const std::string& id) override { return dht.orders[id]; }
     std::string lookup_public_key(const std::string& id) override { return dht.public_keys[id]; }
@@ -209,7 +215,7 @@ inline bool phase_fits(const EscrowRecord& r) {
 inline std::string run(Order& order, Party& buyer, Party& seller, Party& arbiter, int max_rounds = 60, int64_t seconds = 61) {
     std::vector<Party *> all { &buyer, &seller };
     if(order.mode == EscrowMode::TwoOfThree) all.push_back(&arbiter);
-    buyer.dht.orders[order.id] = { { buyer.identity->id(), seller.identity->id(), order.amount } };
+    buyer.dht.orders[order.id].push_back({ buyer.identity->id(), seller.identity->id(), order.amount });
     for(order.rounds = 1; order.rounds <= max_rounds; ++order.rounds) {
         bool finished = true;
         for(Party * p : all) {

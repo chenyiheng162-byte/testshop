@@ -91,7 +91,7 @@ static void remember_order(const std::string& order_id, const std::string& user_
 }
 ////////////////////
 // Remembered first, so that a crash cannot leave an order at the seller that the buyer does not know.
-// Forgotten again if it was not sent.
+// Forgotten again only if it was certainly not sent.
 static bool send_order(const Order& order, const std::string& key, const std::string& value) {
     remember_order(order.get_id(), order.get_customer_id(), value);
     std::vector<uint8_t> response;
@@ -100,21 +100,25 @@ static bool send_order(const Order& order, const std::string& key, const std::st
     // value: it cannot become a second order
     PutResult result = PutResult::Unknown;
     for(int i = 0; i < 3 && result == PutResult::Unknown; ++i) {
+        response.clear();
         Client::get_main_client()->put(key, value, response); // to neighboring nodes (and your node too JIC)
         result = put_result(response);
     }
-    const bool sent = result == PutResult::Sent || result == PutResult::OnlyHere; // the daemon keeps publishing it
+    if(result == PutResult::Sent || result == PutResult::OnlyHere) return true; // the daemon keeps publishing it
+    if(result == PutResult::Unknown) { // the seller may have it, so the buyer must not lose it
+        neroshop::log_error("No answer to the order request. Order {} may have been sent, look at it before you order again", order.get_id());
+        return false;
+    }
     #else
     Client::get_main_client()->put(key, value, response);
-    const bool sent = !response.empty();
+    if(!response.empty()) return true;
     #endif
-    if(sent) return true;
     neroshop::get_client_database()->execute_params("DELETE FROM my_order WHERE order_id = ?1 AND user_id = ?2;", { order.get_id(), order.get_customer_id() });
     neroshop::log_error("Order request failed (Reason: the order could not be sent)");
     return false;
 }
 ////////////////////
-// RSA public key of the seller's account on the DHT. That record is not authenticated
+// RSA public key of the seller's account on the DHT, see agreed_public_key()
 static std::string get_seller_public_key(const std::string& seller_id) {
     db::Sqlite3 * database = neroshop::get_database();
     if(!database) return "";
@@ -126,6 +130,7 @@ static std::string get_seller_public_key(const std::string& seller_id) {
     }
     sqlite3_finalize(stmt);
 
+    std::vector<std::string> records;
     neroshop::Client * client = neroshop::Client::get_main_client();
     for(const auto& key : keys) {
         std::vector<uint8_t> response;
@@ -135,13 +140,10 @@ static std::string get_seller_public_key(const std::string& seller_id) {
         if (response.empty() || !resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) || resp_msg.has_error()) continue;
         const auto& data_map = resp_msg.response().response().data();
         const auto it = data_map.find("value");
-        if (it == data_map.end()) continue;
-        const nlohmann::json user = nlohmann::json::parse(it->second, nullptr, false);
-        if(!user.is_object() || !user.contains("monero_address") || user["monero_address"] != seller_id) continue;
-        if(user.contains("public_key") && user["public_key"].is_string()) return user["public_key"].get<std::string>();
+        if (it != data_map.end()) records.push_back(it->second);
         #endif
     }
-    return "";
+    return order_seal::agreed_public_key(records, seller_id);
 }
 ////////////////////
 // The key and value to put in the DHT: note encrypted for the seller, signed by the buyer.
@@ -419,7 +421,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         orders.push_back(order);
     } // for loop
     //----------------------------------------------------------------------------
-    bool all_sent = true;
+    std::vector<std::string> sent; // listing keys
     std::vector<std::pair<std::string, std::string>> sealed; // seal all of them before any is sent
     for (const auto& order : orders) {
         sealed.push_back(seal_order(order, signer));
@@ -431,7 +433,8 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         std::string key = data.first;
         std::string value = data.second;
         
-        if(!send_order(order, key, value)) { all_sent = false; continue; }
+        if(!send_order(order, key, value)) continue; // stays in the cart
+        for(const auto& item : order.get_items()) sent.push_back(item.key);
         //----------------------------------------------------------------------------
         // Print order message
         neroshop::log_info("Thank you for using neroshop.");
@@ -455,8 +458,17 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         //std::cout << "Estimated delivery date: " << delivery_date_est << std::endl;
     }
     //----------------------------------------------------------------------------
-    // Empty cart after completing order
-    if(all_sent) const_cast<neroshop::Cart&>(cart).empty();    
+    // Only what was ordered leaves the cart
+    for(const auto& key : sent) const_cast<neroshop::Cart&>(cart).remove(key);    
+}
+////////////////////
+PaymentChoice Order::get_payment_choice(const neroshop::Cart& cart, const order_seal::Verifier& verify, bool has_arbiter) {
+    std::vector<CartListing> listings;
+    for(const auto& item : cart.contents) {
+        try { listings.push_back({ item.seller_id, get_listing_object(item.key) }); }
+        catch(const nlohmann::json::exception&) { listings.push_back({ item.seller_id, nullptr }); }
+    }
+    return payment_choice(listings, verify, has_arbiter);
 }
 ////////////////////
 void Order::set_signer(order_seal::Signer signer) {

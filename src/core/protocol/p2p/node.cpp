@@ -2110,6 +2110,13 @@ bool Node::validate(const std::string& key, const std::string& value) {
         return false;
     }
 
+    // These never change, so the key has to be the hash of the value. Otherwise anybody could put
+    // something else in the place of an order or a message, or map its key to other search terms
+    if((metadata == "order" || metadata == "message") && key != neroshop::crypto::sha3_256(value)) {
+        log_error("validate: The key is not the hash of the value");
+        return false;
+    }
+
     if(!validate_fields(value)) {
         return false;
     }

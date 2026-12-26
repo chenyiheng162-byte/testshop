@@ -19,3 +19,7 @@ target_include_directories(order_seal_test PRIVATE ${ROOT}/src ${ROOT}/external/
 target_compile_definitions(order_seal_test PRIVATE FMT_HEADER_ONLY)
 target_link_libraries(order_seal_test PRIVATE OpenSSL::Crypto)
 add_test(NAME order_seal COMMAND order_seal_test)
+
+add_executable(order_inbox_test order_inbox_test.cpp)
+target_include_directories(order_inbox_test PRIVATE ${ROOT}/src)
+add_test(NAME order_inbox COMMAND order_inbox_test)

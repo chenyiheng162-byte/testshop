@@ -47,3 +47,8 @@ endforeach()
 foreach(part RANGE 1 8)
     escrow_test(escrow_flow_test_${part} escrow_flow_test ${part}/8)
 endforeach()
+# Everybody loses power again and again: 18 seeds are every ending with every rate of lost messages.
+# Many more, by hand, in ranges that can run side by side in different directories: escrow_flow_test chaos 1000 1999
+# A seed that fails: escrow_flow_test shrink <seed> prints the few power cuts that are enough
+escrow_test(escrow_flow_test_chaos_1 escrow_flow_test chaos 0 17)
+escrow_test(escrow_flow_test_chaos_2 escrow_flow_test chaos 18 35)

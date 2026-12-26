@@ -4,6 +4,9 @@ import QtQuick.Layouts 1.12
 
 import "../../components" as NeroshopComponents
 
+// Orders and escrow terms are written by strangers. Every Label here is plain text: with the default
+// format Qt would render markup in them and load <img> from any server, past Tor.
+
 Page {
     id: ordersPage
     background: Rectangle {
@@ -43,6 +46,7 @@ Page {
             width: parent.width
             spacing: 10
             Label {
+                textFormat: Text.PlainText
                 width: parent.width
                 wrapMode: Text.WordWrap
                 text: qsTr("Write this down and keep it secret. The seed of your main wallet does not restore this escrow wallet. If its file is lost without this backup, your share of the escrow is lost. Never put back an older copy of the file, use this seed.")
@@ -94,7 +98,7 @@ Page {
     }
     function run(reason) {
         escrowMessage = reason
-        refresh()
+        escrows = escrowEnabled ? User.getEscrows() : [] // the orders did not change, reading them blocks on the network
     }
 
     // Buttons are enabled only where EscrowSession can act (see EscrowPhase). The address is no
@@ -116,6 +120,14 @@ Page {
     }
     function describe(escrow) {
         return "\n\n" + qsTr("Order %1, %2 XMR, %3").arg(escrow.title).arg(escrow.amount.toFixed(12)).arg(escrow.mode)
+            + (escrow.arbiter_id ? "\n" + money(escrow) : "")
+    }
+    // Who gets how much. The numbers come from the code that builds and checks the payout
+    function money(escrow) {
+        return qsTr("If released, the seller receives %1 XMR. If refunded, the buyer receives %2 XMR.").arg(escrow.release_amount).arg(escrow.refund_amount) + " "
+            + (escrow.arbiter_fee_always ? qsTr("The arbiter receives %1 XMR in any case.").arg(escrow.arbiter_fee)
+                : qsTr("After a ruling the winner receives %1 XMR and the arbiter %2 XMR.").arg(escrow.ruling_amount).arg(escrow.arbiter_fee)) + " "
+            + qsTr("The network fee still comes off what the seller or the buyer receives.")
     }
 
     Dialog {
@@ -126,6 +138,7 @@ Page {
         title: qsTr("Please confirm")
         onClosed: ordersPage.pendingAction = null
         Label {
+            textFormat: Text.PlainText
             id: confirmText
             width: parent.width
             wrapMode: Text.Wrap
@@ -158,6 +171,7 @@ Page {
             onClicked: ordersPage.refresh()
         }
         Label {
+            textFormat: Text.PlainText
             visible: ordersPage.escrowMessage.length > 0
             Layout.fillWidth: true
             wrapMode: Text.Wrap
@@ -174,6 +188,7 @@ Page {
             delegate: Column {
                 width: ListView.view.width
                 Label {
+                    textFormat: Text.PlainText
                     width: parent.width
                     wrapMode: Text.Wrap
                     color: ordersPage.textColor
@@ -181,10 +196,11 @@ Page {
                     font.bold: true
                 }
                 Label {
+                    textFormat: Text.PlainText
                     width: parent.width
                     wrapMode: Text.Wrap
                     color: ordersPage.textColor
-                    text: modelData.total.toFixed(12) + " XMR  |  " + modelData.status + "  |  " + modelData.created_at
+                    text: modelData.total.toFixed(12) + " XMR  |  " + modelData.payment_option + "  |  " + modelData.status + "  |  " + modelData.created_at
                         + (modelData.signed ? "" : qsTr("  |  unsigned (old format)"))
                 }
                 TextEdit {
@@ -197,7 +213,29 @@ Page {
                     color: ordersPage.textColor
                     text: modelData.shipping_address || ""
                 }
+                // Direct payment ("Finalize"): no escrow, and neroshop does not follow the payment
                 Label {
+                    textFormat: Text.PlainText
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    visible: !!modelData.pay_amount
+                    color: ordersPage.textColor
+                    text: !visible ? "" : modelData.role === "buyer"
+                        ? qsTr("Direct payment without any protection. Send exactly %1 XMR, once, to the seller's address. neroshop does not track this payment:").arg(modelData.pay_amount)
+                        : qsTr("Direct payment. The buyer sends %1 XMR to your main address. neroshop does not track this payment, so check your wallet before you ship.").arg(modelData.pay_amount)
+                }
+                TextEdit {
+                    width: parent.width
+                    wrapMode: TextEdit.WrapAnywhere
+                    visible: !!modelData.pay_address
+                    readOnly: true
+                    selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                    color: ordersPage.textColor
+                    text: modelData.pay_address || ""
+                }
+                Label {
+                    textFormat: Text.PlainText
                     width: parent.width
                     wrapMode: Text.Wrap
                     visible: text.length > 0
@@ -207,7 +245,7 @@ Page {
                 Button {
                     property bool busy: ordersPage.escrowTick >= 0 && ordersPage.escrowEnabled && User.isEscrowPending(modelData.id)
                     enabled: !busy
-                    visible: ordersPage.escrowEnabled && User.isEscrowEnabled() && modelData.role === "buyer"
+                    visible: ordersPage.escrowEnabled && User.isEscrowEnabled() && modelData.role === "buyer" && modelData.payment_option !== "Finalize"
                         && !ordersPage.escrows.some(function(e) { return e.order_id === modelData.id })
                     text: busy ? qsTr("Processing...") : qsTr("Open escrow (experimental)")
                     onClicked: {
@@ -222,6 +260,7 @@ Page {
         }
 
         Label {
+            textFormat: Text.PlainText
             visible: ordersPage.escrowEnabled
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
@@ -239,19 +278,30 @@ Page {
             delegate: Column {
                 width: ListView.view.width
                 Label {
+                    textFormat: Text.PlainText
                     width: parent.width
                     wrapMode: Text.Wrap
                     color: ordersPage.textColor
                     text: modelData.title + "  |  " + modelData.mode + "  |  " + modelData.role + "  |  " + modelData.amount.toFixed(12) + " XMR"
-                        + (modelData.arbiter_id ? qsTr("  |  dispute fee %1 XMR, arbiter %2").arg(modelData.arbiter_fee.toFixed(12)).arg(modelData.arbiter_id.substring(0, 8)) : "")
+                        + (modelData.arbiter_id ? qsTr("  |  arbiter fee %1 XMR, arbiter %2").arg(modelData.arbiter_fee).arg(modelData.arbiter_id.substring(0, 8)) : "")
                 }
                 Label {
+                    textFormat: Text.PlainText
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    visible: !!modelData.arbiter_id && !modelData.finished
+                    color: ordersPage.textColor
+                    text: visible ? ordersPage.money(modelData) : ""
+                }
+                Label {
+                    textFormat: Text.PlainText
                     width: parent.width
                     wrapMode: Text.Wrap
                     color: ordersPage.textColor
                     text: ordersPage.statusText(modelData) + (modelData.pending ? "  |  " + qsTr("Processing...") : "")
                 }
                 Label {
+                    textFormat: Text.PlainText
                     visible: ordersPage.addressShown(modelData)
                     width: parent.width
                     wrapMode: Text.Wrap
@@ -275,6 +325,7 @@ Page {
                     text: modelData.address
                 }
                 Label {
+                    textFormat: Text.PlainText
                     visible: text.length > 0
                     width: parent.width
                     wrapMode: Text.Wrap
@@ -320,7 +371,7 @@ Page {
                         enabled: ordersPage.allowed(modelData, ["funded", "refunding", "disputed", "ruling", "signed_away"])
                         onClicked: {
                             const id = modelData.order_id
-                            ordersPage.confirm(qsTr("Release the money to the seller? Only do this after the order has arrived. It cannot be undone.") + ordersPage.describe(modelData),
+                            ordersPage.confirm(qsTr("Release the money to the seller? Only do this after the order has arrived. The network fee is taken from the payout. It cannot be undone.") + ordersPage.describe(modelData),
                                 function() { ordersPage.run(User.escrowApproveRelease(id)) })
                         }
                     }
@@ -330,17 +381,17 @@ Page {
                         enabled: ordersPage.allowed(modelData, ["partly_funded", "deposit_missing", "funded", "releasing", "disputed", "ruling", "signed_away"])
                         onClicked: {
                             const id = modelData.order_id
-                            ordersPage.confirm(qsTr("Send the money back to the buyer? It cannot be undone. Do not ship afterwards.") + ordersPage.describe(modelData),
+                            ordersPage.confirm(qsTr("Send the money back to the buyer? The network fee is taken from the refund. It cannot be undone. Do not ship afterwards.") + ordersPage.describe(modelData),
                                 function() { ordersPage.run(User.escrowRequestRefund(id)) })
                         }
                     }
                     Button {
                         visible: modelData.stage === "active" && modelData.mode === "2-of-3" && modelData.role !== "arbiter" && !modelData.alarm
                         text: qsTr("Open dispute")
-                        enabled: ordersPage.allowed(modelData, ["partly_funded", "deposit_missing", "funded", "releasing", "refunding", "signed_away"])
+                        enabled: ordersPage.allowed(modelData, ["partly_funded", "deposit_missing", "funded", "releasing", "refunding", "signed_away", "broadcasting"])
                         onClicked: {
                             const id = modelData.order_id
-                            ordersPage.confirm(qsTr("Open a dispute? The arbiter decides who gets the money and charges the dispute fee. A dispute cannot be withdrawn.") + ordersPage.describe(modelData),
+                            ordersPage.confirm(qsTr("Open a dispute? The arbiter decides who gets the money. The arbiter fee and the network fee are taken from that payout. A dispute cannot be withdrawn.") + ordersPage.describe(modelData),
                                 function() { ordersPage.run(User.escrowOpenDispute(id)) })
                         }
                     }
@@ -375,7 +426,7 @@ Page {
                     }
                     Button {
                         visible: modelData.stage === "active" && !modelData.alarm
-                        enabled: ordersPage.allowed(modelData, ["releasing", "refunding", "ruling"])
+                        enabled: ordersPage.allowed(modelData, ["releasing", "refunding", "ruling", "broadcasting"])
                         text: qsTr("Cancel pending payout")
                         onClicked: {
                             const id = modelData.order_id

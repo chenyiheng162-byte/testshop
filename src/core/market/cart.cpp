@@ -230,6 +230,13 @@ void Cart::remove(const std::string& user_id, const std::string& listing_key, in
     
 }
 ////////////////////
+void Cart::remove(const std::string& listing_key) {
+    neroshop::db::Sqlite3 * database = neroshop::get_client_database();
+    if(!database) throw std::runtime_error("database is NULL");
+    database->execute_params("DELETE FROM cart_item WHERE cart_id = $1 AND listing_key = $2;", { this->id, listing_key });
+    contents.erase(std::remove_if(contents.begin(), contents.end(), [&](const CartItem& item) { return item.key == listing_key; }), contents.end());
+}
+////////////////////
 void Cart::empty() {
     if(id.empty()) { neroshop::log_error("No cart found"); return; }
     neroshop::db::Sqlite3 * database = neroshop::get_client_database();

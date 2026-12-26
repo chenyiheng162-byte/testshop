@@ -16,7 +16,7 @@ stagenet or mainnet.
 | Scenario | What has to hold |
 | --- | --- |
 | `two_of_two` | buyer and seller release the funds, every balance is right to the piconero |
-| `two_of_three` | all three pairs of signers: release, refund and ruling, the last two minus 0.5 % for the arbiter |
+| `two_of_three` | all three pairs of signers: release, refund and ruling, each minus 0.5 % for the arbiter |
 | `restarts_2of2`, `restarts_2of3` | every party dies before and after saving each setup round, and during the payout |
 | `one_signature_2of2`, `one_signature_2of3` | nobody can send a payout with one signature; of two payouts from the same export only one gets signed, also after a restart |
 | `changed_payout` | another address, amount or number of outputs is visible before signing; damaged data and unseen payouts are not signed |
@@ -27,7 +27,7 @@ stagenet or mainnet.
 | `subaddresses` | payouts to subaddresses are exact; integrated addresses are refused up front |
 | `dust` | 30 tiny deposits do not block the payout |
 | `stale_height` | a new block does not look like a daemon that is not synced |
-| `dropped` | the node loses a sent payout: the open wallet notices (takes about 10 minutes) and sends it again |
+| `dropped`, `dropped_late` | the node loses a payout right after it was sent, or minutes later: the open wallet notices (takes about 10 minutes) and sends it again |
 | `reorg` | the chain changes under the deposit and under the payout: both count once |
 | `bad_export` | useless export data is refused and does no lasting harm |
 | `send_twice` | a crash between sending and saving: the same payout can be sent again |

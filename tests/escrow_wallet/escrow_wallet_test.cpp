@@ -278,10 +278,10 @@ void two_of_two(Lab& lab) {
 // Every pair of signers, with the third party silent after the setup
 void two_of_three(Lab& lab) {
     {
-        std::cout << " buyer and seller: release" << std::endl;
+        std::cout << " buyer and seller: release minus the arbiter's fee" << std::endl;
         Parties all = lab.parties(3, "release-");
         fund(lab, all, setup(lab, all));
-        settle(lab, all, BUYER, SELLER, { { all[SELLER].paid_to(), AMOUNT } });
+        settle(lab, all, BUYER, SELLER, { { all[SELLER].paid_to(), AMOUNT - ARBITER_FEE }, { all[ARBITER].paid_to(), ARBITER_FEE } });
     }
     {
         std::cout << " arbiter and buyer: refund minus the arbiter's fee" << std::endl;

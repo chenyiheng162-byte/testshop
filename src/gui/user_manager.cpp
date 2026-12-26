@@ -7,6 +7,7 @@
 
 #include "../core/market/cart.hpp"
 #include "../core/market/category.hpp"
+#include "../core/market/escrow_session_adapter.hpp"
 #include "../core/database/database.hpp"
 #include "../core/market/order_seal.hpp"
 #include "../core/wallet/monero/signature.hpp"
@@ -273,7 +274,7 @@ QVariantList neroshop::UserManager::getOrders() const {
     const std::string user_id = _user->get_id();
     QVariantList orders;
     const auto verify = [&](const std::string& message, const std::string& address, const std::string& signature) {
-        return is_spend_key_signature(_user->get_wallet()->get_monero_wallet()->verify_message(message, address, signature));
+        return verifySpendKey(message, address, signature);
     };
     const auto add = [&](const std::string& value, const QString& role) {
         const nlohmann::json order = nlohmann::json::parse(value, nullptr, false);
@@ -295,7 +296,14 @@ QVariantList neroshop::UserManager::getOrders() const {
                 const auto notes = order_seal::open_notes(order, _user->get_private_key());
                 object.insert("shipping_address", notes ? QString::fromStdString(*notes) : QString());
             }
-            object.insert("payment_option", QString::fromStdString(order.at("payment_option").get<std::string>()));
+            const std::string payment_option = order.at("payment_option").get<std::string>();
+            object.insert("payment_option", QString::fromStdString(payment_option));
+            if(payment_option == "Finalize" && signature == order_seal::Status::Signed) {
+                // Direct payment. The seller's id is their Monero address, createOrder() checked that they signed
+                // the listing with it, and the buyer's signature protects it since
+                object.insert("pay_amount", QString::fromStdString(order_seal::format_piconero(order.at("total_piconero").get<uint64_t>())));
+                if(role == "buyer") object.insert("pay_address", QString::fromStdString(seller_id));
+            }
             object.insert("seller_id", QString::fromStdString(seller_id));
             object.insert("customer_id", QString::fromStdString(customer_id));
             orders.append(object);
@@ -320,19 +328,24 @@ QVariantList neroshop::UserManager::getOrders() const {
         return orders;
     }
     sqlite3_bind_text(stmt, 1, user_id.c_str(), user_id.length(), SQLITE_STATIC);
+    std::vector<std::string> keys;
+    while(sqlite3_step(stmt) == SQLITE_ROW) keys.emplace_back(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0)));
+    sqlite3_finalize(stmt);
     Client * client = Client::get_main_client();
-    while(sqlite3_step(stmt) == SQLITE_ROW) {
+    const auto get = [client](const std::string& key) -> std::string {
         std::vector<uint8_t> response;
-        client->get(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0)), response);
+        client->get(key, response);
         #if defined(NEROSHOP_USE_PROTOBUF)
         neroshop::DhtMessage resp_msg;
-        if (response.empty() || !resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) || resp_msg.has_error()) continue;
+        if (response.empty() || !resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) || resp_msg.has_error()) return "";
         const auto& data_map = resp_msg.response().response().data();
         const auto it = data_map.find("value");
-        if (it != data_map.end()) add(it->second, "seller");
+        if (it != data_map.end()) return it->second;
         #endif
-    }
-    sqlite3_finalize(stmt);
+        return "";
+    };
+    // This runs on the GUI thread. What does not fit into the time is there after the next refresh
+    for(const auto& [key, value] : order_inbox.collect(keys, get, std::chrono::seconds(2))) add(value, "seller");
     return orders;
 }
 //----------------------------------------------------------------
@@ -402,7 +415,15 @@ QVariantList neroshop::UserManager::getEscrows() const {
         object.insert("mode", record.terms.mode == EscrowMode::TwoOfTwo ? "2-of-2" : "2-of-3");
         object.insert("amount", record.terms.amount * 1e-12);
         object.insert("arbiter_id", QString::fromStdString(record.terms.arbiter_id));
-        object.insert("arbiter_fee", record.terms.arbiter_fee * 1e-12);
+        object.insert("arbiter_fee", QString::fromStdString(order_seal::format_piconero(record.terms.arbiter_fee)));
+        object.insert("arbiter_fee_always", record.arbiter_fee_always);
+        // For an order that was paid in full, before the network fee
+        const auto receives = [&](EscrowPath path, EscrowRole winner) {
+            return QString::fromStdString(order_seal::format_piconero(escrow_payouts(record.terms, path, winner, record.terms.amount, record.arbiter_fee_always)[0].amount));
+        };
+        object.insert("release_amount", receives(EscrowPath::Release, EscrowRole::Seller));
+        object.insert("refund_amount", receives(EscrowPath::Refund, EscrowRole::Buyer));
+        object.insert("ruling_amount", receives(EscrowPath::Ruling, EscrowRole::Buyer)); // the same for the seller
         object.insert("stage", QString::fromStdString(record.stage));
         object.insert("state", QString::fromStdString(record.status.state));
         object.insert("address", QString::fromStdString(record.status.address));
@@ -512,10 +533,39 @@ QString neroshop::UserManager::escrowRuleDispute(const QString& order_id, bool b
     return submitEscrow(order_id, [id = order_id.toStdString(), winner](EscrowController& c) { return c.rule_dispute(id, winner); });
 }
 //----------------------------------------------------------------
-Q_INVOKABLE void neroshop::UserManager::createOrder(const QString& shipping_address, int payment_option) {
+bool neroshop::UserManager::verifySpendKey(const std::string& message, const std::string& address, const std::string& signature) const {
+    return is_spend_key_signature(_user->get_wallet()->get_monero_wallet()->verify_message(message, address, signature));
+}
+//----------------------------------------------------------------
+neroshop::PaymentChoice neroshop::UserManager::paymentChoice() const {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
-    _user->create_order(shipping_address.toStdString(), static_cast<PaymentOption>(payment_option));
+    const EscrowArbiter arbiter = configured_escrow_arbiter();
+    return Order::get_payment_choice(*_user->get_cart(), [this](const std::string& message, const std::string& address, const std::string& signature) {
+        return verifySpendKey(message, address, signature);
+    }, !arbiter.id.empty() && !arbiter.fee_address.empty());
+}
+//----------------------------------------------------------------
+QVariantMap neroshop::UserManager::getPaymentChoice() const {
+    const PaymentChoice choice = paymentChoice();
+    QVariantMap refused, object;
+    for (const auto& [option, reason] : choice.refused) refused.insert(QString::fromStdString(get_payment_option_as_string(option)), QString::fromStdString(reason));
+    object.insert("refused", refused);
+    object.insert("problem", QString::fromStdString(choice.problem));
+    return object;
+}
+//----------------------------------------------------------------
+Q_INVOKABLE QString neroshop::UserManager::createOrder(const QString& shipping_address, int payment_option) {
+    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
+    if (_user->get_cart()->is_empty()) return "Your cart is empty.";
+    const auto option = static_cast<PaymentOption>(payment_option);
+    if (experimental_escrow_enabled()) { // again, the page may be old
+        const PaymentChoice choice = paymentChoice();
+        if (!choice.problem.empty()) return QString::fromStdString(choice.problem);
+        if (!choice.allows(option)) return "a seller in your cart does not accept this payment option";
+    }
+    _user->create_order(shipping_address.toStdString(), option);
     emit cartQuantityChanged();
+    return _user->get_cart()->is_empty() ? "" : "The order could not be placed completely. Look at your orders before you try again.";
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------

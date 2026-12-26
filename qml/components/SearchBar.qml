@@ -9,8 +9,16 @@ import "." as NeroshopComponents
 Item {
     id: searchBar
     width: childrenRect.width; height: childrenRect.height
-    property var model: Backend.getListingsBySearchTerm(searchField.text, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts)
+    property string searchTerm: "" // follows searchField.text when the user stops typing
+    property var model: Backend.getListingsBySearchTerm(searchBar.searchTerm, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts)
     property alias searchButton: searchButton
+    
+    Timer {
+        id: searchTimer
+        interval: 250
+        onTriggered: searchBar.searchTerm = searchField.text
+    }
+    
     TextField {
         id: searchField
         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"// textColor
@@ -22,6 +30,7 @@ Item {
             color: (NeroshopComponents.Style.darkTheme) ? "#101010" : "#efefef"
             radius: 5
         }
+        onTextChanged: searchTimer.restart()
         Keys.onEnterPressed: searchButton.activate()
         Keys.onReturnPressed: searchButton.activate()
     }
@@ -48,6 +57,8 @@ Item {
         function activate() { 
             ////if(searchField.length < 1) return;
             searchButton.forceActiveFocus()
+            searchTimer.stop()
+            searchBar.searchTerm = searchField.text // Don't wait for the timer
             console.log("Searching for " + searchField.text)
             navBar.uncheckAllButtons()
             suggestionsPopup.close()

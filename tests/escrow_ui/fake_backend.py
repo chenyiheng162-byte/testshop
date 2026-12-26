@@ -36,6 +36,10 @@ class User(QObject):
     def isEscrowEnabled(self):
         return self.enabled
 
+    @pyqtSlot(result=bool)
+    def isEscrowActive(self):
+        return self.enabled or bool(self.escrows)
+
     @pyqtSlot(result="QVariantList")
     def getOrders(self):
         return self.orders

@@ -24,11 +24,14 @@ from PyQt5.QtTest import QTest
 
 sys.path.insert(0, str(Path(__file__).parent))
 from fake_backend import Settings, User
-from scenarios import ADDRESS, ENABLED, MONEY_BUTTONS, SCENARIOS
+from scenarios import ADDRESS, ENABLED, MONEY_BUTTONS, PAY_AMOUNT, SCENARIOS, SELLER
 
 ROOT = Path(__file__).resolve().parents[2]
 ORDERS = ROOT / "qml/pages/subpages/OrdersPage.qml"
 CHECKOUT = ROOT / "qml/pages/OrderCheckoutPage.qml"
+ESCROW = "Escrow, 2-of-3 with an arbiter (experimental)"
+MULTISIG = "Multisig, 2-of-2, no arbiter (experimental)"
+DIRECT = "Finalize, pay the seller directly"
 HOST = """
 import QtQuick 2.12
 import QtQuick.Controls 2.12
@@ -157,6 +160,12 @@ def check(report):
             expect(not result["calls_after_one_click"], name + ": 2-of-2 order without accepting the warning")
         if name.startswith("checkout_2of2_accepted"):
             expect(result["calls_after_one_click"] == [["createOrder", 1]], name + ": order not placed")
+        if name.startswith("checkout_") and "expected_calls" in result:
+            expect(result["calls"] == result["expected_calls"], "%s: calls %s" % (name, result["calls"]))
+        if "options" in result:
+            expect(result["options"] == result["expected_options"], "%s: options %s" % (name, result["options"]))
+        if "should_show" in result:
+            expect(not result["missing"], "%s: does not show %s" % (name, result["missing"]))
     return failed
 
 
@@ -228,8 +237,7 @@ def main():
     for suffix, size in sizes.items():
         page = Page(CHECKOUT, size)
         record("checkout_2of3" + suffix, page)
-        combo = next(i for i in page.items() if "ComboBox" in i.metaObject().className())
-        combo.setProperty("currentIndex", 1)
+        page.click(MULTISIG)
         record("checkout_2of2" + suffix, page)
         page.click("Place order")
         record("checkout_2of2_after_click" + suffix, page)
@@ -239,9 +247,65 @@ def main():
         record("checkout_2of2_accepted" + suffix, page)
         report["checkout_2of2_accepted" + suffix]["calls_after_one_click"] = list(page.user.calls)
         page.close()
-        page = Page(CHECKOUT, size, enabled=False)
+        # Switched off: one button and always option 0, as before there was escrow
+        page = Page(CHECKOUT, size, enabled=False, problem="must not be asked for")
         record("checkout_escrow_off" + suffix, page)
+        page.click("Place order")
+        page.click("Place order")
+        report["checkout_escrow_off" + suffix].update(calls=list(page.user.calls), expected_calls=[["createOrder", 0]] * 2,
+                                                       options=[b[0] for b in report["checkout_escrow_off" + suffix]["buttons"]],
+                                                       expected_options=["Place order"])
         page.close()
+
+        # Which options can be picked, which one is picked first, and what a click on "Place order" does then
+        no_escrow, no_multisig, direct = {"Escrow": 'not accepted for "Mug"'}, {"Multisig": 'not accepted for "Lamp"'}, {"Finalize": 'not accepted for "Mug"'}
+        cases = {
+            "all": ({}, "", [True, True, True], [["createOrder", 0]]),
+            "no_direct": (direct, "", [True, True, False], [["createOrder", 0]]),
+            "only_direct": ({**no_escrow, **no_multisig}, "", [False, False, True], []),
+            "only_multisig": ({**no_escrow, **direct}, "", [False, True, False], []),
+            "nothing": ({**no_escrow, **no_multisig, **direct}, "There is no payment option that works for everything in your cart. "
+                        "Order from one seller at a time, or ask the seller to accept another option.", [False] * 3, []),
+            "bad_listing": ({}, "A listing in your cart is not signed by its seller. Do not order it.", [False] * 3, []),
+        }
+        for name, (refused, problem, options, calls) in cases.items():
+            page = Page(CHECKOUT, size, refused=refused, problem=problem)
+            name = "checkout_options_" + name + suffix
+            record(name, page)
+            page.click("Place order")
+            texts = [t for t in [problem, *refused.values()] if t]
+            report[name].update(options=[on for text, on in report[name]["buttons"] if text in (ESCROW, MULTISIG, DIRECT)], expected_options=options,
+                                calls=list(page.user.calls), expected_calls=calls, should_show=texts, missing=[t for t in texts if not page.shows(t)])
+            page.close()
+
+        page = Page(CHECKOUT, size)
+        page.click(DIRECT)
+        record("checkout_direct" + suffix, page)
+        page.click("Place order") # nothing yet
+        page.click("I trust this seller and accept the risk")
+        page.click(ESCROW) # changing the option takes the consent back
+        page.click(DIRECT)
+        page.click("Place order") # still nothing
+        page.click("I trust this seller and accept the risk")
+        page.click("Place order")
+        page.click("Place order") # already placed
+        record("checkout_direct_placed" + suffix, page)
+        texts = ["Order placed."]
+        report["checkout_direct_placed" + suffix].update(calls=list(page.user.calls), expected_calls=[["createOrder", 2]], should_show=texts,
+                                                          missing=[t for t in texts if not page.shows(t)])
+        page.close()
+        page = Page(CHECKOUT, size, failure="The order could not be placed completely.")
+        page.click("Place order")
+        record("checkout_failed" + suffix, page)
+        report["checkout_failed" + suffix].update(should_show=["The order could not"], missing=[] if page.shows("The order could not") else ["the reason"])
+        page.close()
+
+        for name, texts in {"31_direct_buyer": [SELLER, "Send exactly " + PAY_AMOUNT], "32_direct_seller": [PAY_AMOUNT, "check your wallet"],
+                            "33_fee_only_for_rulings": ["After a ruling", "receives 1.250000000000"], "03_seller_has_offer": ["receives 1.243750000000", "in any case"]}.items():
+            page = Page(ORDERS, size, **SCENARIOS[name])
+            missing = [t for t in texts if not page.shows(t)] + (["no escrow button"] if name[0:2] in ("31", "32") and page.button("Open escrow (experimental)") else [])
+            report["orders_" + name + suffix].update(should_show=texts, missing=missing)
+            page.close()
 
     for suffix, size in sizes.items():
         page = Page(ORDERS, size, **SCENARIOS["08_paid_buyer_can_release"])

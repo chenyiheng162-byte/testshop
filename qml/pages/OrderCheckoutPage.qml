@@ -11,41 +11,112 @@ Page {
     }
     id: checkoutPage
     property color textColor: NeroshopComponents.Style.darkTheme ? "#ffffff" : "#000000"
+    readonly property bool escrowEnabled: User.isEscrowEnabled()
+    // Named and numbered like PaymentOption
+    readonly property var options: [
+        { name: "Escrow", text: qsTr("Escrow, 2-of-3 with an arbiter (experimental)") },
+        { name: "Multisig", text: qsTr("Multisig, 2-of-2, no arbiter (experimental)") },
+        { name: "Finalize", text: qsTr("Finalize, pay the seller directly") }
+    ]
+    property var choice: null // see User.getPaymentChoice()
+    property int option: -1
+    property string result: ""
+    property bool placed: false
+    function load() {
+        choice = User.getPaymentChoice()
+        option = choice.problem ? -1 : options.findIndex(function(o) { return !choice.refused[o.name] })
+    }
+    onOptionChanged: riskAccepted.checked = false
+    // Reads the listings from the network, so let the page appear first
+    Timer { interval: 50; running: checkoutPage.escrowEnabled; onTriggered: checkoutPage.load() }
+
     ColumnLayout {
 	    width: parent.width
-		ComboBox {
-			id: paymentOptionBox
-			visible: User.isEscrowEnabled()
+		Label {
+			visible: checkoutPage.escrowEnabled
 			Layout.fillWidth: true
-			model: [qsTr("Escrow, 2-of-3 with an arbiter (experimental)"), qsTr("Multisig, 2-of-2, no arbiter (experimental)")]
-			onCurrentIndexChanged: lockAccepted.checked = false
+			wrapMode: Text.Wrap
+			color: checkoutPage.textColor
+			font.bold: true
+			text: checkoutPage.choice ? qsTr("How do you want to pay?") : qsTr("Checking which payment options the sellers accept...")
+		}
+		Repeater {
+			model: checkoutPage.escrowEnabled && checkoutPage.choice ? checkoutPage.options : []
+			ColumnLayout {
+				readonly property string refusal: checkoutPage.choice.refused[modelData.name] || ""
+				Layout.fillWidth: true
+				spacing: 0
+				RadioButton {
+					enabled: !checkoutPage.choice.problem && !parent.refusal && !checkoutPage.placed
+					palette.windowText: enabled ? checkoutPage.textColor : "#909090"
+					text: modelData.text
+					autoExclusive: false
+					checked: checkoutPage.option === index
+					onClicked: {
+						checkoutPage.option = index
+						checked = Qt.binding(function() { return checkoutPage.option === index })
+					}
+				}
+				Label {
+					visible: text.length > 0
+					Layout.fillWidth: true
+					Layout.leftMargin: 40
+					wrapMode: Text.Wrap
+					textFormat: Text.PlainText // may name a product
+					color: "#909090"
+					text: parent.refusal.substring(0, 120)
+				}
+			}
 		}
 		Label {
-			visible: paymentOptionBox.visible
+			visible: text.length > 0
+			Layout.fillWidth: true
+			wrapMode: Text.Wrap
+			textFormat: Text.PlainText
+			color: "#e05050"
+			font.bold: true
+			text: checkoutPage.result || (checkoutPage.choice ? checkoutPage.choice.problem : "")
+		}
+		Label {
+			visible: checkoutPage.option === 0 || checkoutPage.option === 1
 			Layout.fillWidth: true
 			wrapMode: Text.Wrap
 			color: checkoutPage.textColor
 			text: qsTr("Escrow is experimental, do not use it with real funds.")
+				+ (checkoutPage.option === 0 ? " " + qsTr("The arbiter gets 0.5% of every order, also when there is no dispute. It is taken from the money in escrow: the seller receives that much less, and so do you if you get a refund.") : "")
 		}
 		Label {
-			visible: paymentOptionBox.visible && paymentOptionBox.currentIndex === 1
+			visible: checkoutPage.option === 1 || checkoutPage.option === 2
 			Layout.fillWidth: true
 			wrapMode: Text.Wrap
 			color: "#e05050"
 			font.bold: true
-			text: qsTr("2-of-2 has no arbiter. If either side disappears or refuses to sign, the money stays locked forever and nobody can recover it.")
+			text: checkoutPage.option === 1
+				? qsTr("2-of-2 has no arbiter. If either side disappears or refuses to sign, the money stays locked forever and nobody can recover it.")
+				: qsTr("Finalize has no protection at all. The money goes straight to the seller before anything is shipped, and nobody can get it back for you. Use it only with a seller you trust.")
 		}
 		CheckBox {
-			id: lockAccepted
-			visible: paymentOptionBox.visible && paymentOptionBox.currentIndex === 1
+			id: riskAccepted
+			visible: checkoutPage.option === 1 || checkoutPage.option === 2
+			enabled: !checkoutPage.placed
 			palette.windowText: checkoutPage.textColor
-			text: qsTr("I accept that the money can be locked forever")
+			text: checkoutPage.option === 1 ? qsTr("I accept that the money can be locked forever") : qsTr("I trust this seller and accept the risk")
+		}
+		Label {
+			visible: checkoutPage.placed
+			Layout.fillWidth: true
+			wrapMode: Text.Wrap
+			color: checkoutPage.textColor
+			font.bold: true
+			text: checkoutPage.option === 2
+				? qsTr("Order placed. Your orders page shows the address and the amount to pay.")
+				: qsTr("Order placed. Go to your orders page to open the escrow. Do not pay before it shows you an address.")
 		}
 		Button {
 			Layout.fillWidth: true
 			implicitHeight: 50
 			text: "Place order"
-			enabled: !lockAccepted.visible || lockAccepted.checked
+			enabled: !checkoutPage.escrowEnabled || (checkoutPage.option >= 0 && !checkoutPage.placed && (!riskAccepted.visible || riskAccepted.checked))
 			contentItem: Text {
 				text: parent.text
 				font: parent.font
@@ -72,7 +143,10 @@ Page {
 		            //notes: "" // any additional notes like delivery instructions or contact information
 			    };
 				const json = JSON.stringify(shipping_obj);
-				User.createOrder(json, paymentOptionBox.visible ? paymentOptionBox.currentIndex : 0)
+				const reason = User.createOrder(json, checkoutPage.escrowEnabled ? checkoutPage.option : 0)
+				if (!checkoutPage.escrowEnabled) return
+				checkoutPage.result = reason
+				checkoutPage.placed = !reason
 			}
 		}
 	}

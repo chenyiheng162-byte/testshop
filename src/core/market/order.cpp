@@ -452,6 +452,15 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
     if(all_sent) const_cast<neroshop::Cart&>(cart).empty();    
 }
 ////////////////////
+PaymentChoice Order::get_payment_choice(const neroshop::Cart& cart, const order_seal::Verifier& verify, bool has_arbiter) {
+    std::vector<CartListing> listings;
+    for(const auto& item : cart.contents) {
+        try { listings.push_back({ item.seller_id, get_listing_object(item.key) }); }
+        catch(const nlohmann::json::exception&) { listings.push_back({ item.seller_id, nullptr }); }
+    }
+    return payment_choice(listings, verify, has_arbiter);
+}
+////////////////////
 void Order::set_signer(order_seal::Signer signer) {
     this->signer = std::move(signer);
 }

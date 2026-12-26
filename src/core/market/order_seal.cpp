@@ -15,6 +15,11 @@ static constexpr size_t NOTES_BLOCK = NEROSHOP_RSA_DEFAULT_BITS / 8 - 42;
 static constexpr size_t NOTES_MAX_BLOCKS = 2; // the order has to stay well below the DHT packet size
 static const char * const AMOUNTS[] = { "subtotal", "discount", "shipping_cost", "total" };
 
+std::string format_piconero(uint64_t amount) {
+    const std::string decimals = std::to_string(amount % PICONERO_PER_XMR);
+    return std::to_string(amount / PICONERO_PER_XMR) + "." + std::string(12 - decimals.size(), '0') + decimals;
+}
+
 std::optional<uint64_t> to_piconero(double xmr) {
     if(!std::isfinite(xmr) || xmr < 0.0 || xmr > MAX_XMR) return std::nullopt;
     return static_cast<uint64_t>(std::round(xmr * static_cast<double>(PICONERO_PER_XMR)));

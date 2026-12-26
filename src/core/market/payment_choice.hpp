@@ -1,0 +1,60 @@
+#pragma once
+
+#ifndef PAYMENT_CHOICE_HPP_NEROSHOP
+#define PAYMENT_CHOICE_HPP_NEROSHOP
+
+// Which payment options the buyer may pick for a cart. One order uses one option, so every
+// seller has to accept it.
+
+#include "order_seal.hpp"
+#include "payment.hpp"
+
+#include <map>
+#include <vector>
+
+namespace neroshop {
+
+struct PaymentChoice {
+    std::map<PaymentOption, std::string> refused; // the options that are not possible, and why
+    std::string problem;                          // set if no order can be placed at all
+    bool allows(PaymentOption option) const {
+        return problem.empty() && option >= PaymentOption::Escrow && option <= PaymentOption::Finalize && !refused.count(option);
+    }
+};
+
+struct CartListing { std::string seller_id; nlohmann::json listing; }; // the seller the cart names, and the listing found
+
+// The seller's id is the Monero address that a direct payment goes to, so the listing has to be signed with
+// its key. The signature covers the listing's id only (see Seller::list_item): it proves who gets the money,
+// not that nobody changed the price or the options on the way.
+inline PaymentChoice payment_choice(const std::vector<CartListing>& cart, const order_seal::Verifier& verify, bool has_arbiter) {
+    PaymentChoice choice;
+    if(cart.empty()) choice.problem = "Your cart is empty.";
+    if(!has_arbiter) choice.refused[PaymentOption::Escrow] = "no arbiter is configured";
+    for(const auto& [seller_id, listing] : cart) try {
+        if(!listing.is_object() || listing.value("metadata", "") != "listing") {
+            choice.problem = "A listing in your cart could not be loaded. Try again later.";
+            return choice;
+        }
+        if(listing.at("seller_id") != seller_id || !verify(listing.at("id").get<std::string>(), seller_id, listing.at("signature").get<std::string>())) {
+            choice.problem = "A listing in your cart is not signed by its seller. Do not order it.";
+            return choice;
+        }
+        const auto accepted = listing.value("payment_options", nlohmann::json::array({ "Escrow" })); // the default in Listing
+        for(PaymentOption option : { PaymentOption::Escrow, PaymentOption::Multisig, PaymentOption::Finalize }) {
+            bool found = false;
+            for(const auto& name : accepted) found = found || name == get_payment_option_as_string(option);
+            if(!found) choice.refused.emplace(option, "not accepted for \"" + listing.at("product").at("name").get<std::string>() + "\"");
+        }
+    } catch(const std::exception&) { // malformed listing from the network, or not an address
+        choice.problem = "A listing in your cart is damaged.";
+        return choice;
+    }
+    if(choice.problem.empty() && choice.refused.size() == 3) {
+        choice.problem = "There is no payment option that works for everything in your cart. Order from one seller at a time, or ask the seller to accept another option.";
+    }
+    return choice;
+}
+
+}
+#endif

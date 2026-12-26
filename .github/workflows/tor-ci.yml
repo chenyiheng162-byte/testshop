@@ -1,0 +1,105 @@
+name: tor-ci
+# fork only: build the static tor, then run the whole application with it
+on:
+  push:
+    branches: [nf/bundle-tor]
+permissions:
+  contents: read
+concurrency: { group: tor-ci, cancel-in-progress: true }
+env:
+  PACKAGES: >-
+    build-essential cmake git libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev
+    libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev
+    libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev
+    libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev
+    libboost-serialization-dev libboost-system-dev libboost-thread-dev libnorm-dev python3 ccache bison flex
+    qtbase5-dev qtbase5-dev-tools qtdeclarative5-dev qttools5-dev-tools libsqlite3-dev musl-tools binutils perl
+    qml-module-qtqml qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2
+    qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtgraphicaleffects
+    xvfb openbox wmctrl imagemagick tcpdump iptables
+jobs:
+  bundle:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq musl-tools build-essential binutils perl pkg-config cmake gnupg qtbase5-dev qtdeclarative5-dev qt5-qmake > /dev/null
+      - name: upstream signatures and recorded digests
+        run: contrib/tor/verify-sources.sh
+      - name: offline and fixture tests
+        run: |
+          python3 tests/tor_bundle.py
+          python3 tests/tor/manager.py
+          python3 tests/tor/manager.py --loopback
+          QT_SELECT=qt5 sh tests/tor/proxy_qt.sh
+      - name: build the static tor
+        run: |
+          cmake -S contrib/tor -B build-tor
+          cmake --build build-tor
+          cmake --install build-tor --prefix "$PWD/stage" --component Tor
+      - name: the binary against the real Tor network
+        run: bash .github/tor-ci/net.sh "$PWD/stage/bin/tor/tor" /tmp/tor-out
+      - if: always()
+        run: tar -C stage -czf /tmp/tor-out/neroshop-tor-linux-x86_64.tar.gz bin/tor
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: bundle, path: /tmp/tor-out }
+  app:
+    needs: bundle
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES > /dev/null
+      - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - id: mc
+        uses: actions/cache/restore@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: tor-ci-monero-v1 }
+      - name: monero (only when not cached)
+        if: steps.mc.outputs.cache-hit != 'true'
+        run: |
+          mkdir /tmp/dl; cd /tmp/dl
+          curl -fsSLO https://github.com/libexpat/libexpat/releases/download/R_2_4_8/expat-2.4.8.tar.bz2 && tar xf expat-2.4.8.tar.bz2
+          curl -fsSLO https://www.nlnetlabs.nl/downloads/unbound/unbound-1.22.0.tar.gz && tar xf unbound-1.22.0.tar.gz
+          (cd expat-2.4.8 && ./configure --enable-static --disable-shared >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          (cd unbound-1.22.0 && ./configure --with-libexpat=/usr --with-ssl=/usr --enable-static-exe >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          sudo ldconfig
+          cd $GITHUB_WORKSPACE/external/monero-cpp/external/monero-project
+          make release-static -j4 > /tmp/monero.log 2>&1 || { grep -n 'error\|Error' /tmp/monero.log | head -40; tail -40 /tmp/monero.log; exit 1; }
+      - if: steps.mc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: tor-ci-monero-v1 }
+      - uses: actions/cache/restore@v4
+        with: { path: ~/.cache/ccache, key: "cc-tor-ci-${{ github.run_id }}", restore-keys: cc-tor-ci- }
+      - name: external libraries
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          cd external; (cmake . -DCMAKE_BUILD_TYPE=Release && (make -j4 || make)) > /tmp/external.log 2>&1 || { tail -30 /tmp/external.log; exit 1; }
+      - name: build gui-base (control) and this branch with NEROSHOP_BUNDLE_TOR
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          mkdir -p /tmp/bins/base /tmp/bins/new /tmp/app-out
+          head=$(git rev-parse HEAD)
+          build() { # <dir> <cmake options and targets>
+              mkdir -p build && (cd build && cmake .. -DCMAKE_BUILD_TYPE=Release -DNEROSHOP_BUILD_TESTS=OFF $2 > /tmp/app-out/build-$1.log 2>&1 && make -j4 neroshopd neroshop $3 >> /tmp/app-out/build-$1.log 2>&1) || { grep -n 'error\|Error' /tmp/app-out/build-$1.log | head -40; tail -30 /tmp/app-out/build-$1.log; exit 1; }
+              cp "$(find build -name neroshop -type f -perm -u+x | head -1)" "$(find build -name neroshopd -type f -perm -u+x | head -1)" /tmp/bins/$1/
+          }
+          git checkout -qf d556e560 && build base "" ""
+          git checkout -qf $head && build new -DNEROSHOP_BUNDLE_TOR=ON neroshop_tor
+          tor=$(dirname "$(find build -name neroshop -type f -perm -u+x | head -1)")/tor
+          test -x $tor/tor    # the option must put tor next to the program
+          cp -r $tor /tmp/bins/new/tor
+      - uses: actions/cache/save@v4
+        if: always()
+        with: { path: ~/.cache/ccache, key: "cc-tor-ci-${{ github.run_id }}" }
+      - name: the whole application
+        run: sudo bash .github/tor-ci/app.sh /tmp/bins/new /tmp/bins/base /tmp/app-out
+      - if: always()
+        run: |
+          sudo chmod -R a+rX /tmp/app-out; rm -f /tmp/app-out/*.pcap
+          [ -f /tmp/app-out/summary.txt ] && (echo '```'; cat /tmp/app-out/summary.txt; echo '```') >> $GITHUB_STEP_SUMMARY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: app, path: /tmp/app-out }

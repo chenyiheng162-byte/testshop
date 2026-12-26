@@ -22,6 +22,7 @@
 #include "enum_wrapper.hpp"
 #include "wallet_node_provider.hpp"
 #include "wallet_qr_provider.hpp"
+#include "orders_model.hpp"
 #include "image_provider.hpp"
 #include "notification_manager.hpp"
 #include "../neroshop_config.hpp"
@@ -172,6 +173,7 @@ int main(int argc, char *argv[])
     // Register user
     engine.rootContext()->setContextProperty("User", new UserManager(&engine));
     qRegisterMetaType<UserManager *>();
+    qmlRegisterType<OrdersModel>("neroshop.OrdersModel", 1, 0, "OrdersModel");
     // Register all enums within the "neroshop" namespace
     ////qmlRegisterUncreatableMetaObject(neroshop::staticMetaObject, "neroshop.namespace", 1, 0, "Neroshop", "Error: only enums");
     // TableModel

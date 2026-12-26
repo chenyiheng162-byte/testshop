@@ -563,21 +563,106 @@ void seed_restore(lab& l) {
     settle(l, parties, BUYER, SELLER, SELLER);
 }
 
-// Records what happens if setup is given another password than the wallet has.
+std::string slurp(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+// Serializing the keys checks the password against the open wallet and changes nothing.
+bool password_matches(const monero::monero_wallet_full& wallet, const std::string& password) {
+    try { wallet.get_keys_file_buffer(epee::wipeable_string(password), false); return true; }
+    catch (const std::exception&) { return false; }
+}
+
+// One setup step that cannot damage the wallet. monero-cpp opens wallets "unattended", so
+// make_multisig and exchange_multisig_keys only notice a wrong password when they write the
+// keys file, after they have changed the wallet in memory. So check the password first, and
+// throw away a step that fails: close without saving and go back to the copy made before it.
+// Only for the setup: never put an old wallet back once the escrow may have been paid.
+using setup_call = std::function<std::string(monero::monero_wallet_full&, const std::string&)>;
+std::string setup_step(const lab& l, party& p, const std::string& password, const setup_call& step) {
+    if (!password_matches(*p.escrow, password)) throw std::runtime_error("wrong password");
+    p.escrow->save();
+    copy_wallet(p.path, p.path + ".before");
+    try { return step(*p.escrow, password); }
+    catch (...) {
+        p.escrow->close(false);
+        p.escrow.reset();
+        copy_wallet(p.path + ".before", p.path);
+        p.escrow = l.open(p.path, p.password);
+        throw;
+    }
+}
+
+// A typo must not cost the wallet: at open, and in every round of the setup.
 void wrong_password(lab& l) {
-    auto parties = make_parties(l, 2);
-    std::vector<std::string> first;
-    for (party& p : parties) first.push_back(p.escrow->prepare_multisig());
+    auto parties = make_parties(l, 3);
+    std::vector<std::string> messages;
+    for (party& p : parties) messages.push_back(p.escrow->prepare_multisig());
     party& p = parties[BUYER];
-    bool refused = false;
-    try { p.escrow->make_multisig({first[SELLER]}, 2, "a typo"); } catch (const std::exception& e) { refused = true; note(e.what()); }
-    p.escrow->close(refused);
+    p.escrow->save();
+
+    p.escrow->close(false);
     p.escrow.reset();
-    const auto opens = [&](const std::string& password) { try { l.open(p.path, password); return true; } catch (const std::exception&) { return false; } };
-    const bool right = opens(p.password), typo = opens("a typo");
-    note(std::string("refused=") + (refused ? "yes" : "no") + ", opens with the right password=" + (right ? "yes" : "no") + ", with the typo=" + (typo ? "yes" : "no"));
-    check(!refused || right, "a refused password leaves the wallet usable");
-    if (!refused && !right) note("LIMIT: make_multisig accepted the typo and the right password no longer opens the wallet. The caller has to check the password first.");
+    must_throw("the wallet does not open with a typo", [&] { l.open(p.path, "a typo"); });
+    p.escrow = l.open(p.path, p.password);
+    check(password_matches(*p.escrow, p.password) && !password_matches(*p.escrow, "a typo"), "the password can be checked on the open wallet");
+
+    // What monero does on its own: the call fails, but the wallet in memory is already changed.
+    const std::string keys = slurp(p.path + ".keys"), cache = slurp(p.path);
+    must_throw("make_multisig fails with a typo", [&] { p.escrow->make_multisig(peers_of(messages, BUYER), 2, "a typo"); });
+    check(p.escrow->get_multisig_info().m_is_multisig, "although the wallet in memory is multisig by now");
+    check(slurp(p.path + ".keys") == keys && slurp(p.path) == cache, "nothing has been written");
+    // Saving that half changed wallet is what breaks it: the cache no longer fits the keys.
+    p.escrow->close(true);
+    p.escrow.reset();
+    check(slurp(p.path + ".keys") == keys, "saving does not touch the keys file");
+    copy_wallet(p.path, p.path + ".damaged"); // a failed open of this kind keeps the file locked
+    must_throw("the saved wallet does not open with the right password", [&] { l.open(p.path + ".damaged", p.password); });
+    fs::remove(p.path); // only the cache; nothing is paid in yet
+    p.escrow = l.open(p.path, p.password);
+    check(!p.escrow->get_multisig_info().m_is_multisig, "without that cache it opens as it was before the call");
+
+    // The safe way, through the whole 2-of-3 setup.
+    must_throw("a typo is refused before monero sees it", [&] {
+        setup_step(l, p, "a typo", [&](monero::monero_wallet_full& w, const std::string& password) {
+            return w.make_multisig(peers_of(messages, BUYER), 2, password);
+        });
+    });
+    check(!p.escrow->get_multisig_info().m_is_multisig, "and the wallet is untouched");
+    for (int round = 0; round < 3; ++round) { // make, then two key exchanges
+        std::vector<std::string> next(3);
+        for (int i = 0; i < 3; ++i) {
+            party& each = parties[i];
+            const std::vector<std::string> peers = peers_of(messages, i);
+            const setup_call step = [&](monero::monero_wallet_full& w, const std::string& password) {
+                if (round == 0) return w.make_multisig(peers, 2, password);
+                const auto result = w.exchange_multisig_keys(peers, password);
+                return result.m_multisig_hex ? std::string(*result.m_multisig_hex) : std::string();
+            };
+            if (i == BUYER) { // a step that fails after monero has changed the wallet
+                const auto before = each.escrow->get_multisig_info();
+                const std::string address = each.escrow->get_primary_address();
+                must_throw("round " + std::to_string(round) + " fails half way", [&] {
+                    setup_step(l, each, each.password, [&](monero::monero_wallet_full& w, const std::string&) { return step(w, "a typo"); });
+                });
+                const auto after = each.escrow->get_multisig_info();
+                check(after.m_is_multisig == before.m_is_multisig && after.m_is_ready == before.m_is_ready
+                    && each.escrow->get_primary_address() == address, "and is undone");
+            }
+            next[i] = setup_step(l, each, each.password, step);
+        }
+        messages = next;
+    }
+    const std::string address = p.escrow->get_primary_address();
+    for (party& each : parties) {
+        each.escrow->save();
+        l.restart(each);
+        check(group_is(each, 2, 3) && each.escrow->get_multisig_info().m_is_ready && each.escrow->get_primary_address() == address,
+            each.role + " finished the setup with the common address");
+    }
+    fund(l, parties, address);
+    settle(l, parties, BUYER, SELLER, SELLER);
 }
 
 } // namespace

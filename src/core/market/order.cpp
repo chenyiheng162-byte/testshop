@@ -163,7 +163,7 @@ static std::pair<std::string, std::string> seal_order(const Order& order, const 
     return { neroshop::crypto::sha3_256(sealed), sealed };
 }
 ////////////////////
-void Order::create_order(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option) {
+void Order::create_order(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option, const OrderListings& listings) {
     // Transition from Sqlite to DHT:
     if(cart.is_empty()) {
         neroshop::log_error("You are unable to place an order because your cart is empty");
@@ -177,9 +177,8 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     std::string first_seller_id;
     //----------------------------------------------------------------------------
     for (const auto& [listing_key, listing_qty, seller_id] : cart.contents) {
-        nlohmann::json listing_obj = get_listing_object(listing_key);
+        nlohmann::json listing_obj = listings.empty() ? get_listing_object(listing_key) : listings.at(listing_key);
         if(listing_obj.contains("metadata")) {
-            if(!listing_obj.contains("metadata")) { std::cout << "No metadata found"; return; }
             std::string metadata = listing_obj["metadata"].get<std::string>();
             if(metadata != "listing") { neroshop::log_error("Invalid metadata\n"); return; }
             listing_cache.insert({listing_key, listing_obj});
@@ -207,7 +206,7 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
                 ////neroshop::log_error("You cannot order items from different sellers in a single order");
                 // TODO: Switch to batch mode (create order in batches)
                 std::cout << "Order contains items from different sellers.\n\033[1;35mSwitching to batch mode\033[0m\n";
-                create_order_batch(cart, shipping_address, option);
+                create_order_batch(cart, shipping_address, option, listings);
                 return;
             }
             
@@ -235,6 +234,9 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
             // Add each product to order_item of the same order_id
             order_items.emplace_back(OrderItem{listing_key, static_cast<unsigned int>(listing_qty), seller_id});
             // Only the seller can reduce stock quantity of each purchased item
+        } else {
+            neroshop::log_error("Order request failed: a listing could not be loaded");
+            return;
         }
     }
     //----------------------------------------------------------------------------
@@ -309,7 +311,7 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     const_cast<neroshop::Cart&>(cart).empty();
 }
 ////////////////////
-void Order::create_order_batch(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option) {
+void Order::create_order_batch(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option, const OrderListings& listings) {
     if(cart.is_empty()) {
         neroshop::log_error("You are unable to place an order because your cart is empty");
         return;
@@ -345,7 +347,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         for (const auto& [listing_key, listing_qty] : items) {
             ////std::cout << "\tItem: " << listing_key << " Quantity: " << listing_qty << std::endl;
             // Look up listing_obj and perform calculations for each item in the seller's vector
-            nlohmann::json listing_obj = get_listing_object(listing_key);
+            nlohmann::json listing_obj = listings.empty() ? get_listing_object(listing_key) : listings.at(listing_key);
             if(!listing_obj.contains("metadata")) { std::cout << "No metadata found"; return; }
             std::string metadata = listing_obj["metadata"].get<std::string>();
             if(metadata != "listing") { neroshop::log_error("Invalid metadata\n"); return; }
@@ -463,12 +465,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
 }
 ////////////////////
 PaymentChoice Order::get_payment_choice(const neroshop::Cart& cart, const order_seal::Verifier& verify, bool has_arbiter) {
-    std::vector<CartListing> listings;
-    for(const auto& item : cart.contents) {
-        try { listings.push_back({ item.seller_id, get_listing_object(item.key) }); }
-        catch(const nlohmann::json::exception&) { listings.push_back({ item.seller_id, nullptr }); }
-    }
-    return payment_choice(listings, verify, has_arbiter);
+    return checkout_listings(cart.contents, get_listing_object, verify, has_arbiter);
 }
 ////////////////////
 void Order::set_signer(order_seal::Signer signer) {

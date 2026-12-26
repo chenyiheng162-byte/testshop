@@ -10,11 +10,15 @@
 #include "payment.hpp"
 
 #include <map>
+#include <utility>
 #include <vector>
 
 namespace neroshop {
 
+using OrderListings = std::map<std::string, nlohmann::json>;
+
 struct PaymentChoice {
+    OrderListings listings; // the exact records checked for this purchase
     std::map<PaymentOption, std::string> refused; // the options that are not possible, and why
     std::string problem;                          // set if no order can be placed at all
     bool allows(PaymentOption option) const {
@@ -64,6 +68,25 @@ inline PaymentChoice payment_choice(const std::vector<CartListing>& cart, const 
     if(choice.problem.empty() && choice.refused.size() == 3) {
         choice.problem = "There is no payment option that works for everything in your cart. Order from one seller at a time, or ask the seller to accept another option.";
     }
+    return choice;
+}
+
+// Keep one snapshot per checkout. Fetching the items again to price the order can
+// change the terms or lose some items if the connection drops after validation.
+template<typename Items, typename Get>
+PaymentChoice checkout_listings(const Items& items, Get get, const order_seal::Verifier& verify, bool has_arbiter) {
+    OrderListings snapshot;
+    std::vector<CartListing> cart;
+    for(const auto& item : items) {
+        auto [it, added] = snapshot.try_emplace(item.key);
+        if(added) {
+            try { it->second = get(item.key); }
+            catch(const nlohmann::json::exception&) { it->second = nullptr; }
+        }
+        cart.push_back({ item.seller_id, it->second });
+    }
+    auto choice = payment_choice(cart, verify, has_arbiter);
+    if(choice.problem.empty()) choice.listings = std::move(snapshot);
     return choice;
 }
 

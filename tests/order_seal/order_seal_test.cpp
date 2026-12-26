@@ -52,6 +52,28 @@ static nlohmann::json sealed_order() {
     return order;
 }
 
+static void test_checkout_listings() {
+    struct Item { std::string key, seller_id; };
+    for(const std::string seller : { "seller", "other" }) {
+        const std::vector<Item> cart { { "a", "seller" }, { "b", seller } };
+        int reads = 0;
+        const auto load = [&](const std::string& key) -> nlohmann::json {
+            if(++reads > 2) return nullptr; // connection lost after checking the payment options
+            const auto id = key == "a" ? "seller" : seller;
+            return { {"metadata", "listing"}, {"id", key}, {"seller_id", id}, {"signature", signer_of(id)(key)},
+                {"price", key == "a" ? 1 : 2}, {"currency", "XMR"}, {"product", { {"name", "Mug"} }} };
+        };
+        const auto choice = checkout_listings(cart, load, verify, true);
+        CHECK(choice.allows(PaymentOption::Escrow));
+        CHECK(choice.listings.size() == 2 && reads == 2);
+        CHECK(choice.listings.at("a").at("price") == 1);
+        CHECK(choice.listings.at("b").at("price") == 2 && choice.listings.at("b").at("seller_id") == seller);
+        reads = 1; // this time the second item is already missing at checkout
+        const auto incomplete = checkout_listings(cart, load, verify, true);
+        CHECK(!incomplete.allows(PaymentOption::Escrow) && incomplete.listings.empty());
+    }
+}
+
 // Which payment options a cart allows
 static void test_payment_choice() {
     const auto listing = [](const std::string& seller, nlohmann::json options) {
@@ -274,6 +296,7 @@ int main() {
         CHECK(order == before);
     }
 
+    test_checkout_listings();
     std::printf(failures ? "%d check(s) failed\n" : "all order_seal checks passed\n", failures);
     return failures ? 1 : 0;
 }

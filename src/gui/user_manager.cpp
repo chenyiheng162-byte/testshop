@@ -564,12 +564,13 @@ Q_INVOKABLE QString neroshop::UserManager::createOrder(const QString& shipping_a
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
     if (_user->get_cart()->is_empty()) return "Your cart is empty.";
     const auto option = static_cast<PaymentOption>(payment_option);
+    PaymentChoice choice;
     if (experimental_escrow_enabled()) { // again, the page may be old
-        const PaymentChoice choice = paymentChoice();
+        choice = paymentChoice();
         if (!choice.problem.empty()) return QString::fromStdString(choice.problem);
         if (!choice.allows(option)) return "a seller in your cart does not accept this payment option";
     }
-    _user->create_order(shipping_address.toStdString(), option);
+    _user->create_order(shipping_address.toStdString(), option, choice.listings);
     emit cartQuantityChanged();
     return _user->get_cart()->is_empty() ? "" : "The order could not be placed completely. Look at your orders before you try again.";
 }

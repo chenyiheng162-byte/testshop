@@ -147,6 +147,11 @@ def page(name, code, activation=True, tabs=True):
 wm = subprocess.Popen(['openbox'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 sh('dbus-send', '--session', '--print-reply', '--dest=org.a11y.Bus', '/org/a11y/bus',
    'org.freedesktop.DBus.Properties.Set', 'string:org.a11y.Status', 'string:IsEnabled', 'variant:boolean:true')
+# our own registry under gdb, so that a crash of it leaves a backtrace
+addr = sh('dbus-send', '--session', '--print-reply=literal', '--dest=org.a11y.Bus', '/org/a11y/bus', 'org.a11y.Bus.GetAddress').stdout.strip()
+registry = subprocess.Popen(['gdb', '-batch', '-ex', 'run', '-ex', 'bt', '--args', '/usr/libexec/at-spi2-registryd'],
+                            env=dict(os.environ, DBUS_SESSION_BUS_ADDRESS=addr), stdout=open(OUT + '/registry.log', 'w'), stderr=subprocess.STDOUT)
+time.sleep(4)
 orca = subprocess.Popen(['orca', '--replace', '--debug', '--debug-file=' + ORCA_LOG],
                         stdout=open(OUT + '/orca.out', 'w'), stderr=subprocess.STDOUT)
 time.sleep(8)

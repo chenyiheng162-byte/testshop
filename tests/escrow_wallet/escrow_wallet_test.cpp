@@ -470,7 +470,9 @@ void stale_height(Lab& lab) {
 }
 
 // The node loses a payout that was already sent. The wallet stays open all the time and has to notice.
-void dropped(Lab& lab) {
+// With seen set it looks at the pool for five minutes first: the node hides a new transaction for a
+// while (Dandelion++), and a wallet that has seen it in the pool takes another way to notice the loss.
+void dropped(Lab& lab, bool seen) {
     Parties all = lab.parties(2);
     fund(lab, all, setup(lab, all));
     exchange_info(all, BUYER, SELLER);
@@ -480,6 +482,10 @@ void dropped(Lab& lab) {
     MoneroMultisigWallet& wallet = *all[SELLER].escrow;
     wallet.submit(full.hex);
     check(wallet.payout_state(full.txids) == PayoutState::Pending, "the payout is in the pool");
+    for(int i = 0; seen && i < 20; ++i) {
+        std::this_thread::sleep_for(std::chrono::seconds(15));
+        check(wallet.payout_state(full.txids) == PayoutState::Pending, "still in the pool");
+    }
     lab.daemon->flush_tx_pool();
     check(lab.daemon->get_tx_pool().empty(), "the node forgot it");
     const auto start = std::chrono::steady_clock::now();
@@ -771,7 +777,8 @@ int main(int argc, char** argv) {
         { "subaddresses", subaddresses },
         { "dust", dust },
         { "stale_height", stale_height },
-        { "dropped", dropped },
+        { "dropped", [](Lab& lab) { dropped(lab, false); } },
+        { "dropped_late", [](Lab& lab) { dropped(lab, true); } },
         { "reorg", reorg },
         { "bad_export", bad_export },
         { "send_twice", send_twice },

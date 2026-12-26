@@ -477,7 +477,7 @@ static void L29_signed_release_cannot_be_replaced() {
     SAFE(w.status(S).phase == EscrowPhase::Broadcasting);
     w.chain.online = true;
     w.settle_down();
-    SAFE(w.chain.paid["seller-payout"] == amount - w.chain.fee);
+    SAFE(w.chain.paid["seller-payout"] == amount - w.terms.arbiter_fee - w.chain.fee);
 }
 // A deposit needs 10 blocks before it can be spent. Settling earlier leaves it behind for good.
 static void L26_settled_while_money_is_still_locked() {

@@ -9,6 +9,7 @@
 #include <ctime>
 #include <filesystem>
 #include <stdexcept>
+#include <utility>
 
 #ifndef _WIN32
 #include <fcntl.h>
@@ -62,7 +63,8 @@ EscrowController::EscrowController(sqlite3 * database, EscrowIdentity& identity,
     execute("CREATE TABLE IF NOT EXISTS escrow_outbox(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, slot TEXT NOT NULL, "
         "recipient TEXT NOT NULL, digest TEXT NOT NULL, value TEXT NOT NULL, next_try INTEGER NOT NULL, delay INTEGER NOT NULL, "
         "fails INTEGER NOT NULL, acked INTEGER NOT NULL, expires INTEGER NOT NULL, "
-        "renewals INTEGER NOT NULL, text TEXT NOT NULL);"); // text: on the first chunk, what is needed to seal the message again
+        "renewals INTEGER NOT NULL, text TEXT NOT NULL, " // text: on the first chunk, what is needed to seal the message again
+        "sent INTEGER NOT NULL);"); // when it last went out
     execute("CREATE INDEX IF NOT EXISTS escrow_outbox_due ON escrow_outbox(user_id, acked, next_try);");
     execute("CREATE INDEX IF NOT EXISTS escrow_outbox_slot ON escrow_outbox(user_id, slot);");
     execute("CREATE TABLE IF NOT EXISTS escrow_seen(user_id TEXT NOT NULL, dht_key TEXT NOT NULL, received INTEGER NOT NULL, "
@@ -266,8 +268,8 @@ void EscrowController::seal(const std::string& slot, const std::string& recipien
     const std::string blob = escrow_seal(parts.at("key").get<std::string>(), recipient, parts.at("envelope").get<std::string>());
     bool first = delay > 0; // acknowledgements are never renewed
     for(const auto& value : escrow_split(blob, escrow_mailbox(recipient), transport.now(), transport.expiration(), parts.at("secret").get<std::string>())) {
-        execute("INSERT INTO escrow_outbox(user_id, slot, recipient, digest, value, next_try, delay, fails, acked, expires, renewals, text) "
-            "VALUES(?1, ?2, ?3, ?4, ?5, 0, ?6, 0, 0, ?7, ?8, ?9);", { identity.id(), slot, recipient, escrow_digest(blob), value,
+        execute("INSERT INTO escrow_outbox(user_id, slot, recipient, digest, value, next_try, delay, fails, acked, expires, renewals, text, sent) "
+            "VALUES(?1, ?2, ?3, ?4, ?5, 0, ?6, 0, 0, ?7, ?8, ?9, 0);", { identity.id(), slot, recipient, escrow_digest(blob), value,
             std::to_string(delay), std::to_string(clock() + limits.message_ttl), std::to_string(renewals), first ? text : "" });
         first = false;
     }
@@ -345,11 +347,18 @@ bool EscrowController::flush(const std::function<bool()>& interrupted) {
         for(const auto& row : sent) {
             const int64_t delay = std::stoll(row[2]);
             if(delay == 0) execute("DELETE FROM escrow_outbox WHERE id = ?1;", { row[0] });
-            else execute("UPDATE escrow_outbox SET next_try = ?1, delay = ?2, fails = 0 WHERE id = ?3;",
-                { std::to_string(now + delay), std::to_string(std::min(delay * 2, limits.republish_max)), row[0] });
+            else execute("UPDATE escrow_outbox SET next_try = ?1, delay = ?2, fails = 0, sent = ?4 WHERE id = ?3;",
+                { std::to_string(now + delay), std::to_string(std::min(delay * 2, limits.republish_max)), row[0], std::to_string(now) });
         }
     });
     return ok;
+}
+
+// The pauses between repeats grow to hours. Once somebody is back, what they have not acknowledged goes
+// out at the next flush, but never sooner than the shortest pause after the last time.
+void EscrowController::hurry(const std::string& recipient) {
+    execute("UPDATE escrow_outbox SET next_try = MIN(next_try, sent + ?2) WHERE user_id = ?1 AND acked = 0 AND delay > 0 AND (?3 = '' OR recipient = ?3);",
+        { identity.id(), std::to_string(limits.republish), recipient });
 }
 
 void EscrowController::try_flush() {
@@ -869,7 +878,10 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
                     set_error(ref_of(row->terms), e.what());
                 }
             }
-            if(consumed) { it = incoming.erase(it); progress = true; } else ++it;
+            if(!consumed) { ++it; continue; }
+            hurry(it->envelope.message.sender_id);
+            it = incoming.erase(it);
+            progress = true;
         }
     }
     // Everything had its chance, now make room
@@ -901,6 +913,7 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
         const auto row = row_for(item.envelope.message);
         if(row && !row->finished()) set_error(ref_of(row->terms), "another participant uses a newer version of neroshop, update to go on");
     }
+    if(!std::exchange(started, true)) hurry(""); // we were away ourselves, and the acknowledgements from then are read now
     deadline = clock() + limits.round_budget;
     ok = flush(interrupted) && ok;
     deadline = 0;

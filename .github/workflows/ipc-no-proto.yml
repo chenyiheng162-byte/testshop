@@ -63,5 +63,13 @@ jobs:
         run: |
           export PATH=/usr/lib/ccache:$PATH
           mkdir -p build && cd build
-          cmake .. -DCMAKE_BUILD_TYPE=Release
-          make -j4 neroshopd neroshop-console neroshop
+          cmake .. -DCMAKE_BUILD_TYPE=Release -DNEROSHOP_BUILD_GUI=ON
+          make -j4 neroshopd neroshop > make.log 2>&1 || make neroshopd neroshop > make.log 2>&1 || { grep -n "error" make.log | head -30; tail -30 make.log; exit 1; }
+          ls -la $(find . -type f -perm -u+x \( -name neroshop -o -name neroshopd \))
+      - name: the window starts and loads its QML
+        run: |
+          sudo apt-get install -yq xvfb libgl1-mesa-dri > /dev/null
+          cd build; G=$(find . -name neroshop -type f -perm -u+x | head -1); test -n "$G"
+          (timeout 30 xvfb-run -a "$G" > gui.log 2>&1; echo "exit $?" >> gui.log) || true; tail -60 gui.log
+          grep -q "exit 124" gui.log
+          ! grep -E "is not a type|not installed|Cannot assign|Binding loop|Segmentation" gui.log

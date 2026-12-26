@@ -122,6 +122,7 @@ for n in (0, 3, 2000, 22000):
                     return int(ids[0].split()[-1], 16), round(top - y)
         for where, target in (("middle", 50000.0), ("near the start", 130.0), ("end", None)):
             if target is None: target = s.property("originY") + s.property("contentHeight") - s.height()
+            if where == "near the start": s.setProperty("contentY", s.property("originY")); spin(300); target = s.property("originY") + 130.0
             s.setProperty("contentY", float(target)); spin(300)
             a = top_row()
             wallet.data = rows(n + 2); wallet.transfersChanged.emit(); spin(300)

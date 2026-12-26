@@ -261,7 +261,8 @@ std::string sign(party& p, const std::string& hex) {
 
 payout_terms terms_for(const std::vector<party>& parties, int payee) {
     payout_terms t;
-    t.funded = FUNDED;
+    t.amount = FUNDED;
+    t.escrow = parties[payee].escrow->get_primary_address();
     t.payee = parties[payee].payout_address();
     t.max_network_fee = MAX_NETWORK_FEE;
     if (parties.size() == 3) {
@@ -272,7 +273,7 @@ payout_terms terms_for(const std::vector<party>& parties, int payee) {
 }
 
 outputs honest_outputs(const payout_terms& t) {
-    outputs outs = {{t.payee, t.funded - t.arbiter_fee}};
+    outputs outs = {{t.payee, t.amount - t.arbiter_fee}};
     if (!t.arbiter.empty()) outs.push_back({t.arbiter, t.arbiter_fee});
     return outs;
 }
@@ -289,30 +290,30 @@ void check_nobody_was_paid(const lab& l, std::vector<party>& parties) {
 }
 
 // submit, mine and compare every balance to the piconero
-void submit_and_check(const lab& l, std::vector<party>& parties, party& submitter, const std::string& signed_hex, const payout_terms& t) {
+void submit_and_check(const lab& l, std::vector<party>& parties, party& submitter, const std::string& signed_hex, const payout_terms& t, uint64_t left_over = 0) {
     const uint64_t network_fee = *describe(submitter, signed_hex).m_txs[0]->m_fee;
     const auto hashes = submitter.escrow->submit_multisig_tx_hex(signed_hex);
     check(hashes.size() == 1, "one transaction was sent");
     l.mine(11);
     for (party& p : parties) {
         const std::string address = p.payout_address();
-        const uint64_t expected = address == t.payee ? t.funded - t.arbiter_fee - network_fee
+        const uint64_t expected = address == t.payee ? t.amount - t.arbiter_fee - network_fee
                                 : address == t.arbiter ? t.arbiter_fee : 0;
         check(personal_balance(p) == expected, p.role + " received exactly " + std::to_string(expected) + " piconero");
     }
     submitter.escrow->sync();
-    check(submitter.escrow->get_balance() == 0, "the escrow wallet is empty");
+    check(submitter.escrow->get_balance() == left_over, "the escrow wallet holds " + std::to_string(left_over) + " piconero");
     note("network fee " + std::to_string(network_fee) + " piconero");
 }
 
-void settle(const lab& l, std::vector<party>& parties, int proposer, int cosigner, int payee) {
+void settle(const lab& l, std::vector<party>& parties, int proposer, int cosigner, int payee, uint64_t left_over = 0) {
     const payout_terms t = terms_for(parties, payee);
     exchange_nonces(parties, {proposer, cosigner});
     const std::string half = propose(parties[proposer], honest_outputs(t));
     check(refusal(parties[cosigner], half, t).empty(), parties[cosigner].role + " accepts the agreed payout");
     const std::string full = sign(parties[cosigner], half);
     check(refusal(parties[proposer], full, t).empty(), "the co-signed payout is still the agreed one");
-    submit_and_check(l, parties, parties[proposer], full, t);
+    submit_and_check(l, parties, parties[proposer], full, t, left_over);
 }
 
 // ---------------------------------------------------------------- scenarios
@@ -368,7 +369,8 @@ void tamper(lab& l) {
         {"money moved from payee to arbiter", {{t.payee, rest - 9 * fee}, {t.arbiter, 10 * fee}}, "pays a different amount than agreed"},
         {"third output added", {{t.payee, rest - fee}, {t.arbiter, fee}, {stranger, fee}}, ""},
         {"arbiter output dropped", {{t.payee, FUNDED}}, ""},
-        {"half of the money left behind", {{t.payee, rest / 2}, {t.arbiter, fee}}, "leaves change behind"},
+        {"arbiter fee left in the escrow", {{t.payee, rest}}, "an agreed output is missing"},
+        {"half of the money left behind", {{t.payee, rest / 2}, {t.arbiter, fee}}, "pays a different amount than agreed"},
     };
     for (const attempt& a : attempts) {
         exchange_nonces(parties, {BUYER, SELLER}); // each proposal uses up the nonces of the proposer
@@ -384,8 +386,8 @@ void tamper(lab& l) {
     strict.max_network_fee = *describe(parties[SELLER], good).m_txs[0]->m_fee - 1;
     check(refusal(parties[SELLER], good, strict) == "network fee outside the agreed limit", "network fee above the limit: refused");
     payout_terms other = t;
-    other.funded += 1;
-    check(!refusal(parties[SELLER], good, other).empty(), "funded amount differs by one piconero: refused");
+    other.amount += 1;
+    check(!refusal(parties[SELLER], good, other).empty(), "agreed amount differs by one piconero: refused");
     std::string damaged = good;
     char& digit = damaged[damaged.size() / 2];
     digit = digit == '0' ? '1' : '0';
@@ -394,6 +396,47 @@ void tamper(lab& l) {
     check_nobody_was_paid(l, parties);
 
     settle(l, parties, BUYER, SELLER, SELLER);
+}
+
+// Anybody who knows the escrow address can pay into it. That must not block the payout.
+void extra_deposit(lab& l) {
+    auto parties = make_parties(l, 3);
+    const std::string address = setup(parties, 2);
+    fund(l, parties, address);
+    const uint64_t extra = 10000000000ULL; // 0.01 regtest XMR
+    monero::monero_tx_config config;
+    config.m_account_index = 0;
+    config.m_address = address;
+    config.m_amount = extra;
+    config.m_relay = true;
+    l.mine(20); // far enough from the first deposit for the wallet to combine both
+    l.miner->sync();
+    l.miner->create_tx(config);
+    l.mine(11);
+
+    const payout_terms t = terms_for(parties, SELLER);
+    exchange_nonces(parties, {BUYER, SELLER});
+    const std::string half = propose(parties[BUYER], honest_outputs(t));
+    const auto set = describe(parties[SELLER], half);
+    check(*set.m_txs[0]->m_input_sum == FUNDED + extra, "the wallet spends the extra deposit as well");
+    check(check_payout(set, t).empty(), "the agreed payout is still accepted");
+    payout_terms elsewhere = t;
+    elsewhere.escrow = l.miner->get_primary_address();
+    check(check_payout(set, elsewhere) == "change does not return to the escrow", "change to any other address: refused");
+    submit_and_check(l, parties, parties[SELLER], sign(parties[SELLER], half), t, extra);
+}
+
+// A co-signed payout stays valid until its inputs are spent. A later agreement does not undo it.
+void old_payout(lab& l) {
+    auto parties = make_parties(l, 3);
+    fund(l, parties, setup(parties, 2));
+    const payout_terms release = terms_for(parties, SELLER), refund = terms_for(parties, BUYER);
+    exchange_nonces(parties, {BUYER, SELLER});
+    const std::string old = sign(parties[SELLER], propose(parties[BUYER], honest_outputs(release)));
+    exchange_nonces(parties, {BUYER, ARBITER});
+    const std::string later = sign(parties[ARBITER], propose(parties[BUYER], honest_outputs(refund)));
+    submit_and_check(l, parties, parties[SELLER], old, release);
+    must_throw("the later refund comes too late", [&] { parties[ARBITER].escrow->submit_multisig_tx_hex(later); });
 }
 
 // Negative control for "tamper": without the check, the wallet signs a changed address.
@@ -422,7 +465,7 @@ void restart(lab& l, int n) {
         note("all parties restarted after setup round " + std::to_string(round));
         if (round != 1) return;
 
-        // The buyer finishes the next round and dies before the result is stored. It goes
+        // The buyer finishes the next round and dies before anything else is saved. It goes
         // back to the copy made before the round and does the round again.
         party& p = parties[BUYER];
         std::vector<std::string> messages;
@@ -432,8 +475,12 @@ void restart(lab& l, int n) {
         copy_wallet(p.path, p.path + ".before");
         p.escrow = l.open(p.path, p.password);
         p.escrow->exchange_multisig_keys(peers_of(messages, BUYER), p.password); // result is lost
-        p.escrow->close(true);
+        p.escrow->close(false);
         p.escrow.reset();
+        // Tried on a copy, because a failed open keeps the file locked until the program ends.
+        copy_wallet(p.path, p.path + ".crashed");
+        try { l.open(p.path + ".crashed", p.password); note("the wallet files open after the crash"); }
+        catch (const std::exception& e) { note(std::string("the wallet files do not open after the crash: ") + e.what()); }
         copy_wallet(p.path + ".before", p.path);
         p.escrow = l.open(p.path, p.password);
         check(!p.escrow->get_multisig_info().m_is_ready, "the buyer is back before the lost round");
@@ -539,6 +586,8 @@ int main(int argc, char** argv) {
         {"short_signers_2of2", [](lab& l) { short_signers(l, 2); }},
         {"short_signers_2of3", [](lab& l) { short_signers(l, 3); }},
         {"tamper_2of3", tamper},
+        {"extra_deposit_2of3", extra_deposit},
+        {"old_payout_2of3", old_payout},
         {"blind_sign_2of2", blind_sign},
         {"restart_2of2", [](lab& l) { restart(l, 2); }},
         {"restart_2of3", [](lab& l) { restart(l, 3); }},

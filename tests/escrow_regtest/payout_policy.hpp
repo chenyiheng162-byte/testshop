@@ -14,7 +14,8 @@
 namespace escrow_regtest {
 
 struct payout_terms {
-    uint64_t funded = 0;           // exact amount held by the escrow wallet
+    uint64_t amount = 0;           // the agreed deposit; the escrow wallet may hold more
+    std::string escrow;            // the only place where change may go
     std::string payee;             // seller on release, buyer on refund
     std::string arbiter;           // empty: no arbiter output (2-of-2)
     uint64_t arbiter_fee = 0;      // fixed when the order was agreed
@@ -32,21 +33,25 @@ inline std::string check_payout(const monero::monero_tx_set& set, const payout_t
     if (set.m_txs.size() != 1 || !set.m_txs[0]) return "expected exactly one transaction";
     const monero::monero_tx_wallet& tx = *set.m_txs[0];
     if (!tx.m_input_sum || !tx.m_output_sum || !tx.m_outgoing_transfer) return "incomplete description";
-    if (*tx.m_input_sum != terms.funded) return "does not spend exactly the funded amount";
     if (*tx.m_output_sum > *tx.m_input_sum) return "outputs exceed inputs";
     if (tx.m_unlock_time && *tx.m_unlock_time != 0) return "outputs are time-locked";
     if (tx.m_payment_id && tx.m_payment_id->find_first_not_of('0') != std::string::npos) return "unexpected payment id";
-    if (tx.m_change_amount && *tx.m_change_amount != 0) return "leaves change behind";
+
+    // Anybody who knows the escrow address can send a little extra to it, and the wallet may
+    // then spend that output too. Refusing all change would let such a deposit block every
+    // payout, so change is fine if it stays in escrow and the agreed amounts are untouched.
+    const uint64_t change = tx.m_change_amount ? *tx.m_change_amount : 0;
+    if (change != 0 && (terms.escrow.empty() || !tx.m_change_address || *tx.m_change_address != terms.escrow)) return "change does not return to the escrow";
 
     const uint64_t network_fee = *tx.m_input_sum - *tx.m_output_sum;
     if (network_fee == 0 || network_fee > terms.max_network_fee) return "network fee outside the agreed limit";
     const bool with_arbiter = !terms.arbiter.empty();
     if (with_arbiter && terms.arbiter == terms.payee) return "bad terms: arbiter is the payee";
     const uint64_t arbiter_fee = with_arbiter ? terms.arbiter_fee : 0;
-    if (terms.funded <= arbiter_fee || terms.funded - arbiter_fee <= network_fee) return "fees exceed the funded amount";
+    if (terms.amount <= arbiter_fee || terms.amount - arbiter_fee <= network_fee) return "fees exceed the agreed amount";
 
     std::map<std::string, uint64_t> expected;
-    expected[terms.payee] = terms.funded - arbiter_fee - network_fee;
+    expected[terms.payee] = terms.amount - arbiter_fee - network_fee;
     if (with_arbiter) expected[terms.arbiter] = arbiter_fee;
 
     std::map<std::string, uint64_t> actual;
@@ -60,6 +65,7 @@ inline std::string check_payout(const monero::monero_tx_set& set, const payout_t
         if (match->second != entry.second) return "pays a different amount than agreed";
     }
     if (actual.size() != expected.size()) return "an agreed output is missing";
+    if (*tx.m_input_sum - terms.amount != change) return "inputs do not match the agreed amount plus change";
     return "";
 }
 

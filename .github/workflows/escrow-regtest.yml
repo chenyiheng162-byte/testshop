@@ -87,7 +87,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [happy_2of2, happy_2of3, dispute_2of3, short_signers_2of2, short_signers_2of3, tamper_2of3, blind_sign_2of2, restart_2of2, restart_2of3, silent_party_2of3, stale_export_2of2, seed_restore_2of2, wrong_password]
+        scenario: [happy_2of2, happy_2of3, dispute_2of3, short_signers_2of2, short_signers_2of3, tamper_2of3, extra_deposit_2of3, old_payout_2of3, blind_sign_2of2, restart_2of2, restart_2of3, silent_party_2of3, stale_export_2of2, seed_restore_2of2, wrong_password]
     steps:
       - uses: actions/download-artifact@v4
         with: { name: bin }

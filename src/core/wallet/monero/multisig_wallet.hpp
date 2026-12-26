@@ -78,6 +78,7 @@ public:
     std::string export_info() override;
     void import_info(const std::vector<std::string>& peers) override;
     uint64_t unlocked_balance() override;
+    uint64_t locked_balance() override;
 
     // One export_info() is good for one signature of its author. Of several payouts
     // made from it the author can sign only one, the others end with "export_needed".

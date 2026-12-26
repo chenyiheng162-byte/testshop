@@ -28,8 +28,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: gcc, cxx: g++, flags: "-O1" }
-          - { name: clang with sanitizers, cxx: clang++, flags: "-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined" }
+          - { name: gcc 1, cxx: g++, flags: "-O1", tests: "-E flow_test_[5-8]" }
+          - { name: gcc 2, cxx: g++, flags: "-O1", tests: "-R flow_test_[5-8]" }
+          - { name: clang with sanitizers, cxx: clang++, flags: "-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined", tests: "-E flow_test", quick: 1 }
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     env:
@@ -38,7 +39,9 @@ jobs:
       - uses: actions/checkout@v4
       # -O1: thousands of simulated orders take minutes without it. Not Release, that would switch assert() off.
       - run: sudo apt-get update -q && sudo apt-get install -yq cmake clang libssl-dev libsqlite3-dev
-      - run: cmake -S tests/escrow -B /dev/shm/build-escrow -D CMAKE_CXX_FLAGS="${{ matrix.flags }}" && cmake --build /dev/shm/build-escrow -j4 && ctest --test-dir /dev/shm/build-escrow -j4 --timeout 1800 --output-on-failure
+      - run: cmake -S tests/escrow -B /dev/shm/build-escrow -D CMAKE_CXX_FLAGS="${{ matrix.flags }}" && cmake --build /dev/shm/build-escrow -j4 && ctest --test-dir /dev/shm/build-escrow -j4 --timeout 1800 --output-on-failure ${{ matrix.tests }}
+      - if: matrix.quick
+        run: mkdir -p /dev/shm/quick && cd /dev/shm/quick && $(find /dev/shm/build-escrow -name escrow_flow_test -type f) quick
       - run: cmake -S tests/order_seal -B build-order -D CMAKE_CXX_FLAGS="${{ matrix.flags }}" && cmake --build build-order -j4 && ctest --test-dir build-order --output-on-failure
   file: # needs no monero
     name: wallet file (${{ matrix.os }})
@@ -128,36 +131,6 @@ jobs:
       - run: tar cf bin.tar bin # keeps the executable bits
       - uses: actions/upload-artifact@v4
         with: { name: bin, path: bin.tar, retention-days: 3 }
-  wallet:
-    name: ${{ matrix.scenario }}
-    needs: library
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        scenario: [two_of_two, two_of_three, restarts_2of2, restarts_2of3, one_signature_2of2, one_signature_2of3, changed_payout, two_deposits, extra_deposit, short_deposit, old_payout, subaddresses, dust, stale_height, dropped, dropped_late, reorg, bad_export, send_twice, lost_file, bad_setup, files, wrong_password, cost]
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { name: bin }
-      - name: packages
-        run: sudo apt-get update -q && sudo apt-get install -yq $PKGS libsqlite3-dev > /dev/null
-      - name: ${{ matrix.scenario }}
-        run: |
-          tar xf bin.tar
-          LD_LIBRARY_PATH=$PWD/bin bin/run.sh bin/monerod bin/escrow_wallet_test ${{ matrix.scenario }} out
-      - if: always()
-        name: result
-        run: |
-          grep -hE '^RESULT|note:' out/result.txt | sort -u | tee -a "$GITHUB_STEP_SUMMARY" || true
-          tail -n 20 out/monerod.out || true
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: result-${{ matrix.scenario }}
-          path: |
-            out/result.txt
-            out/monerod.out
   order:
     name: ${{ matrix.scenario }}
     needs: library

@@ -265,6 +265,14 @@ uint64_t MoneroMultisigWallet::unlocked_balance() {
     });
 }
 //-----------------------------------------------------------------------------
+uint64_t MoneroMultisigWallet::locked_balance() {
+    return guarded("locked_balance", [&] {
+        require_ready();
+        const uint64_t all = wallet->get_balance(0), unlocked = wallet->get_unlocked_balance(0);
+        return all > unlocked ? all - unlocked : 0;
+    });
+}
+//-----------------------------------------------------------------------------
 std::string MoneroMultisigWallet::create_payout(const std::vector<Payout>& payouts, bool subtract_fee_from_first) {
     return guarded("create_payout", [&] {
         require_ready();

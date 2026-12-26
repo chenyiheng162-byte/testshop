@@ -22,11 +22,12 @@ class User(QObject):
     escrowsChanged = pyqtSignal()
     escrowBackupReady = pyqtSignal(str, str, arguments=["order_id", "seed"])
 
-    def __init__(self, orders=(), escrows=(), enabled=True, failure=""):
+    def __init__(self, orders=(), escrows=(), enabled=True, failure="", refused=None, problem=""):
         super().__init__()
         self.orders, self.escrows = list(orders), list(escrows)
         self.enabled, self.failure = enabled, failure
         self.order_reads = 0  # each one asks the network for every sale
+        self.choice = {"refused": refused or {}, "problem": problem}
         self.calls = []  # every state-changing call made by the page
 
     @pyqtProperty(bool, constant=True)
@@ -68,9 +69,13 @@ class User(QObject):
         self.calls.append(list(call))
         return self.failure
 
-    @pyqtSlot(str, int, result=bool)
+    @pyqtSlot(str, int, result=str)
     def createOrder(self, shipping, option):
-        return not self._call("createOrder", option)
+        return self._call("createOrder", option)
+
+    @pyqtSlot(result="QVariantMap")
+    def getPaymentChoice(self):
+        return self.choice
 
     @pyqtSlot(str, result=str)
     def escrowOpen(self, order_id):

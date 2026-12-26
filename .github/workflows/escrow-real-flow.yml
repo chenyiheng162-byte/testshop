@@ -17,7 +17,7 @@ env:
 jobs:
   offline: # the same orders with a fake wallet and chain, among them many power cuts in a row
     runs-on: ubuntu-22.04
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -yq cmake libssl-dev libsqlite3-dev

@@ -24,6 +24,8 @@ inline constexpr double MAX_XMR = 18000000.0; // still fits in uint64_t piconero
 
 // Rounds to the nearest piconero; nothing for negative, non-finite or too large values
 std::optional<uint64_t> to_piconero(double xmr);
+// Exact, with 12 decimals. A double would be off by some piconero for large amounts
+std::string format_piconero(uint64_t amount);
 
 // Signs a text with the buyer's spend key
 using Signer = std::function<std::string(const std::string& message)>;

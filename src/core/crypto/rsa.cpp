@@ -198,9 +198,10 @@ std::string rsa_decrypt_message(const EVP_PKEY * key, const std::string& in) {
     }
     // malloc
     out = static_cast<unsigned char *>(OPENSSL_malloc(outlen));
-    if(!out) { neroshop::log_error("OPENSSL_malloc failed"); return ""; }
+    if(!out) { EVP_PKEY_CTX_free(ctx); neroshop::log_error("OPENSSL_malloc failed"); return ""; }
     // decrypt cipher text - error found here
     if(EVP_PKEY_decrypt(ctx, out, &outlen, reinterpret_cast<const unsigned char *>(in.c_str()), inlen) <= 0) {
+        OPENSSL_free(out);
         EVP_PKEY_CTX_free(ctx);
         neroshop::log_error(std::string("EVP_PKEY_decrypt ") + std::string(ERR_error_string(ERR_get_error(), nullptr)));
         return "";
@@ -220,6 +221,7 @@ std::string rsa_public_encrypt(const std::string& public_key, const std::string&
     // write the public key to a BIO
     BIO * bio_public = BIO_new(BIO_s_mem());
     if(BIO_write(bio_public, public_key.c_str(), public_key.length()) <= 0) {
+        BIO_free_all(bio_public);
         neroshop::log_error("BIO_write failed");
         return "";
     }
@@ -247,6 +249,7 @@ std::string rsa_private_decrypt(const std::string& private_key, const std::strin
     // write the private key to a BIO
     BIO * bio_private = BIO_new(BIO_s_mem());
     if(BIO_write(bio_private, private_key.c_str(), private_key.length()) <= 0) {
+        BIO_free_all(bio_private);
         neroshop::log_error("BIO_write failed");
         return "";
     }    
@@ -503,6 +506,7 @@ std::string rsa_private_sign(const std::string& private_key, const std::string& 
     // Write the private key to a BIO
     BIO * bio_private = BIO_new(BIO_s_mem());
     if(BIO_write(bio_private, private_key.c_str(), private_key.length()) <= 0) {
+        BIO_free_all(bio_private);
         neroshop::log_error("BIO_write failed");
         return "";
     }    
@@ -527,6 +531,7 @@ bool rsa_public_verify(const std::string& public_key, const std::string& message
     // Write the public key to a BIO
     BIO * bio_public = BIO_new(BIO_s_mem());
     if(BIO_write(bio_public, public_key.c_str(), public_key.length()) <= 0) {
+        BIO_free_all(bio_public);
         neroshop::log_error("BIO_write failed");
         return false;
     }

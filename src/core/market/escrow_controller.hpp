@@ -53,6 +53,7 @@ struct EscrowRecord {
     std::string error;
     bool finished = false; // declined, stopped or paid out: not polled any more
     std::string ref;
+    bool arbiter_fee_always = false; // the rule in the buyer's offer, see EscrowPolicy
 };
 
 using EscrowClock = std::function<int64_t()>; // seconds
@@ -122,6 +123,7 @@ private:
     void acknowledge(const Row& row, const std::string& sender, const std::string& digest);
     bool flush(const std::function<bool()>& interrupted = {});
     bool fetch(const std::function<bool()>& interrupted);
+    void hurry(const std::string& recipient); // empty: everybody
     void try_flush();
     void set_error(const std::string& ref, const std::string& error);
     void close(const std::string& ref); // the session, it is read from the database again when needed
@@ -154,6 +156,7 @@ private:
     EscrowClock clock;
     EscrowLimits limits;
     int64_t deadline = 0;
+    bool started = false; // polled since the program started
     std::function<bool()> interrupt;
     std::map<std::string, std::pair<int64_t, int64_t>> missing; // key -> (retry at, delay)
     std::map<std::string, std::unique_ptr<EscrowSessionPort>> sessions;

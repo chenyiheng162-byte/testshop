@@ -1,6 +1,8 @@
 // Whole orders, from the offer to the payout, between three complete clients (see lab.hpp).
 // SIMULATED: wallets and chain (fake_multisig_wallet.hpp). No Monero, no network, no real funds.
 //   escrow_flow_test [quick | <part>/<parts>]
+//   escrow_flow_test chaos <first seed> <last seed>   many power cuts for everybody, see chaos()
+//   escrow_flow_test shrink <seed>                    the shortest list of power cuts that still fails
 
 #include "lab.hpp"
 #include "../fake_multisig_wallet.hpp"
@@ -62,6 +64,7 @@ struct Handle : MultisigWallet {
     std::string export_info() override { return w.export_info(); }
     void import_info(const std::vector<std::string>& p) override { w.import_info(p); }
     uint64_t unlocked_balance() override { return w.unlocked_balance(); }
+    uint64_t locked_balance() override { return w.locked_balance(); }
     std::string create_payout(const std::vector<Payout>& p, bool s) override { return w.create_payout(p, s); }
     TxSummary describe(const std::string& h) override { return w.describe(h); }
     SignResult sign(const std::string& h) override { return w.sign(h); }
@@ -122,15 +125,14 @@ struct World {
         }
     }
 
-    void check_money(Goal goal, size_t orders = 1) {
-        const uint64_t fee = AMOUNT / 200;
-        std::map<std::string, uint64_t> expected;
-        if(goal == Goal::Release) expected["payout-seller"] = AMOUNT - chain.fee;
-        if(goal == Goal::Refund) expected["payout-buyer"] = AMOUNT - chain.fee;
-        if(goal == Goal::RuleForBuyer) expected = { { "payout-buyer", AMOUNT - fee - chain.fee }, { "payout-arbiter", fee } };
-        if(goal == Goal::RuleForSeller) expected = { { "payout-seller", AMOUNT - fee - chain.fee }, { "payout-arbiter", fee } };
+    // However a 2-of-3 order ends, the arbiter gets the agreed fee out of the escrow
+    void check_money(Goal goal, EscrowMode mode) {
+        const uint64_t fee = mode == EscrowMode::TwoOfThree ? AMOUNT / 200 : 0;
+        const bool to_seller = goal == Goal::Release || goal == Goal::RuleForSeller;
+        std::map<std::string, uint64_t> expected { { to_seller ? "payout-seller" : "payout-buyer", AMOUNT - fee - chain.fee } };
+        if(fee) expected["payout-arbiter"] = fee;
         check(chain.paid == expected, "exactly the agreed payout");
-        check(chain.relayed.size() == orders, "paid once");
+        check(chain.relayed.size() == 1, "paid once");
         reveal_all();
         check(!chain.nonce_reused(), "no nonce was used for two transactions");
         for(const auto& party : parties) check(party->transport.stored_first, party->file + " stored its state before it changed the wallet or sent anything");
@@ -158,14 +160,185 @@ static bool play_once(const Case& test, int party, int cut_at, std::vector<int> 
     Order order = world.order("order-1", test.mode, test.goal);
     const std::string problem = world.play(order);
     check(problem.empty(), problem);
-    if(problem.empty()) world.check_money(test.goal);
+    if(problem.empty()) world.check_money(test.goal, test.mode);
     if(events) for(size_t i = 0; i < before.size(); ++i) events->push_back(world.parties[i]->power.events - before[i]);
     if(party < 0) std::cout << "  " << test.name << ": " << order.rounds << " rounds, " << world.dht.values.size() << " DHT values\n";
     return party < 0 || world.parties[party]->restarts == 1;
 }
 
+static int number(Party& party, const char * sql) {
+    sqlite3_stmt * statement = nullptr;
+    sqlite3_prepare_v2(party.database, sql, -1, &statement, nullptr);
+    const int value = sqlite3_step(statement) == SQLITE_ROW ? sqlite3_column_int(statement, 0) : -1;
+    sqlite3_finalize(statement);
+    return value;
+}
+
+// One party is hardly ever there: after every few rounds it gets as far as step `cut`, then its power fails
+// again. What it stored but did not queue is never asked for a second time, so it has to notice by itself.
+static void hardly_there(const Case& test, int party, int cut) {
+    World world;
+    Party& p = *world.parties[party];
+    Order order = world.order("order-1", test.mode, test.goal);
+    int round = 0;
+    order.after_round = [&] {
+        p.power.cut_at = 0;
+        if(++round < 48) p.power.cut_at = p.power.events + (round % 4 ? 1 : cut);
+    };
+    const std::string problem = run(order, world.buyer(), world.seller(), world.arbiter(), 120);
+    check(problem.empty(), problem);
+    if(problem.empty()) world.check_money(test.goal, test.mode);
+}
+
+// Both are there, but the DHT lost a message so often that the next repeat is hours away
+static void back_after_a_while(bool restart) {
+    context = restart ? "restarted after an outage" : "heard from the other side after an outage";
+    World world;
+    Party &buyer = world.buyer(), &seller = world.seller();
+    world.dht.orders["order-1"] = { { "buyer", "seller", AMOUNT } };
+    check(buyer.escrow->offer("order-1", AMOUNT, EscrowMode::TwoOfTwo, "seller", buyer.trusted, 1).empty(), "offered");
+    seller.escrow->poll();
+    check(seller.escrow->accept("order-1@buyer").empty(), "accepted");
+    int puts = 0;
+    const auto forget = [&](const char * who) { // loses what is in the mailbox
+        auto& mail = world.dht.mail[escrow_mailbox(who)];
+        puts += static_cast<int>(mail.size());
+        for(const auto& key : mail) world.dht.values.erase(key);
+        mail.clear();
+    };
+    // Everything the seller sends is lost for three days
+    const auto lose = [&](int64_t until) {
+        for(; now < until; now += 60) {
+            seller.escrow->poll();
+            forget("buyer");
+        }
+    };
+    lose(now + 3 * 86400);
+    const int chunks = number(seller, "SELECT COUNT(*) FROM escrow_outbox WHERE acked = 0;");
+    check(puts > 0 && puts <= 30 * chunks, "few repeats in three days: " + std::to_string(puts) + " for " + std::to_string(chunks) + " parts");
+    seller.escrow->poll();
+    check(world.dht.mail[escrow_mailbox("buyer")].empty(), "the next repeat is not due");
+    if(restart) {
+        seller.restart();
+        now += 60;
+        seller.escrow->poll();
+        check(!world.dht.mail[escrow_mailbox("buyer")].empty(), "a restart repeats it at once");
+        // Starting over and over is no reason to send more often than once a minute
+        for(int i = 0; i < 20; ++i) { forget("buyer"); seller.restart(); now += 2; seller.escrow->poll(); }
+        check(world.dht.mail[escrow_mailbox("buyer")].empty(), "but not at every restart");
+    } else {
+        // The buyer asks again: that is a sign of life
+        check(buyer.escrow->offer("order-1", AMOUNT, EscrowMode::TwoOfTwo, "seller", buyer.trusted, 1).empty(), "offered again");
+        now += 60;
+        seller.escrow->poll();
+        check(!world.dht.mail[escrow_mailbox("buyer")].empty(), "a message from the buyer brings the repeat forward");
+        const int64_t began = now;
+        Order order = world.order("order-1", EscrowMode::TwoOfTwo, Goal::Release);
+        world.dht.orders.clear();
+        const std::string problem = run(order, buyer, seller, buyer, 60, 15);
+        check(problem.empty(), problem);
+        check(now - began < 600, "the whole order took " + std::to_string(now - began) + " s after that");
+    }
+}
+
+struct Cut { int round, party, event; }; // the power fails at this event, counted from the start of the round
+struct Chaos {
+    std::string problem;
+    std::vector<Cut> cuts; // those that happened
+    int rounds = 0;
+};
+
+// Everybody loses power again and again, also while still busy recovering from the last time. In two of three
+// seeds messages are lost, repeated and out of order as well. Then the power stays on, and the order has to
+// end in a limited time, with one payout and one signature per round. `script`: these cuts instead of random ones.
+static Chaos chaos(unsigned seed, const std::vector<Cut> * script = nullptr) {
+    const Case& test = cases[seed % std::size(cases)];
+    std::mt19937 random { seed };
+    Chaos result;
+    World world;
+    world.dht.random.seed(seed);
+    world.dht.drop_percent = std::vector<int>{ 0, 10, 25 }[seed / std::size(cases) % 3];
+    const int stormy = 10 + static_cast<int>(random() % 70), often = 5 + static_cast<int>(random() % 60);
+    const int calm = world.dht.drop_percent ? 1000 : 60; // rounds of a minute; a lost message is repeated ever more slowly
+    const size_t count = test.mode == EscrowMode::TwoOfThree ? 3 : 2;
+    int round = 0;
+    std::vector<int> restarts(3);
+    std::vector<Cut> planned(3);
+    const auto plan = [&] {
+        for(size_t i = 0; i < count; ++i) {
+            Party& p = *world.parties[i];
+            if(p.restarts > restarts[i]) { result.cuts.push_back(planned[i]); restarts[i] = p.restarts; }
+            p.power.cut_at = 0;
+            Cut cut { round, static_cast<int>(i), 0 };
+            if(script) {
+                for(const Cut& c : *script) if(c.round == round && c.party == cut.party) cut.event = c.event;
+            } else if(round < stormy) cut.event = 1 + static_cast<int>(random() % (1 + random() % often)); // mostly soon
+            planned[i] = cut;
+            if(cut.event) p.power.cut_at = p.power.events + cut.event;
+        }
+        ++round;
+    };
+    plan();
+    Order order = world.order("order-1", test.mode, test.goal);
+    order.after_round = plan;
+    const int failed = failures;
+    try {
+        result.problem = run(order, world.buyer(), world.seller(), world.arbiter(), stormy + calm);
+    } catch(const std::exception& e) {
+        result.problem = std::string("exception: ") + e.what();
+    }
+    result.rounds = order.rounds;
+    for(size_t i = 0; i < count; ++i) if(world.parties[i]->restarts > restarts[i]) result.cuts.push_back(planned[i]);
+    context = std::string(test.name) + ", chaos seed " + std::to_string(seed) + ", loss " + std::to_string(world.dht.drop_percent) + "%";
+    if(!script) check(result.problem.empty(), result.problem);
+    if(result.problem.empty()) world.check_money(test.goal, test.mode);
+    if(result.problem.empty() && failures > failed) result.problem = "wrong payout";
+    return result;
+}
+
+static int chaos_range(unsigned first, unsigned last) {
+    int cuts = 0, longest = 0;
+    std::string bad;
+    for(unsigned seed = first; seed <= last; ++seed) {
+        const Chaos c = chaos(seed);
+        cuts += static_cast<int>(c.cuts.size());
+        longest = std::max(longest, c.rounds);
+        if(!c.problem.empty()) bad += " " + std::to_string(seed);
+    }
+    std::cout << "  seeds " << first << "-" << last << ": " << cuts << " power cuts, longest order " << longest << " rounds" << (bad.empty() ? "" : ", FAILED:" + bad) << "\n";
+    return cuts;
+}
+
+static int shrink(unsigned seed) {
+    // Keys and nonces differ from run to run, so a list counts as failing if it fails once in a few tries
+    const auto fails = [&](const std::vector<Cut>& cuts) {
+        for(int i = 0; i < 4; ++i) if(!chaos(seed, &cuts).problem.empty()) return true;
+        return false;
+    };
+    std::vector<Cut> cuts;
+    for(int i = 0; i < 10 && cuts.empty(); ++i) { const Chaos c = chaos(seed); if(!c.problem.empty()) cuts = c.cuts; }
+    if(cuts.empty() || !fails(cuts)) { std::cout << "seed " << seed << " does not fail again\n"; return 1; }
+    for(size_t size = cuts.size() / 2; size; size /= 2) {
+        for(size_t at = 0; at < cuts.size();) {
+            std::vector<Cut> fewer = cuts;
+            fewer.erase(fewer.begin() + at, fewer.begin() + std::min(at + size, fewer.size()));
+            if(fails(fewer)) cuts = fewer; else at += size;
+        }
+    }
+    std::cout << context << ": " << cuts.size() << " power cuts are enough\n";
+    for(const Cut& c : cuts) std::cout << "  round " << c.round << ", party " << c.party << ", event " << c.event << "\n";
+    for(int i = 0; i < 6; ++i) { const Chaos c = chaos(seed, &cuts); if(!c.problem.empty()) { std::cout << c.problem << "\n"; break; } }
+    return 0;
+}
+
 int main(int argc, char ** argv) {
     std::cout << std::unitbuf;
+    if(argc == 3 && std::string(argv[1]) == "shrink") return shrink(std::stoul(argv[2]));
+    if(argc == 4 && std::string(argv[1]) == "chaos") {
+        chaos_range(std::stoul(argv[2]), std::stoul(argv[3]));
+        std::cout << checks << " checks, " << failures << " failed\n";
+        return failures ? 1 : 0;
+    }
     const bool quick = argc > 1 && std::string(argv[1]) == "quick";
     int part = 1, parts = 1, runs = 0;
     if(argc > 1 && !quick && (std::sscanf(argv[1], "%d/%d", &part, &parts) != 2 || parts < 1)) return 2;
@@ -207,10 +380,19 @@ int main(int argc, char ** argv) {
         order.after_round();
         const std::string problem = run(order, world.buyer(), world.seller(), world.arbiter(), 900);
         check(problem.empty(), problem);
-        if(problem.empty()) world.check_money(test.goal);
+        if(problem.empty()) world.check_money(test.goal, test.mode);
         for(auto& p : world.parties) again += p->restarts;
     }
     std::cout << "  " << again << " power cuts\n";
+
+    std::cout << "somebody is hardly ever there\n";
+    for(const Case& test : cases) for(int party = 0; party < (test.mode == EscrowMode::TwoOfThree ? 3 : 2); ++party) for(int cut = 2; cut <= 40; cut += quick ? 5 : 1) {
+        if(!mine()) continue;
+        context = std::string(test.name) + ", party " + std::to_string(party) + " always stops at step " + std::to_string(cut);
+        hardly_there(test, party, cut);
+    }
+    if(mine()) back_after_a_while(false);
+    if(mine()) back_after_a_while(true);
 
     std::cout << "messages lost, repeated and out of order\n";
     int lost = 0, doubled = 0;
@@ -223,7 +405,7 @@ int main(int argc, char ** argv) {
         Order order = world.order("order-1", test.mode, test.goal);
         const std::string problem = world.play(order);
         check(problem.empty(), problem);
-        if(problem.empty()) world.check_money(test.goal);
+        if(problem.empty()) world.check_money(test.goal, test.mode);
         lost += world.dht.lost;
         doubled += world.dht.doubled;
     }

@@ -25,7 +25,8 @@ struct FakeChain {
     std::map<std::string, uint64_t> paid;                 // address -> received
     std::map<std::string, std::set<std::string>> nonces;  // nonce -> transactions it was used for
     std::vector<std::string> relayed;
-    uint64_t fee = 30000000;
+    uint64_t fee = 30000000, min_fee = 0;                 // min_fee: what the nodes accept
+    std::map<std::string, uint64_t> locked;               // escrow address -> deposits with less than 10 confirmations
     bool online = true, confirmed = false; // confirmed: what was relayed is 10 blocks deep
     int counter = 0;
 
@@ -35,6 +36,7 @@ struct FakeChain {
         for(const auto& coin : coins[address]) if(!coin.spent) sum += coin.amount;
         return sum;
     }
+    void unlock(const std::string& address) { deposit(address, locked[address]); locked.erase(address); }
     // Call when a (partly) signed transaction leaves a participant
     void reveal(const std::string& hex) {
         nlohmann::json tx = nlohmann::json::parse(hex, nullptr, false);
@@ -67,7 +69,7 @@ class FakeMultisigWallet : public neroshop::MultisigWallet {
 public:
     std::function<void()> on_save;                                   // crash injection
     std::function<void(nlohmann::json&)> tamper;                     // makes this wallet build a wrong payout
-    int signatures = 0;
+    int signatures = 0, prepared = 0;
     bool writes_early = false;                                       // like wallet2, which stores its files while it works
     bool lagging = false;                                            // not synced yet
 
@@ -77,7 +79,9 @@ public:
     std::string prepare() override {
         if(memory.stage > 1) fail("already multisig");
         memory.stage = 1;
-        return kex(0);
+        std::string hex = kex(0); // the real one signs with a new random number each time
+        hex.back() = static_cast<char>('a' + prepared++ % 26);
+        return hex;
     }
     std::string make(const std::vector<std::string>& peers, int threshold) override {
         if(memory.stage != 1 || threshold != 2) fail("already multisig");
@@ -122,6 +126,7 @@ public:
         memory.peer_nonce = peers[0].substr(split + 1);
     }
     uint64_t unlocked_balance() override { return lagging ? 0 : chain.balance(address()); }
+    uint64_t locked_balance() override { return lagging ? 0 : chain.locked[address()]; }
     std::string create_payout(const std::vector<neroshop::Payout>& payouts, bool subtract_fee_from_first) override {
         if(!chain.online) fail("no daemon");
         if(memory.nonce.empty() || memory.peer_nonce.empty()) fail("no nonces");
@@ -161,10 +166,15 @@ public:
         if(!chain.online) fail("no daemon");
         nlohmann::json tx = nlohmann::json::parse(hex);
         const std::string from = tx.at("from");
+        if(tx.at("fee").get<uint64_t>() < chain.min_fee) fail("fee too low");
         uint64_t total = tx.at("fee").get<uint64_t>() + tx.at("change").get<uint64_t>();
         for(const auto& output : tx.at("outputs")) total += output.at(1).get<uint64_t>();
         if(tx.at("signers").size() != 2 || chain.balance(from) < total) fail("double spend");
-        for(auto& coin : chain.coins[from]) coin.spent = true; // enough for these tests: leftovers come back as one coin
+        std::vector<FakeChain::Coin *> coins; // the same choice as create_payout(), the others stay where they are
+        for(auto& coin : chain.coins[from]) if(!coin.spent) coins.push_back(&coin);
+        std::sort(coins.begin(), coins.end(), [](auto a, auto b) { return a->amount > b->amount; });
+        uint64_t taken = 0;
+        for(auto coin : coins) if(taken < total) { taken += coin->amount; coin->spent = true; }
         chain.coins[from].push_back({ tx.at("change").get<uint64_t>(), false });
         for(const auto& output : tx.at("outputs")) chain.paid[output.at(0)] += output.at(1).get<uint64_t>();
         chain.reveal(hex);

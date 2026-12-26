@@ -13,7 +13,7 @@ def cut(n, s=src, until="\n}\n"):
     i = s.index("\n" + n); return s[i:s.index(until, i) + len(until)]
 names = ["void Node::add_provider(", "void Node::remove_provider(", "std::deque<Peer> Node::get_providers(", "void Node::provider_unanswered(", "void Node::heard_from(", "std::string Node::send_get(", "std::deque<Peer> Node::send_get_providers("]
 if "void Node::send_queries(" in src: names.append("void Node::send_queries(")
-(work / "body.inc").write_text("".join(map(cut, names))); (work / "tid.inc").write_text(cut("static std::string generate_transaction_id()"))
+(work / "body.inc").write_text("".join(cut(n) for n in names if "\n" + n in src))  # some exist only with other patches applied; (work / "tid.inc").write_text(cut("static std::string generate_transaction_id()"))
 m = (repo / "src/daemon/main.cpp").read_text()
 (work / "ipc.inc").write_text((cut("void ipc_session(", m) if "void ipc_session(" in m else "") + cut("void ipc_server(", m))
 flags = ["-std=c++17", "-O1", "-g", "-w",  "-D__gnu_linux__", "-DNEROSHOP_USE_SYSTEM_SOCKETS", "-DNEROSHOP_USE_PROTOBUF", "-DREAL_CONFIG", "-I", str(work), "-I", str(here), "-I", str(core / "tools"), "-I", str(repo / "external/json/single_include"), "-I", str(repo / "external/fmt/include"), "-DFMT_HEADER_ONLY", "-lsqlite3", "-lpthread"]

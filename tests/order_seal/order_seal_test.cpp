@@ -53,6 +53,21 @@ static nlohmann::json sealed_order() {
 int main() {
     add_user("buyer"); add_user("seller"); add_user("other");
 
+    { // an order must fit into one request to the daemon, a full cart has 10 items
+        const auto big = [](size_t items, size_t note) {
+            auto order = plain_order(1.5, 0.25, 0.5, std::string(note, 'n'));
+            order["customer_id"] = std::string(95, '4');
+            order["items"] = nlohmann::json::array();
+            for(size_t i = 0; i < items; i++) order["items"].push_back({ {"listing_key", std::string(64, 'a')}, {"quantity", 1}, {"seller_id", std::string(95, '5')} });
+            return order;
+        };
+        auto fits = big(10, 470), too_big = big(10, 940);
+        const auto before = too_big;
+        CHECK(order_seal::seal(fits, users["seller"].public_key, signer_of("buyer")).empty());
+        CHECK(!order_seal::seal(too_big, users["seller"].public_key, signer_of("buyer")).empty());
+        CHECK(too_big == before);
+    }
+
     { // normal order, after the same dump/parse a DHT node does
         const auto order = nlohmann::json::parse(sealed_order().dump());
         CHECK(order_seal::check(order, verify) == Status::Signed);

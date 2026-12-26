@@ -13,7 +13,7 @@ namespace order_seal {
 // RSA-OAEP (SHA-1) takes at most key size - 42 bytes at a time
 static constexpr size_t NOTES_BLOCK = NEROSHOP_RSA_DEFAULT_BITS / 8 - 42;
 static constexpr size_t NOTES_MAX_BLOCKS = 2; // the order has to stay well below the DHT packet size
-static constexpr size_t MAX_ORDER = 3900; // the daemon reads requests of at most 4096 bytes, with the key and the names
+static constexpr size_t MAX_ORDER = 3800; // the daemon reads requests of at most 4096 bytes, with the key and the names
 static const char * const AMOUNTS[] = { "subtotal", "discount", "shipping_cost", "total" };
 
 std::optional<uint64_t> to_piconero(double xmr) {

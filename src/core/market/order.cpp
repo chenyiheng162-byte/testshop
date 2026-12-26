@@ -10,6 +10,7 @@
 #include "../tools/uuid.hpp" // neroshop::uuid::generate()
 #include "../protocol/p2p/serializer.hpp"
 #include "../protocol/transport/client.hpp"
+#include "../protocol/transport/put_result.hpp"
 #include "../tools/timestamp.hpp"
 #include "../protocol/rpc/protobuf.hpp"
 
@@ -90,21 +91,28 @@ static void remember_order(const std::string& order_id, const std::string& user_
 }
 ////////////////////
 // Remembered first, so that a crash cannot leave an order at the seller that the buyer does not know.
-// Forgotten again if it was not sent.
+// Forgotten again only if it was certainly not sent.
 static bool send_order(const Order& order, const std::string& key, const std::string& value) {
     remember_order(order.get_id(), order.get_customer_id(), value);
-    for(int attempt = 0; attempt < 2; ++attempt) { // the same key and value, so sending twice does no harm
-        std::vector<uint8_t> response;
+    std::vector<uint8_t> response;
+    #if defined(NEROSHOP_USE_PROTOBUF)
+    // The first message to a node takes longer over Tor than the client waits, so ask again. Same key and
+    // value: it cannot become a second order
+    PutResult result = PutResult::Unknown;
+    for(int i = 0; i < 3 && result == PutResult::Unknown; ++i) {
+        response.clear();
         Client::get_main_client()->put(key, value, response); // to neighboring nodes (and your node too JIC)
-        if(response.empty()) continue; // no answer: it may or may not have arrived
-        #if defined(NEROSHOP_USE_PROTOBUF)
-        neroshop::DhtMessage resp_msg;
-        if(resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) && resp_msg.has_response()) return true;
-        break;
-        #else
-        return true;
-        #endif
+        result = put_result(response);
     }
+    if(result == PutResult::Sent || result == PutResult::OnlyHere) return true; // the daemon keeps publishing it
+    if(result == PutResult::Unknown) { // the seller may have it, so the buyer must not lose it
+        neroshop::log_error("No answer to the order request. Order {} may have been sent, look at it before you order again", order.get_id());
+        return false;
+    }
+    #else
+    Client::get_main_client()->put(key, value, response);
+    if(!response.empty()) return true;
+    #endif
     neroshop::get_client_database()->execute_params("DELETE FROM my_order WHERE order_id = ?1 AND user_id = ?2;", { order.get_id(), order.get_customer_id() });
     neroshop::log_error("Order request failed (Reason: the order could not be sent)");
     return false;

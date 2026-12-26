@@ -5,6 +5,7 @@
 #include "../core/database/database.hpp"
 #include "../core/protocol/rpc/protobuf.hpp"
 #include "../core/protocol/transport/client.hpp"
+#include "../core/protocol/transport/put_result.hpp"
 #include "../core/settings.hpp"
 #include "../core/tools/timestamp.hpp"
 #include "../core/wallet/monero/signature.hpp"
@@ -88,8 +89,7 @@ bool DhtEscrowTransport::publish(const std::string& value) {
     breathe();
     std::vector<uint8_t> response;
     Client::get_main_client()->put(key_for(value), value, response);
-    neroshop::DhtMessage message;
-    return !response.empty() && message.ParseFromArray(response.data(), static_cast<int>(response.size())) && !message.has_error();
+    return put_result(response) == PutResult::Sent;
 }
 
 std::vector<std::string> DhtEscrowTransport::mailbox_keys(const std::string& mailbox) { return mapped_keys(mailbox, "message"); }

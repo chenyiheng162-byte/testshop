@@ -148,7 +148,8 @@ static const Case cases[] = {
     { "2-of-3 dispute, seller wins", EscrowMode::TwoOfThree, Goal::RuleForSeller },
 };
 
-static void play_once(const Case& test, int party, int cut_at, std::vector<int> * events = nullptr) {
+// False if the order ended before the power cut was due
+static bool play_once(const Case& test, int party, int cut_at, std::vector<int> * events = nullptr) {
     World world;
     world.dht.orders["order-1"].push_back({ "mallory", "seller", 1 }); // a stranger's record with the same id blocks nothing
     if(party >= 0) world.parties[party]->power.cut_at = world.parties[party]->power.events + cut_at;
@@ -160,7 +161,7 @@ static void play_once(const Case& test, int party, int cut_at, std::vector<int> 
     if(problem.empty()) world.check_money(test.goal);
     if(events) for(size_t i = 0; i < before.size(); ++i) events->push_back(world.parties[i]->power.events - before[i]);
     if(party < 0) std::cout << "  " << test.name << ": " << order.rounds << " rounds, " << world.dht.values.size() << " DHT values\n";
-    else check(world.parties[party]->restarts == 1, "the power cut happened");
+    return party < 0 || world.parties[party]->restarts == 1;
 }
 
 int main(int argc, char ** argv) {
@@ -181,7 +182,11 @@ int main(int argc, char ** argv) {
             if(!mine()) continue;
             ++cuts;
             context = std::string(cases[i].name) + ", party " + std::to_string(party) + ", event " + std::to_string(cut) + "/" + std::to_string(events[i][party]);
-            play_once(cases[i], party, cut);
+            // Keys and nonces are random, so an order takes an event more or less each time. If this one was
+            // over too early the same event is tried again, and then the one before it
+            bool happened = false;
+            for(int attempt = 0; attempt < 12 && !happened; ++attempt) happened = play_once(cases[i], party, attempt < 8 || cut == 1 ? cut : cut - 1);
+            check(happened, "the power cut happened");
         }
     }
     std::cout << "  " << cuts << " power cuts\n";

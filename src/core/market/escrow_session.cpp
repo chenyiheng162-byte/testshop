@@ -318,7 +318,7 @@ std::string EscrowSession::serialize() const {
         { "balance", state.balance }, { "funded", state.funded }, { "ruled_for", state.ruled_for }, { "ruled_at", state.ruled_at }, { "final", state.final },
         { "policy", { policy.arbiter_fee_bps, policy.arbiter_fee_always, policy.max_network_fee } }, { "last_error", state.last_error }, { "outcome", state.outcome },
         { "txids", state.txids }, { "alerts", alerts }, { "last_progress", state.last_progress },
-        { "kept", kept }, { "least_input", state.least_input },
+        { "kept", kept }, { "least_input", state.least_input }, { "money", state.money },
     };
     std::string text = body.dump();
     // The digest catches truncated or damaged files, it does not authenticate them
@@ -383,6 +383,7 @@ void EscrowSession::load(const std::string& text) {
             state.kept.push_back(k);
         }
         state.least_input = body.value("least_input", uint64_t(0));
+        state.money = body.value("money", uint64_t(0));
     } catch(const json::exception&) { throw EscrowError("bad_state"); }
 }
 
@@ -507,6 +508,7 @@ template <typename F> bool EscrowSession::try_wallet(const char * code, F&& call
 void EscrowSession::refresh_balance() {
     uint64_t balance = 0;
     balance_current = try_wallet("unlocked_balance", [&] { balance = wallet.unlocked_balance(); locked = wallet.locked_balance(); });
+    if(balance_current && state.least_input > 0 && balance + locked > state.money) { state.money = balance + locked; dirty = true; }
     if(!balance_current || balance == state.balance) return;
     state.balance = balance;
     if(balance >= terms.amount) state.funded = true;
@@ -693,7 +695,7 @@ bool EscrowSession::settled_by_peer() {
         const Report said = report(path, winner);
         if(said.word == Report::Nothing) continue;
         // "Lost", but the money has left: it was paid after all. Unless another way out explains that.
-        if(said.word == Report::Lost && (!balance_current || !gone() || attempt_live() || (path != EscrowPath::Ruling && got("ruling.done", winner)))) continue;
+        if(said.word == Report::Lost && (!balance_current || !paid_out() || attempt_live() || (path != EscrowPath::Ruling && got("ruling.done", winner)))) continue;
         if(state.attempt.path != path) { // not the attempt we were in: that one can never be paid now
             state.attempt = Attempt();
             state.attempt.path = path;
@@ -706,7 +708,7 @@ bool EscrowSession::settled_by_peer() {
 }
 
 // We closed the order on the word of the receiving side, and now it says that the payout was lost.
-// Only believed if our own wallet still has the money, and never once the payout has 10 confirmations.
+// Only believed if our own wallet still has all the money, and never once the payout has 10 confirmations.
 void EscrowSession::review_outcome() {
     if(state.outcome.empty() || !is_opener() || state.final) return;
     const EscrowRole winner = state.attempt.winner;
@@ -717,7 +719,7 @@ void EscrowSession::review_outcome() {
         if(!state.txids.empty() && wallet.payout_state(state.txids) == PayoutState::Final) { state.final = true; progress(); return; }
     } catch(const std::exception&) {} // the balance decides
     refresh_balance();
-    if(!balance_current || gone()) return; // poll() looks again
+    if(!balance_current || paid_out()) return; // poll() looks again
     state.outcome.clear();
     state.txids.clear();
     alert("payout_lost", winner);
@@ -787,7 +789,11 @@ bool EscrowSession::advance_opener() {
         case Step::NeedCreate: {
             if(a.tx.empty()) {
                 if(state.nonces_used) { alert("nonces_used", self); refuse("", false); return true; }
-                if(state.least_input > 0) { refresh_balance(); if(!balance_current) return false; }
+                if(state.least_input > 0) {
+                    refresh_balance();
+                    if(!balance_current) return false;
+                    if(!gone() && paid_out()) { alert("own_payout:already_paid", self); refuse("", false); return true; }
+                }
                 std::string hex, problem;
                 uint64_t input = 0;
                 if(!try_wallet("create_payout", [&] { hex = wallet.create_payout(payouts(a), true); })) return false;
@@ -804,6 +810,7 @@ bool EscrowSession::advance_opener() {
                 if(!problem.empty()) { alert("own_payout:" + problem, self); refuse("", false); return true; }
                 a.tx = hex;
                 state.least_input = state.least_input == 0 ? input : std::min(state.least_input, input);
+                state.money = std::max(state.money, state.balance + locked);
                 if(a.path == EscrowPath::Ruling) { state.ruled_for = static_cast<int>(a.winner); state.ruled_at = clock(); }
                 commit_wallet("create");
             }
@@ -895,6 +902,10 @@ bool EscrowSession::advance_cosigner() {
 }
 
 bool EscrowSession::gone() const { return state.balance < min_surplus; } // dust may stay behind
+
+// A payout can leave a whole deposit behind when the buyer paid twice. So for the one who signed it, the payout
+// is only lost while everything is there that was there at that time, except for dust.
+bool EscrowSession::paid_out() const { return gone() || state.balance + locked + min_surplus <= state.money; }
 
 // We are the receiving side, our payout was sent and is neither in the pool nor in the chain any more, and
 // the network refuses it: the fee is too low by now, or a reorganization took the outputs it refers to
@@ -1416,6 +1427,7 @@ EscrowStatus EscrowSession::status() const {
             if(s.text.back() != '.') s.text += ".";
             s.text += std::string(" The ") + role_name(winner) + " says that the " + path_name(path) + " was lost before it was confirmed.";
             if(opener_of(path) == self) s.text += " Sign it again with today's network fee: both spend the same money, so only one can be paid.";
+            if(path == EscrowPath::Release && self == EscrowRole::Buyer) s.text += " Do not if you have sent money to the escrow again since you signed.";
         }
     }
     if(self == EscrowRole::Seller && ruled_against_us && s.phase == EscrowPhase::Releasing) s.text += ". The arbiter ruled for the other side meanwhile. Do not ship.";

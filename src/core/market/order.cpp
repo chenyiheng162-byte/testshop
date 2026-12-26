@@ -4,6 +4,7 @@
 #include "../price_api/currency_converter.hpp" // currency converter, enums.hpp
 #include "../settings.hpp" // neroshop::lua_state
 #include "../database/database.hpp"
+#include "../crypto/sha3.hpp"
 #include "../tools/logger.hpp"
 #include "../tools/string.hpp"
 #include "../tools/uuid.hpp" // neroshop::uuid::generate()
@@ -86,6 +87,53 @@ static void remember_order(const std::string& order_id, const std::string& user_
     db::Sqlite3 * database = neroshop::get_client_database();
     database->execute("CREATE TABLE IF NOT EXISTS my_order(order_id TEXT NOT NULL, user_id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(order_id, user_id));");
     database->execute_params("INSERT OR REPLACE INTO my_order(order_id, user_id, value) VALUES(?1, ?2, ?3);", { order_id, user_id, value });
+}
+////////////////////
+// RSA public key of the seller's account on the DHT. That record is not authenticated
+static std::string get_seller_public_key(const std::string& seller_id) {
+    db::Sqlite3 * database = neroshop::get_database();
+    if(!database) return "";
+    std::vector<std::string> keys;
+    sqlite3_stmt * stmt = nullptr;
+    if(sqlite3_prepare_v2(database->get_handle(), "SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'user';", -1, &stmt, nullptr) == SQLITE_OK) {
+        sqlite3_bind_text(stmt, 1, seller_id.c_str(), seller_id.length(), SQLITE_STATIC);
+        while(sqlite3_step(stmt) == SQLITE_ROW) keys.emplace_back(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0)));
+    }
+    sqlite3_finalize(stmt);
+
+    neroshop::Client * client = neroshop::Client::get_main_client();
+    for(const auto& key : keys) {
+        std::vector<uint8_t> response;
+        client->get(key, response);
+        #if defined(NEROSHOP_USE_PROTOBUF)
+        neroshop::DhtMessage resp_msg;
+        if (response.empty() || !resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) || resp_msg.has_error()) continue;
+        const auto& data_map = resp_msg.response().response().data();
+        const auto it = data_map.find("value");
+        if (it == data_map.end()) continue;
+        const nlohmann::json user = nlohmann::json::parse(it->second, nullptr, false);
+        if(!user.is_object() || !user.contains("monero_address") || user["monero_address"] != seller_id) continue;
+        if(user.contains("public_key") && user["public_key"].is_string()) return user["public_key"].get<std::string>();
+        #endif
+    }
+    return "";
+}
+////////////////////
+// The key and value to put in the DHT: note encrypted for the seller, signed by the buyer.
+// Empty on failure, so that nothing is sent in plain text
+static std::pair<std::string, std::string> seal_order(const Order& order, const order_seal::Signer& signer) {
+    auto data = Serializer::serialize(order);
+    nlohmann::json value = nlohmann::json::parse(data.second, nullptr, false);
+    std::string error = "malformed order";
+    if(value.is_object() && !order.get_items().empty()) {
+        error = order_seal::seal(value, get_seller_public_key(order.get_items().front().seller_id), signer);
+    }
+    if(!error.empty()) {
+        neroshop::log_error("Order request failed (Reason: " + error + ")");
+        return {};
+    }
+    const std::string sealed = value.dump();
+    return { neroshop::crypto::sha3_256(sealed), sealed };
 }
 ////////////////////
 void Order::create_order(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option) {
@@ -202,7 +250,8 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
         notes, order_items
     };
 
-    auto data = Serializer::serialize(order);
+    auto data = seal_order(order, signer);
+    if(data.first.empty()) return;
     std::string key = data.first;
     std::string value = data.second;
     
@@ -362,8 +411,14 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
     } // for loop
     //----------------------------------------------------------------------------
     Client * client = Client::get_main_client();
+    std::vector<std::pair<std::string, std::string>> sealed; // seal all of them before any is sent
     for (const auto& order : orders) {
-        auto data = Serializer::serialize(order);
+        sealed.push_back(seal_order(order, signer));
+        if(sealed.back().first.empty()) return;
+    }
+    std::size_t next = 0;
+    for (const auto& order : orders) {
+        auto data = sealed[next++];
         std::string key = data.first;
         std::string value = data.second;
         
@@ -408,6 +463,10 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
     //----------------------------------------------------------------------------
     // Empty cart after completing order
     const_cast<neroshop::Cart&>(cart).empty();    
+}
+////////////////////
+void Order::set_signer(order_seal::Signer signer) {
+    this->signer = std::move(signer);
 }
 ////////////////////
 void Order::cancel_order()

@@ -83,6 +83,9 @@ if [[ $mode == xvfb ]]; then
     sleep 20
     import -window root /out/home-page.png
     kill -0 "$client" || fail "the client exited after registering"
+    # The clicks are at fixed positions, so check that they did register an account.
+    compgen -G "$HOME/.config/neroshop/keys/*.key" > /dev/null || fail "no account keys, registration did not happen"
+    echo "registered a throwaway account"
 fi
 kill "$client"
 pkill -x neroshopd || true

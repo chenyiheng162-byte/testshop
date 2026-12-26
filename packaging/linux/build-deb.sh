@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build from a prepared Ubuntu 22.04 checkout or package a prior CMake build.
+# Build from a prepared Ubuntu checkout or package a prior CMake build.
 set -euo pipefail
 umask 022
 cd "$(dirname "$0")/../.."
@@ -7,8 +7,13 @@ cd "$(dirname "$0")/../.."
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 [[ $# == 0 || ( $# == 1 && $1 == --package-only ) ]] || fail "Usage: $0 [--package-only]"
-[[ $(dpkg --print-architecture) == amd64 ]] || fail "Expected Ubuntu 22.04 amd64"
-version=${NEROSHOP_DEB_VERSION:-0.1.0~alpha}
+[[ $(dpkg --print-architecture) == amd64 ]] || fail "Expected an amd64 Ubuntu system"
+# Each Ubuntu release gets its own package, their library versions differ.
+release=$(. /etc/os-release && printf '%s' "${VERSION_ID:-}")
+version=${NEROSHOP_DEB_VERSION:-0.1.0~alpha~ubuntu$release}
+maintainer=${NEROSHOP_DEB_MAINTAINER:-Local package builder <root@localhost>}
+# Some bundled projects still ask for CMake older than 3.5, which CMake 4 refuses.
+export CMAKE_POLICY_VERSION_MINIMUM=${CMAKE_POLICY_VERSION_MINIMUM:-3.5}
 [[ $version =~ ^[0-9][0-9a-zA-Z.+~-]*$ ]] || fail "Invalid package version"
 dpkg --validate-version "$version"
 
@@ -92,7 +97,7 @@ Version: $version
 Section: net
 Priority: optional
 Architecture: amd64
-Maintainer: Local package builder <root@localhost>
+Maintainer: $maintainer
 Depends: ${shlibs#shlibs:Depends=}, ca-certificates, procps, tor, libqt5svg5, qt5-image-formats-plugins, qml-module-qt-labs-platform, qml-module-qtgraphicaleffects, qml-module-qtquick2, qml-module-qtquick-controls, qml-module-qtquick-controls2, qml-module-qtquick-dialogs, qml-module-qtquick-layouts, qml-module-qtquick-shapes, qml-module-qtquick-window2
 Description: NeroShop desktop client and local daemon
  A Qt Quick client and daemon for the NeroShop peer-to-peer marketplace.

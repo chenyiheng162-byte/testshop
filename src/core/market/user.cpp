@@ -416,9 +416,8 @@ void User::clear_favorites() {
     if(favorites.empty()) neroshop::log_info("your favorites have been cleared"); // confirm that favorites has been cleared
 }
 ////////////////////
-void User::load_favorites() {
-    favorites.clear();    
-    db::Sqlite3 * database = neroshop::get_client_database();
+void User::load_favorites(db::Sqlite3 * database) {
+    favorites.clear();
     std::string command = "SELECT DISTINCT listing_key FROM favorites WHERE user_id = ?1;";
     sqlite3_stmt * stmt = nullptr;
     // Prepare (compile) statement

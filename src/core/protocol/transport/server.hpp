@@ -81,6 +81,10 @@ public:
 
 private:
     void init_socket(const std::string& address, uint16_t port);
+    #if defined(NEROSHOP_USE_PROTOBUF)
+    bool extract_message(std::vector<uint8_t>& message); // takes one complete request out of received
+    std::vector<uint8_t> received; // bytes from the client that are not handled yet
+    #endif
 
     int sockfd;
     SocketType socket_type;

@@ -517,6 +517,13 @@ if(NEROSHOP_USE_PROTOBUF)
     target_include_directories(${test_client_reply} PUBLIC ${NEROSHOP_PROTO_SRC_DIR})
     target_link_libraries(${test_client_reply} ${fmt_src} ${Protobuf_LIBRARIES})
     target_compile_definitions(${test_client_reply} PUBLIC NEROSHOP_USE_PROTOBUF NEROSHOP_USE_SYSTEM_SOCKETS)
+
+    # Requests to the daemon test (offline)
+    set(test_server_receive "server_receive_test")
+    add_executable(${test_server_receive} server_receive_test.cpp ${neroshop_proto_src} ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/client.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/server.cpp)
+    target_include_directories(${test_server_receive} PUBLIC ${NEROSHOP_PROTO_SRC_DIR})
+    target_link_libraries(${test_server_receive} ${fmt_src} ${Protobuf_LIBRARIES})
+    target_compile_definitions(${test_server_receive} PUBLIC NEROSHOP_USE_PROTOBUF NEROSHOP_USE_SYSTEM_SOCKETS)
 endif()
 
 # GUI test (Qt)

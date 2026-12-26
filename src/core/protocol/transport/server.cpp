@@ -4,6 +4,9 @@
 
 #include "../../tools/logger.hpp"
 #include "../../../neroshop_config.hpp"
+#if defined(NEROSHOP_USE_PROTOBUF)
+#include <google/protobuf/io/coded_stream.h>
+#endif
 
 namespace neroshop {
 
@@ -137,6 +140,8 @@ bool Server::accept() {
         return false;
     }
     
+    received.clear(); // nothing is left over from an earlier client
+
     // Add the new client to the list of connected clients
     auto client = std::make_unique<Client>(client_fd, client_addr);
     clients.emplace_back(std::move(client));
@@ -228,6 +233,10 @@ ssize_t Server::receive(std::vector<uint8_t>& message) {
         return -1;
     }
 
+    #if defined(NEROSHOP_USE_PROTOBUF)
+    if(extract_message(message)) return message.size(); // already here from an earlier recv()
+    #endif
+
     const int BUFFER_SIZE = 4096;
     std::vector<uint8_t> buffer(BUFFER_SIZE);
     
@@ -240,13 +249,41 @@ ssize_t Server::receive(std::vector<uint8_t>& message) {
         perror("recv");
         return recv_bytes;
     }
-    
-    if (recv_bytes > 0) {
-        message.assign(buffer.data(), buffer.data() + recv_bytes);
-    }
-    
+    if (recv_bytes == 0) return 0; // connection closed
+
+    #if defined(NEROSHOP_USE_PROTOBUF)
+    // One recv() can hold a part of a request, or more than one request
+    received.insert(received.end(), buffer.data(), buffer.data() + recv_bytes);
+    if(extract_message(message)) return message.size();
+    errno = EAGAIN; // The rest has not arrived yet
+    return -1;
+    #else
+    message.assign(buffer.data(), buffer.data() + recv_bytes);
     return recv_bytes;
+    #endif
 }
+
+#if defined(NEROSHOP_USE_PROTOBUF)
+// A DhtMessage always has exactly one field: its tag, its length and then its content
+bool Server::extract_message(std::vector<uint8_t>& message) {
+    if(received.empty()) return false;
+    // Not the start of a DhtMessage: hand it over as it is, so that it gets an error reply instead of being waited on
+    if(received[0] != 0x0a && received[0] != 0x12 && received[0] != 0x1a) {
+        message = std::move(received);
+        received.clear();
+        return true;
+    }
+    google::protobuf::io::CodedInputStream stream(received.data(), static_cast<int>(received.size()));
+    uint32_t length = 0;
+    if (stream.ReadTag() == 0 || !stream.ReadVarint32(&length) || received.size() - stream.CurrentPosition() < length) {
+        return false;
+    }
+    auto end = received.begin() + stream.CurrentPosition() + length;
+    message.assign(received.begin(), end);
+    received.erase(received.begin(), end);
+    return true;
+}
+#endif
 
 ssize_t Server::receive_from(std::vector<uint8_t>& message, const struct sockaddr_in& addr) {
     assert(socket_type == SocketType::Socket_UDP && "Socket is not UDP");

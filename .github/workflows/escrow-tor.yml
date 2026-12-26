@@ -55,13 +55,13 @@ jobs:
     name: "${{ matrix.s }} r${{ matrix.r }}"
     needs: build
     runs-on: ubuntu-22.04
-    timeout-minutes: 55
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       max-parallel: 6 # leaves room for the other workflows of the account
       matrix:
         r: [1]
-        s: [release_2of3, dispute_2of3, refund_2of2, freeze_seller, restart_seller, cut_buyer, node_down]
+        s: [release_2of3, dispute_2of3, refund_2of2, freeze_seller, restart_seller, cut_buyer, long_cut_buyer, node_down]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -70,7 +70,7 @@ jobs:
       - name: ${{ matrix.s }}
         run: |
           tar xf lab.tar; sudo mkdir -p /opt; sudo cp -a lab /opt/lab
-          sudo timeout -k 30 3000 python3 tests/escrow_tor/lab.py ${{ matrix.s }} /opt/lab /tmp/out 2>&1 | tee lab.out; exit ${PIPESTATUS[0]}
+          sudo timeout -k 30 4200 python3 tests/escrow_tor/lab.py ${{ matrix.s }} /opt/lab /tmp/out 2>&1 | tee lab.out; exit ${PIPESTATUS[0]}
       - if: always()
         run: grep -h '^RESULT' lab.out >> "$GITHUB_STEP_SUMMARY" || true; sudo cp lab.out /tmp/out/; sudo chmod -R a+rX /tmp/out
       - if: always()

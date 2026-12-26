@@ -10,8 +10,9 @@ SCENARIO: release_2of3 dispute_2of3 refund_2of2            nothing goes wrong
           freeze_seller   the seller's daemon hangs for 60 s          (SIGSTOP; its Tor keeps running)
           restart_seller  the seller closes neroshop, back after 180 s (GUI, daemon and Tor)
           cut_buyer       the buyer has no network for 90 s            (Tor loses its connections and has to reconnect)
+          long_cut_buyer  the same for 17 minutes, so that the health check removes all peers
           node_down       monerod is gone for 60 s
-The last four are releases of a 2-of-3 order. The trouble starts when both see the deposit, and the buyer clicks
+The last five are releases of a 2-of-3 order. The trouble starts when both see the deposit, and the buyer clicks
 release right after that. SIMULATED: a block every BLOCK seconds instead of 120, clicks without thinking time."""
 import datetime, json, os, pathlib, pty, re, signal, sqlite3, subprocess as sp, sys, threading, time, traceback, uuid
 
@@ -20,7 +21,7 @@ ROOT, BLOCK, AMOUNT = pathlib.Path('/tmp/nodes'), 10, 1234567890123
 PEOPLE = ['buyer', 'seller', 'arbiter']
 KIND = {'dispute_2of3': 'dispute', 'refund_2of2': 'refund'}.get(SCENARIO, 'release')
 THREE = not SCENARIO.endswith('2of2')
-OUTAGE = {'freeze_seller': 60, 'restart_seller': 180, 'cut_buyer': 90, 'node_down': 60}.get(SCENARIO, 0)
+OUTAGE = {'freeze_seller': 60, 'restart_seller': 180, 'cut_buyer': 90, 'long_cut_buyer': 1020, 'node_down': 60}.get(SCENARIO, 0)
 SIDES = PEOPLE if THREE else PEOPLE[:2]
 GATEWAY, RPC = '172.17.0.1', 28081
 URI = f'http://{GATEWAY}:{RPC}'
@@ -179,7 +180,7 @@ def play(node, bank, who):
     T['order'] = time.time(); r = b.app.ask('order', order=ORDER, seller=terms['seller'], amount=AMOUNT, two_of_three=THREE)
     need(not r.get('error') and r.get('amount') == AMOUNT, f'order: {r}'); say('order record published:', r)
     R['order_put'] = [r['ok'], r['tries']]
-    paid = trouble = False; limit = time.time() + 1500
+    paid = trouble = False; limit = time.time() + 1500 + OUTAGE
     thread = None
     while time.time() < limit:
         need('error' not in R, R.get('error'))
@@ -220,7 +221,7 @@ def disaster(node):
         elif SCENARIO == 'restart_seller':
             s.close(); s.snap = {}; time.sleep(OUTAGE)
             T['over'] = time.time(); s.start(); s.open_app(); need(not s.app.ask('start', arbiter=WHO['arbiter']['id'], fee_address=WHO['arbiter']['payout']).get('error'), 'start')
-        elif SCENARIO == 'cut_buyer': b.cut(True); time.sleep(OUTAGE); b.cut(False)
+        elif SCENARIO.endswith('cut_buyer'): b.cut(True); time.sleep(OUTAGE); b.cut(False)
         elif SCENARIO == 'node_down':
             with node.lock:
                 height = lambda: json.loads(run('curl', '-fs', '--noproxy', '*', URI + '/get_height').stdout)['height']
@@ -237,7 +238,7 @@ def summary():
              action_to_winner_settled=gap(act, 'settled_' + winner), action_to_all_finished=max([gap(act, 'finished_' + p) or 0 for p in SIDES]) if all('finished_' + p in T for p in SIDES) else None)
     if KIND == 'dispute': m['dispute_to_ruling_click'], m['ruling_to_winner_settled'] = gap(act, 'click_buyer_wins'), gap('click_buyer_wins', 'settled_buyer')
     if 'over' in T:
-        hit = Node.all['buyer' if SCENARIO == 'cut_buyer' else 'seller']
+        hit = Node.all['buyer' if SCENARIO.endswith('cut_buyer') else 'seller']
         after = [e for e in hit.log_events if e['ev'] == 'dht' and e['ok'] and e['t'] - e['s'] >= T['over']]
         m.update(outage=gap('trouble', 'over'), over_to_first_good_request=after and round(after[0]['t'] - T['over'], 1) or None,
                  over_to_winner_settled=gap('over', 'settled_' + winner), over_to_all_finished=max([gap('over', 'finished_' + p) or 0 for p in SIDES]) if all('finished_' + p in T for p in SIDES) else None)

@@ -461,8 +461,12 @@ void play_two_orders(Chain& chain) {
     Order one { "order-1", THREE, Goal::Release, AMOUNT, pay }, two { "order-2", TWO, Goal::Refund, AMOUNT / 3, pay };
     bool both_paid = false;
     one.after_round = [&] {
-        both_paid = both_paid || (contains(parties[BUYER]->record(one.id).status.state, "Waiting for the deposit") && contains(parties[BUYER]->record(two.id).status.state, "Waiting for the deposit")
-            && !one.address.empty() && !two.address.empty());
+        // The text changes as soon as the buyer's own wallet sees the payment
+        const auto on_its_way = [&](const Order& order) {
+            const std::string state = parties[BUYER]->record(order.id).status.state;
+            return !order.address.empty() && (contains(state, "Waiting for the deposit") || contains(state, "A payment is awaiting confirmation"));
+        };
+        both_paid = both_paid || (on_its_way(one) && on_its_way(two));
         chain.mine(1);
         if(one.rounds % 5 == 0) for(size_t i = 0; i < 3; ++i) {
             parties[i]->stop();

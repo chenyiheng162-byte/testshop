@@ -235,15 +235,19 @@ std::optional<EscrowController::Row> EscrowController::row_for(const EscrowMessa
     return std::nullopt;
 }
 
+static const char * const ARBITER_MISMATCH = "the arbiter or fee address in this offer is not the one configured here";
+static const char * const FEE_MISMATCH = "the arbiter fee in this offer is not the one configured here";
+static const char * const RULE_MISMATCH = "the buyer's version of neroshop has another rule for the arbiter fee, both need the same version";
+
 // Why the seller or the arbiter cannot accept this offer here, empty if they can
 static std::string refusal(const EscrowTerms& terms, const std::string& offer, const EscrowArbiter& trusted, const EscrowPolicy& policy) {
     if(terms.mode == EscrowMode::TwoOfThree) {
-        if(trusted.id != terms.arbiter_id || trusted.fee_address != terms.arbiter_fee_address) return "the arbiter or fee address in this offer is not the one configured here";
+        if(trusted.id != terms.arbiter_id || trusted.fee_address != terms.arbiter_fee_address) return ARBITER_MISMATCH;
         // The session only knows the upper limit. Without this a buyer could offer the arbiter nothing
-        if(terms.arbiter_fee != escrow_fee(terms.amount, trusted.fee_basis_points)) return "the arbiter fee in this offer is not the one configured here";
+        if(terms.arbiter_fee != escrow_fee(terms.amount, trusted.fee_basis_points)) return FEE_MISMATCH;
     }
     // The sessions would refuse to talk to each other, better say so now
-    if(fee_always(offer) != policy.arbiter_fee_always) return "the buyer's version of neroshop has another rule for the arbiter fee, both need the same version";
+    if(fee_always(offer) != policy.arbiter_fee_always) return RULE_MISMATCH;
     return "";
 }
 
@@ -970,9 +974,19 @@ std::vector<std::string> EscrowController::refs() {
 std::optional<EscrowRecord> EscrowController::find(const std::string& ref) {
     auto row = load(ref);
     if(!row) return std::nullopt;
-    return EscrowRecord{ row->terms, row->role, row->stage, { row->state, row->address, row->alarm,
-        row->warning + (row->warning.empty() || row->notice.empty() ? "" : "; ") + row->notice, row->confirm, row->done, row->phase },
+    EscrowRecord record{ row->terms, row->role, row->stage, { row->state, row->address, row->alarm,
+        row->warning + (row->warning.empty() || row->notice.empty() ? "" : "; ") + row->notice, row->confirm, row->done, row->phase, {} },
         row->error, row->finished(), ref_of(row->terms), fee_always(row->offer) };
+    if(row->stage == "offered" && row->role != EscrowRole::Buyer && available()) {
+        // Settings may have changed since the offer arrived. Keep unrelated errors.
+        const auto reason = refusal(row->terms, row->offer, trusted, limits.policy);
+        if(reason.empty()) record.status.actions.emplace_back("accept");
+        if(record.error.empty() || record.error == ARBITER_MISMATCH || record.error == FEE_MISMATCH || record.error == RULE_MISMATCH)
+            record.error = reason;
+    }
+    const auto current = sessions.find(record.ref);
+    if(!record.finished && current != sessions.end()) record.status.actions = current->second->status().actions;
+    return record;
 }
 
 std::vector<EscrowRecord> EscrowController::list() {

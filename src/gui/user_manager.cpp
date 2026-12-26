@@ -435,6 +435,9 @@ QVariantList neroshop::UserManager::getEscrows() const {
         object.insert("notice", QString::fromStdString(record.status.notice));
         object.insert("needs_confirmation", record.status.needs_confirmation);
         object.insert("phase", QString::fromStdString(record.status.phase));
+        QVariantList actions;
+        for(const auto& action : record.status.actions) actions.append(QString::fromStdString(action));
+        object.insert("actions", actions);
         object.insert("finished", record.finished);
         object.insert("pending", snapshot.pending.count(record.ref) > 0);
         list.append(object);

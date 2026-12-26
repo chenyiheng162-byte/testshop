@@ -190,6 +190,7 @@ static void bad_terms() {
         const EscrowRecord r = world.seller().record(id);
         const bool ours = rule == json(true);
         check(r.stage == "offered" && r.arbiter_fee_always == ours && r.error.empty() == ours, "the seller sees the rule of " + id);
+        check((r.status.actions == std::vector<std::string>{"accept"}) == ours, "only a compatible offer can be accepted");
         check(world.seller().escrow->accept(id).empty() == ours, "only our rule is accepted, " + id);
         check(world.seller().record(id).stage == (ours ? "waiting" : "offered") || (ours && mode == EscrowMode::TwoOfTwo), "stage of " + id);
         if(!ours) continue;
@@ -550,6 +551,9 @@ static void switched_off() {
         order.goal = test.goal;
         for(auto& party : world.parties) { party->enabled = false; party->restart(); }
         check(world.buyer().escrow->list().size() == 1 && world.buyer().escrow->has_ongoing(), "it is still shown");
+        world.buyer().escrow->poll();
+        const auto actions = world.buyer().record(order.id).status.actions;
+        check(std::find(actions.begin(), actions.end(), "release") != actions.end(), "existing orders can still be released");
         const std::string problem = world.play(order);
         check(problem.empty(), problem);
         if(problem.empty()) world.check_money(test.goal, test.mode);
@@ -563,7 +567,9 @@ static void switched_off() {
     };
     check(offer("o1").empty() && offer("o2").empty(), "two offers");
     rounds(world, 1);
+    check(seller.record("o1").status.actions == std::vector<std::string>{"accept"}, "accept is available");
     seller.enabled = false; seller.restart();
+    check(seller.record("o1").status.actions.empty(), "accept goes away when switched off");
     check(!seller.escrow->accept("o1").empty() && seller.record("o1").stage == "offered", "no new one is accepted");
     check(seller.escrow->decline("o2").empty(), "but declined");
     check(offer("o3").empty(), "a third offer");

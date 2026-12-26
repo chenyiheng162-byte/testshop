@@ -88,6 +88,7 @@ struct EscrowStatus {
     std::string outcome;         // "release", "refund", "ruling:buyer", "ruling:seller"; set when settled
     std::vector<std::string> txids;
     std::vector<EscrowAlert> alerts;
+    std::vector<std::string> actions; // available now, in addition to needs_confirmation
 };
 
 class EscrowSession {
@@ -203,6 +204,7 @@ private:
     bool dispute_known() const;
     bool everyone_ready() const;
     bool payout_requested() const;
+    bool ruling_blocked(EscrowRole winner) const;
     void begin(EscrowPath path, EscrowRole winner, bool leave_surplus);
     bool signed_away() const;
     bool safe_to_pay() const;

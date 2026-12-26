@@ -970,6 +970,10 @@ std::vector<EscrowMessage> EscrowSession::resend() const {
 //-----------------------------------------------------------------------------
 // User decisions
 
+bool EscrowSession::ruling_blocked(EscrowRole winner) const {
+    return state.ruled_for >= 0 && state.ruled_for != static_cast<int>(winner) && clock() - state.ruled_at <= policy.stall_after;
+}
+
 void EscrowSession::begin(EscrowPath path, EscrowRole winner, bool leave_surplus) {
     guard();
     if(state.halted) throw EscrowError("halted");
@@ -979,8 +983,7 @@ void EscrowSession::begin(EscrowPath path, EscrowRole winner, bool leave_surplus
     if(active.step == Step::NeedSubmit) throw EscrowError("payout_already_signed");
     if(attempt_live() && active.path == EscrowPath::Ruling && self != EscrowRole::Arbiter) throw EscrowError("ruling_in_progress");
     // The first winner may still complete the transaction it got
-    if(path == EscrowPath::Ruling && state.ruled_for >= 0 && state.ruled_for != static_cast<int>(winner) &&
-        clock() - state.ruled_at <= policy.stall_after) throw EscrowError("payout_already_sent");
+    if(path == EscrowPath::Ruling && ruling_blocked(winner)) throw EscrowError("payout_already_sent");
     out.clear();
     refresh_balance();
     if(state.last_error == "unlocked_balance") throw EscrowError("wallet_not_available");
@@ -1243,8 +1246,29 @@ EscrowStatus EscrowSession::status() const {
         if(s.text.back() != '.') s.text += ".";
         s.text += " No progress for a long time.";
         if(state.setup_done && terms.mode == EscrowMode::TwoOfTwo) s.text += " Without the other side the money cannot be moved.";
-        else if(state.setup_done && self != EscrowRole::Arbiter && s.phase != EscrowPhase::Disputed && state.balance > 0) s.text += " You can open a dispute.";
         else if(!state.setup_done) s.text += " No money is at risk, the order can be dropped.";
+    }
+
+    // Phase alone cannot distinguish a participant in a ruling from an observer,
+    // or a failed first broadcast from a retry of a completed payout.
+    const bool active = state.setup_done && !state.halted && s.outcome.empty();
+    const bool money = active && balance_current && state.balance > 0 && state.last_error != "unlocked_balance";
+    const bool dispute = money && self != EscrowRole::Arbiter && terms.mode == EscrowMode::TwoOfThree
+        && !dispute_known() && s.phase != EscrowPhase::Ruling;
+    if(dispute) {
+        s.actions.emplace_back("dispute");
+        if(s.stalled) s.text += " You can open a dispute.";
+    }
+    if(active && attempt_live()) s.actions.emplace_back("cancel");
+    if(money && a.step != Step::NeedSubmit) {
+        if(self == EscrowRole::Arbiter && dispute_known()) {
+            if(!ruling_blocked(EscrowRole::Buyer)) s.actions.emplace_back("rule_buyer");
+            if(state.balance >= terms.amount && !ruling_blocked(EscrowRole::Seller)) s.actions.emplace_back("rule_seller");
+        } else if(!attempt_live() || a.path != EscrowPath::Ruling) {
+            if(self == EscrowRole::Buyer && s.phase != EscrowPhase::Releasing && state.balance >= terms.amount && locked < min_surplus)
+                s.actions.emplace_back("release");
+            if(self == EscrowRole::Seller && s.phase != EscrowPhase::Refunding) s.actions.emplace_back("refund");
+        }
     }
     return s;
 }

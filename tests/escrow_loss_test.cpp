@@ -277,6 +277,7 @@ static void L09_deposit_vanishes() {
     w.poll();
     SAFE(w.status(S).phase == EscrowPhase::DepositMissing); // or the seller would ship
     SAFE(w.status(B).phase == EscrowPhase::DepositMissing); // or the buyer would be asked to pay again
+    SAFE(w.status(S).actions.empty() && w.status(B).actions.empty());
 }
 static void L10_update_changes_the_defaults() {
     const char * names[] = { "lower arbiter_fee_bps", "arbiter_fee_always", "higher max_network_fee" };
@@ -374,6 +375,7 @@ static void L18_relayed_payout_is_replaced() {
     w.chain.coins.clear(); w.chain.paid.clear(); w.chain.relayed.clear(); // reorg, another payout took the coins
     w.settle_down();
     SAFE(w.status(S).phase != EscrowPhase::Settled);
+    SAFE(w.status(S).actions.empty()); // rebroadcasting a completed attempt, nothing to cancel
 }
 static void L19_node_hiccup_loses_the_surplus() {
     World w(EscrowMode::TwoOfTwo);

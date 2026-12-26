@@ -589,6 +589,19 @@ static void test_someone_disappears() {
 }
 
 static void test_competing_attempts() {
+    { // A message can arrive after restart but before the first balance check.
+        World w(EscrowMode::TwoOfThree);
+        w.setup();
+        w.fund();
+        w.restart(w.at(B));
+        CHECK(w[B].status().actions.empty());
+        w.dispute(S);
+        w.pump();
+        CHECK(w[B].status().phase == EscrowPhase::Disputed);
+        CHECK(w[B].status().actions.empty());
+        w.poll();
+        CHECK(w[B].status().actions == std::vector<std::string>{"release"});
+    }
     { // both give in at the same moment: the refund wins, exactly one payout
         for(EscrowMode mode : modes) for(unsigned seed = 0; seed < 30; ++seed) {
             World w(mode, {}, seed);
@@ -629,6 +642,8 @@ static void test_competing_attempts() {
         w.deliver(held[0].first, held[0].second); // buyer and seller see the ruling, the buyer answers
         w.pump();
         CHECK(w[S].status().phase == EscrowPhase::Ruling);
+        CHECK(w[S].status().actions == std::vector<std::string>{"refund"}); // no attempt to cancel
+        CHECK(w[B].status().actions == std::vector<std::string>{"cancel"}); // a ruling blocks release
         for(int i = 0; i < 5; ++i) { w.refund(); w.pump(); }
         CHECK(w[B].status().phase == EscrowPhase::Ruling);
         CHECK(error_of([&] { w[B].approve_release(); }) == "ruling_in_progress");
@@ -649,6 +664,7 @@ static void test_competing_attempts() {
         w.rule(S); // the seller never heard of the dispute
         w.pump();
         CHECK(w[S].status().needs_confirmation && w.at(S).wallet->signatures == 0);
+        CHECK(w[S].status().actions == std::vector<std::string>{"cancel"}); // can also confirm, cannot refund
         w.act(w.at(S), [](EscrowSession& s) { return s.confirm_ruling(); });
         w.pump();
         check_money(w, End::RuleSeller);
@@ -666,6 +682,9 @@ static void test_competing_attempts() {
         CHECK(error_of([&] { w[A].rule_dispute(S); }) == "payout_already_sent");
         w.act(w.at(A), [](EscrowSession& s) { return s.cancel_attempt(); });
         CHECK(error_of([&] { w[A].rule_dispute(S); }) == "payout_already_sent");
+        CHECK(w[A].status().actions == std::vector<std::string>{"rule_buyer"});
+        w.now += EscrowPolicy{}.stall_after + 1;
+        CHECK((w[A].status().actions == std::vector<std::string>{"rule_buyer", "rule_seller"}));
         w.intercept = nullptr;
         w.rule(B);
         w.pump();
@@ -683,6 +702,9 @@ static void test_money_edge_cases() {
         w.dispute(B);
         w.pump();
         CHECK(error_of([&] { w[A].rule_dispute(S); }) == "not_funded");
+        CHECK(w[A].status().actions == std::vector<std::string>{"rule_buyer"});
+        CHECK(w[B].status().actions.empty());
+        CHECK(w[S].status().actions == std::vector<std::string>{"refund"});
         w.rule(B);
         w.pump();
         CHECK(w.chain.paid["buyer-refund"] == amount / 2 - w.chain.fee && w.chain.paid["arbiter-fees"] == 0);

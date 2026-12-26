@@ -86,10 +86,11 @@ Page {
         if (escrow.state) return escrow.state
         if (escrow.stage === "offered") return escrow.role === "buyer"
             ? qsTr("Offer sent, waiting for the seller. Do not pay yet.")
-            : qsTr("You have an escrow offer. Accept or decline it.")
+            : canAccept(escrow) ? qsTr("You have an escrow offer. Accept or decline it.")
+                : qsTr("This offer cannot be accepted with the current settings. You can still decline it.")
         if (escrow.stage === "waiting") return qsTr("Accepted, waiting for the other participants. Do not pay yet.")
         if (escrow.stage === "declined") return qsTr("The offer was declined. Do not pay.")
-        return escrow.stage
+        return escrow.stage === "active" ? qsTr("Starting escrow. Do not pay yet.") : qsTr("Escrow status unavailable.")
     }
 
     function refresh() {
@@ -101,10 +102,12 @@ Page {
         escrows = escrowEnabled ? User.getEscrows() : [] // the orders did not change, reading them blocks on the network
     }
 
-    // Buttons are enabled only where EscrowSession can act (see EscrowPhase). The address is no
-    // help here: it is hidden again as soon as nothing more may be paid
-    function allowed(escrow, phases) {
-        return phases.indexOf(escrow.phase) >= 0
+    function canAccept(escrow) {
+        return User.isEscrowEnabled() && !!escrow.actions && escrow.actions.indexOf("accept") >= 0
+    }
+    // Decisions depend on the live attempt and balance as well as the phase.
+    function allowed(escrow, action) {
+        return !!escrow.phase && !!escrow.actions && escrow.actions.indexOf(action) >= 0
     }
     // Paying is offered only after the wallet was backed up
     function addressShown(escrow) {
@@ -245,7 +248,8 @@ Page {
                 Button {
                     property bool busy: ordersPage.escrowTick >= 0 && ordersPage.escrowEnabled && User.isEscrowPending(modelData.id)
                     enabled: !busy
-                    visible: ordersPage.escrowEnabled && User.isEscrowEnabled() && modelData.role === "buyer" && modelData.payment_option !== "Finalize"
+                    visible: ordersPage.escrowEnabled && User.isEscrowEnabled() && modelData.role === "buyer" && modelData.signed
+                        && (modelData.payment_option === "Escrow" || modelData.payment_option === "Multisig")
                         && !ordersPage.escrows.some(function(e) { return e.order_id === modelData.id })
                     text: busy ? qsTr("Processing...") : qsTr("Open escrow (experimental)")
                     onClicked: {
@@ -346,7 +350,7 @@ Page {
                         onClicked: ordersPage.run(User.escrowBackup(modelData.order_id))
                     }
                     Button {
-                        visible: modelData.stage === "offered" && modelData.role !== "buyer"
+                        visible: modelData.stage === "offered" && modelData.role !== "buyer" && ordersPage.canAccept(modelData)
                         text: qsTr("Accept")
                         onClicked: {
                             const id = modelData.order_id
@@ -368,7 +372,7 @@ Page {
                     Button {
                         visible: modelData.stage === "active" && modelData.role === "buyer" && !modelData.alarm
                         text: qsTr("Approve release")
-                        enabled: ordersPage.allowed(modelData, ["funded", "refunding", "disputed", "ruling", "signed_away"])
+                        enabled: ordersPage.allowed(modelData, "release")
                         onClicked: {
                             const id = modelData.order_id
                             ordersPage.confirm(qsTr("Release the money to the seller? Only do this after the order has arrived. The network fee is taken from the payout. It cannot be undone.") + ordersPage.describe(modelData),
@@ -378,7 +382,7 @@ Page {
                     Button {
                         visible: modelData.stage === "active" && modelData.role === "seller" && !modelData.alarm
                         text: qsTr("Request refund")
-                        enabled: ordersPage.allowed(modelData, ["partly_funded", "deposit_missing", "funded", "releasing", "disputed", "ruling", "signed_away"])
+                        enabled: ordersPage.allowed(modelData, "refund")
                         onClicked: {
                             const id = modelData.order_id
                             ordersPage.confirm(qsTr("Send the money back to the buyer? The network fee is taken from the refund. It cannot be undone. Do not ship afterwards.") + ordersPage.describe(modelData),
@@ -388,7 +392,7 @@ Page {
                     Button {
                         visible: modelData.stage === "active" && modelData.mode === "2-of-3" && modelData.role !== "arbiter" && !modelData.alarm
                         text: qsTr("Open dispute")
-                        enabled: ordersPage.allowed(modelData, ["partly_funded", "deposit_missing", "funded", "releasing", "refunding", "signed_away", "broadcasting"])
+                        enabled: ordersPage.allowed(modelData, "dispute")
                         onClicked: {
                             const id = modelData.order_id
                             ordersPage.confirm(qsTr("Open a dispute? The arbiter decides who gets the money. A dispute cannot be withdrawn.") + ordersPage.describe(modelData),
@@ -398,7 +402,7 @@ Page {
                     Button {
                         visible: modelData.stage === "active" && modelData.role === "arbiter" && !modelData.alarm
                         text: qsTr("Rule for buyer")
-                        enabled: ordersPage.allowed(modelData, ["disputed", "ruling"])
+                        enabled: ordersPage.allowed(modelData, "rule_buyer")
                         onClicked: {
                             const id = modelData.order_id
                             ordersPage.confirm(qsTr("Rule for the BUYER, so the money goes back to the buyer? It cannot be undone.") + ordersPage.describe(modelData),
@@ -408,7 +412,7 @@ Page {
                     Button {
                         visible: modelData.stage === "active" && modelData.role === "arbiter" && !modelData.alarm
                         text: qsTr("Rule for seller")
-                        enabled: ordersPage.allowed(modelData, ["disputed", "ruling"])
+                        enabled: ordersPage.allowed(modelData, "rule_seller")
                         onClicked: {
                             const id = modelData.order_id
                             ordersPage.confirm(qsTr("Rule for the SELLER, so the money is paid to the seller? It cannot be undone.") + ordersPage.describe(modelData),
@@ -426,7 +430,7 @@ Page {
                     }
                     Button {
                         visible: modelData.stage === "active" && !modelData.alarm
-                        enabled: ordersPage.allowed(modelData, ["releasing", "refunding", "ruling", "broadcasting"])
+                        enabled: ordersPage.allowed(modelData, "cancel")
                         text: qsTr("Cancel pending payout")
                         onClicked: {
                             const id = modelData.order_id

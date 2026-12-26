@@ -60,6 +60,7 @@ public:
         for(const auto& alert : s.alerts) add(alert.code + " (" + alert.from + ")");
         if(!s.last_error.empty()) add("retrying: " + s.last_error);
         out.needs_confirmation = s.needs_confirmation;
+        out.actions = s.actions;
         out.phase = phase_name(s.phase);
         out.finished = s.finished; // not at Settled: a payout can still vanish before 10 confirmations
         return out;

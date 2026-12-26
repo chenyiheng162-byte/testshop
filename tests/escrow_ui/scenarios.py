@@ -113,9 +113,19 @@ PHASES = {
     "20": "refunding", "21": "funded", "24": "signed_away", "25": "signed_away", "26": "releasing",
     "27": "deposit_missing", "28": "broadcasting", "29": "funded", "30": "settled",
 }
+# Decisions supplied by the controller. A phase can have different sets of actions.
+ACTIONS = {
+    "03": ["accept"], "07": ["dispute"], "08": ["dispute", "release"], "09": ["dispute", "refund"],
+    "10": ["dispute", "cancel", "refund"], "11": ["dispute", "cancel", "release"], "12": ["release"],
+    "13": ["rule_buyer", "rule_seller"], "14": ["cancel"], "15": ["dispute", "cancel"],
+    "18": ["release"], "20": ["cancel"], "21": ["dispute", "refund"], "24": ["dispute", "release"],
+    "25": ["dispute", "refund"], "26": ["dispute", "cancel", "refund"], "27": ["dispute"],
+    "28": ["dispute", "cancel"], "29": ["dispute", "release"],
+}
 for _name, _scenario in SCENARIOS.items():
     for _record in _scenario["escrows"]:
         _record["phase"] = PHASES.get(_name[:2], "")
+        _record["actions"] = ACTIONS.get(_name[:2], [])
 
 # Before the first status of a session there is no phase
 SCENARIOS["23_no_phase_yet"] = one(escrow(phase=""))
@@ -129,7 +139,7 @@ ENABLED = {
     "10": ["Request refund", "Open dispute", "Cancel pending payout"],
     "11": ["Approve release", "Open dispute", "Cancel pending payout"],
     "12": ["Approve release"], "13": ["Rule for buyer", "Rule for seller"],
-    "14": ["Request refund", "Cancel pending payout", "Confirm"], "15": ["Open dispute", "Cancel pending payout"], "16": [], "17": [],
+    "14": ["Cancel pending payout", "Confirm"], "15": ["Open dispute", "Cancel pending payout"], "16": [], "17": [],
     "19": [], "20": ["Cancel pending payout"], "23": [],
     "24": ["Approve release", "Open dispute"], "25": ["Request refund", "Open dispute"],
     "26": ["Request refund", "Open dispute", "Cancel pending payout", "Confirm"],

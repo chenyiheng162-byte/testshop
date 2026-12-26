@@ -1,0 +1,70 @@
+name: wallet-history
+# fork only: builds the daemon and the GUI with this change on main, and runs the tests
+on:
+  push:
+    branches: [nf/wallet-history]
+permissions:
+  contents: read
+env:
+  BASE: 5ea9b01b34319ccf08356b6710b59c91bff4dd96
+  PKGS: libcurl4-openssl-dev tor pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev python3 ccache bison flex libnorm-dev
+  QT: qtbase5-dev qtdeclarative5-dev qttools5-dev-tools libsqlite3-dev qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtgraphicaleffects xvfb
+jobs:
+  test: # quick: real Qt 5, moc and the real wallet_manager.cpp; the wallet is fake
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ci }
+      - uses: actions/checkout@v4
+        with: { repository: layters/testshop, ref: "${{ env.BASE }}", path: ns }
+      - run: sudo apt-get update -q && sudo apt-get install -yq qtbase5-dev qtbase5-dev-tools >/dev/null
+      - run: cd ns && git apply --verbose ../ci/stack.patch
+      - name: wallet manager, real Qt
+        run: python3 ci/test/build.py ns w/q --qt && w/q/test
+      - name: wallet manager, TSan
+        run: python3 ci/test/build.py ns w/t --sanitize=thread && sudo sysctl -w vm.mmap_rnd_bits=28 && w/t/test
+      - name: wallet manager, ASan
+        run: python3 ci/test/build.py ns w/a --sanitize=address && w/a/test
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ci }
+      - run: sudo apt-get update -q && sudo apt-get install -yq $PKGS $QT >/dev/null
+      - uses: actions/checkout@v4
+        with: { repository: layters/testshop, ref: "${{ env.BASE }}", path: ns }
+      - name: submodules
+        working-directory: ns
+        run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - id: monero-cache # read only; path must be the one the cache was saved with
+        uses: actions/cache/restore@v4
+        with:
+          path: ns/external/monero-cpp/external/monero-project/build
+          key: bgl-monero-v1
+      - name: expat and unbound
+        run: |
+          mkdir dl; cd dl
+          curl -fsSLO https://github.com/libexpat/libexpat/releases/download/R_2_4_8/expat-2.4.8.tar.bz2 && tar xf expat-2.4.8.tar.bz2
+          curl -fsSLO https://www.nlnetlabs.nl/downloads/unbound/unbound-1.22.0.tar.gz && tar xf unbound-1.22.0.tar.gz
+          (cd expat-2.4.8 && ./configure --enable-static --disable-shared >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          (cd unbound-1.22.0 && ./configure --with-libexpat=/usr --with-ssl=/usr --enable-static-exe >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          sudo ldconfig
+      - name: monero and external libraries
+        run: |
+          if [ "${{ steps.monero-cache.outputs.cache-hit }}" != true ]; then
+            cd ns/external/monero-cpp/external/monero-project
+            make release-static -j4 > /tmp/monero.log 2>&1 || { grep -n 'error\|Error' /tmp/monero.log | head -40; tail -40 /tmp/monero.log; exit 1; }
+          fi
+          cd $GITHUB_WORKSPACE/ns/external; (cmake . && (make -j4 || make)) > /tmp/external.log 2>&1 || { tail -30 /tmp/external.log; exit 1; }
+      - name: neroshopd and neroshop
+        run: |
+          cd ns; git apply --verbose ../ci/stack.patch; mkdir -p build; cd build
+          cmake .. -DNEROSHOP_BUILD_GUI=ON -DNEROSHOP_BUILD_TESTS=OFF > cmake.log 2>&1 || { tail -30 cmake.log; exit 1; }
+          make -j4 neroshopd neroshop > make.log 2>&1 || { grep -n 'error' make.log | head -40; tail -30 make.log; exit 1; }
+          ls -la $(find . -type f -perm -u+x \( -name neroshop -o -name neroshopd \))
+      - name: the GUI starts and loads its QML
+        run: |
+          cd ns/build; (timeout 25 xvfb-run -a "$(find . -name neroshop -type f -perm -u+x | head -1)" > gui.log 2>&1 || true); tail -60 gui.log
+          ! grep -E "is not a type|not installed|Cannot assign|Binding loop|refreshTransfers|Segmentation" gui.log

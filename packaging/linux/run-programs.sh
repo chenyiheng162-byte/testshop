@@ -63,6 +63,10 @@ if [[ $mode == xvfb ]]; then
     xdotool windowmove "$window" 0 0
     sleep 2
     import -window root /out/first-page.png
+    # "New user?" on the first page
+    xdotool mousemove 511 536 click 1
+    sleep 5
+    import -window root /out/register-page.png
 fi
 kill "$client"
 pkill -x neroshopd || true

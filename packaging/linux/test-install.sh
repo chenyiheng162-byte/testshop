@@ -41,6 +41,10 @@ docker rm "$tag" >/dev/null
 docker run --rm --network none -v "$here:/test:ro" -v "$out:/out" -u tester -e HOME=/home/tester -e USER=tester \
     "$tag:tools" bash /test/run-programs.sh xvfb || failed=1
 
+echo '== diagnostic: offscreen again, with a debugger at hand'
+docker run --rm --network none -v "$here:/test:ro" -v "$out:/out" -u tester -e HOME=/home/tester -e USER=tester \
+    "$tag:tools" bash /test/run-programs.sh offscreen || failed=1
+
 echo '== remove'
 docker run --rm -e DEBIAN_FRONTEND=noninteractive "$tag:installed" bash -euc '
     apt-get purge -y -qq neroshop >/dev/null

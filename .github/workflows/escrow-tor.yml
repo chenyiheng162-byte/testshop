@@ -1,0 +1,77 @@
+name: escrow-tor
+# Fork only. Whole escrow orders over the real Tor network, see tests/escrow_tor/lab.py. Throw-away wallets on a private chain.
+on:
+  push:
+    branches: [nf/escrow-tor]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: escrow-tor
+  cancel-in-progress: true
+env:
+  LIB_RUN: 51980752948 # escrow-real-flow: libmonero-cpp built from the pinned commit, and the official monerod
+  PKGS: tor build-essential cmake pkg-config ccache python3 libssl-dev libsqlite3-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libnorm-dev libhidapi-dev libusb-1.0-0-dev libudev-dev libprotobuf-dev protobuf-compiler nettle-dev libevent-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+    steps:
+      - uses: actions/checkout@v4
+      - name: packages
+        run: sudo apt-get update -q && sudo apt-get install -yq $PKGS > /dev/null
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: escrow-tor-ccache-${{ github.run_id }}
+          restore-keys: escrow-tor-ccache-
+      - id: lib
+        uses: actions/cache@v4
+        with: { path: prebuilt, key: "escrow-tor-prebuilt-51980752948" }
+      - if: steps.lib.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v4
+        with: { name: real-flow-bin, path: prebuilt, run-id: "${{ env.LIB_RUN }}", github-token: "${{ github.token }}" }
+      - name: monero-cpp headers
+        run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - name: build
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          tar xf prebuilt/bin.tar; mkdir -p external/monero-cpp/build build/pb; cp bin/libmonero-cpp.so external/monero-cpp/build/
+          protoc -Iproto --cpp_out=build/pb proto/message.proto
+          # A regtest chain has mainnet addresses, the daemon only accepts stagenet ones
+          sed -i 's/monero_network_type::STAGENET/monero_network_type::MAINNET/' src/core/protocol/p2p/node.cpp
+          git diff --stat; test "$(git diff --numstat | cut -f1)" = 2
+          cmake -S tests/escrow_tor -B build/escrow_tor
+          cmake --build build/escrow_tor -j4 -- -k 2>&1 | tee build.log | grep -vE '^\[|Scanning|Consolidate' | head -120; test "${PIPESTATUS[0]}" = 0
+          mkdir lab && cp bin/libmonero-cpp.so bin/monerod build/escrow_tor/neroshopd build/escrow_tor/escrow_tor_party lab/
+          LD_LIBRARY_PATH=lab ldd lab/neroshopd lab/escrow_tor_party | tee ldd.txt; ! grep 'not found' ldd.txt
+          LD_LIBRARY_PATH=lab lab/neroshopd --version
+          tar cf lab.tar lab
+      - uses: actions/upload-artifact@v4
+        with: { name: tor-lab-bin, path: lab.tar, retention-days: 3 }
+  order:
+    name: "${{ matrix.s }} r${{ matrix.r }}"
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        r: [1, 2, 3]
+        s: [release_2of3, dispute_2of3, refund_2of2, freeze_seller, restart_seller, cut_buyer, node_down]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: tor-lab-bin }
+      - run: sudo apt-get update -q && sudo apt-get install -yq $PKGS > /dev/null; sudo systemctl stop tor || true
+      - name: ${{ matrix.s }}
+        run: |
+          tar xf lab.tar; sudo mkdir -p /opt; sudo cp -a lab /opt/lab
+          sudo timeout -k 30 3000 python3 tests/escrow_tor/lab.py ${{ matrix.s }} /opt/lab /tmp/out 2>&1 | tee lab.out; exit ${PIPESTATUS[0]}
+      - if: always()
+        run: grep -h '^RESULT' lab.out >> "$GITHUB_STEP_SUMMARY" || true; sudo cp lab.out /tmp/out/; sudo chmod -R a+rX /tmp/out
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "tor-${{ matrix.s }}-r${{ matrix.r }}", path: /tmp/out }

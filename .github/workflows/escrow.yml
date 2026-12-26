@@ -36,6 +36,7 @@ jobs:
       CXX: ${{ matrix.cxx }}
     steps:
       - uses: actions/checkout@v4
+      # -O1: thousands of simulated orders take minutes without it. Not Release, that would switch assert() off.
       - run: sudo apt-get update -q && sudo apt-get install -yq cmake clang libssl-dev libsqlite3-dev
       - run: cmake -S tests/escrow -B /dev/shm/build-escrow -D CMAKE_CXX_FLAGS="${{ matrix.flags }}" && cmake --build /dev/shm/build-escrow -j4 && ctest --test-dir /dev/shm/build-escrow -j4 --timeout 1800 --output-on-failure
       - run: cmake -S tests/order_seal -B build-order -D CMAKE_CXX_FLAGS="${{ matrix.flags }}" && cmake --build build-order -j4 && ctest --test-dir build-order --output-on-failure

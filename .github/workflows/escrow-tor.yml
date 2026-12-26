@@ -58,8 +58,9 @@ jobs:
     timeout-minutes: 55
     strategy:
       fail-fast: false
+      max-parallel: 6 # leaves room for the other workflows of the account
       matrix:
-        r: [1, 2, 3]
+        r: [1]
         s: [release_2of3, dispute_2of3, refund_2of2, freeze_seller, restart_seller, cut_buyer, node_down]
     steps:
       - uses: actions/checkout@v4

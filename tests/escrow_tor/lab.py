@@ -54,7 +54,7 @@ class Program:
             if not line: continue
             if not line.startswith('@@'): s.log.write((line[:600] + '\n').encode()); continue
             e = json.loads(line[2:])
-            shown = {k: v for k, v in e.items() if k not in ('id', 'payout', 't')}
+            shown = {k: v for k, v in e.items() if k not in ('id', 'payout', 't', 'ref')}
             s.log.write((datetime.datetime.fromtimestamp(e['t'], datetime.timezone.utc).strftime('%H:%M:%S.%f')[:10] + ' @@' + json.dumps(shown) + '\n').encode())
             with s.cv:
                 if e['ev'] == 'reply': s.replies.append(e)
@@ -153,7 +153,7 @@ class Node:
         """clicks again every 10 s if it was refused, like somebody who really wants it"""
         if time.time() < s.busy or s.snap.get('pending'): return
         s.busy = time.time() + 10
-        if s.app.ask('click', button=button, order=ORDER, **q).get('ok'):
+        if s.app.ask('click', button=button, order=s.snap.get('ref') or ORDER, **q).get('ok'):
             T.setdefault('click_' + button, time.time()); say(f'{s.name:8} clicks', button)
 
 class Monerod:
@@ -178,7 +178,7 @@ def play(node, bank, who):
     terms = dict(seller=who['seller']['id'], amount=AMOUNT, arbiter=who['arbiter']['id'], fee_address=who['arbiter']['payout'], two_of_three=THREE)
     T['order'] = time.time(); r = b.app.ask('order', order=ORDER, seller=terms['seller'], amount=AMOUNT, two_of_three=THREE)
     need(not r.get('error') and r.get('amount') == AMOUNT, f'order: {r}'); say('order record published:', r)
-    R['order_put_ok'] = r['ok']
+    R['order_put'] = [r['ok'], r['tries']]
     paid = trouble = False; limit = time.time() + 1500
     thread = None
     while time.time() < limit:
@@ -305,6 +305,6 @@ if __name__ == '__main__':
         except Exception: traceback.print_exc()
         R['times'] = {k: round(v - T['order'], 1) for k, v in T.items() if 'order' in T and k != 'records'}
         for p in PEOPLE:
-            if p in Node.all: (OUT / f'{p}-events.jsonl').write_text('\n'.join(json.dumps(e) for e in Node.all[p].log_events))
+            if p in Node.all: (OUT / f'{p}-events.jsonl').write_text('\n'.join(json.dumps({k: v for k, v in e.items() if k != 'ref'}) for e in Node.all[p].log_events))
         (OUT / 'result.json').write_text(json.dumps(R, indent=1)); print('RESULT', json.dumps(R), flush=True)
         os._exit(0 if R.get('result') == 'PASS' else 1)   # the machine is thrown away, nothing has to be closed

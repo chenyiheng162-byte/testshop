@@ -16,6 +16,7 @@
 #include "core/market/escrow_session_adapter.hpp"
 #include "core/protocol/transport/client.hpp"
 #include "core/tools/timestamp.hpp"
+#include "core/wallet/monero/signature.hpp"
 #include "neroshop_config.hpp"
 
 #include <daemon/monero_daemon_rpc.h>
@@ -119,7 +120,7 @@ int bank(const Chain& chain) {
 class WalletIdentity : public EscrowIdentity {
 public:
     monero::monero_wallet_full& wallet;
-    std::string public_pem, private_pem, payout;
+    std::string public_pem, private_pem;
     WalletIdentity(monero::monero_wallet_full& wallet, const fs::path& dir) : wallet(wallet) {
         if(!fs::exists(dir / "private.pem")) {
             EVP_PKEY * key = neroshop::crypto::rsa_generate_keys_get();
@@ -129,16 +130,15 @@ public:
         }
         public_pem = read_file(dir / "public.pem");
         private_pem = read_file(dir / "private.pem");
-        payout = wallet.create_subaddress(0, "neroshop escrow").m_address.get();
     }
     std::string id() const override { return wallet.get_primary_address(); }
     std::string sign(const std::string& text) override { return wallet.sign_message(text, monero::monero_message_signature_type::SIGN_WITH_SPEND_KEY, 0, 0); }
     bool verify(const std::string& text, const std::string& address, const std::string& signature) override {
-        try { return wallet.verify_message(text, address, signature).m_is_good; } catch(const std::exception&) { return false; }
+        try { return is_spend_key_signature(wallet.verify_message(text, address, signature)); } catch(const std::exception&) { return false; }
     }
     std::string public_key() const override { return public_pem; }
     std::string private_key() const override { return private_pem; }
-    std::string payout_address() override { return payout; }
+    std::string payout_address() override { return wallet.create_subaddress(0, "neroshop escrow").m_address.get(); }
 };
 
 // The real transport, plus a line per request
@@ -177,7 +177,7 @@ int party(const Chain& chain, const fs::path& dir) {
         if(!connected) std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
     if(!connected) throw std::runtime_error("no connection to neroshopd");
-    emit({ {"ev", "ready"}, {"id", identity->id()}, {"payout", identity->payout} });
+    emit({ {"ev", "ready"}, {"id", identity->id()}, {"payout", identity->payout_address()} });
 
     CountedTransport records; // for everything that is not escrow: the user record and the order
     const auto verifier = [identity](const std::string& message, const std::string& address, const std::string& signature) {
@@ -191,10 +191,10 @@ int party(const Chain& chain, const fs::path& dir) {
         if(!worker) return;
         const EscrowSnapshot s = worker->snapshot();
         for(const auto& r : s.records) {
-            const auto error = s.errors.find(r.terms.order_id);
-            emit({ {"ev", "snap"}, {"stage", r.stage}, {"phase", r.status.phase}, {"state", r.status.state}, {"notice", r.status.notice},
+            const auto error = s.errors.find(r.ref);
+            emit({ {"ev", "snap"}, {"ref", r.ref}, {"stage", r.stage}, {"phase", r.status.phase}, {"state", r.status.state}, {"notice", r.status.notice},
                 {"alarm", r.status.alarm}, {"error", r.error}, {"click_error", error != s.errors.end() ? error->second : ""},
-                {"pending", s.pending.count(r.terms.order_id) > 0}, {"confirm", r.status.needs_confirmation}, {"finished", r.finished},
+                {"pending", s.pending.count(r.ref) > 0}, {"confirm", r.status.needs_confirmation}, {"finished", r.finished},
                 {"address", r.status.address.empty() ? "" : escrow_hash(r.status.address).substr(0, 12)} });
         }
     };
@@ -212,7 +212,7 @@ int party(const Chain& chain, const fs::path& dir) {
             auto state = std::make_shared<State>();
             state->identity = identity;
             state->transport.set_order_verifier(verifier);
-            if(sqlite3_open(file.c_str(), &state->database) != SQLITE_OK) throw std::runtime_error("cannot open the escrow database");
+            state->database = open_escrow_database(file);
             state->controller = std::make_unique<EscrowController>(state->database, *state->identity, state->transport, sessions, true, arbiter);
             return std::shared_ptr<EscrowController>(state, state->controller.get());
         };
@@ -246,7 +246,11 @@ int party(const Chain& chain, const fs::path& dir) {
                     {"items", json::array({ { {"listing_key", std::string(64, 'a')}, {"quantity", 1}, {"seller_id", seller} } })} };
                 const std::string error = order_seal::seal(order, records.lookup_public_key(seller), [&](const std::string& text) { return identity->sign(text); });
                 if(!error.empty()) throw std::runtime_error(error);
-                reply["ok"] = records.publish(order.dump());
+                int tries = 0; // like send_order() in order.cpp
+                bool sent = false;
+                while(!sent && tries < 3) { sent = records.publish(order.dump()); ++tries; }
+                reply["ok"] = sent;
+                reply["tries"] = tries;
                 reply["bytes"] = order.dump().size();
                 reply["amount"] = order.at("total_piconero");
             } else if(what == "click") {

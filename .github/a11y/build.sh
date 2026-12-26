@@ -4,6 +4,7 @@ set -u
 G=$GITHUB_WORKSPACE; O=/tmp/a11y-out; B=/tmp/bins; mkdir -p $O $B $G/build
 export PATH=/usr/lib/ccache:$PATH
 H=$(git -C $G rev-parse HEAD)
+cp "$(find $G/external/monero-cpp/external/monero-project/build -name monerod -type f -perm -u+x | head -1)" $B/monerod || exit 1
 for spec in base:5ea9b01b34319ccf08356b6710b59c91bff4dd96 new:$H daemon:d556e5697596491619e28a41d218344cfba4b025; do
     k=${spec%%:*}; sha=${spec#*:}
     git -C $G checkout -qf $sha || exit 1

@@ -166,6 +166,9 @@ try:
     time.sleep(2)
     for i in (1, 2):
         cmd('User.listProduct("Own item %d", "My own listing", 1.0, [], "", 0, [], [], [], 5, 0.5, "XMR", "New", "Worldwide", 5, [0], [0], [0], [], [], [])' % i, 120)
+    cmd('Wallet.nodeConnect("127.0.0.1", "18081"); 1', 60)
+    time.sleep(10)
+    print('node connected', cmd('Wallet.isConnectedToDaemon()'), flush=True)
     cmd('User.addToCart(made.sold[0], 1)', 120)
     cmd('User.rateSeller(made.seller.id, 1, "quick to ship"); User.rateItem(made.sold[0], 4, "as described"); 1', 120)
     time.sleep(3)

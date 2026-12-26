@@ -16,7 +16,7 @@ env:
     qtbase5-dev qtbase5-dev-tools qtdeclarative5-dev qttools5-dev-tools libsqlite3-dev xvfb tor
     qml-module-qtqml qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2
     qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtgraphicaleffects
-    orca at-spi2-core python3-pyatspi speech-dispatcher dbus-x11 openbox xdotool imagemagick iproute2
+    orca at-spi2-core python3-pyatspi speech-dispatcher dbus-x11 gdb openbox xdotool imagemagick iproute2
 jobs:
   app:
     runs-on: ubuntu-22.04
@@ -68,9 +68,19 @@ jobs:
         with: { path: /tmp/bins, key: "${{ steps.key.outputs.bins }}" }
       - name: drive both builds
         run: |
-          mkdir -p /tmp/a11y-out
+          mkdir -p /tmp/a11y-out; chmod 777 /tmp/a11y-out
+          sudo sysctl -w kernel.core_pattern=/tmp/a11y-out/core.%e.%p
           for k in base new; do
             sudo timeout -k 10 2400 unshare --net --pid --fork --mount-proc bash -c "ip link set lo up; exec sudo -u $USER HOME=$HOME bash /tmp/a11y/one.sh /tmp/bins /tmp/a11y-out $k"
+          done
+      - name: backtraces of anything that crashed
+        if: always()
+        run: |
+          cd /tmp/a11y-out; sudo chmod -R a+rwX . ; ls
+          for c in core.*; do [ -f "$c" ] || continue
+            e=$(file "$c" | sed -n "s/.*execfn: '\([^']*\)'.*/\1/p"); case $e in ./neroshop) e=/tmp/bins/$([ -f /tmp/bins/base/neroshop ] && echo base)/neroshop ;; esac
+            echo "== $c $e"; gdb -batch -ex bt "$e" "$c" 2>&1 | grep '^#' | head -25 | tee $c.bt.txt
+            rm -f "$c"
           done
       - if: always()
         run: sudo chmod -R a+rX /tmp/a11y-out || true

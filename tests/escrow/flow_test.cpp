@@ -51,18 +51,25 @@ public:
     }
 };
 
+// Real key exchange messages and nonces fill several DHT values, so these have to as well
+static std::string padded(std::string text) { return text.empty() ? text : text + std::string(3000, '.'); }
+static std::vector<std::string> trimmed(std::vector<std::string> texts) {
+    for(auto& text : texts) text.erase(text.find_last_not_of('.') + 1);
+    return texts;
+}
+
 // The controller owns a handle, the wallet itself stays "on the disk"
 struct Handle : MultisigWallet {
     Wallet& w; int& open;
     Handle(Wallet& w, int& open) : w(w), open(open) { ++open; }
     ~Handle() override { --open; }
-    std::string prepare() override { return w.prepare(); }
-    std::string make(const std::vector<std::string>& p, int t) override { return w.make(p, t); }
-    std::string exchange(const std::vector<std::string>& p) override { return w.exchange(p); }
+    std::string prepare() override { return padded(w.prepare()); }
+    std::string make(const std::vector<std::string>& p, int t) override { return padded(w.make(trimmed(p), t)); }
+    std::string exchange(const std::vector<std::string>& p) override { return padded(w.exchange(trimmed(p))); }
     bool ready() const override { return w.ready(); }
     std::string address() const override { return w.address(); }
-    std::string export_info() override { return w.export_info(); }
-    void import_info(const std::vector<std::string>& p) override { w.import_info(p); }
+    std::string export_info() override { return padded(w.export_info()); }
+    void import_info(const std::vector<std::string>& p) override { w.import_info(trimmed(p)); }
     uint64_t unlocked_balance() override { return w.unlocked_balance(); }
     uint64_t locked_balance() override { return w.locked_balance(); }
     std::string create_payout(const std::vector<Payout>& p, bool s) override { return w.create_payout(p, s); }
@@ -182,6 +189,19 @@ static bool play_once(const Case& test, int party, int cut_at, std::vector<int> 
     if(events) for(size_t i = 0; i < before.size(); ++i) events->push_back(world.parties[i]->power.events - before[i]);
     if(party < 0) std::cout << "  " << test.name << ": " << order.rounds << " rounds, " << world.dht.values.size() << " DHT values\n";
     return party < 0 || world.parties[party]->restarts == 1;
+}
+
+// The power fails, and again just after the restart, while what the first cut swallowed is being queued.
+// A message of which only some parts were queued would count as known and never be completed.
+static void cut_twice(const Case& test, int party, int cut, int again) {
+    World world;
+    Power& power = world.parties[party]->power;
+    power.cut_at = power.events + cut;
+    power.again = again;
+    Order order = world.order("order-1", test.mode, test.goal);
+    const std::string problem = world.play(order);
+    check(problem.empty(), problem);
+    if(problem.empty()) world.check_money(test.goal, test.mode);
 }
 
 static int number(Party& party, const char * sql) {
@@ -395,6 +415,13 @@ int main(int argc, char ** argv) {
         }
     }
     std::cout << "  " << cuts << " power cuts\n";
+
+    std::cout << "a second power cut right after the restart\n";
+    for(int party = 0; party < 2; ++party) for(int cut = 1; cut <= 60; cut += quick ? 3 : 1) for(int again = 3; again <= 12; ++again) {
+        if(!mine()) continue;
+        context = std::string(cases[0].name) + ", party " + std::to_string(party) + ", events " + std::to_string(cut) + " and " + std::to_string(again) + " later";
+        cut_twice(cases[0], party, cut, again);
+    }
 
     // One cut is repaired by the message that is read again. The next one can come before the answer is
     // stored, so everybody loses power over and over, mostly after a few steps.

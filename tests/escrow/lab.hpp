@@ -30,12 +30,13 @@ inline int64_t now = 1790000000; // seconds, shared by all parties
 // gets through any more: the power is off until restore().
 struct Power {
     int events = 0, cut_at = 0;
+    int again = 0; // the next cut comes this many events after the power is back
     bool off = false;
     bool on() {
         if(++events == cut_at) off = true;
         return !off;
     }
-    void restore() { off = false; cut_at = 0; }
+    void restore() { off = false; cut_at = again ? events + again : 0; again = 0; }
 };
 
 struct Dht {

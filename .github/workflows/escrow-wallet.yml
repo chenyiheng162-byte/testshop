@@ -3,6 +3,7 @@ name: escrow-wallet
 on:
   push:
     branches: [nf/escrow-wallet, nf/e1-escrow-regtest]
+    paths: ['src/core/wallet/**', 'src/core/market/escrow_types.hpp', 'tests/escrow_wallet/*.?pp', 'tests/escrow_wallet/run.sh']
   workflow_dispatch:
 permissions:
   contents: read

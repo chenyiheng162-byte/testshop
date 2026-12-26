@@ -46,6 +46,7 @@ struct Dht {
     int lost = 0, doubled = 0, drop_percent = 0; // of all messages
     int timeout = 0; // seconds it takes to find out that a value is not there
 
+    void wait(int seconds) { now += seconds; }
     bool chance(int percent) { return percent > 0 && static_cast<int>(random() % 100) < percent; }
     void store(const std::string& value) {
         const std::string key = escrow_hash(value);
@@ -80,7 +81,7 @@ public:
     }
     std::string get(const std::string& key) override {
         if(dht.chance(dht.drop_percent)) return "";
-        if(!dht.values.count(key)) now += dht.timeout;
+        if(!dht.values.count(key)) dht.wait(dht.timeout);
         return dht.values[key];
     }
     std::string key_for(const std::string& value) override { return escrow_hash(value); }

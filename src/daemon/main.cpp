@@ -128,6 +128,13 @@ void ipc_server(Node& node) {
     Server server("127.0.0.1", NEROSHOP_IPC_DEFAULT_PORT);
     server.listen();
     
+    // SIGINT does not interrupt a blocking accept() or recv(), so let both time out
+    // and check whether the node is still running (accepted sockets inherit this on Linux)
+    struct timeval timeout = { 1, 0 }; // 1 second
+    if(setsockopt(server.get_socket(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0) {
+        perror("setsockopt");
+    }
+    
     while (node.is_running()) {
         if(server.accept()) { // ONLY accepts a single client
             while (node.is_running()) { // Keep accepting messages from the client until running is false

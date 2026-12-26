@@ -1,0 +1,5 @@
+#!/bin/sh
+# DaemonManager starts ./neroshopd. Use the packaged directory even when
+# launched from a file manager or an unrelated working directory.
+cd /usr/lib/neroshop || exit 1
+exec ./neroshop "$@"

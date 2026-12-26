@@ -1,0 +1,38 @@
+name: Ubuntu 22.04 package
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deb:
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    timeout-minutes: 300
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      NEROSHOP_DEB_VERSION: 0.1.0~alpha+ci${{ github.run_number }}.${{ github.run_attempt }}
+    steps:
+      - name: Install Git before checkout
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare build dependencies
+        run: |
+          xargs -a packaging/linux/build-deps.txt apt-get install -y --no-install-recommends
+          git -c safe.directory="$GITHUB_WORKSPACE" submodule update --init --recursive -- external/monero-cpp
+      - name: Build the client, daemon and Debian package
+        run: packaging/linux/build-deb.sh
+      - name: Inspect contents and simulate installation
+        run: packaging/linux/verify-deb.sh dist/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neroshop-ubuntu-22.04-amd64
+          path: dist/*.deb
+          if-no-files-found: error

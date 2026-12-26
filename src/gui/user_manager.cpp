@@ -290,7 +290,10 @@ QVariantList neroshop::UserManager::getOrders() const {
             object.insert("role", role);
             object.insert("status", QString::fromStdString(order.at("status").get<std::string>()));
             object.insert("created_at", QString::fromStdString(order.at("created_at").get<std::string>()));
-            object.insert("total", order.at("total").get<double>()); // XMR
+            const QString total = signature == order_seal::Status::Signed
+                ? QString::fromStdString(order_seal::format_piconero(order.at("total_piconero").get<uint64_t>()))
+                : QString::number(order.at("total").get<double>(), 'f', 12); // unsigned legacy order
+            object.insert("total", total);
             object.insert("signed", signature == order_seal::Status::Signed);
             if(role == "seller") {
                 const auto notes = order_seal::open_notes(order, _user->get_private_key());
@@ -301,7 +304,7 @@ QVariantList neroshop::UserManager::getOrders() const {
             if(payment_option == "Finalize" && signature == order_seal::Status::Signed) {
                 // Direct payment. The seller's id is their Monero address, createOrder() checked that they signed
                 // the listing with it, and the buyer's signature protects it since
-                object.insert("pay_amount", QString::fromStdString(order_seal::format_piconero(order.at("total_piconero").get<uint64_t>())));
+                object.insert("pay_amount", total);
                 if(role == "buyer") object.insert("pay_address", QString::fromStdString(seller_id));
             }
             object.insert("seller_id", QString::fromStdString(seller_id));
@@ -413,7 +416,7 @@ QVariantList neroshop::UserManager::getEscrows() const {
         object.insert("title", title);
         object.insert("role", record.role == EscrowRole::Buyer ? "buyer" : (record.role == EscrowRole::Seller ? "seller" : "arbiter"));
         object.insert("mode", record.terms.mode == EscrowMode::TwoOfTwo ? "2-of-2" : "2-of-3");
-        object.insert("amount", record.terms.amount * 1e-12);
+        object.insert("amount", QString::fromStdString(order_seal::format_piconero(record.terms.amount)));
         object.insert("arbiter_id", QString::fromStdString(record.terms.arbiter_id));
         object.insert("arbiter_fee", QString::fromStdString(order_seal::format_piconero(record.terms.arbiter_fee)));
         object.insert("arbiter_fee_always", record.arbiter_fee_always);
@@ -432,6 +435,9 @@ QVariantList neroshop::UserManager::getEscrows() const {
         object.insert("notice", QString::fromStdString(record.status.notice));
         object.insert("needs_confirmation", record.status.needs_confirmation);
         object.insert("phase", QString::fromStdString(record.status.phase));
+        QVariantList actions;
+        for(const auto& action : record.status.actions) actions.append(QString::fromStdString(action));
+        object.insert("actions", actions);
         object.insert("finished", record.finished);
         object.insert("pending", snapshot.pending.count(record.ref) > 0);
         list.append(object);
@@ -558,12 +564,13 @@ Q_INVOKABLE QString neroshop::UserManager::createOrder(const QString& shipping_a
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
     if (_user->get_cart()->is_empty()) return "Your cart is empty.";
     const auto option = static_cast<PaymentOption>(payment_option);
+    PaymentChoice choice;
     if (experimental_escrow_enabled()) { // again, the page may be old
-        const PaymentChoice choice = paymentChoice();
+        choice = paymentChoice();
         if (!choice.problem.empty()) return QString::fromStdString(choice.problem);
         if (!choice.allows(option)) return "a seller in your cart does not accept this payment option";
     }
-    _user->create_order(shipping_address.toStdString(), option);
+    _user->create_order(shipping_address.toStdString(), option, choice.listings);
     emit cartQuantityChanged();
     return _user->get_cart()->is_empty() ? "" : "The order could not be placed completely. Look at your orders before you try again.";
 }

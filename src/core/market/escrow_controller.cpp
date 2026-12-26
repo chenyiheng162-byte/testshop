@@ -235,7 +235,21 @@ std::optional<EscrowController::Row> EscrowController::row_for(const EscrowMessa
     return std::nullopt;
 }
 
-static const char * const OTHER_FEE_RULE = "the buyer's version of neroshop has another rule for the arbiter fee, both need the same version";
+static const char * const ARBITER_MISMATCH = "the arbiter or fee address in this offer is not the one configured here";
+static const char * const FEE_MISMATCH = "the arbiter fee in this offer is not the one configured here";
+static const char * const RULE_MISMATCH = "the buyer's version of neroshop has another rule for the arbiter fee, both need the same version";
+
+// Why the seller or the arbiter cannot accept this offer here, empty if they can
+static std::string refusal(const EscrowTerms& terms, const std::string& offer, const EscrowArbiter& trusted, const EscrowPolicy& policy) {
+    if(terms.mode == EscrowMode::TwoOfThree) {
+        if(trusted.id != terms.arbiter_id || trusted.fee_address != terms.arbiter_fee_address) return ARBITER_MISMATCH;
+        // The session only knows the upper limit. Without this a buyer could offer the arbiter nothing
+        if(terms.arbiter_fee != escrow_fee(terms.amount, trusted.fee_basis_points)) return FEE_MISMATCH;
+    }
+    // The sessions would refuse to talk to each other, better say so now
+    if(fee_always(offer) != policy.arbiter_fee_always) return RULE_MISMATCH;
+    return "";
+}
 
 // The rules of the session, applied before anybody agrees to terms it would refuse.
 // Payout addresses may still be missing at this point.
@@ -381,6 +395,7 @@ EscrowSessionPort& EscrowController::session(const Row& row) {
     const std::string ref = ref_of(row.terms), order_id = row.terms.order_id, buyer_id = row.terms.buyer_id, user_id = identity.id();
     auto found = sessions.find(ref);
     if(found != sessions.end()) return *found->second;
+    refreshed.erase(ref);
     const EscrowPersist persist = [this, order_id, buyer_id, user_id](const std::string& state) {
         execute("UPDATE escrow_session SET session = ?1 WHERE order_id = ?2 AND buyer_id = ?3 AND user_id = ?4;", { base64_encode(state), order_id, buyer_id, user_id });
     };
@@ -456,7 +471,10 @@ void EscrowController::drive(const std::string& ref, const std::function<std::ve
         sessions.erase(ref_of(row->terms)); // it is ahead of what is stored
         throw std::runtime_error(error);
     }
-    if(done) sessions.erase(ref_of(row->terms)); // closes the escrow wallet
+    if(done) {
+        refreshed.erase(ref_of(row->terms));
+        sessions.erase(ref_of(row->terms)); // closes the escrow wallet
+    }
 }
 
 std::string EscrowController::offer(const std::string& order_id, uint64_t amount, EscrowMode mode,
@@ -478,7 +496,7 @@ std::string EscrowController::offer(const std::string& order_id, uint64_t amount
         if(arbiter.id == identity.id() || arbiter.id == seller_id) return "the arbiter must be a third party";
         row.terms.arbiter_id = arbiter.id;
         row.terms.arbiter_fee_address = arbiter.fee_address;
-        row.terms.arbiter_fee = amount / 10000 * arbiter.fee_basis_points + amount % 10000 * arbiter.fee_basis_points / 10000;
+        row.terms.arbiter_fee = escrow_fee(amount, arbiter.fee_basis_points);
     }
     if(!acceptable(row.terms, limits.policy)) return BAD_TERMS;
     try {
@@ -530,12 +548,8 @@ std::string EscrowController::accept(const std::string& ref) {
     try {
         row = load(ref);
         if(!row || row->stage != "offered" || row->role == EscrowRole::Buyer) return "there is no offer to accept";
-        if(row->terms.mode == EscrowMode::TwoOfThree
-            && (trusted.id != row->terms.arbiter_id || trusted.fee_address != row->terms.arbiter_fee_address)) {
-            return "the arbiter or fee address in this offer is not the one configured here";
-        }
-        // The sessions would refuse to talk to each other, better say so now
-        if(fee_always(row->offer) != limits.policy.arbiter_fee_always) return OTHER_FEE_RULE;
+        const std::string reason = refusal(row->terms, row->offer, trusted, limits.policy);
+        if(!reason.empty()) return reason;
         if(row->role == EscrowRole::Seller) {
             // The seller may have seen the other one and ship for less than its total
             for(const auto& order : transport.lookup_order(row->terms.order_id)) {
@@ -669,9 +683,7 @@ bool EscrowController::receive_offer(const EscrowEnvelope& e) {
     row.stage = "offered";
     row.keys[terms.buyer_id] = e.sender_key;
     row.offer = escrow_envelope_to_json(e).dump();
-    if(terms.mode == EscrowMode::TwoOfThree && (trusted.id != terms.arbiter_id || trusted.fee_address != terms.arbiter_fee_address)) {
-        row.error = "the buyer names an arbiter that is not the one configured here";
-    } else if(fee_always(row.offer) != limits.policy.arbiter_fee_always) row.error = OTHER_FEE_RULE;
+    row.error = refusal(terms, row.offer, trusted, limits.policy);
     save(row);
     return true;
 }
@@ -699,6 +711,7 @@ bool EscrowController::receive_accept(const EscrowEnvelope& e) {
         joined.keys[terms.buyer_id] = offer.sender_key;
         joined.keys[terms.seller_id] = e.sender_key;
         joined.offer = escrow_envelope_to_json(offer).dump();
+        joined.error = refusal(terms, joined.offer, trusted, limits.policy);
         save(joined);
         return true;
     }
@@ -916,8 +929,12 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
             auto row = load(ref);
             if(!row || row->stage != "active" || row->finished()) continue;
             if(row->blob.empty()) start_session(ref);
-            else drive(ref, [](EscrowSessionPort& s) { return s.poll(); });
+            else {
+                drive(ref, [](EscrowSessionPort& s) { return s.poll(); });
+                if(sessions.count(ref)) refreshed.insert(ref);
+            }
         } catch(const std::exception& e) { // e.g. the node is unreachable: keep the wallet open
+            refreshed.erase(ref);
             ok = false;
             set_error(ref, e.what());
         }
@@ -957,9 +974,19 @@ std::vector<std::string> EscrowController::refs() {
 std::optional<EscrowRecord> EscrowController::find(const std::string& ref) {
     auto row = load(ref);
     if(!row) return std::nullopt;
-    return EscrowRecord{ row->terms, row->role, row->stage, { row->state, row->address, row->alarm,
-        row->warning + (row->warning.empty() || row->notice.empty() ? "" : "; ") + row->notice, row->confirm, row->done, row->phase },
+    EscrowRecord record{ row->terms, row->role, row->stage, { row->state, row->address, row->alarm,
+        row->warning + (row->warning.empty() || row->notice.empty() ? "" : "; ") + row->notice, row->confirm, row->done, row->phase, {} },
         row->error, row->finished(), ref_of(row->terms), fee_always(row->offer) };
+    if(row->stage == "offered" && row->role != EscrowRole::Buyer && available()) {
+        // Settings may have changed since the offer arrived. Keep unrelated errors.
+        const auto reason = refusal(row->terms, row->offer, trusted, limits.policy);
+        if(reason.empty()) record.status.actions.emplace_back("accept");
+        if(record.error.empty() || record.error == ARBITER_MISMATCH || record.error == FEE_MISMATCH || record.error == RULE_MISMATCH)
+            record.error = reason;
+    }
+    const auto current = sessions.find(record.ref);
+    if(!record.finished && current != sessions.end()) record.status.actions = current->second->status().actions;
+    return record;
 }
 
 std::vector<EscrowRecord> EscrowController::list() {
@@ -967,6 +994,13 @@ std::vector<EscrowRecord> EscrowController::list() {
     for(const auto& ref : refs()) {
         try {
             records.push_back(*find(ref));
+            // The worker publishes a snapshot before its first poll. An old payment or shipping
+            // instruction is also unsafe if opening or refreshing the wallet failed.
+            auto& r = records.back();
+            if(r.stage == "active" && !r.finished && (!sessions.count(ref) || !refreshed.count(ref))) {
+                r.status = {};
+                r.status.state = "Waiting for the escrow wallet to refresh. Do not pay or ship yet.";
+            }
         } catch(const std::exception&) { // one damaged row must not hide the others
             EscrowRecord broken;
             broken.terms.order_id = split(ref).at(0);

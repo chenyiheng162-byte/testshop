@@ -3,6 +3,8 @@
 #ifndef ORDER_INBOX_HPP_NEROSHOP
 #define ORDER_INBOX_HPP_NEROSHOP
 
+#include "../crypto/sha3.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <functional>
@@ -37,7 +39,8 @@ public:
                 const auto miss = misses.find(key);
                 if(clock() >= until || (miss != misses.end() && miss->second.retry > clock())) continue;
                 std::string text = get(key);
-                if(text.empty()) {
+                // A slow reply can arrive with the next request. Never cache it under that order's key.
+                if(text.empty() || key.empty() || crypto::sha3_256(text) != key) {
                     Miss& entry = misses[key];
                     entry.retry = clock() + std::chrono::seconds(15) * (1 << std::min(entry.count, 8));
                     entry.count++;

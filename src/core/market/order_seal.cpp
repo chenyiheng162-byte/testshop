@@ -36,7 +36,7 @@ std::string signed_text(const nlohmann::json& order) {
     return "neroshop:order:1\n" + copy.dump(); // object keys are sorted, so this is stable
 }
 
-std::string seal(nlohmann::json& order, const std::string& seller_public_key, const Signer& signer) {
+std::string seal(nlohmann::json& order, const std::string& seller_public_key, const Signer& signer, uint64_t minimum) {
     if(!signer) return "no wallet to sign the order with";
     nlohmann::json sealed = order;
 
@@ -50,6 +50,7 @@ std::string seal(nlohmann::json& order, const std::string& seller_public_key, co
     if(amounts[2] > UINT64_MAX - amounts[0]) return "the order total is too large";
     if(amounts[1] > amounts[0] + amounts[2]) return "the discount is larger than the order";
     amounts[3] = amounts[0] - amounts[1] + amounts[2];
+    if(amounts[3] < minimum) return "each seller's order must total at least " + format_piconero(minimum) + " XMR";
     if(amounts[3] > to_piconero(MAX_XMR).value()) return "the order total is too large";
     for(int i = 0; i < 4; i++) {
         sealed[std::string(AMOUNTS[i]) + "_piconero"] = amounts[i];

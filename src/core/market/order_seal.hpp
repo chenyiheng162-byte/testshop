@@ -38,8 +38,9 @@ enum class Status {
     Invalid,
 };
 
-// Rewrites a serialized order in place. Returns an empty string on success, otherwise the reason
-std::string seal(nlohmann::json& order, const std::string& seller_public_key, const Signer& signer);
+// Rewrites a serialized order in place. Returns an empty string on success, otherwise the reason.
+// The optional minimum applies to the final total in piconero before signing.
+std::string seal(nlohmann::json& order, const std::string& seller_public_key, const Signer& signer, uint64_t minimum = 0);
 
 Status check(const nlohmann::json& order, const Verifier& verifier);
 

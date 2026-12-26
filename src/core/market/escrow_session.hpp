@@ -88,6 +88,7 @@ struct EscrowStatus {
     std::string outcome;         // "release", "refund", "ruling:buyer", "ruling:seller"; set when settled
     std::vector<std::string> txids;
     std::vector<EscrowAlert> alerts;
+    std::vector<std::string> actions; // available now, in addition to needs_confirmation
 };
 
 class EscrowSession {
@@ -167,6 +168,7 @@ private:
     std::string hash;
     State state;
     bool dirty = false, broken = false;
+    bool balance_current = false; // a saved balance has to be checked again after a restart
     uint64_t locked = 0; // deposits without 10 confirmations, as of the last refresh_balance()
     bool not_accepted = false; // a node we can reach refused our signed payout
     EscrowReceipt receipt = EscrowReceipt::Accepted;
@@ -202,6 +204,7 @@ private:
     bool dispute_known() const;
     bool everyone_ready() const;
     bool payout_requested() const;
+    bool ruling_blocked(EscrowRole winner) const;
     void begin(EscrowPath path, EscrowRole winner, bool leave_surplus);
     bool signed_away() const;
     bool safe_to_pay() const;

@@ -11,6 +11,7 @@
 
 #include <map>
 #include <optional>
+#include <set>
 
 namespace neroshop {
 
@@ -40,7 +41,7 @@ public:
     virtual std::string expiration() = 0;
 };
 
-struct EscrowArbiter { std::string id, fee_address; uint64_t fee_basis_points = 50; };
+struct EscrowArbiter { std::string id, fee_address; uint32_t fee_basis_points = 50; };
 
 // An order id is public and anybody can use it again, so an escrow is named by order and buyer.
 // `ref` is what the actions below take: the order id for the user's own purchases, "order@buyer"
@@ -162,6 +163,7 @@ private:
     std::function<bool()> interrupt;
     std::map<std::string, std::pair<int64_t, int64_t>> missing; // key -> (retry at, delay)
     std::map<std::string, std::unique_ptr<EscrowSessionPort>> sessions;
+    std::set<std::string> refreshed; // live wallets that have completed a poll since opening
 };
 
 // The database holds multisig setup data, so only the owner of the file can read it. Throws

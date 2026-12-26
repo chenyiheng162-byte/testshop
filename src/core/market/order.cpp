@@ -1,4 +1,5 @@
 #include "order.hpp"
+#include "order_store.hpp"
 
 #include "cart.hpp"
 #include "../price_api/currency_converter.hpp" // currency converter, enums.hpp
@@ -83,17 +84,7 @@ static nlohmann::json get_listing_object(const std::string& listing_key) {
     return nlohmann::json(); // Return an empty JSON object if "value" is not found or not a string
 }
 ////////////////////
-// The DHT only indexes orders by order id and seller id, so the buyer keeps their own copy
-static void remember_order(const std::string& order_id, const std::string& user_id, const std::string& value) {
-    db::Sqlite3 * database = neroshop::get_client_database();
-    database->execute("CREATE TABLE IF NOT EXISTS my_order(order_id TEXT NOT NULL, user_id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(order_id, user_id));");
-    database->execute_params("INSERT OR REPLACE INTO my_order(order_id, user_id, value) VALUES(?1, ?2, ?3);", { order_id, user_id, value });
-}
-////////////////////
-// Remembered first, so that a crash cannot leave an order at the seller that the buyer does not know.
-// Forgotten again only if it was certainly not sent.
-static bool send_order(const Order& order, const std::string& key, const std::string& value) {
-    remember_order(order.get_id(), order.get_customer_id(), value);
+static bool publish_order(const Order& order, const std::string& key, const std::string& value) {
     std::vector<uint8_t> response;
     #if defined(NEROSHOP_USE_PROTOBUF)
     // The first message to a node takes longer over Tor than the client waits, so ask again. Same key and
@@ -116,6 +107,11 @@ static bool send_order(const Order& order, const std::string& key, const std::st
     neroshop::get_client_database()->execute_params("DELETE FROM my_order WHERE order_id = ?1 AND user_id = ?2;", { order.get_id(), order.get_customer_id() });
     neroshop::log_error("Order request failed (Reason: the order could not be sent)");
     return false;
+}
+////////////////////
+static bool send_order(const Order& order, const std::string& key, const std::string& value) {
+    return store_and_publish_order(get_client_database(), order.get_id(), order.get_customer_id(), value,
+        [&] { return publish_order(order, key, value); });
 }
 ////////////////////
 // RSA public key of the seller's account on the DHT, see agreed_public_key()

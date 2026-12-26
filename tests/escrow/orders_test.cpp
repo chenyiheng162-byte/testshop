@@ -3,6 +3,7 @@
 // Real code under test: controller, envelope (AES-GCM + RSA-OAEP, chunking), sqlite storage.
 
 #include "core/market/escrow_worker.hpp"
+#include "core/market/order_store.hpp"
 #include "core/crypto/rsa.hpp"
 
 #include <openssl/evp.h>
@@ -244,7 +245,37 @@ struct Party { // one local client: its own database file, restartable
     ~Party() { escrow.reset(); sqlite3_close(db); std::remove(file.c_str()); }
 };
 
+static void store_before_publish() {
+    struct Database {
+        int create = SQLITE_OK, insert = SQLITE_OK, writes = 0;
+        int execute(const std::string&) { return create; }
+        int execute_params(const std::string&, const std::vector<std::string>& args) {
+            CHECK(args == std::vector<std::string>({ "id", "buyer", "signed order" }));
+            ++writes;
+            return insert;
+        }
+    } db;
+    int puts = 0;
+    const auto send = [&](bool delivered) {
+        const int before = db.writes;
+        return store_and_publish_order(&db, "id", "buyer", "signed order", [&] {
+            CHECK(db.writes == before + 1 && db.insert == SQLITE_OK);
+            ++puts;
+            return delivered;
+        });
+    };
+    db.create = SQLITE_BUSY;
+    CHECK(!send(true) && puts == 0 && db.writes == 0);
+    db.create = SQLITE_OK;
+    db.insert = SQLITE_FULL;
+    CHECK(!send(true) && puts == 0 && db.writes == 1);
+    db.insert = SQLITE_OK;
+    CHECK(!send(false) && puts == 1);
+    CHECK(send(true) && puts == 2);
+}
+
 int main() {
+    store_before_publish();
     FakeDht dht;
     Party buyer(dht, "buyer"), seller(dht, "seller"), arbiter(dht, "arbiter"), mallory(dht, "mallory");
     const EscrowArbiter market{ "arbiter", "payout-arbiter", 50 };

@@ -1,5 +1,5 @@
 name: provider-timeout
-# fork only: does a buyer get a listing again after asking while the seller was closed? (real Tor)
+# fork only: does a buyer get a listing again after one unanswered request (seller paused), and after a seller restart? (real Tor)
 on:
   push:
     branches: [nf/provider-timeout]
@@ -72,13 +72,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: bin, path: bin }
   net:
-    name: "${{ matrix.v }} r${{ matrix.r }}"
+    name: "${{ matrix.s }} ${{ matrix.v }} r${{ matrix.r }}"
     needs: build
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        s: [freeze, restart]
         v: [before, after]
         r: [1, 2, 3]
     steps:
@@ -90,7 +91,7 @@ jobs:
         run: |
           sudo cp -a bin/lib/. /usr/local/lib/ 2>/dev/null || true; sudo ldconfig; chmod +x bin/neroshopd-*
           sudo mkdir -p /opt/lab; sudo cp bin/neroshopd-* lab/*.py /opt/lab/; sudo mkdir -p /tmp/out
-          sudo sh -c "PAUSE=30 CLIMIT=600 DOWNASK=1 setsid nohup python3 /opt/lab/tor_lab.py /opt/lab/neroshopd-${{ matrix.v }} /opt/lab/neroshopd-${{ matrix.v }} /tmp/out 420 < /dev/null > /tmp/out/lab.out 2>&1 &"
+          sudo sh -c "PAUSE=30 CLIMIT=600 FREEZE=${{ matrix.s == 'freeze' && 60 || 0 }} setsid nohup python3 /opt/lab/tor_lab.py /opt/lab/neroshopd-${{ matrix.v }} /opt/lab/neroshopd-${{ matrix.v }} /tmp/out 420 < /dev/null > /tmp/out/lab.out 2>&1 &"
           sleep 15
       - id: a
         name: wait for A
@@ -120,4 +121,4 @@ jobs:
           cat /tmp/out/lab.out; sudo chmod -R a+rX /tmp/out
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "provider-${{ matrix.v }}-r${{ matrix.r }}", path: /tmp/out }
+        with: { name: "provider-${{ matrix.s }}-${{ matrix.v }}-r${{ matrix.r }}", path: /tmp/out }

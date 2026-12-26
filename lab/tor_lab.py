@@ -7,6 +7,8 @@ Usage: sudo python3 tor_lab.py NODE_BIN SEED_BIN OUT_DIR LIMIT
   A  the buyer is online first, then a seller that already has 1 listing comes online
   B  both online, the seller adds a second listing
   C  the seller is restarted (same onion address), the buyer asks for the listing again
+     With FREEZE=seconds the seller is not restarted: its daemon is paused (SIGSTOP, Tor keeps running) for that long,
+     the buyer asks once meanwhile, and again after the daemon resumes. Nothing is announced again.
 "Seen" is the query of Backend::getListings() on the buyer's database, "get" is the IPC get the GUI sends for each hit."""
 import datetime, hashlib, json, os, pathlib, pty, re, signal, sqlite3, subprocess as sp, sys, threading, time, traceback, uuid
 HERE = pathlib.Path(__file__).resolve().parent; sys.path.insert(0, str(HERE)); import moneysig
@@ -148,6 +150,30 @@ def done(letter, short, **more):
     (OUT / f'{letter}.txt').write_text(short + '\n')
     say('RESULT', letter, json.dumps(R[letter]))
 
+def frozen(buyer, seller, item, freeze, pre):
+    if not item or pre is None:
+        done('C', 'freeze skipped (the buyer could not get the listing before it)'); return
+    comm = pathlib.Path(f'/proc/{seller.p.pid}/comm').read_text().strip()
+    assert comm == 'neroshopd', f'would pause {comm}, not the daemon'
+    blog = buyer.log.stat().st_size; a = time.time()
+    os.kill(seller.p.pid, signal.SIGSTOP)
+    try:
+        _, down = get(buyer, item, a, tries=1, every=0)
+        say('asked while the seller was paused:', down)
+        time.sleep(max(0, freeze - (time.time() - a)))
+    finally:
+        os.kill(seller.p.pid, signal.SIGCONT)
+    t0 = time.time(); say('seller resumed after', round(t0 - a), 's')
+    time.sleep(10); got = None; tries = []
+    while got is None and time.time() - t0 < CLIMIT:
+        seller.alive(); buyer.alive()
+        got, log = get(buyer, item, t0, tries=1, every=0); tries += log
+        if got is None: time.sleep(30)
+    tail = buyer.log.read_bytes()[blog:].decode(errors='replace')
+    done('C', (f'get {got}s after resume' if got else f'NOT GOT in {CLIMIT}s') + f' ({len(tries)} tries, first at 10s), paused {freeze}s',
+         start=utc(t0), freeze=freeze, limit=CLIMIT, got=got, tries=tries, get_while_paused=down, get_before=pre,
+         asked_failed=down[0][1] != 'ok', provider_timeouts=tail.count('did not respond'))
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for b in (NODE, SEEDB):
@@ -216,6 +242,9 @@ def main():
     # --- C: the seller restarts ---
     item = item1 if buyer.sees(item1[0]) else item2 if buyer.sees(item2[0]) else None
     pre = get(buyer, item, time.time(), tries=2)[0] if item else None
+    freeze = int(os.environ.get('FREEZE', '0'))
+    if freeze:
+        frozen(buyer, seller, item, freeze, pre); return
     seller.stop()
     # DOWNASK=1: the buyer asks once while the seller is closed, so the first request fails for certain
     down = None

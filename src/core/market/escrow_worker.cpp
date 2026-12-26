@@ -53,9 +53,28 @@ void EscrowWorker::publish(EscrowController& controller) {
     if(differs) changed(); // do not rebuild the page for nothing
 }
 
+std::chrono::milliseconds EscrowPace::after_failure() {
+    const auto wait = retry;
+    retry = std::min(retry * 2, schedule.retry_max);
+    return wait;
+}
+
+std::chrono::milliseconds EscrowPace::after_poll(bool ok, EscrowController& controller) {
+    if(controller.activity() != activity) {
+        activity = controller.activity();
+        quiet = std::chrono::milliseconds(0);
+        retry = schedule.retry;
+    }
+    auto wait = std::min(std::max(quiet / 8, schedule.soon), controller.has_ongoing() ? schedule.active : schedule.idle);
+    if(ok) retry = schedule.retry;
+    else wait = after_failure();
+    quiet += wait;
+    return wait;
+}
+
 void EscrowWorker::run() {
     std::shared_ptr<EscrowController> controller;
-    auto retry = schedule.retry;
+    EscrowPace pace(schedule);
     auto next_poll = std::chrono::steady_clock::now();
     const auto interrupted = [this] {
         if(stopping) return true;
@@ -89,19 +108,13 @@ void EscrowWorker::run() {
                 ok = true;
             } else {
                 ok = controller->poll(interrupted);
-                auto wait = controller->has_ongoing() ? schedule.active : schedule.idle;
+                auto wait = pace.after_poll(ok, *controller);
                 if(interrupted()) wait = std::chrono::milliseconds(0); // cut short by a click
-                if(ok) retry = schedule.retry;
-                else {
-                    wait = retry;
-                    retry = std::min(retry * 2, schedule.retry_max);
-                }
                 next_poll = std::chrono::steady_clock::now() + wait;
             }
         } catch(const std::exception& e) {
             error = e.what();
-            next_poll = std::chrono::steady_clock::now() + retry;
-            retry = std::min(retry * 2, schedule.retry_max);
+            next_poll = std::chrono::steady_clock::now() + pace.after_failure();
         }
         try {
             if(controller) publish(*controller);

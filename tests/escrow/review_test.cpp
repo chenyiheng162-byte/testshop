@@ -520,7 +520,7 @@ static void click_and_quit() {
         }
     }
     check(buyer.record("o1").stage == "offered" && buyer.record("o2").stage == "offered", "both are done");
-    check(world.dht.mail.empty(), "nothing was sent while the program waits to end");
+    check(world.dht.values.empty(), "nothing was sent while the program waits to end");
     buyer.restart();
     rounds(world, 1);
     check(world.seller().record("o1").stage == "offered" && world.seller().record("o2").stage == "offered", "the next start sends them");
@@ -603,6 +603,43 @@ static void two_totals() {
     check(seller.decline("order-1").empty(), "but decline it");
 }
 
+// The seller tells the arbiter that it was already paid by a ruling. As long as there is no money in
+// escrow that looks true, and an escrow that is over is never opened again.
+static void early_done() {
+    for(const bool deposited : { false, true }) {
+        context = std::string("early done, ") + (deposited ? "after" : "before") + " the deposit";
+        World world;
+        Order order = world.order("order-1", EscrowMode::TwoOfThree, Goal::RuleForBuyer);
+        const auto deposit = order.deposit;
+        if(!deposited) order.deposit = [](const std::string&, uint64_t) {};
+        else order.goal = Goal::Release;
+        world.dht.orders[order.id] = { { "buyer", "seller", AMOUNT } };
+        check(world.buyer().escrow->offer(order.id, AMOUNT, order.mode, "seller", world.buyer().trusted, 1).empty(), "offered");
+        rounds(world, 2);
+        check(world.seller().escrow->accept(order.id).empty(), "accepted");
+        rounds(world, 2);
+        check(world.arbiter().escrow->accept(order.id).empty(), "the arbiter joined");
+        rounds(world);
+        order.address = world.buyer().record(order.id).status.address;
+        check(!order.address.empty(), "all agree on the address");
+        if(deposited) { deposit(order.address, AMOUNT); rounds(world, 3); }
+        EscrowMessage lie;
+        lie.order_id = order.id; lie.type = "ruling.done"; lie.round = 1;
+        lie.terms_hash = escrow_terms_hash(world.arbiter().record(order.id).terms, EscrowPolicy{}.arbiter_fee_always);
+        lie.payload = json{ {"txids", json::array({ std::string(64, 'a') })} }.dump();
+        deliver(world.dht, *world.seller().identity, *world.arbiter().identity, lie);
+        rounds(world, 2);
+        check(!world.arbiter().record(order.id).finished, "the arbiter goes on: " + world.arbiter().record(order.id).status.state);
+        if(!deposited) { deposit(order.address, AMOUNT); rounds(world, 3); }
+        check(world.buyer().escrow->open_dispute(order.id).empty(), "a dispute can be opened");
+        rounds(world, 3);
+        const std::string error = world.arbiter().escrow->rule_dispute(order.id, EscrowRole::Buyer);
+        check(error.empty(), "the arbiter can still rule: " + error);
+        rounds(world, 12);
+        check(world.buyer().record(order.id).finished && world.chain.paid["payout-buyer"] > 0, "the buyer gets the money back");
+    }
+}
+
 int main() {
     std::cout << std::unitbuf;
     files = "escrow-review-"; // flow_test may run at the same time
@@ -620,6 +657,7 @@ int main() {
     newer_version();
     dead_keys();
     two_totals();
+    early_done();
     std::cout << checks << " checks, " << failures << " failed\n";
     return failures ? 1 : 0;
 }

@@ -1131,8 +1131,9 @@ EscrowStatus EscrowSession::status() const {
     }
 
     const bool gone = state.balance < min_surplus; // dust may stay behind
-    // We missed the ruling itself. The winner's word counts only once the money is really gone.
-    if(observed.empty() && gone) for(EscrowRole winner : { EscrowRole::Buyer, EscrowRole::Seller }) {
+    // We missed the ruling itself. The winner's word counts only once the money is really gone,
+    // and before the deposit there was none.
+    if(observed.empty() && state.funded && gone) for(EscrowRole winner : { EscrowRole::Buyer, EscrowRole::Seller }) {
         const Slot * done = winner == self ? nullptr : got("ruling.done", winner);
         if(!done) continue;
         observed = std::string("ruling:") + role_name(winner);

@@ -104,6 +104,7 @@ public:
     // After an action, while this returns true, its messages are only stored. The next start sends them.
     void set_interrupt(std::function<bool()> check) { interrupt = std::move(check); }
     bool has_ongoing(); // anything that is still waiting for somebody
+    uint64_t activity() const { return moved; } // goes up whenever something new was sent or arrived
 
     std::vector<EscrowRecord> list();
     std::optional<EscrowRecord> find(const std::string& ref);
@@ -156,6 +157,7 @@ private:
     EscrowClock clock;
     EscrowLimits limits;
     int64_t deadline = 0;
+    uint64_t moved = 0;
     bool started = false; // polled since the program started
     std::function<bool()> interrupt;
     std::map<std::string, std::pair<int64_t, int64_t>> missing; // key -> (retry at, delay)

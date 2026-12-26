@@ -436,6 +436,25 @@ int main() {
         s1.escrow->poll();
         CHECK(s1.stage("k1") == "offered");
     }
+    // the client gave up on a slow request: every reply comes one request late
+    {
+        struct Late : FakeTransport {
+            using FakeTransport::FakeTransport;
+            std::string pending;
+            std::string get(const std::string& key) override { std::string now = pending; pending = FakeTransport::get(key); return now; }
+        };
+        FakeDht net; Party b(net, "buyer"), s1(net, "seller");
+        net.orders["r1"] = { { "buyer", "seller", 1000000 } };
+        b.escrow->offer("r1", 1000000, EscrowMode::TwoOfTwo, "seller", market, 1);
+        CHECK(net.mail["escrow:seller"].size() > 1);
+        Late late(net);
+        EscrowController slow(s1.db, s1.identity, late, fake_factory(), true, market, [] { return fake_time; }, small_amounts());
+        slow.poll();
+        CHECK(!slow.find("r1"));
+        fake_time += 3; slow.poll(); // only the last chunk is asked for again
+        CHECK(slow.find("r1") && slow.find("r1")->stage == "offered");
+        CHECK(late.gets == static_cast<int>(net.mail["escrow:seller"].size()) + 1);
+    }
     // offers must match the order and the configured arbiter
     {
         FakeDht net; Party b(net, "buyer"), s1(net, "seller"), m(net, "mallory");

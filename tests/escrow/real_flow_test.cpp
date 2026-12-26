@@ -151,7 +151,7 @@ public:
 
 struct Scenario {
     const char * name; EscrowMode mode; Goal goal;
-    enum What { Plain, Reopen, PowerCuts, Lossy, Crumb, Surplus, TopUp, ShortRefund, Dropped, StaleHeight } what = Plain;
+    enum What { Plain, Reopen, PowerCuts, Lossy, Crumb, Surplus, LateSurplus, TopUp, ShortRefund, Dropped, StaleHeight } what = Plain;
     bool reopen = what == Reopen;
 };
 constexpr auto TWO = EscrowMode::TwoOfTwo;
@@ -174,6 +174,7 @@ const std::vector<Scenario> SCENARIOS {
     { "crumb_release_2of3", THREE, Goal::Release, Scenario::Crumb },
     { "crumb_refund_2of2", TWO, Goal::Refund, Scenario::Crumb },
     { "surplus_release_2of3", THREE, Goal::Release, Scenario::Surplus },
+    { "late_release_2of3", THREE, Goal::Release, Scenario::LateSurplus },
     { "surplus_ruling_seller", THREE, Goal::RuleForSeller, Scenario::Surplus },
     { "topup_release_2of3", THREE, Goal::Release, Scenario::TopUp },
     { "short_refund_2of2", TWO, Goal::Refund, Scenario::ShortRefund },
@@ -241,7 +242,7 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
     const std::string view = members[BUYER]->wallet->sign_message("text", monero::monero_message_signature_type::SIGN_WITH_VIEW_KEY, 0, 0);
     check(members[SELLER]->wallet->verify_message("text", from, view).m_is_good && !seller.identity->verify("text", from, view), "one of the view key does not");
 
-    uint64_t deposited = 0, mature_at = 0;
+    uint64_t deposited = 0, mature_at = 0, late_until = 0;
     double address_after = 0, paid_after = 0, dropped_after = 0, resent_after = 0;
     std::chrono::steady_clock::time_point paid_at;
     bool second = false;
@@ -279,6 +280,17 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
             second = true;
             const std::string error = seller.escrow->request_refund(order.id);
             check(error.empty(), "the seller can give back a deposit that is too small: " + error);
+        }
+        if(scenario.what == Scenario::LateSurplus && mature_at) { // paid twice, the second time shortly before the first is spendable
+            if(!late_until && chain.height() >= mature_at - 5) {
+                stranger_pays(SURPLUS);
+                late_until = chain.height() + 10;
+            } else if(late_until && chain.height() < late_until && contains(buyer_sees, "Paid into escrow")) {
+                second = true;
+                const std::string error = buyer.escrow->approve_release(order.id);
+                check(error == "deposit_still_arriving", "no release while the second payment is locked: " + error);
+                check(chain.daemon.get_tx_pool().empty(), "nothing was sent meanwhile");
+            }
         }
         if(scenario.what == Scenario::Crumb && !second && (contains(buyer_sees, "Releasing") || contains(seller_sees, "Refunding"))) {
             second = true;
@@ -336,7 +348,7 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
     // Who got what
     std::vector<uint64_t> gain(3, 0);
     // Every 2-of-3 order that was paid in full pays the arbiter, however it ends. A short deposit goes back without a fee
-    const uint64_t fee = scenario.mode == THREE && scenario.what != Scenario::ShortRefund ? ARBITER_FEE : 0, back = scenario.what == Scenario::Surplus ? SURPLUS : 0;
+    const uint64_t fee = scenario.mode == THREE && scenario.what != Scenario::ShortRefund ? ARBITER_FEE : 0, back = scenario.what == Scenario::Surplus || scenario.what == Scenario::LateSurplus ? SURPLUS : 0;
     const uint64_t share = scenario.what == Scenario::ShortRefund ? AMOUNT - SHORT : AMOUNT;
     gain[to_buyer ? BUYER : SELLER] = share - fee - network_fee;
     gain[BUYER] += back;
@@ -354,7 +366,7 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
     }
     if(scenario.what == Scenario::Lossy) check(dht.lost > 0 && dht.doubled > 0, "messages were lost and doubled");
     if(scenario.what == Scenario::Dropped) check(resent_after > 0, "the payout was dropped and sent again");
-    if(scenario.what == Scenario::TopUp || scenario.what == Scenario::ShortRefund || scenario.what == Scenario::Crumb) check(second, "the special case happened");
+    if(scenario.what == Scenario::TopUp || scenario.what == Scenario::ShortRefund || scenario.what == Scenario::Crumb || scenario.what == Scenario::LateSurplus) check(second, "the special case happened");
 
     // What is left in the escrow
     parties.clear();

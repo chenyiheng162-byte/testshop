@@ -48,8 +48,9 @@ if ! kill -0 "$client" 2>/dev/null; then
     # Run it again under a debugger if there is one, to see where it stops.
     if command -v gdb > /dev/null; then
         pkill -x neroshopd || true; pkill -x tor || true; sleep 3
-        (cd /usr/lib/neroshop && timeout 90 gdb -batch -ex run -ex bt ./neroshop) 2>&1 |
-            tee "/out/gdb-$mode.log" | grep -v -E '\[Tor\]|bootstrap' | tail -n 40 || true
+        # To a file: neroshopd and tor keep a pipe open after gdb has ended.
+        (cd /usr/lib/neroshop && timeout 90 gdb -batch -ex run -ex bt ./neroshop) > "/out/gdb-$mode.log" 2>&1 || true
+        grep -v -E '\[Tor\]|bootstrap|Thread 0x' "/out/gdb-$mode.log" | tail -n 40
     fi
     fail "the client exited (status $status)"
 fi
@@ -67,6 +68,13 @@ if [[ $mode == xvfb ]]; then
     xdotool mousemove 511 536 click 1
     sleep 5
     import -window root /out/register-page.png
+    # A throwaway wallet, only inside this container and without any network.
+    xdotool mousemove 500 244 click 1 type --delay 30 'test-only'
+    xdotool mousemove 500 304 click 1 type --delay 30 'test-only'
+    xdotool mousemove 576 440 click 1
+    sleep 15
+    import -window root /out/keys-page.png
+    kill -0 "$client" || fail "the client exited while creating a wallet"
 fi
 kill "$client"
 pkill -x neroshopd || true

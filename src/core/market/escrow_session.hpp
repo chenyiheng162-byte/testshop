@@ -72,7 +72,7 @@ struct EscrowStatus {
     bool stalled = false;
     bool needs_confirmation = false; // see confirm_ruling()
     bool may_ship = false;       // seller: paid in full, unlocked, and nothing signed or under way that takes it back
-    bool final = false;          // nothing left to do. Keep calling poll() until then, also after Settled.
+    bool finished = false;       // nothing left to do. Keep calling poll() until then, also after Settled.
     std::string warning;         // the permanent 2-of-2 lock warning
     std::string last_error;      // fixed code of the last wallet call that failed; it is retried on poll()
     std::string outcome;         // "release", "refund", "ruling:buyer", "ruling:seller"; set when settled
@@ -122,7 +122,7 @@ private:
     struct Slot { uint32_t round = 0; std::string payload; };
     struct Attempt {
         EscrowPath path = EscrowPath::Release;
-        uint32_t round = 0, seen = 0;
+        uint32_t round = 0, seen = 0, reopens = 0;
         EscrowRole winner = EscrowRole::Seller;
         uint64_t total = 0;
         Step step = Step::Void;
@@ -193,6 +193,7 @@ private:
     void begin(EscrowPath path, EscrowRole winner, bool leave_surplus);
     bool signed_away() const;
     bool safe_to_pay() const;
+    void reopen();
     void refuse(const std::string& code, bool tell);
     void refresh_balance();
     EscrowRole cosigner_of(const Attempt& attempt) const;

@@ -26,7 +26,7 @@ struct FakeChain {
     std::map<std::string, std::set<std::string>> nonces;  // nonce -> transactions it was used for
     std::vector<std::string> relayed;
     uint64_t fee = 30000000;
-    bool online = true, confirmed = false;
+    bool online = true, confirmed = false; // confirmed: what was relayed is 10 blocks deep
     int counter = 0;
 
     void deposit(const std::string& address, uint64_t amount) { coins[address].push_back({ amount, false }); }
@@ -61,12 +61,14 @@ class FakeMultisigWallet : public neroshop::MultisigWallet {
     static void fail(const char * what) { throw std::runtime_error(std::string(what) + " 4SecretAddressInErrorText"); }
     std::string kex(int round) const { return "kex" + std::to_string(round) + "/" + memory.id + "/" + (round ? memory.members : "-"); }
 
+    void early() { if(writes_early) save(); }
     static std::string txid(const nlohmann::json& tx) { return "txid-" + tx.at("nonces").begin()->get<std::string>(); }
 
 public:
     std::function<void()> on_save;                                   // crash injection
     std::function<void(nlohmann::json&)> tamper;                     // makes this wallet build a wrong payout
     int signatures = 0;
+    bool writes_early = false;                                       // like wallet2, which stores its files while it works
     bool lagging = false;                                            // not synced yet
 
     FakeMultisigWallet(FakeChain& chain, const std::string& id) : chain(chain) { memory.id = id; disk = memory; }
@@ -88,6 +90,7 @@ public:
         for(const auto& id : ids) memory.members += (memory.members.empty() ? "" : "+") + id;
         memory.total = static_cast<int>(ids.size());
         memory.stage = 2;
+        early();
         return kex(1);
     }
     std::string exchange(const std::vector<std::string>& peers) override {
@@ -98,7 +101,8 @@ public:
                 peer.compare(peer.size() - suffix.size(), suffix.size(), suffix) != 0) fail("unexpected key exchange round");
         }
         // main rounds (N - M + 1) plus the final verification round
-        if(memory.stage++ == memory.total) { memory.ready = true; return ""; }
+        if(memory.stage++ == memory.total) { memory.ready = true; early(); return ""; }
+        early();
         return kex(memory.stage - 1);
     }
     bool ready() const override { return memory.ready; }
@@ -135,6 +139,7 @@ public:
         }
         if(tamper) tamper(tx);
         memory.nonce.clear();
+        early();
         return tx.dump();
     }
     neroshop::TxSummary describe(const std::string& hex) override {
@@ -147,6 +152,7 @@ public:
         nlohmann::json tx = nlohmann::json::parse(hex);
         if(memory.nonce.empty() || tx.at("nonces").value(memory.id, "") != memory.nonce) fail("nonces do not match");
         memory.nonce.clear();
+        early();
         signatures++;
         tx["signers"].push_back(memory.id);
         return { tx.dump(), tx["signers"].size() == 2, { txid(tx) } };

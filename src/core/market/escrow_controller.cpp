@@ -146,7 +146,7 @@ void EscrowController::queue(const Row& row, const EscrowMessage& message, const
         envelope.message.order_id = row.terms.order_id;
         if(envelope.message.terms_hash.empty()) envelope.message.terms_hash = escrow_negotiation_hash(row.terms);
         envelope.recipient_id = recipient;
-        envelope.sender_key = identity.public_key();
+        if(!ack) envelope.sender_key = identity.public_key(); // the RSA key would double an ack
         envelope.signature = identity.sign(escrow_signing_text(envelope));
         const std::string blob = escrow_seal(key, recipient, escrow_envelope_to_json(envelope).dump());
         for(const auto& value : escrow_split(blob, escrow_mailbox(recipient), transport.now(), transport.expiration())) {

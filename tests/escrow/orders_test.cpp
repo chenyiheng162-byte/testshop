@@ -409,6 +409,7 @@ int main() {
         CHECK(net.puts == quiet);
         // old bookkeeping goes away once the messages have expired
         CHECK(b.count("SELECT COUNT(*) FROM escrow_seen") > 0);
+        net.mail.clear(); // the DHT has dropped them too
         fake_time += 32 * 24 * 3600; b.escrow->poll();
         CHECK(b.count("SELECT COUNT(*) FROM escrow_seen") == 0 && b.count("SELECT COUNT(*) FROM escrow_outbox") == 0
             && b.count("SELECT COUNT(*) FROM escrow_chunk") == 0);
@@ -475,7 +476,7 @@ int main() {
         // one unreadable row does not hide the others
         sqlite3_exec(b.db, "UPDATE escrow_session SET terms = '{}' WHERE order_id = 'v5';", nullptr, nullptr, nullptr);
         b.escrow->poll();
-        CHECK(b.escrow->list().size() == 3);
+        CHECK(b.escrow->list().size() == 4);
     }
     // the worker: a transport that takes 5 s per call never holds up the caller
     {

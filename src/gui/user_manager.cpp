@@ -9,6 +9,7 @@
 #include "../core/market/cart.hpp"
 #include "../core/market/category.hpp"
 #include "../core/database/database.hpp"
+#include "../neroshop_config.hpp"
 #include "../core/protocol/transport/client.hpp"
 #include "../core/tools/logger.hpp"
 #include "enum_wrapper.hpp"

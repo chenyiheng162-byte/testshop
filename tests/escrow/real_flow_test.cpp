@@ -335,7 +335,7 @@ void play(const Scenario& scenario, Chain& chain, unsigned seed) {
 
     // Who got what
     std::vector<uint64_t> gain(3, 0);
-    const uint64_t fee = ruling ? ARBITER_FEE : 0, back = scenario.what == Scenario::Surplus ? SURPLUS : 0;
+    const uint64_t fee = scenario.mode == THREE ? ARBITER_FEE : 0, back = scenario.what == Scenario::Surplus ? SURPLUS : 0;
     const uint64_t share = scenario.what == Scenario::ShortRefund ? AMOUNT - SHORT : AMOUNT;
     gain[to_buyer ? BUYER : SELLER] = share - fee - network_fee;
     gain[BUYER] += back;

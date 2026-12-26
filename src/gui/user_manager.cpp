@@ -330,7 +330,10 @@ void neroshop::UserManager::startEscrow() {
         auto identity = std::make_shared<UserEscrowIdentity>(*_user);
         const EscrowArbiter arbiter = configured_escrow_arbiter();
         const std::string path = neroshop::get_default_database_path() + "/escrow.db"; // its own file and connection
-        const auto build = [identity, arbiter, path]() -> std::shared_ptr<EscrowController> {
+        const monero::monero_wallet_full * wallet = _user->get_wallet()->get_monero_wallet();
+        if(!wallet) throw std::runtime_error("no wallet is open");
+        const EscrowSessionFactory sessions = default_escrow_session_factory(*wallet, neroshop::get_default_config_path() + "/escrow");
+        const auto build = [identity, arbiter, path, sessions]() -> std::shared_ptr<EscrowController> {
             struct State {
                 std::shared_ptr<UserEscrowIdentity> identity;
                 DhtEscrowTransport transport;
@@ -342,7 +345,7 @@ void neroshop::UserManager::startEscrow() {
             state->identity = identity;
             if(sqlite3_open(path.c_str(), &state->database) != SQLITE_OK) throw std::runtime_error("cannot open the escrow database");
             state->controller = std::make_unique<EscrowController>(state->database, *state->identity, state->transport,
-                default_escrow_session_factory(), true, arbiter);
+                sessions, true, arbiter);
             return std::shared_ptr<EscrowController>(state, state->controller.get());
         };
         escrow_worker = std::make_unique<EscrowWorker>(build, [this] {
@@ -358,8 +361,7 @@ void neroshop::UserManager::stopEscrow() {
 }
 //----------------------------------------------------------------
 bool neroshop::UserManager::isEscrowEnabled() const {
-    // Without the wallet layer there is nothing to offer
-    return _user && experimental_escrow_enabled() && static_cast<bool>(default_escrow_session_factory());
+    return _user && experimental_escrow_enabled();
 }
 //----------------------------------------------------------------
 QVariantList neroshop::UserManager::getEscrows() const {

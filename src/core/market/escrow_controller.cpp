@@ -37,6 +37,10 @@ EscrowController::EscrowController(sqlite3 * database, EscrowIdentity& identity,
     EscrowSessionFactory factory, bool enabled, const EscrowArbiter& trusted_arbiter, EscrowClock clock, const EscrowLimits& limits)
     : database(database), identity(identity), transport(transport), factory(std::move(factory)), enabled(enabled),
       trusted(trusted_arbiter), clock(clock ? std::move(clock) : [] { return static_cast<int64_t>(std::time(nullptr)); }), limits(limits) {
+    // A step has to be on the disk before the wallet file changes or a message leaves. In the default
+    // modes SQLite may lose the last transaction in a power cut.
+    execute("PRAGMA synchronous = EXTRA;");
+    execute("PRAGMA fullfsync = ON;"); // macOS
     // New tables only, so an existing database keeps working with old and new builds
     execute("CREATE TABLE IF NOT EXISTS escrow_session(order_id TEXT NOT NULL, user_id TEXT NOT NULL, role INTEGER NOT NULL, "
         "stage TEXT NOT NULL, terms TEXT NOT NULL, keys TEXT NOT NULL, offer TEXT NOT NULL, session TEXT NOT NULL, "

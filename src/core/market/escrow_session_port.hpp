@@ -1,7 +1,7 @@
 #pragma once
 
-// What order integration needs from the escrow state machine. EscrowSession is
-// expected to implement this (or to be wrapped by a small adapter).
+// What order integration needs from the escrow state machine. The real
+// implementation is in escrow_session_adapter.hpp.
 
 #include "escrow_types.hpp"
 
@@ -43,8 +43,5 @@ using EscrowPersist = std::function<void(const std::string&)>;
 // `saved` is empty for a new session, otherwise the last stored state
 using EscrowSessionFactory = std::function<std::unique_ptr<EscrowSessionPort>(
     const EscrowTerms& terms, EscrowRole role, const std::string& saved, EscrowPersist persist)>;
-
-// Returns an empty function until the wallet layer and state machine are linked in
-EscrowSessionFactory default_escrow_session_factory();
 
 }

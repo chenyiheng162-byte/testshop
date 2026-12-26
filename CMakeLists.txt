@@ -450,7 +450,9 @@ set(neroshop_market_src
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow_controller.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow_envelope.cpp
-    ${NEROSHOP_CORE_SRC_DIR}/market/escrow_session_stub.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/escrow_session.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/escrow_session_adapter.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/escrow_session_factory.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow_worker.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/listing.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/market/order.cpp 

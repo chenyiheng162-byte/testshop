@@ -149,6 +149,9 @@ void MoneroMultisigWallet::save() { guarded("save", [&] { file->write(snapshot()
 //-----------------------------------------------------------------------------
 void MoneroMultisigWallet::set_daemon(const std::shared_ptr<monero::monero_rpc_connection>& connection) {
     guarded("set_daemon", [&] {
+        const auto same = [](const monero::monero_rpc_connection& a, const monero::monero_rpc_connection& b) {
+            return a.m_uri == b.m_uri && a.m_username == b.m_username && a.m_password == b.m_password && a.m_proxy_uri == b.m_proxy_uri; };
+        if(connection && config.daemon && same(*connection, *config.daemon)) return; // keep the open connection
         wallet->set_daemon_connection(connection);
         config.daemon = connection;
     });

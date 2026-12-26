@@ -14,6 +14,7 @@
 #include "../tools/timestamp.hpp"
 #include "../tools/string.hpp"
 #include "../wallet/wallet.hpp"
+#include "../wallet/monero/signature.hpp"
 #include "../protocol/rpc/protobuf.hpp"
 
 #include <fstream>
@@ -341,6 +342,9 @@ void User::create_order(const std::string& shipping_address, PaymentOption payme
         order->set_signer([this](const std::string& message) {
             if(!wallet) return std::string();
             return wallet->sign_message(message, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
+        });
+        order->set_verifier([this](const std::string& message, const std::string& address, const std::string& signature) {
+            return wallet && is_spend_key_signature(wallet->get_monero_wallet()->verify_message(message, address, signature));
         });
         order->create_order(*cart.get(), shipping_address, payment_option, listings); // we are using crypto, not debit/credit cards so no billing address is needed
         order_list.push_back(order); // whether an order fails or succeeds, store it regardless

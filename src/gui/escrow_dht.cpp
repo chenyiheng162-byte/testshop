@@ -112,7 +112,7 @@ std::vector<EscrowOrderInfo> DhtEscrowTransport::lookup_order(const std::string&
 std::string DhtEscrowTransport::lookup_public_key(const std::string& user_id) {
     std::vector<std::string> records;
     for(const auto& key : mapped_keys(user_id, "user")) records.push_back(get(key));
-    return order_seal::agreed_public_key(records, user_id);
+    return order_seal::agreed_public_key(records, user_id, verify_order);
 }
 
 std::string DhtEscrowTransport::now() { return neroshop::timestamp::get_current_utc_timestamp(); }

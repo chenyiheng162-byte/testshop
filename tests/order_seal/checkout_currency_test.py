@@ -39,7 +39,7 @@ std::string settings;
 std::string load_json() { return settings; }
 nlohmann::json get_listing_object(const std::string&) { return nullptr; }
 void Order::create_order_batch(const Cart&, const std::string&, PaymentOption, const OrderListings&) {}
-std::pair<std::string, std::string> seal_order(const Order&, const order_seal::Signer&, bool) { return {"key","value"}; }
+std::pair<std::string, std::string> seal_order(const Order&, const order_seal::Signer&, const order_seal::Verifier&, bool) { return {"key","value"}; }
 bool delivered;
 int sends;
 bool send_order(const Order&, const std::string&, const std::string&) { ++sends; return delivered; }

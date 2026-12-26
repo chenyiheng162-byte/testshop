@@ -43,7 +43,7 @@ enum class Status {
 std::string seal(nlohmann::json& order, const std::string& seller_public_key, const Signer& signer, uint64_t minimum = 0);
 
 Status check(const nlohmann::json& order, const Verifier& verifier);
-// Copying and printing json is recursive, so a deeply nested value from a stranger would overflow the stack
+// Copying and printing json is recursive, so values from the network must not be nested too deeply
 bool is_shallow(const nlohmann::json& value, int levels);
 
 struct Parties { std::string customer_id, seller_id; uint64_t total = 0; }; // piconero
@@ -54,9 +54,12 @@ std::optional<Parties> read_signed(const std::string& value, const std::string& 
 // Nothing if it cannot be decrypted
 std::optional<std::string> open_notes(const nlohmann::json& order, const std::string& private_key);
 
-// The RSA key of a user, from the "user" values found in the DHT. Empty if there is none, or if the
-// values do not all have the same key
-std::string agreed_public_key(const std::vector<std::string>& records, const std::string& user_id);
+// The RSA key of a user, from the "user" values found in the DHT. The newest one with a public_key_signature
+// counts, also for somebody who registered again with new keys. Values without that signature only count if
+// there is none with it and all of them have the same key
+std::string agreed_public_key(const std::vector<std::string>& records, const std::string& user_id, const Verifier& verifier);
+// Adds the public_key_signature, made with the user's spend key. False if it could not be made
+bool sign_public_key(nlohmann::json& user, const Signer& signer);
 
 // Whether the texts that a list of orders shows look like what neroshop writes. Anybody can send an order, and a
 // date or a payment option that reads "paid, please ship" would be shown as if neroshop said so

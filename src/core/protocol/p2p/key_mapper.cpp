@@ -406,7 +406,7 @@ void KeyMapper::sync() {
         for (const std::string& key : keys) {
             // Ignore any empty keys
             if(key.empty() || key.length() != 64) continue;
-            // Check if the record already exists. Not one of another kind: anybody can map this key to a listing first
+            // Check if the record already exists, of the same kind
             std::string select_query = "SELECT COUNT(*) FROM mappings WHERE search_term = ? AND key = ? AND content = ?;";
             bool exists = database->get_integer_params(select_query, { search_term, key, content });
             
@@ -426,7 +426,7 @@ void KeyMapper::sync() {
         for (const std::string& key : keys) {
             // Ignore any empty keys
             if(key.empty() || key.length() != 64) continue;
-            // Check if the record already exists. Not one of another kind: anybody can map this key to a listing first
+            // Check if the record already exists, of the same kind
             std::string select_query = "SELECT COUNT(*) FROM mappings WHERE search_term = ? AND key = ? AND content = ?;";
             bool exists = database->get_integer_params(select_query, { search_term, key, content });
             
@@ -507,7 +507,7 @@ void KeyMapper::sync() {
         for (const std::string& key : keys) {
             // Ignore any empty keys
             if(key.empty() || key.length() != 64) continue;
-            // Check if the record already exists. Not one of another kind: anybody can map this key to a listing first
+            // Check if the record already exists, of the same kind
             std::string select_query = "SELECT COUNT(*) FROM mappings WHERE search_term = ?1 AND key = ?2 AND content = ?3;";
             bool exists = database->get_integer_params(select_query, { search_term, key, content });
             

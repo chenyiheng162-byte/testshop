@@ -298,8 +298,8 @@ static bool is_order_or_message(const std::string& value) {
     return json.is_object() && json.contains("metadata") && (json["metadata"] == "order" || json["metadata"] == "message");
 }
 
-// Listings and users keep their key when they change, so theirs need not be the hash. But a stranger can put a
-// listing under the key of an order or a message that somebody waits for
+// Listings and users keep their key when they change, so theirs need not be the hash. The key of a known order
+// or message holds nothing else
 static bool is_misplaced(const std::string& key, const std::string& value) {
     return key != neroshop::crypto::sha3_256(value) && (is_order_or_message(value) || neroshop::get_database()->get_integer_params(
         "SELECT EXISTS(SELECT key FROM mappings WHERE key = ?1 AND content IN ('order', 'message'))", { key }) == 1);
@@ -325,7 +325,7 @@ bool Node::put(const std::string& key, const std::string& value) {
     {
         std::unique_lock<std::shared_mutex> write_lock(data_mutex); // exclusive lock for both read & write
         if ((data.count(key) > 0) && data[key] != value) {
-            // The key of an order or a message is its hash, so what is there now was put there to block it
+            // The key of an order or a message is its hash, so what is there now does not belong there
             if(is_order_or_message(value)) {
                 data[key] = value;
                 return true;
@@ -1991,7 +1991,7 @@ bool Node::validate(const std::string& key, const std::string& value) {
 
     // Make sure value contains a valid metadata field
     if(!json.is_object()) { return false; }
-    // Copying json is recursive. A listing that is nested deeply enough would overflow the stack of whoever copies it
+    // Copying json is recursive, so its depth has a limit
     if(!order_seal::is_shallow(json, 16)) {
         log_error("validate: The value is nested too deeply");
         return false;
@@ -2005,8 +2005,7 @@ bool Node::validate(const std::string& key, const std::string& value) {
         return false;
     }
 
-    // Otherwise anybody could put something else in the place of an order or a message, or map its key to other
-    // search terms. And a peer that answers with something else must not keep us from asking the next one
+    // Orders and messages are found by their hash. If a peer answers with something else, the next one is asked
     if(is_misplaced(key, value)) {
         log_error("validate: The key is not the hash of the value");
         return false;

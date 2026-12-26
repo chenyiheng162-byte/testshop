@@ -289,11 +289,33 @@ int main() {
     { // the seller's key: only used if all records found agree on it
         const auto record = [](const std::string& id, const nlohmann::json& key) { return nlohmann::json{ {"metadata", "user"}, {"monero_address", id}, {"public_key", key}, {"signature", "s"} }.dump(); };
         const std::string first = record("seller", users["seller"].public_key), second = record("seller", users["other"].public_key);
-        CHECK(order_seal::agreed_public_key({ first }, "seller") == users["seller"].public_key);
-        CHECK(order_seal::agreed_public_key({ "", "{", "[]", record("seller", 5), record("other", "x"), first, first }, "seller") == users["seller"].public_key);
-        CHECK(order_seal::agreed_public_key({ second, first }, "seller").empty());
-        CHECK(order_seal::agreed_public_key({ first, second }, "seller").empty());
-        CHECK(order_seal::agreed_public_key({}, "seller").empty());
+        CHECK(order_seal::agreed_public_key({ first }, "seller", verify) == users["seller"].public_key);
+        CHECK(order_seal::agreed_public_key({ "", "{", "[]", record("seller", 5), record("other", "x"), first, first }, "seller", verify) == users["seller"].public_key);
+        CHECK(order_seal::agreed_public_key({ second, first }, "seller", verify).empty());
+        CHECK(order_seal::agreed_public_key({ first, second }, "seller", verify).empty());
+        CHECK(order_seal::agreed_public_key({}, "seller", verify).empty());
+        // A record with the additional signature wins
+        const auto proven = [&](const char * signer, const char * key, const char * created_at) {
+            nlohmann::json user = nlohmann::json::parse(record("seller", users[key].public_key));
+            user["created_at"] = created_at;
+            CHECK(order_seal::sign_public_key(user, signer_of(signer)));
+            return user;
+        };
+        const auto old = proven("seller", "other", "2026-12-01T00:00:00Z"), again = proven("seller", "seller", "2026-12-26T00:00:00Z");
+        CHECK(order_seal::agreed_public_key({ second, again.dump(), second }, "seller", verify) == users["seller"].public_key);
+        CHECK(order_seal::agreed_public_key({ again.dump(), old.dump() }, "seller", verify) == users["seller"].public_key); // registered again
+        CHECK(order_seal::agreed_public_key({ old.dump(), again.dump() }, "seller", verify) == users["seller"].public_key);
+        const auto forged = proven("other", "other", "2027-01-01T00:00:00Z"); // a stranger's signature
+        CHECK(order_seal::agreed_public_key({ forged.dump(), again.dump() }, "seller", verify) == users["seller"].public_key);
+        CHECK(order_seal::agreed_public_key({ forged.dump(), first }, "seller", verify).empty());
+        for(const char * field : { "public_key", "created_at" }) { // copied and changed
+            auto changed = again;
+            changed[field] = field == std::string("public_key") ? users["other"].public_key : "2027-01-01T00:00:00Z";
+            CHECK(order_seal::agreed_public_key({ changed.dump(), old.dump() }, "seller", verify) == users["other"].public_key); // the older valid one
+            CHECK(order_seal::agreed_public_key({ changed.dump(), again.dump() }, "seller", verify) == users["seller"].public_key);
+        }
+        auto unsigned_user = again;
+        CHECK(!order_seal::sign_public_key(unsigned_user, nullptr));
     }
     { // what a stranger can put into an order
         const auto nested = [](size_t depth) {
@@ -301,7 +323,7 @@ int main() {
             text.insert(text.size() - 1, ",\"z\":" + std::string(depth, '[') + std::string(depth, ']'));
             return nlohmann::json::parse(text);
         };
-        CHECK(order_seal::check(nested(200000), verify) == Status::Invalid); // copying this would overflow the stack
+        CHECK(order_seal::check(nested(200000), verify) == Status::Invalid); // too deep
         const auto listing = nlohmann::json::parse(R"({"metadata":"listing","product":{"images":[{"pieces":["a"]}]}})");
         CHECK(order_seal::is_shallow(listing, 16) && !order_seal::is_shallow(nested(200000), 16));
         const auto resigned = [&](nlohmann::json order) {

@@ -4,7 +4,7 @@ set -u
 G=$GITHUB_WORKSPACE; O=/tmp/a11y-out; B=/tmp/bins; mkdir -p $O $B $G/build
 export PATH=/usr/lib/ccache:$PATH
 H=$(git -C $G rev-parse HEAD)
-for spec in base:5ea9b015 new:$H; do
+for spec in base:5ea9b01b34319ccf08356b6710b59c91bff4dd96 new:$H; do
     k=${spec%%:*}; sha=${spec#*:}
     git -C $G checkout -qf $sha && python3 /tmp/a11y/hook.py $G || exit 1
     cd $G/build

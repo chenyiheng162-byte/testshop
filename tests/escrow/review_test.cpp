@@ -348,6 +348,70 @@ static void flood() {
     check(number(seller, "SELECT COUNT(*) FROM escrow_session WHERE buyer_id = 'mallory';") == 6, "nothing real was lost");
 }
 
+// `days` pass. The parties in `online` keep polling, and the DHT drops what is older than 30 days.
+static void pass_days(World& world, int days, const std::vector<Party *>& online) {
+    static std::map<std::string, int64_t> born;
+    for(int day = 0; day < days; ++day) {
+        for(Party * party : online) party->escrow->poll();
+        for(auto& [box, keys] : world.dht.mail) {
+            keys.erase(std::remove_if(keys.begin(), keys.end(), [&](const std::string& key) { return born.emplace(key, now).first->second + 30 * 86400 < now; }), keys.end());
+        }
+        now += 86400;
+    }
+}
+
+static void long_absence() {
+    for(const Case& test : cases) for(int away = 0; away < 3; ++away) {
+        if(away == 2 && test.mode == EscrowMode::TwoOfTwo) continue;
+        context = std::string("40 days, ") + test.name + ", away " + std::to_string(away);
+        World world;
+        Order order = world.order("order-1", test.mode, test.goal);
+        std::vector<Party *> online;
+        for(int i = 0; i < 3; ++i) if(i != away) online.push_back(world.parties[i].get());
+        // After the offer, after the accept, in the middle of the setup, and with the money in escrow
+        std::string problem;
+        for(int step = 0; step < 6; ++step) {
+            problem = run(order, world.buyer(), world.seller(), world.arbiter(), 1);
+            pass_days(world, 40, online);
+        }
+        if(!problem.empty()) problem = run(order, world.buyer(), world.seller(), world.arbiter());
+        check(problem.empty(), problem);
+        if(problem.empty()) world.check_money(test.goal);
+    }
+    context = "40 days, nobody there";
+    {
+        World world;
+        world.dht.orders["order-1"] = { { "buyer", "seller", AMOUNT } };
+        const EscrowArbiter market = world.buyer().trusted;
+        const auto offer = [&](uint64_t amount) { return world.buyer().escrow->offer("order-1", amount, EscrowMode::TwoOfTwo, "seller", market, now); };
+        check(offer(AMOUNT).empty(), "offered");
+        pass_days(world, 40, {});
+        pass_days(world, 1, {}); // what is left on the DHT goes too
+        check(world.dht.mail["escrow:seller"].empty(), "the DHT forgot the offer");
+        world.seller().escrow->poll();
+        world.buyer().restart();
+        world.buyer().escrow->poll();
+        world.seller().escrow->poll();
+        check(world.seller().record("order-1").stage == "offered", "the buyer sends it again after a restart");
+        world.dht.mail.clear();
+        const EscrowTerms before = world.buyer().record("order-1").terms;
+        check(offer(AMOUNT).empty() && !world.dht.mail["escrow:seller"].empty(), "asking again sends it at once");
+        check(escrow_negotiation_hash(world.buyer().record("order-1").terms) == escrow_negotiation_hash(before), "with the same terms");
+        check(!offer(AMOUNT + 1).empty(), "but not with others");
+    }
+    context = "a seller who never comes back";
+    {
+        World world;
+        world.buyer().limits.renewals = 2;
+        world.buyer().restart();
+        check(world.buyer().escrow->offer("order-1", AMOUNT, EscrowMode::TwoOfTwo, "seller", world.buyer().trusted, 1).empty(), "offered");
+        pass_days(world, 70, { &world.buyer() });
+        check(number(world.buyer(), "SELECT COUNT(*) FROM escrow_outbox;") > 0, "still trying after 70 days");
+        pass_days(world, 30, { &world.buyer() });
+        check(number(world.buyer(), "SELECT COUNT(*) FROM escrow_outbox;") == 0, "but not forever");
+    }
+}
+
 int main() {
     std::cout << std::unitbuf;
     second_accept();
@@ -356,6 +420,7 @@ int main() {
     payout_addresses();
     broken_messages();
     flood();
+    long_absence();
     std::cout << checks << " checks, " << failures << " failed\n";
     return failures ? 1 : 0;
 }

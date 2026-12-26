@@ -54,7 +54,8 @@ EscrowController::EscrowController(sqlite3 * database, EscrowIdentity& identity,
     // delay 0: sent once (acknowledgements). Otherwise repeated until acknowledged or expired.
     execute("CREATE TABLE IF NOT EXISTS escrow_outbox(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, slot TEXT NOT NULL, "
         "recipient TEXT NOT NULL, digest TEXT NOT NULL, value TEXT NOT NULL, next_try INTEGER NOT NULL, delay INTEGER NOT NULL, "
-        "fails INTEGER NOT NULL, acked INTEGER NOT NULL, expires INTEGER NOT NULL);");
+        "fails INTEGER NOT NULL, acked INTEGER NOT NULL, expires INTEGER NOT NULL, "
+        "renewals INTEGER NOT NULL, text TEXT NOT NULL);"); // text: on the first chunk, what is needed to seal the message again
     execute("CREATE INDEX IF NOT EXISTS escrow_outbox_due ON escrow_outbox(user_id, acked, next_try);");
     execute("CREATE INDEX IF NOT EXISTS escrow_outbox_slot ON escrow_outbox(user_id, slot);");
     execute("CREATE TABLE IF NOT EXISTS escrow_seen(user_id TEXT NOT NULL, dht_key TEXT NOT NULL, received INTEGER NOT NULL, "
@@ -205,12 +206,42 @@ static bool usable_key(const std::string& public_key) {
 }
 static const char * const BAD_TERMS = "escrow is not possible for this order: the amount is too small, or the arbiter fee or an address is not allowed";
 
+static std::string slot_of(const EscrowTerms& terms, const EscrowMessage& message, const std::string& recipient) {
+    return escrow_digest(nlohmann::json{ terms.order_id, terms.buyer_id, recipient, message.type, message.round, message.payload }.dump());
+}
+
+// Encrypts a signed message and stores its chunks for flush()
+void EscrowController::seal(const std::string& slot, const std::string& recipient, const std::string& text, int64_t delay, int renewals) {
+    const auto parts = nlohmann::json::parse(text);
+    const std::string blob = escrow_seal(parts.at("key").get<std::string>(), recipient, parts.at("envelope").get<std::string>());
+    bool first = delay > 0; // acknowledgements are never renewed
+    for(const auto& value : escrow_split(blob, escrow_mailbox(recipient), transport.now(), transport.expiration(), parts.at("secret").get<std::string>())) {
+        execute("INSERT INTO escrow_outbox(user_id, slot, recipient, digest, value, next_try, delay, fails, acked, expires, renewals, text) "
+            "VALUES(?1, ?2, ?3, ?4, ?5, 0, ?6, 0, 0, ?7, ?8, ?9);", { identity.id(), slot, recipient, escrow_digest(blob), value,
+            std::to_string(delay), std::to_string(clock() + limits.message_ttl), std::to_string(renewals), first ? text : "" });
+        first = false;
+    }
+}
+
+// DHT values expire. Whoever was away for longer than that still has to get the message, so it is
+// sealed again with a new date: other bytes, other keys, same content.
+void EscrowController::renew() {
+    for(const auto& row : query("SELECT slot, recipient, text, delay, renewals FROM escrow_outbox WHERE user_id = ?1 AND acked = 0 AND text != '' AND expires <= ?2;",
+            { identity.id(), std::to_string(clock() + limits.renew_before) })) {
+        if(std::stoi(row[4]) >= limits.renewals) continue;
+        transaction([&] {
+            execute("DELETE FROM escrow_outbox WHERE user_id = ?1 AND slot = ?2;", { identity.id(), row[0] });
+            seal(row[0], row[1], row[2], limits.republish, std::stoi(row[4]) + 1);
+        });
+    }
+}
+
 // Signs, encrypts and stores the message for every recipient; flush() sends it
 void EscrowController::queue(const Row& row, const EscrowMessage& message, const std::string& only_recipient) {
     for(const auto& recipient : participants(row.terms)) {
         if(recipient == identity.id() || (!only_recipient.empty() && recipient != only_recipient)) continue;
         const bool ack = message.type == TYPE_ACK;
-        const std::string slot = escrow_digest(nlohmann::json{ row.terms.order_id, row.terms.buyer_id, recipient, message.type, message.round, message.payload }.dump());
+        const std::string slot = slot_of(row.terms, message, recipient);
         if(!query("SELECT 1 FROM escrow_outbox WHERE user_id = ?1 AND slot = ?2 LIMIT 1;", { identity.id(), slot }).empty()) continue;
         std::string key = row.keys.value(recipient, "");
         if(key.empty() && message.type == TYPE_OFFER) key = transport.lookup_public_key(recipient);
@@ -226,17 +257,13 @@ void EscrowController::queue(const Row& row, const EscrowMessage& message, const
         envelope.recipient_id = recipient;
         if(!ack) envelope.sender_key = identity.public_key(); // the RSA key would double an ack
         envelope.signature = identity.sign(escrow_signing_text(envelope));
-        const std::string blob = escrow_seal(key, recipient, escrow_envelope_to_json(envelope).dump());
-        for(const auto& value : escrow_split(blob, escrow_mailbox(recipient), transport.now(), transport.expiration(), escrow_secret(row.terms))) {
-            execute("INSERT INTO escrow_outbox(user_id, slot, recipient, digest, value, next_try, delay, fails, acked, expires) "
-                "VALUES(?1, ?2, ?3, ?4, ?5, 0, ?6, 0, 0, ?7);", { identity.id(), slot, recipient, escrow_digest(blob), value,
-                std::to_string(ack ? 0 : limits.republish), std::to_string(clock() + limits.message_ttl) });
-        }
+        seal(slot, recipient, nlohmann::json{ {"key", key}, {"secret", escrow_secret(row.terms)}, {"envelope", escrow_envelope_to_json(envelope).dump()} }.dump(),
+            ack ? 0 : limits.republish, 0);
     }
 }
 
 // Tells a participant to stop repeating. Never repeated itself: if it is lost, the sender
-// goes on repeating (ever more slowly) until the message expires.
+// goes on repeating, ever more slowly.
 void EscrowController::acknowledge(const Row& row, const std::string& sender, const std::string& digest) {
     if(sender == identity.id() || !is_participant(row.terms, sender)) return;
     EscrowMessage message;
@@ -387,7 +414,19 @@ std::string EscrowController::offer(const std::string& order_id, uint64_t amount
     }
     if(!acceptable(row.terms, limits.policy)) return BAD_TERMS;
     try {
-        if(load(order_id + "@" + identity.id())) return "escrow already exists for this order";
+        if(auto old = load(order_id + "@" + identity.id())) {
+            EscrowTerms same = old->terms;
+            same.buyer_refund = row.terms.buyer_refund;
+            same.created_at = row.terms.created_at;
+            if(old->stage != "offered" || escrow_negotiation_hash(same) != escrow_negotiation_hash(row.terms)) return "escrow already exists for this order";
+            const EscrowMessage message = escrow_envelope_from_json(nlohmann::json::parse(old->offer)).message;
+            std::string error;
+            if(transaction([&] {
+                execute("DELETE FROM escrow_outbox WHERE user_id = ?1 AND slot = ?2;", { identity.id(), slot_of(old->terms, message, seller_id) });
+                queue(*old, message, seller_id);
+            }, &error)) try_flush();
+            return error;
+        }
         row.terms.buyer_refund = payout_address(row.terms);
     } catch(const std::exception& e) {
         return e.what();
@@ -621,7 +660,7 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
     const std::string& type = e.message.type;
     const bool negotiation = type == TYPE_OFFER || type == TYPE_ACCEPT || type == TYPE_JOIN || type == TYPE_DECLINE;
     if(type == TYPE_ACK) {
-        execute("UPDATE escrow_outbox SET acked = 1 WHERE user_id = ?1 AND recipient = ?2 AND digest = ?3;",
+        execute("UPDATE escrow_outbox SET acked = 1, text = '' WHERE user_id = ?1 AND recipient = ?2 AND digest = ?3;",
             { identity.id(), e.message.sender_id, e.message.payload });
         finish(keys);
         return true;
@@ -719,6 +758,7 @@ bool EscrowController::fetch(const std::function<bool()>& interrupted) {
 bool EscrowController::poll(const std::function<bool()>& interrupted) {
     if(!available()) return true;
     const std::string now = std::to_string(clock()), old = std::to_string(clock() - limits.message_ttl);
+    renew();
     transaction([&] {
         execute("DELETE FROM escrow_outbox WHERE user_id = ?1 AND expires <= ?2;", { identity.id(), now });
         execute("DELETE FROM escrow_seen WHERE user_id = ?1 AND received < ?2;", { identity.id(), old });

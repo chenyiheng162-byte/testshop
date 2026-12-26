@@ -60,6 +60,8 @@ using EscrowClock = std::function<int64_t()>; // seconds
 struct EscrowLimits {
     int64_t round_budget = 20;                       // seconds of network calls per poll()
     int64_t message_ttl = 31 * 24 * 60 * 60;         // local bookkeeping older than this is dropped
+    int64_t renew_before = 5 * 24 * 60 * 60;         // not acknowledged and about to expire: sent as a new message
+    int renewals = 24;                               // about two years
     int64_t republish = 60, republish_max = 6 * 3600; // until the recipient acknowledges
     // Anybody can write to a mailbox. What does not fit is left on the DHT and tried again after `later`
     size_t stranger_chunks = 2000;                   // stored chunks that belong to no known escrow
@@ -80,7 +82,8 @@ public:
 
     bool available() const; // switched on and a session implementation is linked in
 
-    // All actions return an empty string on success, otherwise the reason
+    // All actions return an empty string on success, otherwise the reason.
+    // Offering again with the same terms sends the offer once more.
     std::string offer(const std::string& order_id, uint64_t amount, EscrowMode mode,
         const std::string& seller_id, const EscrowArbiter& arbiter, int64_t created_at); // buyer
     std::string accept(const std::string& ref);  // seller, then arbiter for 2-of-3
@@ -110,6 +113,8 @@ private:
     void save(const Row& row);
     std::string payout_address(const EscrowTerms& terms); // this user's own, one per escrow
     void queue(const Row& row, const EscrowMessage& message, const std::string& only_recipient = "");
+    void seal(const std::string& slot, const std::string& recipient, const std::string& text, int64_t delay, int renewals);
+    void renew();
     void acknowledge(const Row& row, const std::string& sender, const std::string& digest);
     bool flush(const std::function<bool()>& interrupted = {});
     bool fetch(const std::function<bool()>& interrupted);

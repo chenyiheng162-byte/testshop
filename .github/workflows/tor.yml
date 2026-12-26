@@ -27,17 +27,13 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    env:
-      OPENSSL_SHA256: ${{ vars.OPENSSL_SHA256 }}
-      LIBEVENT_SHA256: ${{ vars.LIBEVENT_SHA256 }}
-      ZLIB_SHA256: ${{ vars.ZLIB_SHA256 }}
-      TOR_SHA256: ${{ vars.TOR_SHA256 }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check required digests and test the recipe offline
+      - name: Check upstream signatures, then test the recipe offline
         run: |
+          contrib/tor/verify-sources.sh
           cmake -S contrib/tor -B build-tor
           python3 tests/tor_bundle.py
       - name: Prepare the native toolchain

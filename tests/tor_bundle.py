@@ -109,13 +109,24 @@ touch configured
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return self.trace.read_text()
 
-    def test_all_pins_required_before_download(self):
+    def test_bad_pin_stops_before_download(self):
         for pin in PINS:
-            valid = self.env.pop(pin)
-            self.assertEqual(self.build(pin), '')
-            self.env[pin] = 'g' * 64
-            self.assertEqual(self.build(pin), '')
+            valid = self.env[pin]
+            for bad in ('', 'g' * 64):
+                self.env[pin] = bad
+                self.assertEqual(self.build(pin), '')
             self.env[pin] = valid
+
+    def test_recorded_pins_are_used_when_the_environment_has_none(self):
+        recorded = dict(line.split('=', 1) for line in
+                        (BUILD.parent / 'pins.env').read_text().splitlines()
+                        if line and not line.startswith('#'))
+        self.assertEqual(sorted(recorded), sorted(PINS))
+        for pin in PINS:
+            self.assertRegex(recorded[pin], '^[0-9a-f]{64}$')
+            del self.env[pin]
+        # The synthetic archives cannot match the digests of the real releases.
+        self.assertIn('openssl', self.build('SHA-256 mismatch'))
 
     def test_missing_musl_notice_skips_download(self):
         Path(self.env['MUSL_COPYRIGHT']).unlink()

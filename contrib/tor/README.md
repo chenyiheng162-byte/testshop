@@ -5,35 +5,35 @@ an extra executable alongside the client and daemon. It does not link Tor into
 either program. The standalone build uses the same recipe and needs neither
 Qt nor Monero.
 
-## Required inputs before a release
+## Sources
 
-All four SHA-256 values are missing. The version choices below are build
-candidates. Verify their availability and support status before packaging.
-Use the exact release archives linked below. Check upstream signatures
-against independently trusted release keys, then record each authenticated
-archive's SHA-256 as 64 lowercase hex digits. The recipe never derives its
-expected digest from a download.
-
-| Release archive | Required environment or repository variable | Where to check the release |
+| Release archive | SHA-256 | Signed by |
 | --- | --- | --- |
-| [OpenSSL 3.5.5](https://github.com/openssl/openssl/releases/download/openssl-3.5.5/openssl-3.5.5.tar.gz) | `OPENSSL_SHA256` | [OpenSSL releases and checksums](https://openssl-library.org/source/) |
-| [libevent 2.1.12-stable](https://github.com/libevent/libevent/releases/download/release-2.1.12-stable/libevent-2.1.12-stable.tar.gz) | `LIBEVENT_SHA256` | [Release assets and signature](https://github.com/libevent/libevent/releases/tag/release-2.1.12-stable) |
-| [zlib 1.3.2](https://zlib.net/fossils/zlib-1.3.2.tar.gz) | `ZLIB_SHA256` | [zlib releases](https://zlib.net/) |
-| [Tor 0.4.9.7](https://archive.torproject.org/tor-package-archive/tor-0.4.9.7.tar.gz) | `TOR_SHA256` | [Tor archives and signatures](https://archive.torproject.org/tor-package-archive/) |
+| [OpenSSL 3.5.10](https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz) (LTS, supported until 2030-04-08) | `809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03` | OpenSSL release key `B146 647E ... 6169 2D40` |
+| [libevent 2.1.13-stable](https://github.com/libevent/libevent/releases/download/release-2.1.13-stable/libevent-2.1.13-stable.tar.gz) | `f7e9383b8c0baa81b687e5b5eecc01beefaf1b19b64151d95ed61647fe7a315c` | Nick Mathewson `2133 BC60 ... 4607 B1FB` |
+| [zlib 1.4](https://zlib.net/fossils/zlib-1.4.tar.gz) | `02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584` | Mark Adler `5ED4 6A67 ... 58BC AFBA` |
+| [Tor 0.4.9.18](https://archive.torproject.org/tor-package-archive/tor-0.4.9.18.tar.gz) | `d40321e3b9fadd8783e2c9d1606586592f2c65184b1c6e81d1fbe3fd586cdc59` | Tor release keys (signed checksum file) |
 
-In GitHub Actions, set the four repository variables and run **Linux x86-64
-Tor bundle** manually. It configures the standalone project, runs the offline
-tests, builds from source and archives the `bin/tor` directory, preserving
-the execute bit and shipping the licenses and source digests. Missing or
-malformed values stop configuration. The script verifies all four downloads
-before extraction and rejects binaries with an ELF interpreter or dynamic
-dependencies. Neither the test nor the packaging job starts a Tor daemon.
+The digests are recorded in `pins.env`. An environment variable with the same
+name (`OPENSSL_SHA256` and so on) overrides one. The script verifies all four
+downloads before extraction and rejects binaries with an ELF interpreter or
+dynamic dependencies.
+
+When a version changes, update `build.sh` and `pins.env`, then run
+`contrib/tor/verify-sources.sh`. It checks each upstream signature against the
+fingerprints written in that script and compares the archive with the pin.
+The zlib fingerprint has the weakest source: the key ID is registered on the
+maintainer's GitHub account, and zlib.net does not print it.
+
+The manual **Linux x86-64 Tor bundle** workflow runs the signature check and
+the offline tests, builds from source and archives the `bin/tor` directory
+with the licenses and source digests.
 
 ## Local build
 
 Use a native Linux x86-64 host with Bash, CMake 3.16+, musl-gcc, GNU Make,
 binutils, Perl, pkg-config, curl, CA certificates, tar, gzip and coreutils.
-Export the four values before CMake configuration. The bundle also carries
+The bundle also carries
 the copyright notice for the statically linked musl runtime. On hosts without
 `/usr/share/doc/musl/copyright`, export `MUSL_COPYRIGHT` with the absolute
 path to the matching notice before configuring. A build with the option on

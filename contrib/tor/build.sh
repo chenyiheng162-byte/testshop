@@ -7,6 +7,12 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 [[ $# -eq 1 && -n $1 ]] || die "usage: $0 OUTPUT_DIRECTORY"
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || die 'Requires x86_64 Linux'
 
+# The environment may override a recorded digest. A set but empty value fails.
+while IFS='=' read -r name value; do
+    [[ $name =~ ^[A-Z0-9_]+_SHA256$ ]] || continue
+    [[ -n ${!name+set} ]] || declare "$name=$value"
+done < "${BASH_SOURCE[0]%/*}/pins.env"
+
 for name in OPENSSL_SHA256 LIBEVENT_SHA256 ZLIB_SHA256 TOR_SHA256; do
     [[ ${!name:-} =~ ^[0-9a-f]{64}$ ]] || die "Set $name to a reviewed lowercase SHA-256 digest"
 done
@@ -29,10 +35,10 @@ fetch() {
     printf '%s  %s\n' "$pin" "$url" >> "$work/sources.sha256"
 }
 
-fetch openssl https://github.com/openssl/openssl/releases/download/openssl-3.5.5/openssl-3.5.5.tar.gz "$OPENSSL_SHA256"
-fetch libevent https://github.com/libevent/libevent/releases/download/release-2.1.12-stable/libevent-2.1.12-stable.tar.gz "$LIBEVENT_SHA256"
-fetch zlib https://zlib.net/fossils/zlib-1.3.2.tar.gz "$ZLIB_SHA256"
-fetch tor https://archive.torproject.org/tor-package-archive/tor-0.4.9.7.tar.gz "$TOR_SHA256"
+fetch openssl https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz "$OPENSSL_SHA256"
+fetch libevent https://github.com/libevent/libevent/releases/download/release-2.1.13-stable/libevent-2.1.13-stable.tar.gz "$LIBEVENT_SHA256"
+fetch zlib https://zlib.net/fossils/zlib-1.4.tar.gz "$ZLIB_SHA256"
+fetch tor https://archive.torproject.org/tor-package-archive/tor-0.4.9.18.tar.gz "$TOR_SHA256"
 
 # Do not unpack or execute anything until all four archives have passed.
 for name in openssl libevent zlib tor; do

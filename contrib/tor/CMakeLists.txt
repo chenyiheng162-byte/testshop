@@ -14,6 +14,16 @@ if(NOT musl_notice)
 elseif(NOT IS_ABSOLUTE "${musl_notice}")
     message(FATAL_ERROR "Set MUSL_COPYRIGHT to an absolute path")
 endif()
+set(pins_file "${CMAKE_CURRENT_SOURCE_DIR}/pins.env")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${pins_file}")
+file(STRINGS "${pins_file}" recorded REGEX "^[A-Z0-9_]+_SHA256=")
+foreach(line IN LISTS recorded)
+    string(REGEX MATCH "^[A-Z0-9_]+" name "${line}")
+    if(NOT DEFINED ENV{${name}})
+        string(REGEX REPLACE "^[^=]*=" "" value "${line}")
+        set(ENV{${name}} "${value}")
+    endif()
+endforeach()
 set(pins)
 foreach(name OPENSSL_SHA256 LIBEVENT_SHA256 ZLIB_SHA256 TOR_SHA256)
     string(LENGTH "$ENV{${name}}" length)
@@ -31,7 +41,7 @@ add_custom_command(
            "${bundle}/licenses/openssl" "${bundle}/licenses/libevent"
            "${bundle}/licenses/zlib" "${bundle}/licenses/tor" "${bundle}/licenses/musl"
     COMMAND "${CMAKE_COMMAND}" -E env ${pins} "MUSL_COPYRIGHT=${musl_notice}" bash "${script}" "${bundle}"
-    DEPENDS "${script}" "${CMAKE_CURRENT_LIST_FILE}" "${musl_notice}"
+    DEPENDS "${script}" "${pins_file}" "${CMAKE_CURRENT_LIST_FILE}" "${musl_notice}"
     COMMENT "Verify sources and build the static Linux Tor bundle"
     VERBATIM)
 

@@ -92,10 +92,10 @@ class Node:
         b, n = I2P.subn(seed.encode(), (BIN / 'neroshopd').read_bytes()); need(n >= 1, 'no seed address in the program')
         (s.d / 'neroshopd').write_bytes(b); (s.d / 'neroshopd').chmod(0o755)
     def start_router(s):
-        d = s.d / 'i2pd'; d.mkdir(); (s.d / 'resolv.conf').write_text('nameserver 1.1.1.1\nnameserver 8.8.8.8\n')
+        d = s.d / 'i2pd'; d.mkdir(); (d / 'i2pd.conf').touch(); (d / 'tunnels.conf').touch(); (s.d / 'resolv.conf').write_text('nameserver 1.1.1.1\nnameserver 8.8.8.8\n')
         s.router_started = time.time()
-        cmd = f'mount --bind {s.d}/resolv.conf /etc/resolv.conf && exec i2pd --datadir={d} --certsdir={CERTS} --conf=/nonexistent --tunconf=/nonexistent --log=file --logfile={OUT}/{s.name}-i2pd.log ' \
-              '--loglevel=warn --ipv4=true --ipv6=false --upnp.enabled=false --notransit=true --http.enabled=true --http.address=127.0.0.1 --http.port=7070 --httpproxy.enabled=false --socksproxy.enabled=false ' \
+        cmd = f'mount --bind {s.d}/resolv.conf /etc/resolv.conf && exec i2pd --datadir={d} --certsdir={CERTS} --conf={d}/i2pd.conf --tunconf={d}/tunnels.conf --log=file --logfile={OUT}/{s.name}-i2pd.log ' \
+              '--loglevel=warn --upnp.enabled=false --notransit --http.enabled=true --http.address=127.0.0.1 --http.port=7070 --httpproxy.enabled=false --socksproxy.enabled=false ' \
               '--sam.enabled=true --sam.address=127.0.0.1 --sam.port=7656 --sam.portudp=7655'
         s.router = sp.Popen(s.ns('unshare', '-m', 'sh', '-c', cmd), stdout=open(OUT / f'{s.name}-i2pd.out', 'ab'), stderr=sp.STDOUT, start_new_session=True)
     def router_state(s):

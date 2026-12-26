@@ -21,6 +21,8 @@ int main() {
                 loader.submit([&](Client* client) {
                     assert(std::this_thread::get_id() != caller);
                     assert((client != nullptr) == (online && connect));
+                    // the daemon can need more than the default 5 s to answer a write
+                    assert(!client || client->write_timeout_ms() == 60000);
                     ++calls;
                     done.set_value();
                 }, connect);

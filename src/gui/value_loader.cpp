@@ -96,6 +96,7 @@ void ValueLoader::runJob(Job job, bool connect) {
             if (stopped) return;
             clients.insert(client.get());
         }
+        client->set_write_timeout(LOADER_TIMEOUT); // Background writes can wait for their receipt
         online = client->connect(port, "127.0.0.1");
     } catch (...) {
         // Report a connection failure to the job just like connect returning false.

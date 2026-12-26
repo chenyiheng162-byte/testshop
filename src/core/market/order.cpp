@@ -148,12 +148,13 @@ static std::string get_seller_public_key(const std::string& seller_id) {
 ////////////////////
 // The key and value to put in the DHT: note encrypted for the seller, signed by the buyer.
 // Empty on failure, so that nothing is sent in plain text
-static std::pair<std::string, std::string> seal_order(const Order& order, const order_seal::Signer& signer) {
+static std::pair<std::string, std::string> seal_order(const Order& order, const order_seal::Signer& signer, bool check_total) {
     auto data = Serializer::serialize(order);
     nlohmann::json value = nlohmann::json::parse(data.second, nullptr, false);
     std::string error = "malformed order";
     if(value.is_object() && !order.get_items().empty()) {
-        error = order_seal::seal(value, get_seller_public_key(order.get_items().front().seller_id), signer);
+        const auto minimum = check_total ? minimum_order_total(order.get_payment_option()) : 0;
+        error = order_seal::seal(value, get_seller_public_key(order.get_items().front().seller_id), signer, minimum);
     }
     if(!error.empty()) {
         neroshop::log_error("Order request failed (Reason: " + error + ")");
@@ -247,12 +248,6 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     double shipping_cost_monero = neroshop::Converter::convert_to_xmr(shipping_cost, currency);
     total = (subtotal - discount) + shipping_cost;
     double total_monero = neroshop::Converter::convert_to_xmr(total, currency);
-    // Convert monero to piconero (for storing in DHT)
-    double piconero = 0.000000000001;
-    uint64_t subtotal_piconero = subtotal_monero / piconero;
-    uint64_t discount_piconero = discount_monero / piconero;
-    uint64_t shipping_cost_piconero = shipping_cost_monero / piconero;
-    uint64_t total_piconero = total_monero / piconero;
     //----------------------------------------------------------------------------
     // Construct the order
     std::string order_id = neroshop::uuid::generate();
@@ -279,7 +274,7 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
         notes, order_items
     };
 
-    auto data = seal_order(order, signer);
+    auto data = seal_order(order, signer, !listings.empty());
     if(data.first.empty()) return;
     std::string key = data.first;
     std::string value = data.second;
@@ -388,12 +383,6 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         double shipping_cost_monero = neroshop::Converter::convert_to_xmr(shipping_cost, currency);
         total = (subtotal - discount) + shipping_cost;
         double total_monero = neroshop::Converter::convert_to_xmr(total, currency);
-        // Convert monero to piconero (for storing in DHT)
-        double piconero = 0.000000000001;
-        uint64_t subtotal_piconero = subtotal_monero / piconero;
-        uint64_t discount_piconero = discount_monero / piconero;
-        uint64_t shipping_cost_piconero = shipping_cost_monero / piconero;
-        uint64_t total_piconero = total_monero / piconero;
         //----------------------------------------------------------------------------
         // Construct the order
         std::string order_id = neroshop::uuid::generate();
@@ -426,7 +415,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
     std::vector<std::string> sent; // listing keys
     std::vector<std::pair<std::string, std::string>> sealed; // seal all of them before any is sent
     for (const auto& order : orders) {
-        sealed.push_back(seal_order(order, signer));
+        sealed.push_back(seal_order(order, signer, !listings.empty()));
         if(sealed.back().first.empty()) return;
     }
     std::size_t next = 0;

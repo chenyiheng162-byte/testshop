@@ -142,6 +142,27 @@ int main() {
     CHECK(order_seal::format_piconero(1250000000003ULL) == "1.250000000003");
     CHECK(order_seal::format_piconero(9999999999999999999ULL) == "9999999.999999999999");
 
+    { // Every seller's final total must be payable before signing any order for publication
+        const auto accepted = [](PaymentOption option, double amount, bool enabled = true) {
+            auto order = plain_order(amount, 0, 0, "");
+            order["payment_option"] = get_payment_option_as_string(option);
+            const auto before = order;
+            bool signed_it = false;
+            const auto sign = [&](const std::string&) { signed_it = true; return std::string("signature"); };
+            const bool ok = order_seal::seal(order, "", sign, enabled ? minimum_order_total(option) : 0).empty();
+            CHECK(signed_it == ok);
+            CHECK(ok || before == order);
+            return ok;
+        };
+        CHECK(!accepted(PaymentOption::Multisig, 0.005));
+        CHECK(accepted(PaymentOption::Multisig, 0.005000000001));
+        CHECK(!accepted(PaymentOption::Escrow, 0.005025125628));
+        CHECK(accepted(PaymentOption::Escrow, 0.005025125629));
+        CHECK(!accepted(PaymentOption::Finalize, 4e-13)); // rounds to zero
+        CHECK(accepted(PaymentOption::Finalize, 1e-12));
+        CHECK(accepted(PaymentOption::Escrow, 0.004, false));
+    }
+
     { // an order must fit into one request to the daemon, a full cart has 10 items
         const auto big = [](size_t items, size_t note) {
             auto order = plain_order(1.5, 0.25, 0.5, std::string(note, 'n'));

@@ -6,6 +6,7 @@
 // Which payment options the buyer may pick for a cart. One order uses one option, so every
 // seller has to accept it.
 
+#include "escrow_session.hpp"
 #include "order_seal.hpp"
 #include "payment.hpp"
 
@@ -16,6 +17,16 @@
 namespace neroshop {
 
 using OrderListings = std::map<std::string, nlohmann::json>;
+
+// The order must leave at least one piconero after both fees, just as in
+// validate_escrow_terms(). The arbiter fee rounds down, so the remainder rounds up.
+inline constexpr uint64_t minimum_order_total(PaymentOption option) {
+    if(option == PaymentOption::Finalize) return 1;
+    constexpr EscrowPolicy policy{};
+    static_assert(policy.arbiter_fee_bps < 10000 && policy.max_network_fee <= UINT64_MAX / 10000);
+    const uint32_t bps = option == PaymentOption::Escrow ? policy.arbiter_fee_bps : 0;
+    return policy.max_network_fee * 10000 / (10000 - bps) + 1;
+}
 
 struct PaymentChoice {
     OrderListings listings; // the exact records checked for this purchase

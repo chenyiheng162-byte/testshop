@@ -1,0 +1,24 @@
+name: y1-peer
+on: { push: { branches: [nf/y1-ci-peer] } }
+permissions: { contents: read, actions: read }
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    container: { image: "ubuntu:24.04", options: --privileged }
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - run: apt-get update -q >/dev/null && apt-get install -yq git ca-certificates iproute2 python3-protobuf >/dev/null
+      - uses: actions/checkout@v4
+      - run: mkdir -p /tmp/lab /tmp/labp3 && cp -r lab/* /tmp/lab/ && cp lab-p3/* /tmp/labp3/ && bash /tmp/lab/packages-all.sh
+      - uses: actions/download-artifact@v4
+        with: { name: bins, path: /tmp/bin, run-id: 51878726585, github-token: "${{ github.token }}" }
+      - name: fake-peer test on every variant
+        run: |
+          chmod +x /tmp/bin/*; ls /tmp/bin
+          mkdir -p /home; [ -e /home/root ] || ln -s /root /home/root
+          export DHT_VERSION=1.0 ROUNDS=3 HOME=/root
+          for f in /tmp/bin/neroshopd-*; do v=${f##*-}; rm -rf /root/.config/neroshop
+            echo "== peer.py $v"; unshare -n sh -c "ip link set lo up; timeout 900 python3 /tmp/lab/peer.py $f" > /tmp/peer-$v.txt 2>&1; echo "exit $?"
+            grep -E '^FAIL|^passed' /tmp/peer-$v.txt | cut -c1-300
+          done

@@ -2,7 +2,7 @@ name: x2-linux2
 # fork only: neroshopd on Linux writes the same torrc as before
 on:
   push:
-    branches: [nf/x2-win2-linux]
+    branches: [nf/x2-win3-linux]
 permissions: { contents: read }
 jobs:
   run:

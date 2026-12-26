@@ -4,9 +4,9 @@
 #include <exception>
 
 namespace {
-class ImageResponse final : public QQuickImageResponse, public QRunnable {
+class AsyncImageResponse final : public QQuickImageResponse, public QRunnable {
 public:
-    ImageResponse(ImageLoader& loader, const std::atomic<bool>& stopping,
+    AsyncImageResponse(ImageLoader& loader, const std::atomic<bool>& stopping,
                   const QString& provider, const QString& id, const QSize& size)
         : loader(loader), stopping(stopping), provider(provider), id(id), size(size)
     {
@@ -66,7 +66,7 @@ ImageProvider::~ImageProvider()
 
 QQuickImageResponse* ImageProvider::requestImageResponse(const QString& id, const QSize& requestedSize)
 {
-    auto* response = new ImageResponse(mLoader, mStopping, mName, id, requestedSize);
+    auto* response = new AsyncImageResponse(mLoader, mStopping, mName, id, requestedSize);
     mPool.start(response);
     return response;
 }

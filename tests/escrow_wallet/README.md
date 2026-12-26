@@ -28,10 +28,12 @@ stagenet or mainnet.
 | `dust` | 30 tiny deposits do not block the payout |
 | `stale_height` | a new block does not look like a daemon that is not synced |
 | `dropped` | the node loses a sent payout: the open wallet notices (takes about 10 minutes) and sends it again |
+| `reorg` | the chain changes under the deposit and under the payout: both count once |
 | `bad_export` | useless export data is refused and does no lasting harm |
 | `send_twice` | a crash between sending and saving: the same payout can be sent again |
 | `lost_file` | the backup seed brings back the wallet and it can still sign |
 | `bad_setup` | wrong, repeated or missing setup messages are refused and do no lasting harm |
+| `wrong_password` | a wrong password or another main wallet leaves the escrow wallet as it was |
 | `files` | separate from the user's own wallet, encrypted, owner-only, locked, opt-in |
 | `cost` | prints time, memory and file size on a chain of about 1600 blocks |
 

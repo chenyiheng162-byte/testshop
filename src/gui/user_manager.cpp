@@ -326,7 +326,7 @@ QVariantList neroshop::UserManager::getOrders() const {
 //----------------------------------------------------------------
 void neroshop::UserManager::startEscrow() {
     stopEscrow(); // another account may have logged in
-    if (!_user || !experimental_escrow_enabled()) return;
+    if (!isEscrowEnabled()) return;
     try {
         auto identity = std::make_shared<UserEscrowIdentity>(*_user);
         const EscrowArbiter arbiter = configured_escrow_arbiter();

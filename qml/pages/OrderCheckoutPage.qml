@@ -15,6 +15,7 @@ Page {
 			implicitWidth: parent.width
 			implicitHeight: 50
 			text: "Place order"
+			enabled: User.logged && User.cartQuantity > 0
 			font.pixelSize: 16
 			background: Rectangle {
 				color: "#8071a8"
@@ -34,7 +35,11 @@ Page {
 		            //notes: "" // any additional notes like delivery instructions or contact information
 			    };
 				const json = JSON.stringify(shipping_obj);
-				User.createOrder(json)
+				const completed = User.createOrder(json)
+				messageBox.text = completed
+					? qsTr("Order submitted.")
+					: qsTr("Checkout could not be confirmed for all items. Check with the sellers before retrying the items left in your cart.")
+				messageBox.open()
 			}
 		}
 	}

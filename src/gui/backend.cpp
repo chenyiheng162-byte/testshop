@@ -1988,8 +1988,8 @@ bool neroshop::Backend::isIllicitItem(const QVariantMap& listing_obj) {
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
-void neroshop::Backend::createOrder(UserManager * user_manager, const QString& shipping_address) {
-    user_manager->createOrder(shipping_address);
+bool neroshop::Backend::createOrder(UserManager * user_manager, const QString& shipping_address) {
+    return user_manager && user_manager->createOrder(shipping_address);
 }
 
 //----------------------------------------------------------------

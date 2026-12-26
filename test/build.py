@@ -31,6 +31,6 @@ if what in ("model", "qtmodel"):
     b = (repo / "src/gui/backend.cpp").read_text(); (work / "filters.inc").write_text(cut("bool neroshop::Backend::hasNsfwTag(", b) + cut("bool neroshop::Backend::isIllicitItem(", b))
     if what == "model": flags = ["-I", str(here / "qt"), "-I", str(work / "src/gui")] + flags
     else: # the real Qt 5
-        for h in ("listings_model", "enum_wrapper"): subprocess.check_call(["/usr/lib/qt5/bin/moc", str(work / f"src/gui/{h}.hpp"), "-o", str(work / f"moc_{h}.cpp")]); files.append(work / f"moc_{h}.cpp")
+        for h in ("listings_model", "enum_wrapper"): subprocess.check_call(["/usr/lib/qt5/bin/moc", *subprocess.check_output(["pkg-config", "--cflags", "Qt5Core", "Qt5Qml"], text=True).split(), str(work / f"src/gui/{h}.hpp"), "-o", str(work / f"moc_{h}.cpp")]); files.append(work / f"moc_{h}.cpp")
         flags = ["-DREAL_QT", "-fPIC", "-I", str(work / "src/gui")] + flags + subprocess.check_output(["pkg-config", "--cflags", "--libs", "Qt5Core", "Qt5Qml", "Qt5Test"], text=True).split()
 sys.exit(subprocess.call(["c++", *map(str, files), *flags, "-o", str(work / what)]))

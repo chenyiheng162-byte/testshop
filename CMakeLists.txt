@@ -68,10 +68,6 @@ endif()
 
 ######################################
 if(WIN32)
-    # windows.h must not pull in the old winsock.h or define min() and max(). fd_set holds only 64 sockets by default
-    add_definitions(-DWIN32_LEAN_AND_MEAN -DNOMINMAX -DFD_SETSIZE=1024)
-    enable_language(RC)
-    set(windows_resources ${CMAKE_CURRENT_SOURCE_DIR}/assets/windows/neroshop.rc) # icon and manifest
 endif()
 
 if(${CMAKE_SYSTEM_NAME} MATCHES "Linux")
@@ -107,7 +103,7 @@ if (APPLE)
   endif()
 endif()
 if (WIN32)
-  list(APPEND EXTRA_LIBRARIES setupapi iphlpapi crypt32 bcrypt)
+  list(APPEND EXTRA_LIBRARIES setupapi)
 endif()
 
 message(STATUS EXTRA_LIBRARIES: ${EXTRA_LIBRARIES})
@@ -117,10 +113,6 @@ message(STATUS EXTRA_LIBRARIES: ${EXTRA_LIBRARIES})
 include(FindProtobuf)
 find_package(Protobuf)
 message(STATUS "Protobuf lib: ${Protobuf_LIBRARY}, inc: ${Protobuf_INCLUDE_DIR}, protoc: ${Protobuf_PROTOC_EXECUTABLE}")
-if(WIN32 AND Protobuf_LIBRARY MATCHES "dll")
-    # a DLL protobuf has thread locals that cannot be linked without these
-    add_definitions(-DPROTOBUF_USE_DLLS -DABSL_CONSUME_DLL)
-endif()
 # Link required Abseil logging libs if Protobuf 6.22.0+ (protoc v22.0+)
 if(Protobuf_VERSION VERSION_GREATER_EQUAL "6.22.0")
     find_package(absl REQUIRED COMPONENTS log_internal_check_op log_internal_message)
@@ -146,9 +138,6 @@ find_package(Boost 1.58 QUIET COMPONENTS ${Boost_COMPONENTS})
 # Remove 'system' if Boost 1.89+
 if(Boost_VERSION_MAJOR LESS 1 OR (Boost_VERSION_MAJOR EQUAL 1 AND Boost_VERSION_MINOR GREATER_EQUAL 89))
     list(REMOVE_ITEM Boost_COMPONENTS system)
-    if(NOT Boost_REGEX_FOUND) # header only, and newer packages ship no library for it
-        list(REMOVE_ITEM Boost_COMPONENTS regex)
-    endif()
 endif()
 # Final REQUIRED find with corrected components
 find_package(Boost 1.58 QUIET REQUIRED COMPONENTS ${Boost_COMPONENTS})
@@ -212,7 +201,7 @@ if ("${UNBOUND_LIBRARIES}" MATCHES "libunbound")
   message(STATUS "Using libunbound: ${UNBOUND_LIBRARIES}")
   add_library(unbound SHARED IMPORTED)
   set_target_properties(unbound PROPERTIES IMPORTED_LOCATION
-      ${UNBOUND_LIBRARIES} IMPORTED_IMPLIB ${UNBOUND_LIBRARIES})
+      ${UNBOUND_LIBRARIES})
 endif()
 
 ######################################
@@ -565,7 +554,7 @@ if(NEROSHOP_BUILD_GUI)
     set(neroshop_gui "neroshop")
     add_executable(${neroshop_gui})
     install(TARGETS ${neroshop_gui} DESTINATION bin)
-    target_sources(${neroshop_gui} PRIVATE ${neroshop_res} ${neroshop_proto_src} src/gui/main.cpp src/gui/settings_manager.cpp src/gui/wallet_manager.cpp src/gui/user_manager.cpp src/gui/image_loader.cpp src/gui/image_provider.cpp src/gui/wallet_qr_provider.cpp src/gui/currency_rate_provider.cpp src/gui/daemon_manager.cpp src/gui/enum_wrapper.cpp src/gui/proxy_manager.cpp src/gui/notification_manager.cpp src/gui/wallet_node_provider.cpp src/gui/backend.cpp ${neroshop_client_src})
+    target_sources(${neroshop_gui} PRIVATE ${neroshop_res} ${neroshop_proto_src} src/gui/main.cpp src/gui/settings_manager.cpp src/gui/wallet_manager.cpp src/gui/user_manager.cpp src/gui/image_loader.cpp src/gui/image_provider.cpp src/gui/wallet_qr_provider.cpp src/gui/currency_rate_provider.cpp src/gui/daemon_manager.cpp src/gui/enum_wrapper.cpp src/gui/proxy_manager.cpp src/gui/notification_manager.cpp src/gui/wallet_node_provider.cpp src/gui/backend.cpp src/gui/listings_model.cpp src/gui/value_loader.cpp ${neroshop_client_src})
     if(NOT CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
         target_compile_definitions(${neroshop_gui} PRIVATE NEROSHOP_DEBUG)
     endif()
@@ -624,15 +613,12 @@ endif()
 if(WIN32)
     set(winsock2_src ws2_32.lib) # -lglfw3 -lgdi32 -lopengl32 -limm32
     if(NEROSHOP_BUILD_GUI)
-        set_target_properties(${neroshop_gui} PROPERTIES WIN32_EXECUTABLE ON) # No console window next to the GUI
         target_link_libraries(${neroshop_gui} ${winsock2_src})
-        target_sources(${neroshop_gui} PRIVATE ${windows_resources})
     endif()
     if(NEROSHOP_BUILD_CLI)
         target_link_libraries(${neroshop_cli} ${winsock2_src})
     endif()    
     target_link_libraries(${neroshop_daemon} ${winsock2_src})
-    target_sources(${neroshop_daemon} PRIVATE ${windows_resources})
 endif()
 
 ######################################
@@ -677,7 +663,7 @@ endif()
 if(Qt5_FOUND)
     if(NEROSHOP_BUILD_GUI AND NEROSHOP_USE_QT)
         # Some Linux distros require Qt::Widgets due to the lack of a native platform file dialog implementation
-        if(NEROSHOP_USE_QT_WIDGETS OR WIN32 OR ${CMAKE_SYSTEM_NAME} MATCHES "Linux")
+        if(NEROSHOP_USE_QT_WIDGETS OR ${CMAKE_SYSTEM_NAME} MATCHES "Linux")
             message(STATUS "Using Qt5::Widgets")
             target_compile_definitions(${neroshop_gui} PRIVATE NEROSHOP_USE_QT_WIDGETS)
             find_package(Qt5 COMPONENTS Widgets)

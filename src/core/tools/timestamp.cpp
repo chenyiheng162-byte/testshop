@@ -144,11 +144,7 @@ std::string get_duration_from_now(const std::string& timestamp) { // WARNING: no
 // Convert Unix timestamp to UTC time
 std::tm unix_timestamp_to_utc(time_t unix_timestamp) {
     std::tm utc_time;
-#if defined(_WIN32)
-    gmtime_s(&utc_time, &unix_timestamp);
-#else
     gmtime_r(&unix_timestamp, &utc_time);
-#endif
     return utc_time;
 }
 
@@ -157,11 +153,7 @@ time_t utc_to_unix_timestamp(const std::string& utc_time_str) {
     std::tm utc_time = {};
     std::istringstream ss(utc_time_str);
     ss >> std::get_time(&utc_time, "%Y-%m-%dT%H:%M:%SZ");
-#if defined(_WIN32)
-    return _mkgmtime(&utc_time);
-#else
     return timegm(&utc_time);
-#endif
 }
 
 }

@@ -1,5 +1,3 @@
-#include <csignal>
-
 #if defined(NEROSHOP_USE_QT)
 #if defined(NEROSHOP_USE_QT_WIDGETS)
 #include <QApplication> // For QWidget based Qt applications (QWidget depends on QApplication), but we will be using QML so no need for this
@@ -10,14 +8,11 @@
 ////#include <QQuickView> // we're not using QQuickView for now//#include <QQmlComponent>
 #include <QStandardPaths>
 #include <QFile>
-#ifdef Q_OS_WIN
-#include <QOpenGLContext>
-#include <QQuickWindow>
-#endif
 #endif
 
 #include "currency_rate_provider.hpp"
 #include "backend.hpp"
+#include "listings_model.hpp"
 #include "daemon_manager.hpp"
 #include "proxy_manager.hpp"
 #include "wallet_manager.hpp"
@@ -50,18 +45,7 @@ bool isDesktop = false;
 
 int main(int argc, char *argv[])
 {
-#if defined(SIGPIPE)
-    // Client::send() writes to neroshopd without MSG_NOSIGNAL. Before the connection
-    // is up, or after neroshopd exits, that must fail instead of ending the client.
-    std::signal(SIGPIPE, SIG_IGN);
-#endif
-
 #if defined(NEROSHOP_USE_QT)
-    #ifdef Q_OS_WIN
-    // There is no console after a double click, and fmt::print() throws when it cannot write
-    if (_fileno(stdout) < 0) freopen("NUL", "w", stdout);
-    if (_fileno(stderr) < 0) freopen("NUL", "w", stderr);
-    #endif
     std::cout << "Using Qt version: " << qVersion() << "\n";
     // platform dependant settings
     #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
@@ -87,18 +71,6 @@ int main(int argc, char *argv[])
     #endif
     // Set application name
     app.setApplicationName("neroshop");
-
-    #ifdef Q_OS_WIN
-    // Without OpenGL 2.0 (many virtual machines) Qt Quick only shows an error box,
-    // so draw with its software renderer there.
-    {
-        QOpenGLContext openGL;
-        if (!openGL.create() || openGL.format().majorVersion() < 2) {
-            std::cout << "No OpenGL 2.0, using the Qt Quick software renderer\n";
-            QQuickWindow::setSceneGraphBackend(QSGRendererInterface::Software);
-        }
-    }
-    #endif
 
     qmlRegisterSingletonType<CurrencyExchangeRatesProvider>(
         "neroshop", 1, 0, "CurrencyExchangeRatesProvider",
@@ -204,6 +176,7 @@ int main(int argc, char *argv[])
     // TableModel
     ////qmlRegisterType<TableModel>("neroshop.TableModel", 1, 0, "TableModel"); // Usage: import neroshop.TableModel  ...  TableModel { id: tableModel }
     // Register enums
+    qmlRegisterType<ListingsModel>("neroshop.ListingsModel", 1, 0, "ListingsModel");
     qmlRegisterUncreatableType<EnumWrapper>("neroshop.Enums", 1, 0, "Enum", "Enums cannot be created.");//neroshop::EnumWrapper::registerEnums(&engine);
 
     engine.addImageProvider(WALLET_QR_PROVIDER, new WalletQrProvider(WALLET_QR_PROVIDER));

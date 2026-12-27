@@ -176,7 +176,9 @@ Popup {
                                 border.width: parent.activeFocus ? 2 : 1
                                 radius: productDialog.inputRadius
                             }
+                            readonly property bool validPrice: text.trim() !== "" && isFinite(text) && Number(text) >= 0
                             function adjustPriceDecimals() {
+                                if (!validPrice) return
                                 productPriceField.text = Number(productPriceField.text).toFixed(Backend.getCurrencyDecimals(currencyBox.currentText))
                             }
                             onEditingFinished: adjustPriceDecimals() // does not update when switching from crypto to fiat :(
@@ -1753,6 +1755,11 @@ Popup {
                                     return; // exit function
                                 }
                                 //---------------------------------------
+                                if (!productPriceField.validPrice) {
+                                    messageBox.text = qsTr("Enter a price of zero or more.")
+                                    messageBox.open()
+                                    return
+                                }
                                 let subcategory_ids = []//let subcategories = []
                                 for (let i = 0; i < subCategoryRepeater.count; i++) {
                                     subcategory_ids.push(Backend.getSubCategoryIdByName(subCategoryRepeater.itemAt(i).children[0].currentText))//subcategories.push(subCategoryRepeater.itemAt(i).children[0].currentText)//console.log("Added subcategory: ", subcategories[i])

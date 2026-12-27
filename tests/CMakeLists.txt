@@ -541,7 +541,7 @@ if(UNIX AND NOT APPLE AND NEROSHOP_USE_PROTOBUF)
     set(test_client_reconnect "client_reconnect_test")
     add_executable(${test_client_reconnect} client_reconnect_test.cpp)
     target_sources(${test_client_reconnect} PUBLIC ${neroshop_proto_src} ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/client.cpp)
-    target_link_libraries(${test_client_reconnect} ${fmt_src})
+    target_link_libraries(${test_client_reconnect} ${Protobuf_LIBRARY} ${Abseil_LIBRARY} ${fmt_src})
     target_compile_definitions(${test_client_reconnect} PUBLIC NEROSHOP_USE_PROTOBUF NEROSHOP_USE_SYSTEM_SOCKETS)
 endif()
 
@@ -581,6 +581,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         ${test_gui_qt}
         ${test_escrow}
         ${test_search_query}
+        ${test_client_reconnect}
 
         ${test_sign_verify_yuriio147}
         ${test_routing_table}

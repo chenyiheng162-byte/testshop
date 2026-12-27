@@ -77,6 +77,7 @@ public:
     
     Q_INVOKABLE void uploadAvatar(const QString& filename);
     
+    Q_INVOKABLE int messageByteCount(const QString& content) const;
     Q_INVOKABLE void sendMessage(const QString& recipient_id, const QString& content, const QString& recipient_public_key);
     Q_INVOKABLE QVariantMap decryptMessage(const QString& content_encoded, const QString& sender_encoded);
         

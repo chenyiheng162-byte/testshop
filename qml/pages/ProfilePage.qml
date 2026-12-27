@@ -375,6 +375,8 @@ Page {
                         Layout.fillWidth: true
                         implicitHeight: 40
                         text: "Send"
+                        enabled: messageTextArea.byteCount <= messageTextArea.maximumBytes
+                        opacity: enabled ? 1 : 0.5
                         background: Rectangle {
                             color: "#e0c0e0"//"#e0e0e0"
                             radius: 18
@@ -423,7 +425,8 @@ Page {
                         wrapMode: Text.Wrap
                         selectByMouse: true
                         focus: true // will receive focus when the Popup is shown (messageDialog must have focus set to true as well for this to work)
-                        property int maximumLength: 470
+                        readonly property int maximumBytes: 470
+                        readonly property int byteCount: User.messageByteCount(text)
                     
                         background: Rectangle {
                             color: "lightblue"
@@ -433,8 +436,8 @@ Page {
                     
                     Label {
                         id: characterCountLabel
-                        text: "Characters: " + messageTextArea.text.length
-                        color: (messageTextArea.text.length > messageTextArea.maximumLength) ? "red" : "black"
+                        text: qsTr("%1 / %2 bytes").arg(messageTextArea.byteCount).arg(messageTextArea.maximumBytes)
+                        color: messageTextArea.byteCount > messageTextArea.maximumBytes ? "red" : "black"
                     }
                 }
             }

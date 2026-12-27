@@ -169,7 +169,11 @@ Popup {
                                 if (!validPrice) return
                                 productPriceField.text = Number(productPriceField.text).toFixed(Backend.getCurrencyDecimals(currencyBox.currentText))
                             }
-                            onEditingFinished: adjustPriceDecimals() // does not update when switching from crypto to fiat :(
+                            readonly property bool excessDecimals: {
+                                const price = Number(text)
+                                return isFinite(price) && Number(price.toFixed(Backend.getCurrencyDecimals(currencyBox.currentText))) !== price
+                            }
+                            onEditingFinished: if (!excessDecimals) adjustPriceDecimals()
                         }
                         NeroshopComponents.ComboBox {
                             id: currencyBox
@@ -180,7 +184,7 @@ Popup {
                             color: productDialog.inputBaseColor
                             textColor: productDialog.inputTextColor
                             onActivated: {
-                                if(productPriceField.text.length > 0) {
+                                if (productPriceField.text.length > 0 && !productPriceField.excessDecimals) {
                                     productPriceField.adjustPriceDecimals()
                                 }
                             }
@@ -1716,6 +1720,11 @@ Popup {
                                     }
                                 }
                                 //---------------------------------------
+                                if (productPriceField.excessDecimals) {
+                                    messageBox.text = qsTr("The price has too many decimal places for the selected currency.")
+                                    messageBox.open()
+                                    return
+                                }
                                 // Product weight
                                 let weightValue = 0;
                                 if(productWeightField.text.length > 0 && Number(productWeightField.text) > 0.00) {

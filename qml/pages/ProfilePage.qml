@@ -154,6 +154,8 @@ Page {
                         Layout.fillWidth: true
                         implicitHeight: 40
                         text: "Rate"
+                        enabled: rateButtonGroup.checkedButton !== null && commentTextArea.text.trim().length > 0
+                        opacity: enabled ? 1 : 0.5
                         background: Rectangle {
                             color: "#e0e0c0"//"#e0e0e0"
                             radius: 18
@@ -210,7 +212,7 @@ Page {
                             checkable: true
                             ButtonGroup.group: rateButtonGroup
                             property int buttonValue: 0
-                            text: qsTr("0")
+                            text: qsTr("Negative")
                             contentItem: Text {
                                 text: parent.text
                                 color: "#ffffff"
@@ -234,7 +236,7 @@ Page {
                             checkable: true
                             ButtonGroup.group: rateButtonGroup
                             property int buttonValue: 1
-                            text: qsTr("1")
+                            text: qsTr("Positive")
                             contentItem: Text {
                                 text: parent.text
                                 color: "#ffffff"
@@ -262,6 +264,7 @@ Page {
                         Layout.fillHeight: true
                         wrapMode: Text.Wrap
                         readOnly: (rateButtonGroup.checkedButton === null)
+                        placeholderText: readOnly ? qsTr("Choose a rating first") : qsTr("Enter a comment")
                         selectByMouse: true
                         focus: true // will receive focus when the Popup is shown (rateDialog must have focus set to true as well for this to work)
                         property int maximumLength: 1024

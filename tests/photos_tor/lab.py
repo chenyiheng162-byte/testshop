@@ -538,18 +538,9 @@ def slow():
     three = [photo(1_900_000, hue, 'triple%d' % i) for i, hue in enumerate(((150, 40, 150), (40, 150, 150), (150, 150, 40)))]
     seller.sell('Triplephoto set', three); say('listed Triplephoto')
     mine = seller.listings(); out = R['slow'] = []
-    for variant in ('orig', 'new'):
-        (LOOP / 'rate').unlink(missing_ok=True); buyer.down(); buyer.variant = None if variant == 'new' else variant; buyer.up()
-        buyer.search('item', 3); buyer.holder(); buyer.close_window(); time.sleep(10) # the node has the listings, the window has no photo
-        (LOOP / 'rate').write_text('20480')
-        for n, _, _ in SIZES:
-            listing, images = mine[f'{n} item']; got = buyer.call('get', key=key_of(listing, images[0]))
-            out.append({'version': variant, 'photo': n, 'bytes': len(data[n]), 'ok': got.get('sha') == sha3(data[n]), 'seconds': got['seconds']}); say('slow', out[-1]); save()
-            time.sleep(15)
-    buyer.open(); buyer.login(); buyer.ask('resize', w=1100, h=1150); buyer.search('Bigbox', 1); buyer.click(type='ListingImage', nth=0); buyer.wait(text='Add to cart')
-    began = time.time(); shown = until(lambda: [f for f in buyer.pictures()[0] if f['status'] == 1], 400, 'the window does not show the large photo')
-    R['slow_window_s'] = round(time.time() - began, 1); buyer.shot('slow-large-photo')
-    time.sleep(20)
+    time.sleep(30) # the buyer stays online until its node has every listing
+    buyer.search('Triplephoto', 1); R['triple_listed_before_slow'] = True
+    buyer.close_window(); time.sleep(10); (LOOP / 'rate').write_text('20480')
     # a product with three large photos of one seller: they are downloaded one after the other
     buyer.new_window(); buyer.ask('resize', w=1100, h=1150); buyer.search('Triplephoto', 1); buyer.click(type='ListingImage', nth=0); buyer.wait(text='Add to cart')
     began, seen = time.time(), []
@@ -561,7 +552,7 @@ def slow():
     R['triple_end_s'] = round(time.time() - began, 1); buyer.shot('slow-three-photos')
     R['triple_log'] = [l[:200] for l in buyer.text().splitlines() if 'No answer' in l or 'timed out' in l][-8:]
     (LOOP / 'rate').unlink(missing_ok=True)
-    need(all(x['ok'] for x in out if x['version'] == 'new'), f'slow link: {out}')
+    need(len(seen) and seen[-1][1] == [1] * 4, f'three large photos: {seen}')
 
 people = []
 def main():

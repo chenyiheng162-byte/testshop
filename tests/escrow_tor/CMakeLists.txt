@@ -52,3 +52,9 @@ add_executable(escrow_tor_party party.cpp "${ROOT}/src/gui/escrow_dht.cpp"
     "${CORE}/market/escrow_session_adapter.cpp" "${CORE}/market/escrow_session_factory.cpp" "${CORE}/market/escrow_worker.cpp"
     "${CORE}/wallet/monero/multisig_file.cpp" "${CORE}/wallet/monero/multisig_wallet.cpp")
 target_link_libraries(escrow_tor_party PRIVATE lab_common)
+
+# Does connecting again help when a Tor circuit is stuck
+foreach(name stuck_circuit_test connect)
+    add_executable(${name} ${name}.cpp "${CORE}/network/socks5_client.cpp" "${CORE}/network/tor_manager.cpp")
+    target_link_libraries(${name} PRIVATE lab_common)
+endforeach()

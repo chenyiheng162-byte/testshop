@@ -7,7 +7,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: escrow-tor
+  group: escrow-tor-main
   cancel-in-progress: true
 env:
   LIB_RUN: 51980752948 # escrow-real-flow: libmonero-cpp built from the pinned commit, and the official monerod
@@ -16,7 +16,7 @@ jobs:
   build:
     name: "build ${{ matrix.v }}"
     strategy:
-      matrix: { v: [public, combo, reopen] }
+      matrix: { v: [main, fixed] }
     if: ${{ !contains(github.event.head_commit.message, '[offline]') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 40
@@ -25,11 +25,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      # public = #10 (40d42f0) with exactly the public #370 #371 #375 #377; combo = and the two connection fixes that go
-      # with #10; reopen = this branch, combo and the fix for opening neroshop again
+      # main = #10 on the new main (0db926b); fixed = this branch: and the fixes for opening neroshop again and for stuck Tor circuits
       - name: sources
         run: |
-          case ${{ matrix.v }} in public) c=fe4203a;; combo) c=ca79960;; reopen) c=HEAD;; esac
+          case ${{ matrix.v }} in main) c=0db926b;; fixed) c=HEAD;; esac
           git rm -rq --cached src proto; rm -rf src proto; git checkout $c -- src proto; git diff --stat $c -- src proto; git diff --quiet $c -- src proto
           echo "${{ matrix.v }} = $(git rev-parse $c), src $(git rev-parse $c:src), proto $(git rev-parse $c:proto)" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: packages
@@ -57,7 +56,7 @@ jobs:
           git diff --stat; test "$(git diff --numstat | cut -f1)" = 2
           cmake -S tests/escrow_tor -B build/escrow_tor
           cmake --build build/escrow_tor -j4 -- -k 2>&1 | tee build.log | grep -vE '^\[|Scanning|Consolidate' | head -120; test "${PIPESTATUS[0]}" = 0
-          mkdir lab && cp bin/libmonero-cpp.so bin/monerod build/escrow_tor/neroshopd build/escrow_tor/escrow_tor_party lab/
+          mkdir lab && cp bin/libmonero-cpp.so bin/monerod build/escrow_tor/stuck_circuit_test build/escrow_tor/connect build/escrow_tor/neroshopd build/escrow_tor/escrow_tor_party lab/
           LD_LIBRARY_PATH=lab ldd lab/neroshopd lab/escrow_tor_party | tee ldd.txt; ! grep 'not found' ldd.txt
           LD_LIBRARY_PATH=lab lab/neroshopd --version
           tar cf lab.tar lab
@@ -72,16 +71,19 @@ jobs:
       fail-fast: false
       max-parallel: 9 # leaves room for the other workflows of the account
       matrix:
-        r: [1]
-        v: [public, combo]
-        s: [release_2of3, dispute_2of3, refund_2of2, cut_buyer, restart_seller, freeze_seller]
+        v: [fixed]
+        r: [1, 2, 3]
+        s: [release_2of3, cut_buyer, freeze_seller]
         include:
-          - { v: combo, s: node_down, r: 1 }
-          - { v: combo, s: long_cut_buyer, r: 1 }
-          - { v: combo, s: reopen_seller, r: 1 } # without the fix: expected to fail
-          - { v: reopen, s: reopen_seller, r: 1 }
-          - { v: reopen, s: reopen_seller, r: 2 }
-          - { v: reopen, s: restart_seller, r: 1 }
+          - { v: fixed, s: dispute_2of3, r: 1 }
+          - { v: fixed, s: refund_2of2, r: 1 }
+          - { v: fixed, s: restart_seller, r: 1 }
+          - { v: fixed, s: restart_seller, r: 2 }
+          - { v: fixed, s: reopen_seller, r: 1 }
+          - { v: fixed, s: node_down, r: 1 }
+          - { v: fixed, s: long_cut_buyer, r: 1 }
+          - { v: main, s: release_2of3, r: 1 }
+          - { v: main, s: cut_buyer, r: 1 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -96,3 +98,22 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "tor-${{ matrix.v }}-${{ matrix.s }}-r${{ matrix.r }}", path: /tmp/out }
+  circuits:
+    name: "stuck circuit ${{ matrix.v }}"
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    strategy: { fail-fast: false, matrix: { v: [main, fixed] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: "tor-lab-bin-${{ matrix.v }}" }
+      - run: sudo apt-get update -q && sudo apt-get install -yq $PKGS > /dev/null; sudo systemctl stop tor || true; tar xf lab.tar
+      - name: a stand-in for Tor whose first circuit is stuck
+        run: |
+          code=0; LD_LIBRARY_PATH=lab lab/stuck_circuit_test || code=$?
+          if [ ${{ matrix.v }} = fixed ]; then test $code = 0; else echo "expected to fail without the fix: $code"; test $code = 1; fi
+      - name: which circuits the real Tor uses
+        run: |
+          code=0; LD_LIBRARY_PATH=lab timeout 900 python3 -u tests/escrow_tor/circuits.py lab/connect || code=$?
+          if [ ${{ matrix.v }} = fixed ]; then test $code = 0; else echo "expected to fail without the fix: $code"; test $code = 1; fi

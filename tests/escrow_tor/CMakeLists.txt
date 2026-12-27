@@ -52,3 +52,6 @@ add_executable(escrow_tor_party party.cpp "${ROOT}/src/gui/escrow_dht.cpp"
     "${CORE}/market/escrow_session_adapter.cpp" "${CORE}/market/escrow_session_factory.cpp" "${CORE}/market/escrow_worker.cpp"
     "${CORE}/wallet/monero/multisig_file.cpp" "${CORE}/wallet/monero/multisig_wallet.cpp")
 target_link_libraries(escrow_tor_party PRIVATE lab_common)
+
+add_executable(verify_bench ../escrow_i2p/verify_bench.cpp)
+target_link_libraries(verify_bench PRIVATE lab_common)

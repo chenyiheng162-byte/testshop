@@ -193,6 +193,7 @@ class Person:
         s.type('0.5', id='productPriceField')
         if not any(f.get('checked') for t in ('Finalize', 'Multisig', 'Escrow') for f in s.find(text=t, type='CheckBox')):
             t = next(t for t in ('Finalize', 'Multisig', 'Escrow') if s.find(text=t, type='CheckBox')); s.click(text=t, type='CheckBox')
+        if not s.reveal(text='Shipping', type='CheckBox').get('checked'): s.click(text='Shipping', type='CheckBox') # delivery option
         s.type('For testing: ' + name, id='productDescriptionEdit')
         for i in range(len(pictures)):
             s.reveal(id='chooseFileButton') # the row; the later slots are to the right of the first

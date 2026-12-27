@@ -47,6 +47,7 @@
 #include "../core/protocol/p2p/file_piece_hasher.hpp"
 #include "../core/market/location.hpp"
 #include "currency_rate_provider.hpp"
+#include "../core/protocol/p2p/dht_rescode.hpp"
 #include "../core/protocol/rpc/protobuf.hpp"
 
 #include "listings_model.hpp"
@@ -997,7 +998,11 @@ struct Backend::Account {
         #if defined(NEROSHOP_USE_PROTOBUF)
         DhtMessage reply;
         if (response.empty() || !reply.ParseFromArray(response.data(), static_cast<int>(response.size()))
-                || !reply.has_response() || reply.has_error()) {
+                || !(reply.has_response()
+                     // stored, but on fewer nodes than wanted: the daemon keeps and republishes it
+                     || (reply.has_error()
+                         && (reply.error().code() == static_cast<int>(DhtResultCode::StorePartial)
+                             || reply.error().code() == static_cast<int>(DhtResultCode::StoreToSelf))))) {
             return {false, "Failed to parse response"};
         }
         #else

@@ -356,7 +356,7 @@ void ListingsModel::cancelAll() {
 void ListingsModel::reload() {
     const QStringList keys = findKeys();
     QHash<QString, int> newPositions;
-    for(const QString& key : keys) newPositions.insert(key, newPositions.size());
+    for(int i = 0; i < keys.size(); i++) newPositions.insert(keys[i], i);
 
     beginResetModel();
     rows.clear();
@@ -374,6 +374,7 @@ void ListingsModel::reload() {
     cancelAll();
     background = inBackground;
     positions = newPositions;
+    hasRow.fill(false, keys.size());
     for(int i = 0; i < keys.size(); i++) {
         if(!known[i].isEmpty()) setListing(keys[i], known[i]);
     }
@@ -385,7 +386,7 @@ void ListingsModel::onLoaded(const QString& key, const QByteArray& value, bool l
     if(positions.contains(key)) {
         if(!value.isEmpty()) {
             setListing(key, value);
-        } else if(lost) {
+        } else if(lost && hasRow.testBit(positions.value(key))) {
             removeRow(findRow(key));
         }
     } else if(!value.isEmpty() && ratingListings.contains(key)) {
@@ -402,7 +403,7 @@ void ListingsModel::setListing(const QString& key, const QByteArray& value) {
     if(!parseListing(key, value, row.listing)) return;
     row.date = QDateTime::fromString(row.listing["date"].toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
 
-    const int old = findRow(key);
+    const int old = hasRow.testBit(row.position) ? findRow(key) : -1;
     if(old >= 0) {
         if(rows[old].listing == row.listing) return; // Nothing new
         row.ratingKeys = rows[old].ratingKeys;
@@ -414,6 +415,7 @@ void ListingsModel::setListing(const QString& key, const QByteArray& value) {
     if(hideNsfw && Backend::hasNsfwTag(row.listing)) return;
     // Skip products with illicit categories/subcategories
     if(hideIllicit && Backend::isIllicitItem(row.listing)) return;
+    hasRow.setBit(row.position);
     insertRow(row);
 }
 
@@ -476,6 +478,7 @@ void ListingsModel::insertRow(Row row) {
 
 void ListingsModel::removeRow(int row) {
     if(row < 0) return;
+    hasRow.clearBit(rows[row].position);
     if(row >= visibleCount) {
         rows.remove(row);
         return;

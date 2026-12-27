@@ -6,6 +6,7 @@
 #include <map>
 
 #include <QAbstractListModel>
+#include <QBitArray>
 #include <QByteArray>
 #include <QHash>
 #include <QQmlParserStatus>
@@ -118,6 +119,7 @@ private:
     bool complete = false;
     std::map<QString, double> priceRates; // Shared by sorted rows and later arrivals
     QVector<Row> rows; // Sorted. May contain more than the limit
+    QBitArray hasRow; // Indexed by search position, including rows beyond the limit
     int visibleCount = 0;
     bool background = false; // How the listings were requested
     QHash<QString, int> positions; // The keys of all listings in the search result

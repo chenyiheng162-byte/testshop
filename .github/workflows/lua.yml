@@ -1,0 +1,88 @@
+name: lua-plugins
+# fork only: real Qt 5 build and tests of the Lua plugin branches
+on:
+  push:
+    branches: [nf/lua]
+permissions:
+  contents: read
+concurrency: { group: nf-lua, cancel-in-progress: true }
+env:
+  PACKAGES: >-
+    build-essential cmake git libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev
+    libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev
+    libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev
+    libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev
+    libboost-serialization-dev libboost-system-dev libboost-thread-dev libnorm-dev python3 ccache bison flex
+    qtbase5-dev qtbase5-dev-tools qtdeclarative5-dev qttools5-dev-tools libsqlite3-dev xvfb tor
+    qml-module-qtqml qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2
+    qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtgraphicaleffects
+jobs:
+  app:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES > /dev/null
+      - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - id: cpu
+        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | sha1sum | cut -c1-12)" >> $GITHUB_OUTPUT
+      - id: mc
+        uses: actions/cache/restore@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: "gbg-monero-v2-${{ steps.cpu.outputs.id }}" }
+      - name: monero (only when not cached)
+        if: steps.mc.outputs.cache-hit != 'true'
+        run: |
+          mkdir /tmp/dl; cd /tmp/dl
+          curl -fsSLO https://github.com/libexpat/libexpat/releases/download/R_2_4_8/expat-2.4.8.tar.bz2 && tar xf expat-2.4.8.tar.bz2
+          curl -fsSLO https://www.nlnetlabs.nl/downloads/unbound/unbound-1.22.0.tar.gz && tar xf unbound-1.22.0.tar.gz
+          (cd expat-2.4.8 && ./configure --enable-static --disable-shared >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          (cd unbound-1.22.0 && ./configure --with-libexpat=/usr --with-ssl=/usr --enable-static-exe >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          sudo ldconfig
+          cd $GITHUB_WORKSPACE/external/monero-cpp/external/monero-project
+          make release-static -j4 > /tmp/monero.log 2>&1 || { grep -n 'error\|Error' /tmp/monero.log | head -40; tail -40 /tmp/monero.log; exit 1; }
+      - if: steps.mc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: "gbg-monero-v2-${{ steps.cpu.outputs.id }}" }
+      - uses: actions/cache/restore@v4
+        with: { path: ~/.cache/ccache, key: "cc-lua-${{ steps.cpu.outputs.id }}-${{ github.run_id }}", restore-keys: "cc-lua-${{ steps.cpu.outputs.id }}-" }
+      - name: external libraries
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          cd external; (cmake . -DCMAKE_BUILD_TYPE=Release && (make -j4 || make)) > /tmp/external.log 2>&1 || { tail -30 /tmp/external.log; exit 1; }
+      - name: build and test both branches
+        run: |
+          export PATH=/usr/lib/ccache:$PATH; bad=0; mkdir -p build /tmp/out
+          for b in 5a554c9c5d93b47e68d0cc97e55e28dcf98bbc64:main 5dd0cfc9184b46bf65089643854fc764170ac901:escrow; do
+            n=${b#*:}; git checkout -qf ${b%:*}; cd build
+            if cmake .. -DCMAKE_BUILD_TYPE=Release -DNEROSHOP_BUILD_GUI=ON -DNEROSHOP_USE_QT=ON -DNEROSHOP_BUILD_TESTS=ON > /tmp/out/$n.log 2>&1 && make -j4 plugin_manager_test notification_manager_test neroshopd neroshop >> /tmp/out/$n.log 2>&1; then echo "BUILD ok $n"; else echo "BUILD FAILED $n"; grep -nE 'error|Error' /tmp/out/$n.log | head -30; tail -15 /tmp/out/$n.log; bad=1; cd ..; continue; fi
+            ctest -V -R '^(plugin|notification)_manager_test$' --output-on-failure > /tmp/out/$n-ctest.log 2>&1; c=$?
+            grep -E 'Passed|Failed|Skipped|tests passed|No tests' /tmp/out/$n-ctest.log | sed "s/^/$n /"
+            [ $c = 0 ] && ! grep -qE 'Skipped|No tests' /tmp/out/$n-ctest.log || { tail -40 /tmp/out/$n-ctest.log; bad=1; }
+            mkdir -p /tmp/bins/$n; cp "$(find . -name neroshop -type f -perm -u+x | head -1)" "$(find . -name neroshopd -type f -perm -u+x | head -1)" /tmp/bins/$n/; cd ..
+          done; exit $bad
+      - if: always()
+        uses: actions/cache/save@v4
+        with: { path: ~/.cache/ccache, key: "cc-lua-${{ steps.cpu.outputs.id }}-${{ github.run_id }}" }
+      - name: the real app reads plugins/ (offline)
+        if: always()
+        run: |
+          bad=0
+          run() { (cd /tmp/bins/$1; sudo unshare -n bash -c 'ip link set lo up; exec sudo -u runner HOME=/home/runner timeout 40 xvfb-run -a ./neroshop' > /tmp/out/$1-$2.log 2>&1 || true); }
+          for n in main escrow; do
+            [ -x /tmp/bins/$n/neroshop ] || { bad=1; continue; }
+            rm -rf ~/.config/neroshop; run $n none
+            ls -d ~/.config/neroshop/plugins 2>/dev/null && { echo "$n made plugins/ by itself"; bad=1; }
+            mkdir -p ~/.config/neroshop/plugins
+            echo 'function onBalanceChanged(a, b, text) return "hello" end' > ~/.config/neroshop/plugins/a-good.lua
+            echo 'function broken(' > ~/.config/neroshop/plugins/b-broken.lua
+            echo 'while true do end' > ~/.config/neroshop/plugins/c-loop.lua
+            run $n plugins
+            echo "== $n"; grep -aE '\.lua' /tmp/out/$n-plugins.log
+            grep -aq 'b-broken.lua' /tmp/out/$n-plugins.log && grep -aqE 'c-loop.lua.*limit' /tmp/out/$n-plugins.log && ! grep -aq 'a-good.lua' /tmp/out/$n-plugins.log || { echo "$n plugins not as expected"; bad=1; }
+            for k in none plugins; do grep -anE 'is not a type|not installed|Segmentation|ReferenceError|Toast object not found|terminate called' /tmp/out/$n-$k.log && bad=1; wc -l /tmp/out/$n-$k.log; done
+            tail -5 /tmp/out/$n-plugins.log
+          done; exit $bad
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: lua, path: /tmp/out }

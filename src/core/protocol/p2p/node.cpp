@@ -8,6 +8,7 @@
 #include "routing_table.hpp"
 #include "key_mapper.hpp"
 #include "signed_text.hpp"
+#include "order_republish.hpp"
 #include "../../crypto/sha3.hpp"
 #include "../rpc/msgpack.hpp"
 #include "../rpc/protobuf.hpp"
@@ -268,6 +269,15 @@ bool Node::join() {
 //-----------------------------------------------------------------------------
 
 void Node::join_until_connected() {
+    std::vector<std::string> keys;
+    try {
+        if (auto* db = get_database(); db && db->table_exists("hash_table"))
+            keys = db->get_rows("SELECT key FROM hash_table ORDER BY rowid;");
+    } catch (const std::exception& e) {
+        log_warn("Could not read cached keys: {}", e.what());
+    }
+    detail::OrderRepublish pending(std::move(keys));
+
     // The first attempt can fail because Tor or I2P is still starting up, the bootstrap node is offline,
     // or the peers it knows are not reachable yet
     auto delay = std::chrono::seconds(5);
@@ -283,6 +293,15 @@ void Node::join_until_connected() {
         const auto retry_at = std::chrono::steady_clock::now() + delay;
         // Once joined, only join again if all peers were lost, which happens after 15 minutes without a network
         while (running && (joined ? get_peer_count() > 0 : std::chrono::steady_clock::now() < retry_at)) {
+            if (joined) {
+                try {
+                    pending.step(*this, timestamp::is_expired, [this](const auto& key, const auto& value) {
+                        send_put(key, value);
+                    });
+                } catch (const std::exception& e) {
+                    log_warn("Could not republish cached order: {}", e.what());
+                }
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }
         delay = joined ? std::chrono::seconds(5) : std::min(delay * 2, std::chrono::seconds(60));

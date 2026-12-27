@@ -483,6 +483,10 @@ add_executable(${test_sign_verify_yuriio147} sign_verify_test_yuriio147.cpp)
 target_sources(${test_sign_verify_yuriio147} PUBLIC ${neroshop_crypto_src})
 target_link_libraries(${test_sign_verify_yuriio147} ${monero_cpp_src} ${monero_src} ${fmt_src})
 
+# Cached order recovery
+add_executable(order_republish_test order_republish_test.cpp)
+add_test(NAME order_republish_test COMMAND order_republish_test)
+
 # Utility test
 set(test_utility "utility_test")
 add_executable(${test_utility} utility_test.cpp)

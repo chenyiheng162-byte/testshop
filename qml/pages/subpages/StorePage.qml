@@ -405,6 +405,7 @@ Page {
                         }
                         NeroshopComponents.InventoryTable {
                             id: inventoryTable
+                            pageVisible: sellerHub.visible
                             width: parent.width
                         }
                     }

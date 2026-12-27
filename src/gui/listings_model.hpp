@@ -42,9 +42,11 @@ class ListingsModel : public QAbstractListModel, public QQmlParserStatus {
     Q_INTERFACES(QQmlParserStatus)
     Q_PROPERTY(bool active MEMBER active NOTIFY activeChanged) // Set to false to keep the list empty
     Q_PROPERTY(QString searchTerm MEMBER searchTerm NOTIFY queryChanged) // All listings if empty
+    Q_PROPERTY(QString sellerId MEMBER sellerId NOTIFY queryChanged)
     Q_PROPERTY(int categoryId MEMBER categoryId NOTIFY queryChanged) // -1 for all categories
     Q_PROPERTY(bool hideNsfw MEMBER hideNsfw NOTIFY queryChanged)
     Q_PROPERTY(bool hideIllicit MEMBER hideIllicit NOTIFY queryChanged)
+    Q_PROPERTY(bool inStockOnly MEMBER inStockOnly NOTIFY queryChanged)
     Q_PROPERTY(int limit MEMBER limit NOTIFY queryChanged) // Shows only the first ones. -1 for no limit
     Q_PROPERTY(int sorting MEMBER sorting NOTIFY sortingChanged)
     Q_PROPERTY(int count READ getCount NOTIFY countChanged)
@@ -63,6 +65,7 @@ public:
 
     int getCount() const;
     Q_INVOKABLE QVariantMap get(int row) const;
+    Q_INVOKABLE void refresh() { emit queryChanged(); }
 
 signals:
     void activeChanged(); // Not queryChanged(), so that it can be bound to the search term
@@ -97,9 +100,11 @@ private:
 
     bool active = true;
     QString searchTerm;
+    QString sellerId;
     int categoryId = -1;
     bool hideNsfw = false;
     bool hideIllicit = true;
+    bool inStockOnly = false;
     int limit = -1;
     int sorting = static_cast<int>(EnumWrapper::Sorting::SortNone);
 

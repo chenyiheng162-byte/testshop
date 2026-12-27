@@ -301,6 +301,9 @@ QVariantMap ListingsModel::get(int row) const {
 
 QStringList ListingsModel::findKeys() const {
     if(!active) return {};
+    if(!sellerId.isEmpty()) {
+        return selectKeys("SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'listing';", { sellerId.toUtf8() });
+    }
     if(categoryId >= 0) {
         return selectKeys("SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'listing';",
             { QByteArray::fromStdString(get_category_name_by_id(categoryId)) });
@@ -383,10 +386,12 @@ void ListingsModel::setListing(const QString& key, const QByteArray& value) {
         row.ratingsRequested = rows[old].ratingsRequested;
         removeRow(old);
     }
+    if(!sellerId.isEmpty() && row.listing["seller_id"].toString() != sellerId) return;
     // Skip products with NSFW tags
     if(hideNsfw && Backend::hasNsfwTag(row.listing)) return;
     // Skip products with illicit categories/subcategories
     if(hideIllicit && Backend::isIllicitItem(row.listing)) return;
+    if(inStockOnly && row.listing["quantity"].toInt() < 1) return;
     insertRow(row);
 }
 

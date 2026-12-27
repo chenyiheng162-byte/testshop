@@ -582,10 +582,6 @@ Page {
                             password_edit.text = ""
                         }
                         
-                        buttonAt(0).onClickedCallback = function() { 
-                            onCloseCallback()
-                            close()
-                        }
                         buttonAt(1).onClickedCallback = function() {
                             if(!Wallet.verifyPassword(password_edit.text)) {
                                 error_edit.color = "#b22222"
@@ -615,7 +611,6 @@ Page {
                                 Wallet.transfer(recipients)
                             }
                             // TODO: clear address and amount field if transfer was successful
-                            onCloseCallback()
                             close()
                         }
                     }    

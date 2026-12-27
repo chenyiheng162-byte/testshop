@@ -18,5 +18,9 @@ done
 [[ $usr/bin/neroshopd -ef $usr/lib/neroshop/neroshopd ]]
 [[ -s $usr/share/icons/hicolor/256x256/apps/neroshop.png ]]
 [[ -s $usr/share/doc/neroshop/copyright ]]
+for notice in monero-project-LICENSE randomx-LICENSE liblmdb-LICENSE qrcodegen-LICENSE lua-LICENSE; do
+    [[ -s $usr/share/doc/neroshop/$notice ]] || { echo "Missing notice: $notice" >&2; exit 1; }
+done
+ls "$usr/share/doc/neroshop"
 sh -n "$usr/bin/neroshop"
 apt-get --simulate --no-install-recommends install "$pkg"

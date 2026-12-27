@@ -69,8 +69,11 @@ install -m 0755 packaging/linux/neroshop "$usr/bin/neroshop"
 ln -s ../lib/neroshop/neroshopd "$usr/bin/neroshopd"
 
 install -m 0644 LICENSE "$doc/copyright"
-for dir in external/{monero-cpp,monero-cpp/external/monero-project,cxxopts,fmt,json,stduuid,subprocess.h} assets/fonts/FontAwesome; do
-    for notice in "$dir"/LICENSE*; do
+monero=external/monero-cpp/external/monero-project
+# The Monero archives carry their own vendored libraries with separate notices.
+for dir in external/{monero-cpp,cxxopts,fmt,json,stduuid,subprocess.h} assets/fonts/FontAwesome \
+    "$monero" "$monero"/external/{randomx,db_drivers/liblmdb,easylogging++,trezor-common}; do
+    for notice in "$dir"/LICENSE* "$dir"/COPYING* "$dir"/COPYRIGHT*; do
         [[ -f $notice ]] || continue
         install -m 0644 "$notice" "$doc/${dir##*/}-${notice##*/}"
     done

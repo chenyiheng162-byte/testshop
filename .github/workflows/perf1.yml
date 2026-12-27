@@ -94,10 +94,11 @@ jobs:
     timeout-minutes: ${{ 50 }}
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 1
       matrix:
-        mode: [ui, profile]
-        n: [1000, 10000]
+        include:
+          - { mode: ui, n: 100 }
+          - { mode: mem, n: 10000 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

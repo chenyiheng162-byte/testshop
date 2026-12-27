@@ -460,7 +460,7 @@ def browse(buyer, counts, daemon, gui, trace):
     A(ev('(function() { pageStack.pop(null, 0); return 1 })()'), [], 1000); buyer.ev('(function() { gc(); return 1 })()', id='pageStack'); time.sleep(10); mark('page stack emptied, gc')
 def mem():
     seed, buyer, T, counts, snap = build_world(N)
-    for rep in range(3):
+    for rep in range(0 if N == 10000 else 3): # the three repeats at 10,000 are done; only heaptrack is left
         trace = []
         try:
             daemon, _ = to_home(buyer, snap, seed, True); time.sleep(5)
@@ -612,6 +612,7 @@ def backend():
         one(1, 60, 'strace of sync calls', wrap=('strace', '-f', '-c', '-w', '-o', str(TMP / 'strace.txt'), '-e', 'trace=fsync,fdatasync,pwrite64,pread64,write,sendto'))
         (OUT / f'strace-n{N}.txt').write_text((TMP / 'strace.txt').read_text())
     except Exception as e: R['errors'].append(f'strace: {e}')
+    analyze_all()
 
 try:
     {'ui': ui, 'idle-silent': idle, 'idle-peer': idle, 'mem': mem, 'profile': profile, 'backend': backend}[MODE]()

@@ -117,52 +117,32 @@ Page {
         walletPasswordConfirmField.text = ""
     }
     ///////////////////////////
+    Connections {
+        target: Backend
+        onRegistrationFinished: {
+            if (owner === mainPage) mainPage.finishRegistration(registerResult)
+        }
+    }
+
     function registerWallet() {
-        if(!Wallet.isOpened()) {
+        if (Backend.accountBusy || User.logged) return
+        if (!Wallet.isOpened()) {
             messageBox.text = qsTr("Please generate your wallet keys before registering")
             messageBox.open()
-            return; // exit function and do not proceed any further
+            return
         }
-        // Do a regex check on the username to make sure that it is valid
-        // ...
-        // Make sure avatar meets image requirements
-        let avatar = {}
-        if(avatarImage.status === Image.Ready) {
-            avatar = Backend.uploadImageToObject(Backend.urlToLocalFile(avatarImage.source), 0)
-            if(Object.keys(avatar).length === 0) { return }
-            if(!Backend.isSupportedImageDimension(avatar.width, avatar.height)) {
-                messageBox.text = "Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600"
-                messageBox.open()
-                return; // exit function
-            }
-            if(!Backend.isSupportedImageSizeBytes(avatar.size)) {
-                messageBox.text = "Image size must not exceed 2 MB"
-                messageBox.open()
-                return; // exit function
-            }
-        }
-        // Register the wallet primary key to the database
-        let register_result = Backend.registerUser(Wallet, optNameField.text, User, avatar)
-        if(!register_result [0] ) {
-            messageBox.text = register_result [1];
+        let avatarPath = avatarImage.status === Image.Ready ? Backend.urlToLocalFile(avatarImage.source) : ""
+        Backend.registerUser(Wallet, optNameField.text, User, avatarPath, mainPage)
+    }
+
+    function finishRegistration(registerResult) {
+        if (!registerResult.length) return
+        if (!registerResult[0]) {
+            messageBox.text = registerResult[1]
             messageBox.open()
-            return; // exit function and do not proceed any further
+            return
         }
-        // Save the avatar image to datastore folder for later use
-        let account_key = register_result[1];
-        if(avatarImage.status === Image.Ready) {
-            Backend.saveAvatarImage(Backend.urlToLocalFile(avatarImage.source), account_key)
-        }
-        /*// Save lastOpenedWallet - no need for this during registration
-        let folder = Backend.urlToLocalFile(walletFolderDialog.folder);
-        settingsDialog.lastOpenedWallet = (walletNameField.text) ? qsTr(folder + "/%1.keys").arg(walletNameField.text) : qsTr(folder + "/%1.keys").arg(walletNameField.placeholderText)
-        settingsDialog.save()*/
-        // Switch to HomePage
-        pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)//stack.push(home_page)
-        //console.log("Primary address: ", Wallet.getPrimaryAddress())
-        //console.log("Balance: ", Wallet.getBalanceLocked().toFixed(12))
-        //console.log("Unlocked balance: ", Wallet.getBalanceUnlocked().toFixed(12))
-        // start synching the monero node as soon we hit the register button (this confirms that we are satified with the wallet key that we've generated and won't turn back to re-generate a new one)
+        pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)
         syncDelayTimer.start()
     }
     ///////////////////////////

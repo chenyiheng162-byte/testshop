@@ -8,6 +8,7 @@
 #include <QString>
 #include <QVariant>
 #endif
+#include <atomic>
 #include <memory> // std::unique_ptr
 
 #include "wallet_manager.hpp"
@@ -31,7 +32,9 @@ public:
     Q_PROPERTY(QVariantList inventory READ getInventory NOTIFY inventoryChanged);
     //Q_PROPERTY(QVariantList cart READ getCart NOTIFY cartQuantityChanged);
 
-    Q_INVOKABLE QString listProduct(
+    Q_PROPERTY(bool publishing READ isPublishing NOTIFY publishingChanged)
+    bool isPublishing() const { return pendingListing != nullptr; }
+    Q_INVOKABLE bool listProduct(
         const QString& name, 
         const QString& description,
         double weight,
@@ -102,11 +105,14 @@ public:
 signals:
     void userChanged();
     void userLogged();
+    void publishingChanged();
+    void listingSubmitted(bool ok);
     void inventoryChanged(); // for inventory sorting
     void productsCountChanged();
     void cartQuantityChanged();
     void messagesCountChanged();
 private:
+    std::shared_ptr<std::atomic_bool> pendingListing;
     std::unique_ptr<neroshop::User> _user;
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;
 };

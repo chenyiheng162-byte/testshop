@@ -34,7 +34,8 @@ def until(f, sec, what, step=1.0):
     while True:
         r = f()
         if r: return r
-        need(time.time() < end, 'timeout: ' + what); time.sleep(step)
+        if time.time() >= end: raise RuntimeError('timeout: ' + (what() if callable(what) else what))
+        time.sleep(step)
 def start(cmd, log, env=None):
     p = sp.Popen([str(c) for c in cmd], stdin=sp.DEVNULL, stdout=open(OUT / log, 'ab'), stderr=sp.STDOUT, env={**os.environ, **(env or {})}, start_new_session=True)
     running.append(p); return p
@@ -116,7 +117,8 @@ class Person:
             need(s.daemon.poll() is None, f'{s.name}: neroshopd exited: {s.text()[-800:]}')
             return '.onion' in s.text() and s.listens(50881) and (not s.screen or s.listens(50880))
         until(up, 180, f'{s.name}: neroshopd does not start')
-        if s.screen: until(lambda: f'RECEIVED from {seed_onion[0]}' in s.text(), 300, f'{s.name}: the seed does not answer', 2) # the first one gets no peers yet
+        # A seed reply does not mean a seller is reachable. Keep the cold start under test.
+        if s.screen: until(lambda: f'RECEIVED from {seed_onion[0]}' in s.text(), 300, f'{s.name}: the seed does not answer', 2)
         R.setdefault('join_seconds', []).append([s.name, round(time.time() - began, 1)])
     def holder(s):
         """a local IPC connection; neroshopd lives as long as somebody is connected"""
@@ -146,8 +148,7 @@ class Person:
             s.daemon = None
         time.sleep(62)
     def new_window(s, meanwhile=lambda: None):
-        """closes the window and opens a new one, with nothing in its memory; neroshopd keeps running, so it keeps the
-        listings of others (it holds them in memory only, they would be gone after a restart)"""
+        """Drop the GUI cache but keep the daemon and its provider hints. Mappings alone cannot supply a listing."""
         if not s.ipc: s.holder()
         s.close_window(); meanwhile(); s.open(); s.login()
     def up(s, login=True):
@@ -231,9 +232,20 @@ class Person:
         all_ = [dict(f, nth=i) for i, f in enumerate(s.find(**s.sel()))]
         return [f for f in all_ if f['w'] > 120], [f for f in all_ if f['w'] <= 120]
     def search(s, word, count, sec=300):
-        s.type(word, id='searchField'); began = time.time(); s.ask('click', id='searchButton')
-        until(lambda: len(s.pictures()[0]) >= count and any(f'(Results: {count})' in t for t in s.texts()), sec, f'{count} results for {word}: {s.texts()[:8]}', 0.1)
-        return began, round(time.time() - began, 2)
+        s.type(word, id='searchField'); began = time.time()
+        say(s.name, 'search', word, 'expected', count)
+        click = s.ask('click', id='searchButton')
+        need(click.get('ok'), f'{s.name}: search click: {click}')
+        def matches():
+            if len(s.pictures()[0]) < count: return False
+            return any(t == f'Results: {count}' or t.endswith(f'(Results: {count})') for t in s.texts())
+        def failure():
+            labels = [t for t in s.texts() if 'Results:' in t]
+            return f'{word}: expected {count}, observed {labels}, cards={len(s.pictures()[0])}'
+        until(matches, sec, failure, 0.1)
+        elapsed = round(time.time() - began, 2)
+        say(s.name, word, 'results and cards after', elapsed)
+        return began, elapsed
     def ready(s, pick, sec, began=None, ping=None):
         """waits until all of pick() are loaded or failed: (seconds, statuses)"""
         began = began or time.time()
@@ -294,7 +306,12 @@ def node_view(person, mine):
     view = {'records': {name: person.call('record', key=key)['found'] for name, (key, _) in mine.items()}}
     for path in person.home.glob('**/data.sqlite3'):
         db = sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=30)
-        view['index_rows'] = db.execute("SELECT COUNT(*) FROM mappings WHERE content = 'listing'").fetchone()[0]; db.close()
+        try:
+            rows = dict(db.execute("SELECT key, COUNT(*) FROM mappings WHERE content = 'listing' GROUP BY key"))
+        finally:
+            db.close()
+        view.update(index_rows=sum(rows.values()), index_keys=len(rows),
+                    indexed={name: key in rows for name, (key, _) in mine.items()})
     return view
 
 def jpeg_with_location(size):
@@ -352,7 +369,7 @@ def windows():
     seller, buyer, other = people
     data = {n: photo(size, hue, n) for n, size, hue in SIZES}
     seller.up(login=False); seller.register()
-    # the buyer is online while the seller lists, so that its node keeps the records (the pictures are never among them)
+    # The buyer indexes the announcements. It still needs a provider for each listing.
     buyer.up(login=False); buyer.register()
     other.up(login=False); other.register(); other.sell('Lonelybox', [photo(100_000, (170, 130, 20), 'lonely')])
     for n, _, _ in SIZES: seller.sell(f'{n} item', [data[n]]); say('listed', n)
@@ -361,6 +378,7 @@ def windows():
     trio = sell_trio(seller) if TOR else None
     seller.shot('inventory')
     mine = seller.listings(); need(len(mine) == (6 if TOR else 5), f'seller has {sorted(mine)}')
+    say('listing key prefixes', {name: key[:12] for name, (key, _) in mine.items()})
     jname = mine['Jpegbox photo'][1][0]['name']; stored = list(seller.home.glob('**/listings/*/' + jname))
     need(jname.endswith('.jpg') and stored, 'no published JPEG: ' + jname); published = stored[0].read_bytes()
     need(sha3(published) == jname[:64], 'published JPEG does not match its name')
@@ -371,9 +389,11 @@ def windows():
         (OUT / f'{n}.png').write_bytes(data[n]); need(mine[f'{n} item'][1][0]['name'] == sha3(data[n]) + '.png', 'published other bytes: ' + n)
     buyer.down(); buyer.up(); buyer.ask('resize', w=1100, h=1150) # a new window has no photo in its memory
     def home():
-        until(lambda: len(buyer.pictures()[0]) >= 4, 120, 'the home page does not show the four listings')
+        until(lambda: len(buyer.pictures()[0]) >= 4, 120,
+              lambda: f'home: expected at least 4 cards, observed {len(buyer.pictures()[0])}')
+        say('home has at least four cards')
         sec, states = buyer.ready(lambda: buyer.pictures()[0], 240); buyer.shot('home')
-        need(states and all(x == 1 for x in states), f'home: {states}'); return {'photos': len(states), 'ready_after_s': sec}
+        need(len(states) >= 4 and all(x == 1 for x in states), f'home: {states}'); return {'photos': len(states), 'ready_after_s': sec}
     check('home', home)
     def first_after_restart():
         """the buyer's neroshopd has just started: the page must get its photo without being opened again"""
@@ -471,11 +491,17 @@ def windows():
         """what main does with the listing itself: only the seller has the record, the others have the search index"""
         if not seller.app: seller.up(login=False)
         if not buyer.ipc: buyer.holder()
-        out = {}; buyer.close_window(); seller.down(); buyer.open(); buyer.login()
+        out = R['new_window_while_offline'] = {}
+        buyer.close_window(); seller.down(); buyer.open(); buyer.login()
         out['buyer_node'] = node_view(buyer, mine)
-        buyer.type('Photomug', id='searchField'); buyer.ask('click', id='searchButton'); time.sleep(45)
-        out['results_line_after_45_s'] = [t for t in buyer.texts() if 'Results' in t]; buyer.shot('new-window-seller-offline')
-        seller.up(login=False); return out
+        buyer.type('Photomug', id='searchField')
+        need(buyer.ask('click', id='searchButton').get('ok'), 'offline search click failed')
+        time.sleep(45)
+        out['results_line_after_45_s'] = [t for t in buyer.texts() if 'Results:' in t]; buyer.shot('new-window-seller-offline')
+        seller.up(login=False)
+        need(out['buyer_node'].get('indexed', {}).get('Photomug set'), 'Photomug was not indexed')
+        need(out['results_line_after_45_s'], 'no results label during the offline observation')
+        return out
     check('new_window_while_offline', new_window_while_offline)
     def retry_without_reopening():
         """the seller comes back while the page with its placeholders stays open: nobody clicks anything"""
@@ -561,7 +587,7 @@ def slow(control):
     if control: buyer.variant = 'noqueue'
     buyer.up(login=False); buyer.register(); seller.up(login=False); seller.register()
     data = sell_trio(seller); mine = seller.listings(); need(len(mine) == 1, f'seller has {sorted(mine)}')
-    buyer.holder(); buyer.close_window(); time.sleep(10) # the node has the listing, the window has no photo
+    buyer.holder(); buyer.close_window(); time.sleep(10) # allow indexing before limiting bandwidth
     (LOOP / 'rate').write_text('20480')
     names = [n for n, _ in TRIO]; expected = sum(blocks(d) for d in data)
     def fresh():

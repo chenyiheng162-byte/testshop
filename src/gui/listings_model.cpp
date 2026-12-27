@@ -14,13 +14,13 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 namespace neroshop {
 
 //-----------------------------------------------------------------------------
 
 static bool parseListing(const QString& key, const QByteArray& json, QVariantMap& listing) {
-    CurrencyExchangeRatesProvider *rateProvider = CurrencyExchangeRatesProvider::instance();
     QVariantList product_images;
     QStringList product_categories;
     const std::string value = json.toStdString();
@@ -32,21 +32,8 @@ static bool parseListing(const QString& key, const QByteArray& json, QVariantMap
         listing.insert("listing_uuid", QString::fromStdString(value_obj["id"].get<std::string>()));
         listing.insert("seller_id", QString::fromStdString(value_obj["seller_id"].get<std::string>()));
         listing.insert("quantity", value_obj["quantity"].get<int>());
-        double price = value_obj["price"].get<double>();
-        listing.insert("price", price);
-        QString currency = QString::fromStdString(value_obj["currency"].get<std::string>());
-        listing.insert("currency", currency);
-        // Convert price to XMR equivalent for sorting
-        double priceXmr = price;
-        if (currency != "XMR") { 
-            double rate = rateProvider->getPrice("XMR", currency); // 1 XMR = ? currency
-            if(rate > 0.0) {
-                priceXmr = price / rate;
-            } else {
-                priceXmr = 0.0;
-            }
-        }
-        listing.insert("price_xmr", priceXmr);
+        listing.insert("price", value_obj["price"].get<double>());
+        listing.insert("currency", QString::fromStdString(value_obj["currency"].get<std::string>()));
         listing.insert("condition", QString::fromStdString(value_obj["condition"].get<std::string>()));
         if(value_obj.contains("location") && value_obj["location"].is_string()) {
             listing.insert("location", QString::fromStdString(value_obj["location"].get<std::string>()));
@@ -240,6 +227,8 @@ ListingsModel::ListingsModel(QObject * parent) : QAbstractListModel(parent) {
     connect(this, &ListingsModel::activeChanged, this, &ListingsModel::queryChanged);
     connect(this, &ListingsModel::queryChanged, timer, [this, timer] { if(complete) timer->start(); });
     connect(this, &ListingsModel::sortingChanged, this, &ListingsModel::sort);
+    connect(CurrencyExchangeRatesProvider::instance(), &CurrencyExchangeRatesProvider::ratesUpdated,
+            this, [this] { if(sortsByPrice()) sort(); });
     connect(ListingsLoader::instance(), &ListingsLoader::loaded, this, &ListingsModel::onLoaded);
 }
 
@@ -338,6 +327,7 @@ void ListingsModel::reload() {
 
     beginResetModel();
     rows.clear();
+    priceRates.clear();
     visibleCount = 0;
     endResetModel();
     emit countChanged();
@@ -427,6 +417,7 @@ int ListingsModel::findRow(const QString& key) const {
 //-----------------------------------------------------------------------------
 
 void ListingsModel::insertRow(Row row) {
+    if(sortsByPrice()) updatePrice(row);
     const int i = std::upper_bound(rows.begin(), rows.end(), row, [this](const Row& a, const Row& b) { return isBefore(a, b); }) - rows.begin();
     if(limit >= 0 && i >= limit) { // Not shown
         rows.insert(i, row);
@@ -466,9 +457,42 @@ void ListingsModel::removeRow(int row) {
 
 //-----------------------------------------------------------------------------
 
+bool ListingsModel::sortsByPrice() const {
+    const auto mode = static_cast<EnumWrapper::Sorting>(sorting);
+    return mode == EnumWrapper::Sorting::SortByPriceLowest || mode == EnumWrapper::Sorting::SortByPriceHighest;
+}
+
+void ListingsModel::updatePrice(Row& row) {
+    const QString currency = row.listing["currency"].toString().toUpper();
+    row.amount = row.listing["price"].toDouble();
+    row.unconvertedCurrency.clear();
+    if(currency == "XMR" || row.amount == 0) return;
+
+    if(currency.isEmpty()) {
+        row.unconvertedCurrency = "?";
+        return;
+    }
+    auto [it, inserted] = priceRates.emplace(currency, 0.0);
+    if(inserted) it->second = CurrencyExchangeRatesProvider::instance()->getPrice("XMR", currency);
+    const double rate = it->second;
+    if(rate > 0 && std::isfinite(rate) && std::isfinite(row.amount / rate)) {
+        row.amount /= rate;
+    } else {
+        row.unconvertedCurrency = currency;
+    }
+}
+
+//-----------------------------------------------------------------------------
+
 void ListingsModel::sort() {
+    priceRates.clear();
+    if(sortsByPrice()) {
+        for(auto& row : rows) updatePrice(row);
+    }
+    auto before = [this](const Row& a, const Row& b) { return isBefore(a, b); };
+    if(std::is_sorted(rows.begin(), rows.end(), before)) return;
     beginResetModel();
-    std::sort(rows.begin(), rows.end(), [this](const Row& a, const Row& b) { return isBefore(a, b); });
+    std::sort(rows.begin(), rows.end(), before);
     endResetModel();
 }
 
@@ -488,10 +512,14 @@ bool ListingsModel::isBefore(const Row& a, const Row& b) const {
             break;
         }
         case EnumWrapper::Sorting::SortByPriceLowest:
-            if(a.listing["price_xmr"] != b.listing["price_xmr"]) return a.listing["price_xmr"].toDouble() < b.listing["price_xmr"].toDouble();
-            break;
         case EnumWrapper::Sorting::SortByPriceHighest:
-            if(a.listing["price_xmr"] != b.listing["price_xmr"]) return a.listing["price_xmr"].toDouble() > b.listing["price_xmr"].toDouble();
+            // Unquoted prices follow comparable prices in both directions.
+            if(a.unconvertedCurrency != b.unconvertedCurrency)
+                return a.unconvertedCurrency < b.unconvertedCurrency;
+            if(std::isfinite(a.amount) != std::isfinite(b.amount)) return std::isfinite(a.amount);
+            if(std::isfinite(a.amount) && a.amount != b.amount)
+                return static_cast<EnumWrapper::Sorting>(sorting) == EnumWrapper::Sorting::SortByPriceLowest
+                    ? a.amount < b.amount : a.amount > b.amount;
             break;
         default:
             break;

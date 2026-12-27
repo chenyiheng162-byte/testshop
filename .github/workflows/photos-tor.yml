@@ -107,7 +107,7 @@ jobs:
       max-parallel: 2
       matrix:
         # a commit message with [more] runs the slow link and the two load tests
-        mode: ${{ fromJSON(contains(github.event.head_commit.message, '[more]') && '["slow","load","torload"]' || contains(github.event.head_commit.message, '[retry]') && '["windows"]' || '["slow"]') }}
+        mode: ${{ fromJSON(contains(github.event.head_commit.message, '[more]') && '["slow","load","torload"]' || contains(github.event.head_commit.message, '[retry]') && '["windows"]' || '["windows"]') }}
         r: [1]
     steps:
       - uses: actions/checkout@v4

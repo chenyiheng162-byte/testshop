@@ -9,8 +9,16 @@ Page {
     background: Rectangle {
         color: "transparent"
     }
-    RowLayout {
-	    width: parent.width
+    ColumnLayout {
+        width: parent.width
+        spacing: 12
+        Label {
+            Layout.fillWidth: true
+            padding: 12
+            wrapMode: Text.WordWrap
+            color: NeroshopComponents.Style.darkTheme ? "#ffffff" : "#000000"
+            text: qsTr("This order sends no delivery address. Shipping charges are not included. Confirm delivery details with each seller before ordering.")
+        }
 		Button {
 			implicitWidth: parent.width
 			implicitHeight: 50
@@ -21,19 +29,8 @@ Page {
 				color: "#8071a8"
 			}
 			onClicked: {
-			    const shipping_obj = {
-			        // name(first, last)
-			        name: "Jack", // first, last
-			        // address1(street, p.o box, company name, etc.)
-			        address: "12 Robot Street",
-			        // address2(apt number, suite, unit, building, floor, etc.)
-		            apt_number: "",//// suite = apt_number, unit = apt_number, building = apt_number, floor = apt_number,
-		            city: "Boston",
-		            state: "Massachusetts",//// province: state, region: state,		            
-		            zip_code: "02115",//// postal_code: zip_code,
-		            // notes - should be placed outside shipping_obj
-		            //notes: "" // any additional notes like delivery instructions or contact information
-			    };
+			    // Order notes are published as plain text. Never put a delivery address here.
+				const shipping_obj = {}
 				const json = JSON.stringify(shipping_obj);
 				const completed = User.createOrder(json)
 				messageBox.text = completed

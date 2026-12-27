@@ -47,7 +47,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
       - timeout-minutes: 8
         run: sudo apt-get update -q && sudo apt-get install -yq g++ pkg-config qtbase5-dev qtbase5-dev-tools qtdeclarative5-dev-tools > /dev/null
       - name: catalog_page_test
@@ -62,7 +61,7 @@ jobs:
       - name: the two new model checks fail on the model before the fix
         run: |
           mkdir -p /tmp/before/src/gui /tmp/before/tests
-          git show a6ed5bbc00a4a9b11916e0316bd595b6245928d7:src/gui/catalog_page_model.hpp > /tmp/before/src/gui/catalog_page_model.hpp
+          sed '/&CatalogPageModel::drop/d' src/gui/catalog_page_model.hpp > /tmp/before/src/gui/catalog_page_model.hpp  # without the two new connections
           cp src/gui/catalog_page.hpp /tmp/before/src/gui/; cp tests/catalog_page_model_test.cpp /tmp/before/tests/
           cd /tmp/before
           $(pkg-config --variable=host_bins Qt5Core)/moc src/gui/catalog_page_model.hpp -o moc.cpp

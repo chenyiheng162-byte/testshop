@@ -1,0 +1,25 @@
+name: nf-images
+# fork only: a private seed, a seller and a buyer in a network namespace without any outside access
+on:
+  push:
+    branches: [nf/images]
+permissions:
+  contents: read
+concurrency: { group: nf-images, cancel-in-progress: true }
+jobs:
+  daemons:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq g++ libssl-dev libsqlite3-dev libboost-all-dev protobuf-compiler libprotobuf-dev python3-protobuf iproute2 util-linux > /dev/null
+      - run: ./cloud/run.sh
+  qt:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq cmake g++ libssl-dev qtbase5-dev qtdeclarative5-dev qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-layouts qml-module-qtgraphicaleffects > /dev/null
+      - run: |
+          cmake -S tests/images/qt -B /tmp/qt -DCMAKE_BUILD_TYPE=Release && cmake --build /tmp/qt -j4
+          QT_QPA_PLATFORM=offscreen ctest --test-dir /tmp/qt --output-on-failure --timeout 300

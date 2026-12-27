@@ -540,7 +540,7 @@ def slow():
     mine = seller.listings(); out = R['slow'] = []
     time.sleep(30) # the buyer stays online until its node has every listing
     buyer.search('Triplephoto', 1); R['triple_listed_before_slow'] = True
-    buyer.close_window(); time.sleep(10); (LOOP / 'rate').write_text('20480')
+    buyer.holder(); buyer.close_window(); time.sleep(10); (LOOP / 'rate').write_text('20480')
     # a product with three large photos of one seller: they are downloaded one after the other
     buyer.new_window(); buyer.ask('resize', w=1100, h=1150); buyer.search('Triplephoto', 1); buyer.click(type='ListingImage', nth=0); buyer.wait(text='Add to cart')
     began, seen = time.time(), []

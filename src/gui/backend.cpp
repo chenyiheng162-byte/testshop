@@ -1409,21 +1409,15 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
         return { false, "Invalid monero address" };
     }
     //---------------------------------------------
-    // Generate RSA key pair (this is for sending/receiving encrypted messages)
-    std::string keys_path = neroshop::get_default_keys_path();
-    std::string public_key_filename = keys_path + "/" + primary_address + ".pub";
-    std::string private_key_filename = keys_path + "/" + primary_address + ".key";
-    EVP_PKEY * pkey = neroshop::crypto::rsa_generate_keys_get();
-    if(pkey == nullptr) {
-        return { false, "Failed to generate RSA key pair" };
+    const auto path = neroshop::get_default_keys_path() + "/" + primary_address;
+    bool generationFailed = false;
+    const auto keys = neroshop::crypto::rsa_load_or_create_keys(path + ".pub", path + ".key", &generationFailed);
+    if (generationFailed) return {false, "Failed to generate RSA key pair"};
+    if (keys.first.empty() || keys.second.empty()) {
+        return {false, "Could not load or save your local message keys. Check your key files before retrying."};
     }
-    // Get a copy of the public key
-    std::string public_key = neroshop::crypto::rsa_get_public_key(pkey);
-    std::string private_key = neroshop::crypto::rsa_get_private_key(pkey);
-    // Save the key pair to disk
-    if(!neroshop::crypto::rsa_save_keys(pkey, public_key_filename, private_key_filename)) {
-        return { false, "Failed to save RSA key pair" };
-    }
+    const auto& public_key = keys.first;
+    const auto& private_key = keys.second;
     //---------------------------------------------
     // Note: Multiple users can have the same display_name as long as the id is unique!
     // initialize user obj

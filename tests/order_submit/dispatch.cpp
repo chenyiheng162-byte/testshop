@@ -50,15 +50,16 @@ struct Cart {
     std::string get_owner_id() const { return "buyer"; }
 };
 struct Order {
-    struct Receipts { std::vector<int> confirmed; };
+    struct Receipts { std::vector<int> confirmed, removed; };
     static void submit(const Cart&, const std::string& address, Client&, sqlite3 *db,
                        Receipts& receipts, const std::atomic_bool *stop) {
         assert(worker && db && !*stop && address == "checkout");
         receipts.confirmed.push_back(++sent);
+        receipts.removed.push_back(sent);
     }
     static void apply(Cart& cart, const Cart& snapshot, const Receipts& receipts) {
         assert(!worker && &cart != &snapshot);
-        cart.empty = !receipts.confirmed.empty();
+        if (!receipts.removed.empty()) cart.empty = true;
     }
 };
 struct User {
@@ -105,9 +106,11 @@ int main() {
     manager.createOrder("checkout");
     loader.step();
     assert(sent == 1 && manager.successes == 1 && manager.isOrdering());
+    manager.user.cart.empty = true; // A local edit does not confirm a purchase.
     loader.online = false;
     loader.step();
     assert(!manager.isOrdering() && manager.failures == 1);
+    manager.user.cart.empty = false;
     loader.reject = true;
     manager.createOrder("checkout");
     assert(!manager.isOrdering() && loader.pending.empty() && manager.failures == 2);

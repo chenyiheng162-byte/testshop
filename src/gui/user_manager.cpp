@@ -297,7 +297,7 @@ Q_INVOKABLE void neroshop::UserManager::createOrder(const QString& shipping_addr
                 Order::apply(*_user->get_cart(), *snapshot, *receipts);
                 auto& history = _user->order_list;
                 history.insert(history.end(), receipts->confirmed.begin(), receipts->confirmed.end());
-                const bool completed = _user->get_cart()->is_empty();
+                const bool completed = !receipts->removed.empty() && _user->get_cart()->is_empty();
                 emit cartQuantityChanged();
                 if (self && activeOrder == stop) emit orderSubmitted(completed);
             }

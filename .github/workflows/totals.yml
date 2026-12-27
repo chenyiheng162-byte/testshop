@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency: { group: totals, cancel-in-progress: true }
 env:
-  BASE: 5ea9b01b34319ccf08356b6710b59c91bff4dd96
+  BASE: 61d9a15179f2313cd26870aacc79fc9bbe34747c
   PACKAGES: >-
     build-essential cmake git libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev
     libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev

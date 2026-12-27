@@ -123,6 +123,14 @@ inline int wait(Handle fd, short events, int timeout_ms) {
     return result(::WSAPoll(&pfd, 1, timeout_ms));
 }
 
+using PollFd = WSAPOLLFD;
+inline PollFd poll_in(Handle fd) { return {static_cast<SOCKET>(fd), POLLIN, 0}; }
+
+inline int poll(PollFd* fds, size_t count, int timeout_ms) {
+    if (count == 0) { ::Sleep(timeout_ms); return 0; } // WSAPoll() fails on an empty set
+    return result(::WSAPoll(fds, static_cast<ULONG>(count), timeout_ms));
+}
+
 // Stream callers can retry a partial transfer, but a datagram must stay intact.
 inline int stream_size(size_t size) {
     return size > INT_MAX ? INT_MAX : static_cast<int>(size);
@@ -192,6 +200,11 @@ using ::sendto;
 using ::setsockopt;
 using ::socket;
 using ::write;
+
+using PollFd = pollfd;
+inline PollFd poll_in(Handle fd) { return {fd, POLLIN, 0}; }
+
+inline int poll(PollFd* fds, size_t count, int timeout_ms) { return ::poll(fds, count, timeout_ms); }
 
 inline int wait(Handle fd, short events, int timeout_ms) {
     pollfd pfd{fd, events, 0};

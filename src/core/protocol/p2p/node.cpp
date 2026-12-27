@@ -2971,41 +2971,44 @@ void Node::run_tor() {
 
 
     // --- Step 2: Start main loop ---
+    auto accept_after = std::chrono::steady_clock::now();
     while (running) {
-        fd_set readfds;
-        FD_ZERO(&readfds);
-
-        FD_SET(listen_fd, &readfds);
-        sockets::Handle maxfd = listen_fd;
+        // poll() and not select(): an fd_set only holds descriptors below FD_SETSIZE (1024)
+        std::vector<sockets::PollFd> fds;
+        // Left out for a while after accept() failed, or poll() would return at once again and again
+        const bool accepting = std::chrono::steady_clock::now() >= accept_after;
+        if (accepting) fds.push_back(sockets::poll_in(listen_fd));
 
         {
             std::scoped_lock lock(tor_peers_mutex);
             for (auto& [peer, client] : tor_peers) {
                 sockets::Handle sockfd = client->get_socket();
-                if (sockfd >= 0) {
-                    FD_SET(sockfd, &readfds);
-                    if (sockfd > maxfd) maxfd = sockfd;
-                }
+                if (sockfd >= 0) fds.push_back(sockets::poll_in(sockfd));
             }
         }
 
-        timeval timeout = {0, 100000}; // 100ms
-        int ready = sockets::select(maxfd + 1, &readfds, nullptr, nullptr, &timeout);
+        int ready = sockets::poll(fds.data(), fds.size(), 100); // 100ms
         if (ready < 0) {
-            if (errno == EINTR || errno == EBADF) continue; // Interrupted, or a connection was just replaced
-            log_error("select() failed: {}", strerror(errno));
+            if (errno == EINTR || errno == EBADF) continue; // on Windows EBADF: every socket was just replaced
+            log_error("poll() failed: {}", strerror(errno));
             break;
         }
         if (ready == 0) continue; // Timeout, loop again
 
+        std::unordered_set<sockets::Handle> readable;
+        for (const auto& pfd : fds) {
+            // POLLNVAL: a connection that was just replaced
+            if (pfd.revents & (POLLIN | POLLERR | POLLHUP)) readable.insert(static_cast<sockets::Handle>(pfd.fd));
+        }
+
         // Step 3: Handle new incoming connections
-        if (FD_ISSET(listen_fd, &readfds)) {
+        if (accepting && readable.count(listen_fd)) {
             sockaddr_in client_addr{};
             socklen_t client_len = sizeof(client_addr);
             sockets::Handle client_fd = sockets::accept(listen_fd, (sockaddr*)&client_addr, &client_len);
             if (client_fd < 0) {
-                log_warn("Failed to accept incoming connection");
-                continue;
+                log_warn("Failed to accept incoming connection: {}", strerror(errno));
+                accept_after = std::chrono::steady_clock::now() + std::chrono::seconds(1); // e.g. out of descriptors
             } else {
                 auto tm = socks5_client ? socks5_client->get_tor_manager() : nullptr;
                 auto new_client = std::make_unique<Socks5Client>("127.0.0.1", tm ? tm->get_socks_port() : 9050);
@@ -3030,7 +3033,7 @@ void Node::run_tor() {
             std::scoped_lock lock(tor_peers_mutex);
             for (auto& [peer, client] : tor_peers) {
                 sockets::Handle sockfd = client->get_socket();
-                if (sockfd < 0 || !FD_ISSET(sockfd, &readfds)) continue;
+                if (sockfd < 0 || !readable.count(sockfd)) continue;
 
                 uint8_t temp[4096];
                 ssize_t received_bytes = sockets::recv_nowait(sockfd, temp, sizeof(temp));

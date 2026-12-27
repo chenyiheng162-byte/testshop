@@ -1895,7 +1895,7 @@ Popup {
                                     customRatesItem.getCustomRates()
                                 )                       
                                 if (!listing_key) {
-                                    messageBox.text = qsTr("Could not confirm the listing. Your draft is still here.")
+                                    messageBox.text = qsTr("Could not confirm the listing. Check your inventory before trying again.")
                                     messageBox.open()
                                     return
                                 }

@@ -57,6 +57,8 @@ public:
     void join_until_connected(); // Repeats join() until the routing table has peers, and again when all are lost. Returns when the node is stopped
     void run(); // Main loop that listens for incoming messages
     void republish_once();
+    int restore_cache(); // Loads the cached data back into the in-memory hash table after a restart
+    void purge_once(); // Removes expired data
     bool validate(const std::string& key, const std::string& value); // Validates data before storing it
     int cache(const std::string& key, const std::string& value); // Cache data created by local client
     //---------------------------------------------------

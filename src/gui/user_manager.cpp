@@ -47,9 +47,8 @@ QString neroshop::UserManager::listProduct(
     const QList<QVariantMap>& shippingCosts,
     const QList<QVariantMap>& customRates
 ) {
-    if (!_user)
-        throw std::runtime_error("neroshop::User is not initialized");
     auto seller = dynamic_cast<neroshop::Seller *>(_user.get());
+    if (!seller) return {};
     
     std::vector<ProductVariant> variantsList;
     for (const QVariantMap& variantMap : variants) {
@@ -221,6 +220,7 @@ QString neroshop::UserManager::listProduct(
         shippingCostsMap,
         customRatesMap
     );
+    if (listing_key.empty()) return {};
     emit productsCountChanged();
     emit inventoryChanged();
     

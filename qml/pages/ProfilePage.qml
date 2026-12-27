@@ -24,7 +24,8 @@ Page {
 
     SellerProfile {
         id: seller
-        sellerId: productModel ? productModel.seller_id : (messagesModel ? messagesModel.sender_id : "")
+        // A covered StackView page stays alive. Clear its outstanding requests.
+        sellerId: !profilePage.visible || !User.logged ? "" : productModel ? productModel.seller_id : (messagesModel ? messagesModel.sender_id : "")
         hideNsfw: settingsDialog.hideNsfwProducts
         hideIllicit: settingsDialog.hideIllicitProducts
     }
@@ -51,6 +52,14 @@ Page {
             closePolicy: Popup.NoAutoClose | Popup.CloseOnEscape
             focus: true // The Popup will receive focus when it is shown
             
+            Connections {
+                target: User
+                function onUserChanged() {
+                    commentTextArea.text = ""
+                    rateButtonGroup.checkedButton = null
+                    rateDialog.close()
+                }
+            }
             onAccepted: {
                 console.log("Ok clicked")
                 if(!User.rating && commentTextArea.text.length > 0 && rateButtonGroup.checkedButton != null) {
@@ -151,8 +160,9 @@ Page {
                     Button {
                         Layout.fillWidth: true
                         implicitHeight: 40
-                        text: "Rate"
-                        enabled: !User.rating
+                        id: submitRatingButton
+                        text: User && User.ratingUnconfirmed ? qsTr("Check previous rating") : qsTr("Rate")
+                        enabled: !!User && !User.rating
                         background: Rectangle {
                             color: "#e0e0c0"//"#e0e0e0"
                             radius: 18
@@ -169,7 +179,8 @@ Page {
                             cursorShape: Qt.PointingHandCursor
                         }
                         onClicked: {
-                            rateDialog.accept()
+                            if (User.ratingUnconfirmed) User.checkRating()
+                            else rateDialog.accept()
                         }
                     }
                 }
@@ -285,20 +296,31 @@ Page {
             focus: true // The Popup will receive focus when it is shown
             
             property bool pending: false
-            onClosed: pending = false
             Connections {
                 target: User
+                function onUserChanged() {
+                    messageDialog.pending = false
+                    messageTextArea.text = ""
+                    messageDialog.close()
+                }
                 function onMessageSubmitted(ok) {
                     if (!messageDialog.pending) return
-                    messageDialog.pending = false
-                    if (!ok) return
+                    messageDialog.pending = !ok && !!User.messageUnconfirmed
+                    if (!ok) {
+                        if (messageDialog.visible) {
+                            messageBox.text = User.messageUnconfirmed
+                                ? qsTr("Delivery wasn't confirmed. Check the previous message before sending another.")
+                                : qsTr("Delivery wasn't confirmed. Your draft is still here.")
+                            messageBox.open()
+                        }
+                        return
+                    }
                     messageTextArea.text = ""
-                    messageDialog.accept()
+                    if (messageDialog.visible) messageDialog.accept()
                 }
             }
             onRejected: {
-                console.log("Cancel clicked")
-                messageTextArea.text = ""
+                if (!messageDialog.pending) messageTextArea.text = ""
             }
             // header
             header: Rectangle {
@@ -388,8 +410,9 @@ Page {
                     Button {
                         Layout.fillWidth: true
                         implicitHeight: 40
-                        text: "Send"
-                        enabled: !User.sendingMessage
+                        id: sendMessageButton
+                        text: User && User.messageUnconfirmed ? qsTr("Check previous message") : qsTr("Send")
+                        enabled: !!User && !User.sendingMessage
                         background: Rectangle {
                             color: "#e0c0e0"//"#e0e0e0"
                             radius: 18
@@ -406,6 +429,10 @@ Page {
                             cursorShape: Qt.PointingHandCursor
                         }
                         onClicked: {
+                            if (User.messageUnconfirmed) {
+                                User.checkMessage()
+                                return
+                            }
                             if (!messageTextArea.text.length) {
                                 messageDialog.accept()
                                 return
@@ -1100,7 +1127,7 @@ Page {
                              
                             Image {
                                 id: productImage
-                                source: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)//"file:///" + modelData.product_image_file//"qrc:/assets/images/image_gallery.png"
+                                source: modelData.product_images && modelData.product_images.length ? "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name) : ""
                                 anchors.fill: parent
                                 fillMode: Image.PreserveAspectFit
                                 mipmap: true
@@ -1248,7 +1275,7 @@ Page {
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         }
                         Text {
-                            text: qsTr("Account age: %1 days old").arg(Backend.getAccountAge(userModel))
+                            text: profilePage.sellerReady ? qsTr("Account age: %1 days old").arg(Backend.getAccountAge(userModel)) : ""
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         }
                         Text {

@@ -1,6 +1,6 @@
 #pragma once
 
-// Force-included only when testing Cart::load. Stand in for transport and
+// Force-included for Cart::load and registration tests. Stand in for transport and
 // protobuf, and reject any fallback to the application's shared client.
 #ifndef _WIN32
 #include <netinet/in.h>
@@ -29,7 +29,13 @@ struct DhtMessage {
         if (size) fields["value"] = std::string(static_cast<const char*>(data), size);
         return true;
     }
-    bool has_response() const { return !fields.empty() && fields.at("value") != "error"; }
+    bool has_error() const { return !fields.empty() && code() != 0; }
+    int code() const {
+        const auto& value = fields.at("value");
+        return value == "partial" ? 9 : value == "self" ? 10 : value == "error" ? 8 : 0;
+    }
+    bool has_response() const { return !fields.empty() && !has_error(); }
+    const DhtMessage& error() const { return *this; }
     const DhtMessage& response() const { return *this; }
     const auto& data() const { return fields; }
 };

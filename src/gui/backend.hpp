@@ -4,6 +4,7 @@
 #define BACKEND_HPP_NEROSHOP
 
 #include <QObject>
+#include <QPointer>
 #include <QUrl>
 #include <QString>
 #include <QStringList>
@@ -62,6 +63,9 @@ public:
 
     Q_PROPERTY(bool accountBusy READ accountBusy NOTIFY accountBusyChanged)
     bool accountBusy() const { return accountPending; }
+    Q_INVOKABLE void leaveAccountPage(QObject *owner) {
+        if (accountPage == owner) accountPage.clear();
+    }
     Q_INVOKABLE void generateWallet(WalletManager *wallet, const QString& password,
                                     const QString& confirmation, const QString& path, UserManager *user, QObject *owner);
     Q_INVOKABLE void registerUser(WalletManager *wallet, const QString& displayName,
@@ -115,13 +119,10 @@ public:
     Q_INVOKABLE QString getShippingOptionAsString(int shippingOption);
     
     Q_INVOKABLE void requestNetworkStatus();
-    Q_SIGNAL void networkStatusReady(const QVariantMap& status);
     Q_INVOKABLE void clearHashTable();
 
-private:
-    bool statusPending = false;
-
 signals:
+    void networkStatusReady(const QVariantMap& status);
     void accountBusyChanged();
     void fileLoginFinished(QObject *owner, int loginError, int messageCount);
     void seedLoginFinished(QObject *owner, int loginError);
@@ -132,9 +133,13 @@ signals:
     //void categoryProductCountChanged();//(int category_id);
     //void searchResultsChanged();
 private:
+    bool statusPending = false;
     bool accountPending = false;
     enum class Action { Generate, Register, File, Seed };
     struct Account;
+    QPointer<QObject> accountPage;
+    QPointer<UserManager> accountSession;
+    std::shared_ptr<Account> pendingRegistration;
     void runAccountAction(Action action, WalletManager *wallet, UserManager *user, QObject *owner,
                           std::function<void(Account&, Client *)> work);
 };

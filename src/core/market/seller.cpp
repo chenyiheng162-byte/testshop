@@ -99,9 +99,9 @@ Listing Seller::prepare_listing(const Product& product, unsigned int quantity, d
         payment_coins, payment_options, delivery_options, shipping_options, shipping_costs, custom_rates};
 }
 
-std::string Seller::publish_listing(Client& client, const Listing& listing) {
+std::string Seller::publish_listing(Client& client, const Listing& listing, PendingWrite *write) {
     const auto data = Serializer::serialize(listing);
-    return putValue(client, data.first, data.second) ? data.first : std::string();
+    return putValue(client, data.first, data.second, write) ? data.first : std::string();
 }
 ////////////////////
 void Seller::delist_item(const std::string& listing_key) {

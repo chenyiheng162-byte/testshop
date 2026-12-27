@@ -10,19 +10,27 @@ import "." as NeroshopComponents
 Popup {
     id: productDialog
     property bool pending: false
-    onClosed: pending = false
     Connections {
         target: User
+        function onUserChanged() {
+            productDialog.pending = false
+            listProductButton.clearDraft()
+        }
         function onListingSubmitted(ok, imageError) {
             if (!productDialog.pending) return
-            productDialog.pending = false
+            productDialog.pending = !ok && !!User.listingUnconfirmed
             if (ok) {
                 listProductButton.clearDraft()
+            } else if (!productDialog.visible) {
+                return
             } else if (imageError === 1) {
                 messageBox.text = "Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600"
                 messageBox.open()
             } else if (imageError === 2) {
                 messageBox.text = "Image size must not exceed 2 MB"
+                messageBox.open()
+            } else {
+                messageBox.text = qsTr("Could not confirm publication. Check your store before trying again.")
                 messageBox.open()
             }
         }
@@ -63,6 +71,16 @@ Popup {
                color: parent.color
            }
     
+           Button {
+               id: checkListingButton
+               anchors.centerIn: parent
+               text: qsTr("Check previous listing")
+               visible: !!User && !!User.listingUnconfirmed
+               enabled: !!User && !User.publishing
+               onClicked: {
+                   User.checkListing()
+               }
+           }
            Button {
                id: closeButton
                width: 25
@@ -1692,7 +1710,7 @@ Popup {
                         // listButton
                         Button {
                             id: listProductButton
-                            enabled: !User.publishing
+                            enabled: !!User && !User.publishing && !User.listingUnconfirmed
                             width: 333.333333333; height: contentItem.contentHeight + 30
                             hoverEnabled: true
                             text: qsTr("Submit")

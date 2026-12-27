@@ -66,9 +66,9 @@ bool SellerRatingRequest::prepare(const Wallet& wallet) {
     return !key.empty() && !value.empty();
 }
 
-bool SellerRatingRequest::send(Client& client) const {
+bool SellerRatingRequest::send(Client& client, PendingWrite *write) const {
     if (key.empty() || value.empty()) return false;
-    return previous.is_null() ? putValue(client, key, value) : updateValue(client, key, value);
+    return previous.is_null() ? putValue(client, key, value, write) : updateValue(client, key, value);
 }
 
 void User::rate_seller(const std::string& seller_id, int score, const std::string& comments, const std::string& signature) {
@@ -388,7 +388,8 @@ void User::send_message(const std::string& recipient_id, const std::string& cont
 }
 
 bool User::submit_message(Client& client, const std::string& sender_id, const std::string& recipient_id,
-                          const std::string& content, const std::string& public_key, const std::string& signature) {
+                          const std::string& content, const std::string& public_key, const std::string& signature,
+                          PendingWrite *write) {
     if (sender_id.empty() || recipient_id.empty() || sender_id == recipient_id ||
         content.empty() || public_key.empty() || signature.empty()) return false;
 
@@ -398,7 +399,7 @@ bool User::submit_message(Client& client, const std::string& sender_id, const st
 
     Message message{base64_encode(sender), base64_encode(text), recipient_id, signature};
     const auto data = Serializer::serialize(message);
-    return putValue(client, data.first, data.second);
+    return putValue(client, data.first, data.second, write);
 }
 ////////////////////
 std::pair<std::string, std::string> User::decrypt_message(const std::string& content_encoded, const std::string& sender_encoded) {

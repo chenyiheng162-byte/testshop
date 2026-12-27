@@ -56,7 +56,14 @@ private slots:
         QTRY_COMPARE(model.getCount(), 0);
     }
 
-    void receiptWhileReadingTheSameCustomer() {
+    void refreshDuringRead_data() {
+        QTest::addColumn<bool>("sameBuyerSignsInAgain");
+        QTest::newRow("two receipts") << false;
+        QTest::newRow("new session") << true;
+    }
+
+    void refreshDuringRead() {
+        QFETCH(bool, sameBuyerSignsInAgain);
         auto read = std::make_shared<Read>();
         OrdersModel model([read](const std::string &id) { return (*read)(id); });
         model.setProperty("customerId", QString("buyer"));
@@ -64,8 +71,15 @@ private slots:
         QSignalSpy resets(&model, &QAbstractItemModel::modelReset);
         model.componentComplete();
         QTRY_VERIFY(read->entered.available());
-        model.reload();
-        model.reload();
+        if (sameBuyerSignsInAgain) {
+            model.setProperty("customerId", QString());
+            model.setProperty("active", false);
+            model.setProperty("active", true);
+            model.setProperty("customerId", QString("buyer"));
+        } else {
+            model.reload();
+            model.reload();
+        }
         QCoreApplication::processEvents();
         QCOMPARE(read->calls.load(), 1);
         read->resume.release();
@@ -73,6 +87,8 @@ private slots:
         QCOMPARE(model.get(0).value("total").toDouble(), 5.0);
         QCOMPARE(read->calls.load(), 2);
         QCOMPARE(resets.count(), 1);
+        model.setProperty("customerId", QString());
+        QCOMPARE(model.getCount(), 0);
     }
 
     void hiddenPageDropsItsReply() {

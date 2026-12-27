@@ -48,7 +48,7 @@ function click(ctx, source, marker) {
         rateButtonGroup: {checkedButton: {buttonValue: 1}}, commentTextArea: {text: 'Good'}
     })
     ctx.rateDialog.accept = handler(ctx, source, 'onAccepted')
-    const rate = click(ctx, source, 'text: "Rate"')
+    const rate = click(ctx, source, 'id: submitRatingButton')
     rate()
     ctx.commentTextArea.text = 'Edited'
     ctx.rateButtonGroup.checkedButton = {buttonValue: 0}
@@ -107,7 +107,7 @@ for (const product of [false, true]) {
     const submissions = [], notices = []
     let closed = 0
     const User = {[busy]: false, [method](...args) { submissions.push(args); this[busy] = true; return true }}
-    const dialog = {pending: false, accept() { ++closed }, close() { ++closed }}
+    const dialog = {visible: true, pending: false, accept() { ++closed }, close() { ++closed }}
     const ctx = vm.createContext({
         User, qsTr: value => value, messageBox: {open() { notices.push(this.text) }},
         productDialog: dialog, messageDialog: dialog, userModel: {monero_address: 'seller', public_key: 'test'},
@@ -115,9 +115,9 @@ for (const product of [false, true]) {
         ...productForm()
     })
     Object.defineProperty(ctx, 'pending', {get: () => dialog.pending, set: value => { dialog.pending = value }})
-    const draft = product ? ctx.productNameField : ctx.messageTextArea
+    let draft = product ? ctx.productNameField : ctx.messageTextArea
     const original = draft.text
-    const send = click(ctx, source, product ? 'id: listProductButton' : 'text: "Send"')
+    const send = click(ctx, source, product ? 'id: listProductButton' : 'id: sendMessageButton')
     if (product) ctx.listProductButton = {clearDraft: handler(ctx, source, 'clearDraft')}
     const finish = handler(ctx, source, product ? 'onListingSubmitted' : 'onMessageSubmitted')
     const reply = (ok, imageError = 0) => { finish(ok, imageError); User[busy] = false }
@@ -141,15 +141,24 @@ for (const product of [false, true]) {
     assert.equal(closed, 0)
     reply(false)
     assert.equal(dialog.pending, false)
+    assert.match(notices.pop(), /confirm/i)
     assert.equal(draft.text, original, 'Keep the draft after failure')
     assert.equal(closed, 0)
     send()
     assert.equal(submissions.length, 2)
-    handler(ctx, source, 'onClosed')()
-    draft.text = 'Changed while closed'
+    dialog.visible = false
+    if (/onClosed:/.test(source)) handler(ctx, source, 'onClosed')()
+    assert.equal(dialog.pending, true, 'Closing the dialog cannot detach its pending draft')
+    dialog.visible = true
+    send()
+    assert.equal(submissions.length, 2)
     reply(true)
-    assert.equal(draft.text, 'Changed while closed', 'Ignore a receipt for a closed dialog')
-    assert.equal(closed, 0)
+    assert.equal(draft.text, '', 'Only the confirmed draft is cleared')
+    assert.equal(closed, 1)
+    closed = 0
+    if (product) Object.assign(ctx, productForm())
+    draft = product ? ctx.productNameField : ctx.messageTextArea
+    draft.text = 'New draft'
     send()
     assert.equal(submissions.length, 3)
     if (product) {
@@ -160,7 +169,7 @@ for (const product of [false, true]) {
             reply(false, code)
             assert.equal(notices.pop(), message)
             assert.equal(dialog.pending, false)
-            assert.equal(draft.text, 'Changed while closed')
+            assert.equal(draft.text, 'New draft')
             assert.equal(closed, 0)
             send()
         }
@@ -168,4 +177,35 @@ for (const product of [false, true]) {
     reply(true)
     assert.equal(closed, 1)
     assert.equal(draft.text, '')
+
+    if (product) Object.assign(ctx, productForm())
+    draft = product ? ctx.productNameField : ctx.messageTextArea
+    draft.text = 'Lost receipt'
+    const unknown = product ? 'listingUnconfirmed' : 'messageUnconfirmed'
+    let checks = 0
+    User[product ? 'checkListing' : 'checkMessage'] = function () { ++checks; this[busy] = true }
+    send()
+    User[unknown] = true
+    reply(false)
+    assert.equal(dialog.pending, true)
+    const requests = submissions.length
+    const check = product ? click(ctx, source, 'id: checkListingButton') : send
+    check()
+    check()
+    assert.equal(checks, 1)
+    assert.equal(submissions.length, requests)
+    reply(false)
+    check()
+    User[unknown] = false
+    reply(true)
+    assert.equal(submissions.length, requests)
+    assert.equal(draft.text, '')
+    if (product) Object.assign(ctx, productForm())
+    draft = product ? ctx.productNameField : ctx.messageTextArea
+    draft.text = 'Private draft'
+    send()
+    assert.equal(dialog.pending, true)
+    handler(ctx, source, 'onUserChanged')()
+    assert.equal(dialog.pending, false)
+    assert.equal(draft.text, '', 'A different account cannot inherit this draft')
 }

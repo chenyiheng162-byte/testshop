@@ -5,6 +5,10 @@ if grep -nE 'User\.getMessages\(\)|Backend\.getDisplayNameByUserId\(' qml/pages/
     echo "The inbox page still calls synchronous lookups" >&2
     exit 1
 fi
+if grep -n 'monero_wallet_full::create_wallet' src/gui/user_manager.cpp; then
+    echo "Do not create a full wallet to read each batch of messages" >&2
+    exit 1
+fi
 build=$(mktemp -d ./inbox-test.XXXXXXXX)
 trap 'rm -rf "$build"' EXIT
 export TMPDIR="$PWD/$build"

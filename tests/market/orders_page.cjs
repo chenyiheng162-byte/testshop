@@ -20,6 +20,7 @@ function handler(name) {
 
 ordersPage.syncCustomer = handler('syncCustomer')
 const account = handler('onUserChanged')
+const session = handler('onUserLogged')
 const receipt = handler('onOrdersChanged')
 ordersPage.syncCustomer()
 assert.equal(orders.customerId, 'first')
@@ -34,6 +35,10 @@ orders.active = false
 receipt()
 assert.equal(orders.reads, 1)
 User.logged = false
-account()
+session()
 assert.equal(orders.customerId, '')
+User.logged = true
+User.id = 'next'
+session()
+assert.equal(orders.customerId, 'next')
 assert(!source.includes('onCartQuantityChanged'))

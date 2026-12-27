@@ -298,7 +298,7 @@ Page {
                                         anchors.verticalCenter: parent.verticalCenter
                                         //width: 32; height: 32
                                         text: qsTr("Remove selection")
-                                        enabled: !User.editingInventory
+                                        enabled: !!User && !User.editingInventory
                                         display: AbstractButton.IconOnly
                                         hoverEnabled: true
         

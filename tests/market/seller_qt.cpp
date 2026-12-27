@@ -76,6 +76,29 @@ private slots:
         QVERIFY(loader->pending.isEmpty());
     }
 
+    void noReplyAndLeavingThePage() {
+        SellerProfile page;
+        page.setProperty("sellerId", QString("one"));
+        QTRY_COMPARE(loader->pending.size(), 5);
+        page.setProperty("sellerId", QString("one")); // repeated selection
+        loader->reply(loader->token("user"), "user", {}); // no daemon reply
+        loader->reply(loader->token("hat"), "hat", R"({"seller_id":"one"})");
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        QVERIFY(page.user().isEmpty());
+        QCOMPARE(page.rowCount(), 1);
+        QCOMPARE(loader->requests.value("user"), 1);
+
+        // The profile can stay on the stack after navigation or sign-out.
+        const auto late = loader->token("book");
+        page.setProperty("sellerId", QString());
+        QVERIFY(loader->pending.isEmpty());
+        loader->reply(late, "book", R"({"seller_id":"one"})");
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        QCOMPARE(page.rowCount(), 0);
+        QVERIFY(page.user().isEmpty());
+        QVERIFY(page.ratings().isEmpty());
+    }
+
     void noRequestsWhenPageClosesDuringLookup() {
         auto page = std::make_unique<SellerProfile>();
         page->setProperty("sellerId", QString("one"));

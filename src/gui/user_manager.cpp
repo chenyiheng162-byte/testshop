@@ -30,6 +30,7 @@ neroshop::UserManager::UserManager(QObject *parent) : QObject(parent)
         ++submissionSession;
         *submissionCancelled = true;
         submissionCancelled = std::make_shared<std::atomic_bool>(false);
+        emit submissionsChanged();
     });
     connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this] {
         *submissionCancelled = true;
@@ -43,29 +44,76 @@ neroshop::UserManager::~UserManager() {
 #endif
 }
 //----------------------------------------------------------------
-// Keep the gate on the manager. Navigating away and opening a second
-// instance of a page must not start another copy of the same operation.
-bool neroshop::UserManager::beginSubmit(Submit kind) {
-    if (!_user || *submissionCancelled || !submissions.insert(kind).second) return false;
-    QPointer<UserManager> self(this);
-    const auto session = submissionSession;
-    emit submissionsChanged();
-    if (!self) return false;
-    if (session == submissionSession) return true;
-    finishSubmit(kind);
+// Reopening a page (or signing in again) must not resend an in-flight
+// write. A different account can start its own operation immediately.
+bool neroshop::UserManager::isSubmitting(Submit kind) const {
+    if (!_user) return false;
+    for (const auto& [key, owner] : submissions) {
+        if (key.first == kind && owner == _user->get_id()) return true;
+    }
     return false;
 }
 
-void neroshop::UserManager::finishSubmit(Submit kind) {
-    submissions.erase(kind);
+bool neroshop::UserManager::beginSubmit(Submit kind) {
+    if (!_user || *submissionCancelled || isSubmitting(kind)) return false;
+    QPointer<UserManager> self(this);
+    const auto session = submissionSession;
+    submissions.emplace(std::make_pair(kind, session), _user->get_id());
     emit submissionsChanged();
+    if (!self) return false;
+    if (session == submissionSession) return true;
+    finishSubmit(kind, session);
+    return false;
+}
+
+void neroshop::UserManager::finishSubmit(Submit kind, quint64 session) {
+    submissions.erase({kind, session});
+    emit submissionsChanged();
+}
+
+bool neroshop::UserManager::needsCheck(Submit kind) const {
+    return _user && unconfirmed.count({kind, _user->get_id()});
+}
+
+// A check only reads the original record. It never signs or sends another one.
+void neroshop::UserManager::checkSubmit(Submit kind) {
+    if (!needsCheck(kind) || !beginSubmit(kind)) return;
+    const auto session = submissionSession;
+    try {
+        const auto write = unconfirmed.at({kind, _user->get_id()});
+        ListingsLoader::instance()->submit([write, cancelled = submissionCancelled](Client *client) {
+            return client && !*cancelled && write->check(*client);
+        }, this, [this, write, session, kind](bool ok) {
+            completeWrite(kind, session, write, ok);
+        });
+    } catch (...) {
+        finishSubmit(kind, session);
+    }
+}
+
+void neroshop::UserManager::completeWrite(Submit kind, quint64 session,
+                                           const std::shared_ptr<PendingWrite>& write, bool ok, int imageError) {
+    const auto key = std::make_pair(kind, submissions.at({kind, session}));
+    if (!ok && write->sent()) unconfirmed[key] = write;
+    else unconfirmed.erase(key);
+
+    QPointer<UserManager> self(this);
+    if (_user && session == submissionSession) {
+        if (kind == Submit::Message) emit messageSubmitted(ok);
+        if (kind == Submit::Listing) {
+            emit listingSubmitted(ok, imageError);
+            if (self && ok && session == submissionSession) emit productsCountChanged();
+            if (self && ok && session == submissionSession) emit inventoryChanged();
+        }
+    }
+    if (self) finishSubmit(kind, session);
 }
 
 namespace neroshop {
 
 // The worker owns the signed listing. No QML objects, wallet or seller here.
 static bool publishListing(Client& client, Listing& listing, const QStringList& files,
-                           int& imageError, const std::atomic_bool& cancelled) {
+                           int& imageError, const std::atomic_bool& cancelled, PendingWrite& write) {
     for (int i = 0; i < files.size(); ++i) {
         if (cancelled) return false;
         if (files[i].isEmpty()) continue;
@@ -105,8 +153,10 @@ static bool publishListing(Client& client, Listing& listing, const QStringList& 
     }
     const auto images = listing.get_product()->get_images();
     if (images.empty() || cancelled) return false;
-    const auto key = QString::fromStdString(Seller::publish_listing(client, listing));
-    if (key.isEmpty()) return false;
+    const bool ok = !Seller::publish_listing(client, listing, &write).empty();
+    if (!write.sent()) return false;
+    // The daemon may have kept a listing even if its reply was lost.
+    const auto key = QString::fromStdString(write.key());
 
     // An image cache failure after acknowledgement must not invite a repeat PUT.
     try {
@@ -115,7 +165,7 @@ static bool publishListing(Client& client, Listing& listing, const QStringList& 
     } catch (...) {
         log_error("Could not save listing images");
     }
-    return true;
+    return ok;
 }
 
 } // namespace neroshop
@@ -261,7 +311,8 @@ bool neroshop::UserManager::listProduct(
         }
     }
     
-    if (!beginSubmit(Submit::Listing)) return false;
+    if (needsCheck(Submit::Listing) || !beginSubmit(Submit::Listing)) return false;
+    const auto session = submissionSession;
     try {
         const Product product{uuid::generate(), name.toStdString(), description.toStdString(), weight,
             variantsList, productCode.toStdString(), static_cast<unsigned int>(categoryId),
@@ -269,23 +320,17 @@ bool neroshop::UserManager::listProduct(
         auto listing = getSeller()->prepare_listing(product, quantity, price, currency.toStdString(),
             condition.toStdString(), location.toStdString(), quantityPerOrder, paymentCoinsSet,
             paymentOptionsSet, deliveryOptionsSet, shippingOptionsSet, shippingCostsMap, customRatesMap);
+        auto write = std::make_shared<PendingWrite>();
         auto imageError = std::make_shared<int>(0);
-        ListingsLoader::instance()->submit([listing = std::move(listing), imageFiles, imageError,
+        ListingsLoader::instance()->submit([listing = std::move(listing), imageFiles, imageError, write,
                                              cancelled = submissionCancelled](Client *client) mutable {
-            return client && publishListing(*client, listing, imageFiles, *imageError, *cancelled);
-        }, this, [this, imageError, session = submissionSession](bool ok) {
-            QPointer<UserManager> self(this);
-            const bool current = session == submissionSession && _user;
-            emit listingSubmitted(ok && current, current ? *imageError : 0);
-            if (self && ok && session == submissionSession && _user) {
-                emit productsCountChanged();
-                if (self && session == submissionSession) emit inventoryChanged();
-            }
-            if (self) finishSubmit(Submit::Listing);
+            return client && publishListing(*client, listing, imageFiles, *imageError, *cancelled, *write);
+        }, this, [this, imageError, session, write](bool ok) {
+            completeWrite(Submit::Listing, session, write, ok, *imageError);
         });
         return true;
     } catch (...) {
-        finishSubmit(Submit::Listing);
+        finishSubmit(Submit::Listing, session);
         return false;
     }
 }
@@ -301,7 +346,7 @@ void neroshop::UserManager::delistProducts(const QStringList& listing_keys) {
 //----------------------------------------------------------------
 int neroshop::UserManager::addToCart(const QString& listing_key, int quantity) {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
-    if (isOrdering()) return static_cast<int>(CartError::Missing);
+    if (isOrdering() || orderUnconfirmed()) return static_cast<int>(CartError::Missing);
     int error = _user->add_to_cart(listing_key.toStdString(), quantity);
     emit cartQuantityChanged(); // TODO: emit this when removing an item from the cart as well
     return error;
@@ -312,9 +357,16 @@ int neroshop::UserManager::addToCart(const QString& listing_key, int quantity) {
 //----------------------------------------------------------------
 void neroshop::UserManager::createOrder(const QString& shipping_address) {
     if (!beginSubmit(Submit::Order)) return;
+    const auto session = submissionSession;
     try {
         auto snapshot = std::make_shared<const Cart>(*_user->get_cart());
         auto receipts = std::make_shared<Order::Receipts>();
+        const auto owner = _user->get_id();
+        auto previous = pendingOrders.find(owner);
+        if (previous != pendingOrders.end()) {
+            receipts->pending = previous->second->pending;
+            receipts->deferred = previous->second->deferred;
+        }
         const auto path = get_default_database_path() + "/" + NEROSHOP_USERDATA_FILENAME;
         ListingsLoader::instance()->submit([snapshot, receipts, path, cancelled = submissionCancelled,
                                             address = shipping_address.toStdString()](Client *client) {
@@ -325,21 +377,26 @@ void neroshop::UserManager::createOrder(const QString& shipping_address) {
             if (status != SQLITE_OK || sqlite3_busy_timeout(db, 5000) != SQLITE_OK) return false;
             Order::submit(*snapshot, address, *client, db, *receipts, cancelled.get());
             return !receipts->confirmed.empty();
-        }, this, [this, snapshot, receipts, session = submissionSession](bool) {
+        }, this, [this, snapshot, receipts, session, owner](bool) {
             // An exception or lost response for a later seller does not undo a
             // receipt for an earlier one. Apply only those already confirmed.
             QPointer<UserManager> self(this);
-            if (session == submissionSession && _user && _user->get_id() == snapshot->get_owner_id()) {
+            if (receipts->pending || !receipts->deferred.empty()) pendingOrders[owner] = receipts;
+            else pendingOrders.erase(owner);
+            if (_user && _user->get_id() == owner && owner == snapshot->get_owner_id()) {
+                // A new login can have loaded the same cart before its old receipt arrived.
                 Order::apply(*_user->get_cart(), *snapshot, *receipts);
+                emit cartQuantityChanged();
+            }
+            if (self && session == submissionSession && _user && _user->get_id() == owner) {
                 auto& history = _user->order_list;
                 history.insert(history.end(), receipts->confirmed.begin(), receipts->confirmed.end());
                 if (!receipts->confirmed.empty()) emit ordersChanged();
-                if (self && session == submissionSession) emit cartQuantityChanged();
             }
-            if (self) finishSubmit(Submit::Order);
+            if (self) finishSubmit(Submit::Order, session);
         });
     } catch (...) {
-        finishSubmit(Submit::Order);
+        finishSubmit(Submit::Order, session);
     }
 }
 //----------------------------------------------------------------
@@ -357,9 +414,10 @@ void neroshop::UserManager::rateItem(const QString& product_id, int stars, const
 //----------------------------------------------------------------
 void neroshop::UserManager::rateSeller(const QString& seller_id, int score, const QString& comments)
 {
-    if (!_user || !_user->has_wallet() || !beginSubmit(Submit::Rating)) return;
+    if (!_user || !_user->has_wallet()) return;
+    if (needsCheck(Submit::Rating) || !beginSubmit(Submit::Rating)) return;
+    const auto session = submissionSession;
     try {
-        const auto session = submissionSession;
         const auto path = get_default_database_path() + "/" + NEROSHOP_DATABASE_FILENAME;
         const auto text = comments.toStdString();
         auto request = std::make_shared<SellerRatingRequest>(_user->get_id(), seller_id.toStdString(),
@@ -372,18 +430,21 @@ void neroshop::UserManager::rateSeller(const QString& seller_id, int score, cons
             try {
                 if (found && session == submissionSession && _user && _user->has_wallet() &&
                     _user->get_id() == request->rating.rater_id && request->prepare(*_user->get_wallet())) {
-                    ListingsLoader::instance()->submit([request, cancelled = submissionCancelled](Client *client) {
-                        return client && !*cancelled && request->send(*client);
-                    }, this, [this](bool) { finishSubmit(Submit::Rating); });
+                    auto write = std::make_shared<PendingWrite>();
+                    ListingsLoader::instance()->submit([request, write, cancelled = submissionCancelled](Client *client) {
+                        return client && !*cancelled && request->send(*client, write.get());
+                    }, this, [this, session, write](bool ok) {
+                        completeWrite(Submit::Rating, session, write, ok);
+                    });
                     return;
                 }
             } catch (...) {
                 log_error("Failed to prepare seller rating");
             }
-            finishSubmit(Submit::Rating);
+            finishSubmit(Submit::Rating, session);
         });
     } catch (...) {
-        finishSubmit(Submit::Rating);
+        finishSubmit(Submit::Rating, session);
     }
 }
 //----------------------------------------------------------------
@@ -412,23 +473,24 @@ void neroshop::UserManager::uploadAvatar(const QString& filename) {
 //----------------------------------------------------------------
 bool neroshop::UserManager::sendMessage(const QString& recipient_id, const QString& content,
                                         const QString& public_key) {
-    if (!_user || !_user->has_wallet() || !beginSubmit(Submit::Message)) return false;
+    if (!_user || !_user->has_wallet()) return false;
+    if (needsCheck(Submit::Message) || !beginSubmit(Submit::Message)) return false;
+    const auto session = submissionSession;
     try {
         const auto sender = _user->get_id();
         const auto text = content.toStdString();
         const auto signature = _user->get_wallet()->sign_message(text,
             monero_message_signature_type::SIGN_WITH_SPEND_KEY);
-        ListingsLoader::instance()->submit([sender, text, signature, recipient = recipient_id.toStdString(),
+        auto write = std::make_shared<PendingWrite>();
+        ListingsLoader::instance()->submit([sender, text, signature, write, recipient = recipient_id.toStdString(),
                                            key = public_key.toStdString(), cancelled = submissionCancelled](Client *client) {
-            return client && !*cancelled && User::submit_message(*client, sender, recipient, text, key, signature);
-        }, this, [this, session = submissionSession](bool ok) {
-            QPointer<UserManager> self(this);
-            emit messageSubmitted(ok && session == submissionSession && _user);
-            if (self) finishSubmit(Submit::Message);
+            return client && !*cancelled && User::submit_message(*client, sender, recipient, text, key, signature, write.get());
+        }, this, [this, session, write](bool ok) {
+            completeWrite(Submit::Message, session, write, ok);
         });
         return true;
     } catch (...) {
-        finishSubmit(Submit::Message);
+        finishSubmit(Submit::Message, session);
         return false;
     }
 }
@@ -466,7 +528,7 @@ void neroshop::UserManager::editNextInventoryItem(QStringList keys, std::optiona
             emit productsCountChanged();
             if (self && session == submissionSession) emit inventoryChanged();
         }
-        if (self) finishSubmit(Submit::Inventory);
+        if (self) finishSubmit(Submit::Inventory, session);
         return;
     }
     try {
@@ -494,7 +556,7 @@ void neroshop::UserManager::editNextInventoryItem(QStringList keys, std::optiona
             next(false);
         });
     } catch (...) {
-        finishSubmit(Submit::Inventory);
+        finishSubmit(Submit::Inventory, session);
     }
 }
 //----------------------------------------------------------------
@@ -532,12 +594,9 @@ int neroshop::UserManager::getCartQuantity() const {
 namespace neroshop {
 namespace {
 
-// Worker-local objects only. As in Node::verify, the verifier is an in-memory
-// wallet with no keys from the active wallet and no daemon connection.
+// Only the message key and account ID cross over to a worker, never the live wallet.
 QVariantList decodeMessages(const MessagesModel::Batch& batch, const std::string& userId,
-                            const std::string& privateKey, monero::monero_network_type network,
-                            const std::string& file,
-                            inbox::Verifier<monero::monero_wallet_full>& verifier) {
+                            const std::string& privateKey, const std::string& file) {
     auto db = inbox::open(file);
     User reader;
     reader.set_private_key(privateKey);
@@ -545,32 +604,19 @@ QVariantList decodeMessages(const MessagesModel::Batch& batch, const std::string
         return reader.decrypt_message(content, sender);
     };
 
-    auto create = [network] {
-        monero::monero_wallet_config config;
-        config.m_path = "";
-        config.m_password = "";
-        config.m_network_type = network;
-        return std::unique_ptr<monero::monero_wallet_full>(monero::monero_wallet_full::create_wallet(config, nullptr));
-    };
-    auto verify = [&](const std::string& content, const std::string& sender, const std::string& signature) {
-        return verifier.check(create, [&](monero::monero_wallet_full& wallet) {
-            return wallet.verify_message(content, sender, signature).m_is_good;
-        });
-    };
-
     QVariantList messages;
     for (const auto& entry : batch) {
-        auto message = inbox::read(entry.second.toStdString(), userId, decrypt, verify);
+        auto message = inbox::read(entry.second.toStdString(), userId, decrypt);
         if (!message) continue;
         const auto name = inbox::displayName(db.get(), message->sender);
         messages.append(QVariantMap{
             {"key", entry.first},
-            {"content", QString::fromStdString(message->content)},
-            {"sender_id", QString::fromStdString(message->sender)},
+            {"content", QByteArray::fromStdString(message->content)},
+            {"sender_id", QByteArray::fromStdString(message->sender)},
             {"display_name", QString::fromStdString(name.empty() ? message->sender : name)},
             {"recipient_id", QString::fromStdString(userId)},
             {"timestamp", QString::fromStdString(message->timestamp)},
-            {"verified", message->verified}
+            {"signature", QByteArray::fromStdString(message->signature)}
         });
     }
     return messages;
@@ -578,7 +624,7 @@ QVariantList decodeMessages(const MessagesModel::Batch& batch, const std::string
 
 } // namespace
 
-QObject* UserManager::getMessages(QObject* page) {
+QObject* UserManager::getMessages(QObject* page, bool active) {
     if (!page) return nullptr;
     const auto refresh = [this] {
         const auto key = _user ? std::make_shared<const std::string>(_user->get_private_key()) : nullptr;
@@ -588,23 +634,29 @@ QObject* UserManager::getMessages(QObject* page) {
         }
         const auto userId = _user->get_id();
         const auto file = get_default_database_path() + "/" + NEROSHOP_DATABASE_FILENAME;
-        const auto network = static_cast<monero::monero_network_type>(Wallet::get_network_type());
-        inboxModel->reload([userId, file] {
+        inboxModel->reload([userId, file]() -> std::optional<QStringList> {
             auto db = inbox::open(file);
+            const auto values = inbox::keys(db.get(), userId);
+            if (!values) return {};
             QStringList keys;
-            for (const auto& value : inbox::keys(db.get(), userId)) keys.append(QString::fromStdString(value));
+            for (const auto& value : *values) keys.append(QString::fromStdString(value));
             return keys;
-        }, [userId, key, network, file, verifier = messageVerifier](const MessagesModel::Batch& batch) {
-            return decodeMessages(batch, userId, *key, network, file, *verifier);
+        }, [userId, key, file](const MessagesModel::Batch& batch) {
+            return decodeMessages(batch, userId, *key, file);
+        }, [this, userId](const std::string& content, const std::string& sender, const std::string& signature) {
+            // Local verification uses the already-open wallet on its owning thread.
+            auto* wallet = _user && _user->get_id() == userId ? _user->get_wallet() : nullptr;
+            auto* verifier = wallet ? wallet->get_monero_wallet() : nullptr;
+            if (!verifier) throw std::runtime_error("Wallet unavailable");
+            return verifier->verify_message(content, sender, signature).m_is_good;
         });
     };
     if (!inboxModel) {
-        messageVerifier = std::make_shared<inbox::Verifier<monero::monero_wallet_full>>();
         inboxModel = new MessagesModel(this);
         connect(this, &UserManager::userChanged, inboxModel, refresh);
     }
-    if (inboxModel->subscribe(page)) refresh();
-    return inboxModel;
+    if (inboxModel->subscribe(page, active)) refresh();
+    return active ? inboxModel : nullptr;
 }
 
 } // namespace neroshop

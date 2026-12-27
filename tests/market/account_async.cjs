@@ -33,7 +33,7 @@ function fixture() {
         walletGenerationCount: 0, walletSeedRepeater: {count: 1}
     })
     vm.runInContext('function qsTr(s) { return s }; String.prototype.arg = function(a) { return this.replace("%1", a) }', ctx)
-    for (const name of ['activate', 'registerWallet', 'generateWalletKeys', 'finishFileLogin',
+    for (const name of ['activate', 'finishWalletSync', 'registerWallet', 'generateWalletKeys', 'finishFileLogin',
                         'finishSeedLogin', 'finishGeneration', 'finishRegistration']) {
         const fn = source.match(new RegExp('^([ \\t]*)function ' + name + '\\([^)]*\\)\\s*\\{[\\s\\S]*?^\\1\\}', 'm'))
         if (fn) vm.runInContext(fn[0], ctx)
@@ -47,6 +47,17 @@ function fixture() {
         vm.runInContext(body[1], ctx)
     }
     return ctx
+}
+
+// A late connect result after signing out must not restart the sync timer.
+{
+    const f = fixture()
+    f.User.logged = false
+    f.settingsDialog.moneroNodeType = 1
+    f.settingsDialog.moneroNodeAddress = 'localhost'
+    f.syncDelayTimer.restart = () => f.effects.push('retry')
+    f.finishWalletSync(false, false, 'localhost')
+    assert.deepEqual(f.effects, [])
 }
 
 const home = 'qrc:/qml/pages/HomePage.qml'
@@ -115,4 +126,36 @@ for (const seed of [false, true]) {
     assert.equal(f.walletGenerationCount, 1)
     assert.equal(f.walletPasswordField.text, '')
     assert.equal(f.walletPasswordConfirmField.text, '')
+}
+
+{
+    const f = fixture()
+    f.User.logged = true
+    f.activate()
+    f.registerWallet()
+    f.generateWalletKeys()
+    assert.deepEqual(f.calls, [], 'No account request after sign-in')
+}
+
+{
+    const ctx = vm.createContext({networkMonitor: {}, peerCounterText: {text: '0'}})
+    const main = fs.readFileSync('qml/main.qml', 'utf8')
+    const fn = main.match(/^([ \t]*)function onNetworkStatusReady\(status\)\s*\{[\s\S]*?^\1\}/m)
+    vm.runInContext(fn[0], ctx)
+    ctx.onNetworkStatusReady({connected_peers: 3})
+    assert.equal(Number(ctx.peerCounterText.text), 3)
+    ctx.onNetworkStatusReady({})
+    assert.equal(Number(ctx.peerCounterText.text), 0, 'A timeout clears the old peer counter')
+}
+
+
+// Leaving the StackView can hide the page without destroying it.
+{
+    const left = []
+    const mainPage = {}
+    const Backend = {accountBusy: true, leaveAccountPage: owner => left.push(owner)}
+    const handler = source.match(/^\s*onVisibleChanged: (.+)$/m)[1]
+    for (const visible of [true, false, true])
+        vm.runInNewContext(handler, {mainPage, Backend, visible})
+    assert.deepEqual(left, [mainPage])
 }

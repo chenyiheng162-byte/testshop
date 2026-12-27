@@ -43,6 +43,25 @@ private slots:
         QVERIFY(loader->requests.isEmpty());
     }
 
+    void logoutDropsOutstandingAndQueuedReplies() {
+        InventoryModel model;
+        model.setSellerId("me");
+        model.reload();
+        model.reload();
+        QTRY_COMPARE(loader->pending.size(), 4);
+        QCOMPARE(loader->requests.value("first"), 1);
+        loader->reply(loader->token("pending"), "pending", {}); // No reply
+        loader->reply(loader->token("first"), "first", R"({"seller_id":"me","quantity":1})");
+        QTRY_COMPARE(model.rowCount(), 1);
+        QCOMPARE(model.productsCount(), 4);
+        loader->reply(loader->token("second"), "second", R"({"seller_id":"me","quantity":2})");
+        model.setSellerId({});
+        QVERIFY(loader->pending.isEmpty());
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        QCOMPARE(model.rowCount(), 0);
+        QCOMPARE(model.productsCount(), 0);
+    }
+
     void togglingStockKeepsLoadedRows() {
         InventoryModel model;
         QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);

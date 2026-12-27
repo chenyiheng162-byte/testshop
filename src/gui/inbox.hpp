@@ -4,8 +4,6 @@
 #include <sqlite3.h>
 
 #include <memory>
-#include <mutex>
-#include <stdexcept>
 #include <optional>
 #include <string>
 #include <vector>
@@ -24,7 +22,7 @@ inline Database open(const std::string& file) {
     return result;
 }
 
-inline std::vector<std::string> select(sqlite3* db, const char* sql, const std::string& id) {
+inline std::optional<std::vector<std::string>> select(sqlite3* db, const char* sql, const std::string& id) {
     if (!db || id.empty()) return {};
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) return {};
@@ -40,7 +38,7 @@ inline std::vector<std::string> select(sqlite3* db, const char* sql, const std::
     return values;
 }
 
-inline std::vector<std::string> keys(sqlite3* db, const std::string& userId) {
+inline std::optional<std::vector<std::string>> keys(sqlite3* db, const std::string& userId) {
     return select(db, "SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'message'", userId);
 }
 
@@ -48,36 +46,17 @@ inline std::string displayName(sqlite3* db, const std::string& senderId) {
     auto names = select(db, "SELECT search_term FROM mappings WHERE content = 'user' AND LENGTH(search_term) <= 30 "
                            "AND key = (SELECT key FROM mappings WHERE search_term = ?1 AND content = 'user' LIMIT 1) LIMIT 1",
                         senderId);
-    return names.empty() ? std::string() : names.front();
+    return names && !names->empty() ? names->front() : std::string();
 }
 
 struct Message {
-    std::string content, sender, timestamp;
-    bool verified;
-};
-
-// Creating a wallet to check signatures takes about a second, so every batch
-// and page shares the first one. A failed creation is tried again next time.
-template<class Wallet>
-class Verifier {
-public:
-    template<class Make, class Check>
-    bool check(Make make, Check check) {
-        std::scoped_lock lock(mutex);
-        if (!wallet) wallet = make();
-        if (!wallet) throw std::runtime_error("Cannot verify messages");
-        return check(*wallet);
-    }
-
-private:
-    std::mutex mutex;
-    std::unique_ptr<Wallet> wallet;
+    std::string content, sender, timestamp, signature;
 };
 
 // A failed read says nothing about whether the mapping is obsolete. Leave
 // its key intact and let the next visit retry it.
-template<class Decrypt, class Verify>
-std::optional<Message> read(const std::string& value, const std::string& userId, Decrypt decrypt, Verify verify) {
+template<class Decrypt>
+std::optional<Message> read(const std::string& value, const std::string& userId, Decrypt decrypt) {
     try {
         const auto json = nlohmann::json::parse(value, nullptr, false);
         if (!json.is_object() || json.value("metadata", "") != "message" ||
@@ -86,8 +65,7 @@ std::optional<Message> read(const std::string& value, const std::string& userId,
         const auto signature = json.at("signature").get<std::string>();
         auto [content, sender] = decrypt(json.at("content").get<std::string>(), json.at("sender_id").get<std::string>());
         if (content.empty() || sender.empty()) return {};
-        const bool verified = verify(content, sender, signature);
-        return Message{std::move(content), std::move(sender), timestamp, verified};
+        return Message{std::move(content), std::move(sender), timestamp, signature};
     } catch (const std::exception&) {
         return {};
     }

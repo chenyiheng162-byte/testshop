@@ -17,21 +17,22 @@ Item {
     property alias list: listView
     readonly property int productsCount: inventoryModel.productsCount
 
-    // An older store page can still be in the stack. Refresh it when it returns.
+    // Hidden pages stay on the stack. Drop their requests until they return.
     property bool pageVisible: true
-    property bool refreshPending: false
-    onPageVisibleChanged: if (pageVisible && refreshPending) refreshInventory()
-    function refreshInventory() {
-        refreshPending = !pageVisible
+    onPageVisibleChanged: refreshInventory()
+    Component.onCompleted: refreshInventory()
+
+    function refreshInventory(reload) {
         const owner = pageVisible && User.logged ? User.getId() : ""
         if (inventoryModel.sellerId !== owner) inventoryModel.sellerId = owner
-        else if (owner) inventoryModel.reload()
+        else if (owner && reload) inventoryModel.reload()
     }
-    Component.onCompleted: refreshInventory()
+
     Connections {
         target: User
-        function onUserChanged() { table.refreshInventory() }
-        function onInventoryChanged() { table.refreshInventory() }
+        function onUserChanged() { table.refreshInventory(true) }
+        function onUserLogged() { table.refreshInventory() }
+        function onInventoryChanged() { table.refreshInventory(true) }
     }
 
     function removeSelectedItems() { listView.removeSelectedItems() }
@@ -191,6 +192,7 @@ Item {
             }
             function removeSelectedItems() {
                 const selectedItemsListingKeys = getSelectedItemsListingKeys()
+                if (!table.pageVisible || !User.logged || !selectedItemsListingKeys.length) return
                 User.delistProducts(selectedItemsListingKeys)
                 // User.delistProduct fails to delete all selected items and only deletes one of the selected item (at the top of list)
                 // This is due to the model changing every time we emit the signal
@@ -217,7 +219,7 @@ Item {
                 
                 Item {////Row {
                     id: delegateRow
-                    enabled: !User.editingInventory
+                    enabled: !!User && !User.editingInventory
                     anchors.fill: parent
                     NeroshopComponents.CheckBox {
                         x: checkBoxColumn.x + (checkBoxColumn.width - this.width) / 2//checkBoxColumn.x

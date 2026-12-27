@@ -9,6 +9,7 @@
 namespace neroshop {
 
 class Client;
+class PendingWrite;
 class Wallet;
 
 // Only values cross the two worker boundaries. The wallet stays on its owner thread.
@@ -73,7 +74,7 @@ struct SellerRatingRequest {
     }
 
     bool prepare(const Wallet& wallet);
-    bool send(Client& client) const;
+    bool send(Client& client, PendingWrite *write = nullptr) const;
 };
 
 } // namespace neroshop

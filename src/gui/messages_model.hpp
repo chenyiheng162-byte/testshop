@@ -12,19 +12,25 @@
 #include <QVariantList>
 #include <QVector>
 #include <QtConcurrent>
+#include <QTimer>
 
 #include <algorithm>
 #include <functional>
+#include <optional>
 
 namespace neroshop {
 
 // Each row is a conversation. Move rows as replies arrive so the view can
 // keep its selected sender when a newer conversation arrives.
 class MessagesModel : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(bool loading READ loading NOTIFY statusChanged)
+    Q_PROPERTY(bool failed READ failed NOTIFY statusChanged)
 public:
     enum Role { SenderRole = Qt::UserRole + 1, DisplayRole, MessagesRole };
     using Batch = QVector<QPair<QString, QByteArray>>;
     using Decode = std::function<QVariantList(const Batch&)>;
+    using Verify = std::function<bool(const std::string&, const std::string&, const std::string&)>;
 
     explicit MessagesModel(QObject* parent = nullptr)
         : QAbstractListModel(parent), loader(ListingsLoader::instance()) {
@@ -50,38 +56,52 @@ public:
         return {};
     }
 
-    // StackView can keep another inbox page alive. Share its in-flight work,
-    // and forget all decrypted data when the last page goes away.
-    bool subscribe(QObject* page) {
-        if (!page || pages.contains(page)) return false;
-        pages.insert(page);
-        connect(page, &QObject::destroyed, this, [this, page] {
-            pages.remove(page);
-            if (pages.isEmpty()) reload({}, {});
-        });
-        return !decoder;
+    // StackView keeps hidden pages alive. Drop all decrypted data as soon
+    // as the last page is hidden or destroyed.
+    bool subscribe(QObject* page, bool active = true) {
+        if (!page) return false;
+        if (!active) {
+            if (pages.contains(page)) {
+                disconnect(pages.take(page));
+                if (pages.isEmpty()) reload({}, {});
+            }
+            return false;
+        }
+        if (pages.contains(page)) return false;
+        pages.insert(page, connect(page, &QObject::destroyed, this, [this, page] { subscribe(page, false); }));
+        return !loading();
     }
 
     bool hasPages() const { return !pages.isEmpty(); }
+    bool loading() const { return bool(decoder); }
+    bool failed() const { return hasFailure; }
 
-    void reload(std::function<QStringList()> keys, Decode decode) {
+    void reload(std::function<std::optional<QStringList>()> keys, Decode decode, Verify verify = {}) {
         cancel();
         beginResetModel();
         rows.clear();
         endResetModel();
-        if (!keys || !decode) return;
-        decoder = std::move(decode);
-        run<QStringList>(std::move(keys), [this](const QStringList& keys) {
-            if (!loader) { decoder = {}; return; }
-            QSet<QString> seen;
-            for (const auto& key : keys) {
-                if (key.isEmpty() || seen.contains(key)) continue;
-                seen.insert(key);
-                requests.insert(loader->loadFresh(key), key);
-            }
-            if (requests.isEmpty()) decoder = {};
-        });
+        if (keys && decode && verify) {
+            decoder = std::move(decode);
+            verifier = std::move(verify);
+            run<std::optional<QStringList>>(std::move(keys), [this](const std::optional<QStringList>& keys) {
+                hasFailure = !keys || !loader;
+                if (!hasFailure) {
+                    QSet<QString> seen;
+                    for (const auto& key : *keys) {
+                        if (key.isEmpty() || seen.contains(key)) continue;
+                        seen.insert(key);
+                        requests.insert(loader->loadFresh(key), key);
+                    }
+                }
+                advance();
+            });
+        }
+        emit statusChanged();
     }
+
+signals:
+    void statusChanged();
 
 private:
     struct Conversation {
@@ -96,8 +116,12 @@ private:
         }
         requests.clear();
         pending.clear();
-        decoding = false;
+        ready.clear();
+        decoding = 0;
+        verifying = false;
+        hasFailure = false;
         decoder = {};
+        verifier = {};
     }
 
     // Work only owns snapshots. A destroyed model drops the completion, and
@@ -120,31 +144,56 @@ private:
         if (it == requests.end() || it.value() != key) return;
         requests.erase(it);
         if (!lost && !value.isEmpty()) pending.enqueue(qMakePair(key, value));
-        decodeNext();
+        else hasFailure = true;
+        advance();
     }
 
-    void decodeNext() {
-        if (decoding) return;
-        if (pending.isEmpty()) {
-            if (requests.isEmpty()) decoder = {};
-            return;
+    // Decrypt independent replies in small batches. Limit this inbox to two
+    // workers so other pages can still use the shared pool.
+    void advance() {
+        while (decoding < 2 && !pending.isEmpty()) {
+            ++decoding;
+            Batch batch;
+            while (!pending.isEmpty() && batch.size() < 8) batch.append(pending.dequeue());
+            run<QVariantList>([decode = decoder, batch] { return decode(batch); },
+                              [this, size = batch.size()](const QVariantList& result) {
+                --decoding;
+                if (result.size() < size) hasFailure = true;
+                for (const auto& message : result) ready.append(message);
+                advance();
+            });
         }
-        // Keep at most one batch per page in the pool, and avoid opening a
-        // verification wallet and a database connection for every single row.
-        decoding = true;
-        Batch batch;
-        while (!pending.isEmpty() && batch.size() < 16) batch.append(pending.dequeue());
-        run<QVariantList>([decode = decoder, batch] { return decode(batch); }, [this](const QVariantList& result) {
-            const auto id = generation;
-            QPointer<MessagesModel> alive(this);
-            for (const auto& value : result) {
-                insertMessage(value.toMap());
+
+        // Leave a turn of the event loop between local wallet checks.
+        if (verifying) return;
+        if (!ready.isEmpty()) {
+            verifying = true;
+            QTimer::singleShot(0, this, [this, id = generation] {
+                if (id != generation) return;
+                auto message = ready.takeFirst().toMap();
+                try {
+                    const auto signature = message.take("signature").toByteArray().toStdString();
+                    const auto content = message.value("content").toByteArray().toStdString();
+                    const auto sender = message.value("sender_id").toByteArray().toStdString();
+                    message["verified"] = verifier(content, sender, signature);
+                    message["content"] = QString::fromStdString(content);
+                    message["sender_id"] = QString::fromStdString(sender);
+                } catch (const std::exception&) {
+                    hasFailure = true;
+                    message.clear();
+                }
+                QPointer<MessagesModel> alive(this);
+                if (!message.isEmpty()) insertMessage(message);
                 // A row notification can close the page or replace the session.
                 if (!alive || id != generation) return;
-            }
-            decoding = false;
-            decodeNext();
-        });
+                verifying = false;
+                advance();
+            });
+        } else if (!decoding && requests.isEmpty()) {
+            decoder = {};
+            verifier = {};
+            emit statusChanged();
+        }
     }
 
     static bool newer(const QVariant& a, const QVariant& b) {
@@ -184,12 +233,16 @@ private:
     }
 
     QPointer<ListingsLoader> loader;
-    QSet<QObject*> pages;
+    QHash<QObject*, QMetaObject::Connection> pages;
     quint64 generation = 0;
     QHash<quint64, QString> requests;
     QQueue<QPair<QString, QByteArray>> pending;
+    QVariantList ready;
     Decode decoder;
-    bool decoding = false;
+    Verify verifier;
+    int decoding = 0;
+    bool verifying = false;
+    bool hasFailure = false;
     QVector<Conversation> rows;
 };
 

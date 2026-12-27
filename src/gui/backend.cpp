@@ -16,7 +16,6 @@
 #include <QUuid>
 #include <QDateTime>
 #include <QImage>
-#include <QSaveFile>
 #include <QByteArray>
 #include <QBuffer>
 #include <QPainter>
@@ -47,11 +46,10 @@
 #include "../core/protocol/p2p/file_piece_hasher.hpp"
 #include "../core/market/location.hpp"
 #include "currency_rate_provider.hpp"
-#include "../core/protocol/p2p/dht_rescode.hpp"
+#include "../core/market/pending_write.hpp"
 #include "../core/protocol/rpc/protobuf.hpp"
 
 #include "listings_model.hpp"
-#include <QPointer>
 #include <fstream>
 #include <sstream>
 
@@ -94,6 +92,21 @@ QImage neroshop::Backend::base64ToImage(const QString& base64Data) {
     return image;
 }
 //----------------------------------------------------------------
+//----------------------------------------------------------------
+// A source file can change while the daemon handles the write. Cache only
+// the bytes whose hashes went into the signed record.
+static bool saveUploadedImage(const neroshop::Image& image, const QString& key, const char *folderName) {
+    const auto name = QString::fromStdString(image.name);
+    if (name.isEmpty() || QFileInfo(name).fileName() != name || image.data.empty()) return false;
+    const auto folder = neroshop::get_default_database_path() + "/" + folderName + "/" + key.toStdString();
+    if (!neroshop_filesystem::is_directory(folder) && !neroshop_filesystem::make_directory(folder)) return false;
+    const auto path = QString::fromStdString(folder) + "/" + name;
+    if (QFileInfo::exists(path)) return true;
+    QSaveFile file(path);
+    const auto bytes = static_cast<qint64>(image.data.size());
+    return file.open(QIODevice::WriteOnly) &&
+           file.write(reinterpret_cast<const char *>(image.data.data()), bytes) == bytes && file.commit();
+}
 //----------------------------------------------------------------
 bool neroshop::Backend::isSupportedImageDimension(int width, int height) {
     // App will crash if images are the following dimensions or larger: 1700×1700, 1800×1800, 1920×1440, 1920x1920, 2048x2048
@@ -314,18 +327,7 @@ bool neroshop::Backend::hasSubCategory(int category_id) const {
 //----------------------------------------------------------------
 //----------------------------------------------------------------
 bool neroshop::Backend::saveAvatarImage(const Image& image, const QString& userAccountKey) {
-    // The source can change while the daemon processes registration. Cache
-    // exactly the bytes whose piece hashes went into the signed account.
-    const auto name = QString::fromStdString(image.name);
-    if (name.isEmpty() || QFileInfo(name).fileName() != name || image.data.empty()) return false;
-    const auto folder = get_default_database_path() + "/" + NEROSHOP_AVATAR_FOLDER_NAME + "/" + userAccountKey.toStdString();
-    if (!neroshop_filesystem::is_directory(folder) && !neroshop_filesystem::make_directory(folder)) return false;
-    const auto path = QString::fromStdString(folder) + "/" + name;
-    if (QFileInfo::exists(path)) return true;
-    QSaveFile file(path);
-    const auto bytes = static_cast<qint64>(image.data.size());
-    return file.open(QIODevice::WriteOnly) &&
-           file.write(reinterpret_cast<const char *>(image.data.data()), bytes) == bytes && file.commit();
+    return saveUploadedImage(image, userAccountKey, NEROSHOP_AVATAR_FOLDER_NAME);
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
@@ -390,18 +392,7 @@ bool neroshop::Backend::saveProductThumbnail(const Image& image, const QString& 
 }
 //----------------------------------------------------------------
 bool neroshop::Backend::saveProductImage(const Image& image, const QString& listingKey) {
-    // Use the bytes hashed for the listing even if the source file was changed
-    // or removed while we waited for a response.
-    const auto name = QString::fromStdString(image.name);
-    if (name.isEmpty() || QFileInfo(name).fileName() != name || image.data.empty()) return false;
-    const auto folder = get_default_database_path() + "/" + NEROSHOP_CATALOG_FOLDER_NAME + "/" + listingKey.toStdString();
-    if (!neroshop_filesystem::is_directory(folder) && !neroshop_filesystem::make_directory(folder)) return false;
-    const auto path = QString::fromStdString(folder) + "/" + name;
-    if (QFileInfo::exists(path)) return true;
-    QSaveFile file(path);
-    const auto bytes = static_cast<qint64>(image.data.size());
-    return file.open(QIODevice::WriteOnly) &&
-           file.write(reinterpret_cast<const char *>(image.data.data()), bytes) == bytes && file.commit();
+    return saveUploadedImage(image, listingKey, NEROSHOP_CATALOG_FOLDER_NAME);
 }
 //----------------------------------------------------------------
 QVariantMap neroshop::Backend::uploadImageToObject(const QString& fileName, int imageId) {
@@ -908,6 +899,8 @@ struct Backend::Account {
     int error = static_cast<int>(WalletError::IsNotOpened);
     int messageCount = 0;
     QVariantList registration;
+    PendingWrite publication;
+    std::weak_ptr<Wallet> originalWallet;
 
     void login(Client& client, int walletError) {
         if (walletError != 0) {
@@ -950,16 +943,18 @@ struct Backend::Account {
     }
 
     QVariantList registerSeller(Client *client, const QString& displayName, const QString& avatarPath) {
+        if (!client) return {false, "Please wait for the local daemon IPC server to connect first"};
+        if (publication.sent()) return finishRegistration(publication.check(*client));
+
         QVariantMap avatar;
         if (!avatarPath.isEmpty()) {
             avatar = uploadImageToObject(avatarPath, 0);
-            if (avatar.isEmpty()) return {};
+            if (avatar.isEmpty()) return {false, "Could not read the avatar image"};
             if (!isSupportedImageDimension(avatar["width"].toInt(), avatar["height"].toInt()))
                 return {false, "Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600"};
             if (!isSupportedImageSizeBytes(avatar["size"].toInt()))
                 return {false, "Image size must not exceed 2 MB"};
         }
-        if (!client) return {false, "Please wait for the local daemon IPC server to connect first"};
         const auto validation = validateDisplayName(displayName);
         if (!validation[0].toBool()) return validation;
 
@@ -975,7 +970,7 @@ struct Backend::Account {
 
         db::Sqlite3 database(get_default_database_path() + "/" + NEROSHOP_USERDATA_FILENAME, SQLITE_OPEN_READWRITE);
         seller.reset(Seller::on_login(*wallet, database, *client));
-        if (!seller) return {false, "user is NULL"};
+        if (!seller) return {false, "Could not prepare the account"};
         seller->set_name(displayName.toStdString());
         seller->set_public_key(keys.first);
         seller->set_private_key(keys.second);
@@ -992,32 +987,23 @@ struct Backend::Account {
             image->height = avatar["height"].toUInt();
             seller->avatar = std::move(image);
         }
-        const auto record = Serializer::serialize(*seller);
-        std::vector<uint8_t> response;
-        client->put(record.first, record.second, response);
-        #if defined(NEROSHOP_USE_PROTOBUF)
-        DhtMessage reply;
-        if (response.empty() || !reply.ParseFromArray(response.data(), static_cast<int>(response.size()))
-                || !(reply.has_response()
-                     // stored, but on fewer nodes than wanted: the daemon keeps and republishes it
-                     || (reply.has_error()
-                         && (reply.error().code() == static_cast<int>(DhtResultCode::StorePartial)
-                             || reply.error().code() == static_cast<int>(DhtResultCode::StoreToSelf))))) {
-            return {false, "Failed to parse response"};
-        }
-        #else
-        return {false, "Failed to parse response"};
-        #endif
-
+        // A local database error must not turn an accepted write into a retry.
         if (seller->get_cart()->get_id().empty()) {
             const auto uuid = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
             if (database.execute_params("INSERT INTO cart (uuid, user_id) VALUES ($1, $2)", {uuid, address}) != SQLITE_OK)
-                return {false, "user is NULL"};
+                return {false, "Could not prepare the account"};
             seller->get_cart()->set_id(uuid);
         }
-        const auto key = QString::fromStdString(record.first);
+        return finishRegistration(publication.send(*client, Serializer::serialize(*seller)));
+    }
+
+    QVariantList finishRegistration(bool accepted) {
+        if (!accepted) {
+            if (!publication.sent()) return {false, "The daemon rejected the registration"};
+            return {false, "Registration not confirmed. Press Register again to check the original request."};
+        }
+        const auto key = QString::fromStdString(publication.key());
         if (const auto *image = seller->get_avatar()) saveAvatarImage(*image, key);
-        log_debug((displayName.isEmpty() ? "Welcome to neroshop" : "Welcome to neroshop, ") + displayName.toStdString());
         return {true, key};
     }
 };
@@ -1027,13 +1013,22 @@ void Backend::runAccountAction(Action action, WalletManager *wallet, UserManager
     if (accountPending || !owner || !wallet || !wallet->canChangeWallet()) return;
     if (!user || user->isUserLogged()) return;
     accountPending = true;
+    accountPage = owner;
+    accountSession = user;
+    const auto changed = connect(user, &UserManager::userChanged, this, [this] { accountSession.clear(); });
     wallet->accountAction = true;
-    auto result = std::make_shared<Account>();
+    const bool registration = action == Action::Register;
+    // Keep the exact signed record and seller across a lost receipt. A different
+    // generated wallet must never inherit this attempt.
+    auto result = registration && pendingRegistration && pendingRegistration->originalWallet.lock() == wallet->_wallet
+        ? std::move(pendingRegistration) : std::make_shared<Account>();
     result->wallet = std::make_shared<Wallet>(wallet->getWallet()->get_wallet_type());
     // Registration needs the generated wallet for signing. Leave an unopened
     // wallet in the manager for the GUI's sync and balance bindings.
-    const bool registration = action == Action::Register;
-    if (registration) result->wallet.swap(wallet->_wallet);
+    if (registration) {
+        result->originalWallet = wallet->_wallet;
+        result->wallet.swap(wallet->_wallet);
+    }
     // The loader outlives the backend. Finish cleanup even if either manager
     // or the page disappeared while the worker was opening the wallet.
     auto *loader = ListingsLoader::instance();
@@ -1048,14 +1043,22 @@ void Backend::runAccountAction(Action action, WalletManager *wallet, UserManager
         if (!registration && result->error != 0) result->wallet.reset();
         return true;
     }, loader, [backend = QPointer<Backend>(this), result, action, registration,
-              page = QPointer<QObject>(owner), manager = QPointer<WalletManager>(wallet),
-              users = QPointer<UserManager>(user)](bool completed) {
+              changed, manager = QPointer<WalletManager>(wallet)](bool completed) {
+        QObject::disconnect(changed);
         const bool generate = action == Action::Generate;
-        const bool current = backend && page && manager && users && !users->isUserLogged();
+        const auto page = backend ? backend->accountPage : QPointer<QObject>();
+        const auto users = backend ? backend->accountSession : QPointer<UserManager>();
+        const bool sameSession = manager && users && !users->isUserLogged();
+        const bool current = sameSession && page;
         const bool success = completed && (registration ? result->registration.value(0).toBool() : result->error == 0);
-        if (manager && ((registration && (!users || !users->isUserLogged())) || (current && success))) {
+        if ((registration && sameSession) || (current && success)) {
             result->wallet.swap(manager->_wallet);
-            if (current && success && !generate) users->_user = std::move(result->seller);
+            if (current && success) {
+                backend->pendingRegistration.reset();
+                if (!generate) users->_user = std::move(result->seller);
+            } else if (registration && result->publication.sent()) {
+                backend->pendingRegistration = result;
+            }
             emit manager->walletChanged();
             if (manager) emit manager->isOpenedChanged();
             if (current && success && !generate && users && manager) {
@@ -1078,13 +1081,15 @@ void Backend::runAccountAction(Action action, WalletManager *wallet, UserManager
             case Action::File: emit backend->fileLoginFinished(page, error, result->messageCount); break;
             case Action::Seed: emit backend->seedLoginFinished(page, error); break;
             case Action::Register:
-                if (!completed) result->registration = {false, "Failed to parse response"};
+                if (!completed) result->registration = {false, "Registration not confirmed"};
                 emit backend->registrationFinished(page, result->registration);
                 break;
             }
         }
         if (manager) manager->accountAction = false;
         if (backend) {
+            backend->accountPage.clear();
+            backend->accountSession.clear();
             backend->accountPending = false;
             emit backend->accountBusyChanged();
         }
@@ -1303,6 +1308,7 @@ static QVariantMap readNetworkStatus(Client * client) {
     
     return network_status;
 }
+} // namespace neroshop
 //----------------------------------------------------------------
 void neroshop::Backend::clearHashTable() {
     if(!DaemonManager::isDaemonServerBound()) { return; }
@@ -1323,7 +1329,6 @@ void neroshop::Backend::clearHashTable() {
         //log_trace("Received response (clear): {}", resp_msg.response().DebugString());
     }
     #endif
-}
 }
 
 void neroshop::Backend::requestNetworkStatus() {

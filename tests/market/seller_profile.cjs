@@ -12,7 +12,7 @@ const catalogModels = ['components/SearchBar', 'pages/CatalogPage'].map(file =>
     fs.readFileSync('qml/' + file + '.qml', 'utf8').match(/model: ListingsModel\s*{([^}]+)}/)[1])
 const read = (name, context, model = profile) => {
     const expression = model.match(new RegExp(name + ': (.+)'))[1]
-    return vm.runInNewContext(expression, context)
+    return vm.runInNewContext(expression, {User: {logged: true}, profilePage: {visible: true}, ...context})
 }
 for (const hideNsfwProducts of [false, true]) {
     for (const hideIllicitProducts of [false, true]) {
@@ -30,9 +30,17 @@ assert.equal(read('sellerId', {productModel: null, messagesModel}), 'sender')
 assert.equal(read('sellerId', {productModel, messagesModel: null}), 'shop')
 assert.equal(read('sellerId', {productModel, messagesModel}), 'shop')
 
+assert.equal(read('sellerId', {productModel, profilePage: {visible: false}}), '')
+assert.equal(read('sellerId', {productModel, User: {logged: false}}), '')
+
 const ready = page.match(/readonly property bool sellerReady: (.+)/)[1]
 const mayContact = userModel => vm.runInNewContext(ready, {userModel, seller: {sellerId: 'shop'}})
 assert.equal(mayContact({}), false)
 assert.equal(mayContact({monero_address: 'previous'}), false)
 assert.equal(mayContact({monero_address: 'shop'}), true)
 assert.match(page, /id: buttonsRow\s+enabled: profilePage\.sellerReady/)
+
+const photo = page.match(/id: productImage\s+source: (.+)/)[1]
+for (const product_images of [undefined, []]) {
+    assert.equal(vm.runInNewContext(photo, {modelData: {product_images}}), '')
+}

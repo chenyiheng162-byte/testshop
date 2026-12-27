@@ -18,6 +18,7 @@ namespace neroshop {
 
 class Cart; // forward declaration
 class Client;
+struct PendingOrder;
 
 // order status
 enum class OrderStatus {
@@ -52,6 +53,7 @@ public:
     using History = std::vector<std::shared_ptr<Order>>;
     struct Receipts {
         History confirmed;
+        std::shared_ptr<PendingOrder> pending;
         std::vector<OrderItem> removed;
         std::vector<OrderItem> deferred;
     };

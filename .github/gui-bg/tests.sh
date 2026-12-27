@@ -21,6 +21,14 @@ while read -r name sha; do
         if timeout 600 $run "$t" > "$log" 2>&1; then echo "PASS $n $b"; else
             echo "FAIL $n $b (exit $?)"; fail=1; tail -40 "$log"; fi
     done
+    for c in write_receipt loader_submit inventory_edit seller_rating; do
+        [ -f tests/market/$c.cpp ] || continue
+        extra=; [ $c = loader_submit ] && extra=src/gui/value_loader.cpp
+        log=$O/tests/$n-$c.log
+        if (c++ -std=c++17 -pthread -include netinet/in.h -DFMT_HEADER_ONLY -Isrc -isystem external/json/single_include -isystem external/fmt/include \
+            tests/market/$c.cpp $extra -lsqlite3 -o /tmp/$n-$c && timeout 300 /tmp/$n-$c) > $log 2>&1; then echo "PASS $n $c"; else
+            echo "FAIL $n $c"; tail -40 $log; fi
+    done
 done < <(cat /tmp/gbg/base /tmp/gbg/branches; echo "merged $H") | tee $O/tests.txt
 grep -c ^PASS $O/tests.txt; grep ^FAIL $O/tests.txt
 ! grep -q ^FAIL $O/tests.txt

@@ -52,8 +52,14 @@ void Order::create_order(Cart& cart, const std::string& shipping_address) {
     apply(cart, cart, receipts);
 }
 
+struct PendingOrder {
+    std::shared_ptr<Order> order;
+    PendingWrite write;
+};
+
 void Order::apply(Cart& cart, const Cart& snapshot, const Receipts& receipts) {
     if (cart.id != snapshot.id || cart.owner_id != snapshot.owner_id) return;
+    cart.pending_order = receipts.pending;
     // The worker has already updated SQLite. Never erase a row that has changed
     // since the click, even if the same listing is still in the cart.
     auto find = [&](const OrderItem& item) {
@@ -73,23 +79,25 @@ void Order::apply(Cart& cart, const Cart& snapshot, const Receipts& receipts) {
     }
 }
 
-enum class Removal { Done, Changed, Failed };
+enum class CartRow { Matched, Changed, Failed };
 
-static Removal remove_purchased(sqlite3 *db, const Cart& cart, const OrderItem& item) {
+static CartRow match_cart_row(sqlite3 *db, const Cart& cart, const OrderItem& item, bool remove) {
     // Cart::add can create a cart after login, leaving its in-memory ID empty.
-    static constexpr char sql[] =
-        "DELETE FROM cart_item WHERE cart_id = (SELECT uuid FROM cart WHERE user_id = ?1 "
+    const std::string sql = std::string(remove ? "DELETE" : "SELECT 1") +
+        " FROM cart_item WHERE cart_id = (SELECT uuid FROM cart WHERE user_id = ?1 "
         "AND (?2 = '' OR uuid = ?2) LIMIT 1) AND listing_key = ?3 AND seller_id = ?4 AND quantity = ?5";
     sqlite3_stmt *stmt = nullptr;
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) return Removal::Failed;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) return CartRow::Failed;
     std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> query(stmt, sqlite3_finalize);
     if (sqlite3_bind_text(stmt, 1, cart.get_owner_id().c_str(), -1, SQLITE_TRANSIENT) != SQLITE_OK ||
         sqlite3_bind_text(stmt, 2, cart.get_id().c_str(), -1, SQLITE_TRANSIENT) != SQLITE_OK ||
         sqlite3_bind_text(stmt, 3, item.key.c_str(), -1, SQLITE_TRANSIENT) != SQLITE_OK ||
         sqlite3_bind_text(stmt, 4, item.seller_id.c_str(), -1, SQLITE_TRANSIENT) != SQLITE_OK ||
-        sqlite3_bind_int64(stmt, 5, item.quantity) != SQLITE_OK ||
-        sqlite3_step(stmt) != SQLITE_DONE) return Removal::Failed;
-    return sqlite3_changes(db) == 1 ? Removal::Done : Removal::Changed;
+        sqlite3_bind_int64(stmt, 5, item.quantity) != SQLITE_OK) return CartRow::Failed;
+    const int status = sqlite3_step(stmt);
+    if (!remove) return status == SQLITE_ROW ? CartRow::Matched : CartRow::Changed;
+    if (status != SQLITE_DONE) return CartRow::Failed;
+    return sqlite3_changes(db) == 1 ? CartRow::Matched : CartRow::Changed;
 }
 
 static bool valid_listing(const nlohmann::json& listing, const CartItem& line) {
@@ -142,24 +150,45 @@ static std::optional<double> subtotal_in_xmr(
 
 void Order::submit(const Cart& cart, const std::string& shipping_address, Client& client,
                    sqlite3 *db, Receipts& receipts, const std::atomic_bool *cancelled) {
-    if (cart.is_empty()) {
-        log_error("You are unable to place an order because your cart is empty");
-        return;
-    }
     if (!db || cart.owner_id.empty() || (cancelled && *cancelled)) return;
 
     // Stop attempting writes in this batch after the first SQLite error. A
     // second click for the same lines retries local cleanup, never the order.
     bool failed = false;
     auto remove = [&](const OrderItem& item) {
-        auto result = failed ? Removal::Failed : remove_purchased(db, cart, item);
-        if (result == Removal::Done) {
-            receipts.removed.push_back(item);
-        } else {
-            if (result == Removal::Failed) failed = true;
+        auto result = failed ? CartRow::Failed : match_cart_row(db, cart, item, true);
+        if (result == CartRow::Failed) {
+            failed = true;
             receipts.deferred.push_back(item);
+        } else {
+            // The old line is gone even if another session already removed
+            // or changed it. apply() leaves a replacement quantity alone.
+            receipts.removed.push_back(item);
         }
     };
+    // A different login may have reloaded the cart before SQLite could
+    // remove a confirmed order. Never send it again to retry the cleanup.
+    if (!receipts.deferred.empty()) {
+        std::vector<OrderItem> retry;
+        retry.swap(receipts.deferred);
+        for (const auto& item : retry) remove(item);
+        return;
+    }
+    // A lost reply can still mean success. Check the original order ID
+    // and payload before allowing this cart to start another purchase.
+    if (!receipts.pending) receipts.pending = cart.pending_order;
+    if (receipts.pending) {
+        auto& pending = *receipts.pending;
+        if (!pending.write.check(client)) return;
+        receipts.confirmed.push_back(pending.order);
+        for (const auto& item : pending.order->items) remove(item);
+        receipts.pending.reset();
+        return;
+    }
+    if (cart.is_empty()) {
+        log_error("You are unable to place an order because your cart is empty");
+        return;
+    }
     for (const auto& line : cart.contents) {
         const auto old = cart.pending_removals.find(line.key);
         if (old != cart.pending_removals.end() && old->second.seller_id == line.seller_id &&
@@ -180,6 +209,10 @@ void Order::submit(const Cart& cart, const std::string& shipping_address, Client
             log_error("You cannot order from yourself");
             return;
         }
+        // The buyer may have signed back in before an earlier receipt arrived.
+        // Never submit lines already purchased or edited.
+        const OrderItem item{line.key, line.quantity, line.seller_id};
+        if (match_cart_row(db, cart, item, false) != CartRow::Matched) return;
         std::string bytes;
         if (!readValue(client, line.key, bytes)) return;
         auto listing = nlohmann::json::parse(bytes, nullptr, false);
@@ -190,7 +223,7 @@ void Order::submit(const Cart& cart, const std::string& shipping_address, Client
             return;
         }
         listings.emplace(line.key, std::move(listing));
-        groups[line.seller_id].push_back({line.key, line.quantity, line.seller_id});
+        groups[line.seller_id].push_back(item);
     }
 
     std::map<std::string, double> rates;
@@ -208,8 +241,15 @@ void Order::submit(const Cart& cart, const std::string& shipping_address, Client
     receipts.deferred.reserve(cart.contents.size());
     for (const auto& order : orders) {
         if (cancelled && *cancelled) return;
-        const auto data = Serializer::serialize(*order);
-        if ((cancelled && *cancelled) || !putValue(client, data.first, data.second)) return;
+        auto data = Serializer::serialize(*order);
+        if (cancelled && *cancelled) return;
+        receipts.pending = std::make_shared<PendingOrder>();
+        receipts.pending->order = order;
+        if (!receipts.pending->write.send(client, std::move(data))) {
+            if (!receipts.pending->write.sent()) receipts.pending.reset();
+            return;
+        }
+        receipts.pending.reset();
         receipts.confirmed.push_back(order);
         // The page may already be gone. Persist each seller's receipt here,
         // even on shutdown, without holding a database lock during IPC.

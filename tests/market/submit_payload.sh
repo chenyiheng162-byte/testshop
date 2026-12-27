@@ -10,7 +10,7 @@ esac
 "${CXX:-c++}" -std=c++17 -ffunction-sections -fdata-sections "$gc" -DFMT_HEADER_ONLY \
     -Isrc -Iexternal/stduuid/include -Iexternal/stduuid -Iexternal/lua/src \
     -isystem external/json/single_include -isystem external/fmt/include \
-    -isystem "${OPENSSL_INCLUDE:-/opt/homebrew/opt/openssl/include}" \
+    -isystem "${OPENSSL_INCLUDE:-/opt/homebrew/opt/openssl@3/include}" \
     -include tests/market/offline_client.hpp -include tests/market/offline_wallet.hpp \
     tests/market/submit_payload.cpp src/core/market/user.cpp src/core/market/seller.cpp \
     src/core/market/cart.cpp src/core/market/product.cpp src/core/market/listing.cpp \

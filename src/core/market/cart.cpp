@@ -51,6 +51,7 @@ static nlohmann::json get_listing_object(const std::string& listing_key, Client 
 void Cart::load(const std::string& user_id, db::Sqlite3 * database, Client * client) {
     if (!database) database = neroshop::get_client_database();
     if(!database) throw std::runtime_error("database is NULL");
+    if (owner_id != user_id) pending_order.reset();
     pending_removals.clear();
     // Set the cart's id
     this->id = database->get_text_params("SELECT uuid FROM cart WHERE user_id = $1", { user_id });
@@ -125,6 +126,8 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
     neroshop::db::Sqlite3 * database = neroshop::get_client_database();
     if(!database) throw std::runtime_error("database is NULL");
     if(quantity < 1) return CartError::ItemQuantityNotSpecified;
+    // A pending deletion represents an order the daemon has already kept.
+    if (pending_order || pending_removals.count(listing_key)) return CartError::Missing;
     std::string item_name = listing_key;
     // Get listing object from DHT and use it to check the stock available.
     nlohmann::json listing_obj = get_listing_object(listing_key);

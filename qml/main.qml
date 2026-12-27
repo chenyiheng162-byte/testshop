@@ -361,10 +361,8 @@ ApplicationWindow {
                             target: Backend
                             function onNetworkStatusReady(status) {
                                 networkMonitor.networkStatus = status
-                                if(networkMonitor.networkStatus === null) return;
-                                if(networkMonitor.networkStatus.hasOwnProperty("connected_peers")) {
-                                    peerCounterText.text = networkMonitor.networkStatus.connected_peers
-                                }
+                                peerCounterText.text = status && status.hasOwnProperty("connected_peers")
+                                                     ? status.connected_peers : 0
                             }
                         }
                     }

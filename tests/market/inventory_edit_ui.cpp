@@ -77,7 +77,7 @@ struct UserManager {
     quint64 submissionSession = 1;
     std::shared_ptr<std::atomic_bool> submissionCancelled = std::make_shared<std::atomic_bool>(false);
     bool beginSubmit(Submit) { return !std::exchange(busy, true); }
-    void finishSubmit(Submit) { assert(busy && !inWorker); busy = false; }
+    void finishSubmit(Submit, quint64) { assert(busy && !inWorker); busy = false; }
     void productsCountChanged() { assert(!inWorker && busy); }
     void inventoryChanged() { assert(!inWorker && busy); ++refreshes; }
     void delistProduct(const QString&);

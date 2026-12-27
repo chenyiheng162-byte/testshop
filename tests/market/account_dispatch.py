@@ -36,8 +36,8 @@ class AccountDispatch(unittest.TestCase):
 
     def test_registration_uses_the_uploaded_bytes_after_the_reply(self):
         save = backend[backend.index('Backend::saveAvatarImage('):backend.index('Backend::saveProductThumbnail(')]
-        self.assertFalse('sourceFile.copy(' in save)
-        self.assertTrue('image.data' in save)
+        self.assertIn('saveUploadedImage(image, userAccountKey, NEROSHOP_AVATAR_FOLDER_NAME)', save)
+        self.assertIn('image.data', backend[backend.index('static bool saveUploadedImage('):backend.index('Backend::isSupportedImageDimension(')])
 
     def test_original_key_error_messages(self):
         for message in ['Failed to generate RSA key pair', 'Failed to save RSA key pair']:

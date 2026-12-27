@@ -60,7 +60,7 @@ Popup {
     Connections {
         target: Backend
         function onWalletSyncStarted(owner, missingPath, connected, nodeAddress) {
-            if (owner === settingsDialog && connected) moneroDaemonSyncBar.title = nodeAddress
+            if (owner === settingsDialog && User.logged && connected) moneroDaemonSyncBar.title = nodeAddress
         }
     }
 

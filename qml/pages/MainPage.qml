@@ -21,6 +21,7 @@ Page {
         color: "transparent"
     }
     property int walletGenerationCount: 0
+    onVisibleChanged: if (!visible && Backend.accountBusy) Backend.leaveAccountPage(mainPage)
     Timer {
         id: syncDelayTimer
         interval: 5000  // 5 seconds
@@ -35,6 +36,7 @@ Page {
     }
     ///////////////////////////
     function onAutoSync() {
+        if (!User.logged) return
         console.log("Auto-sync is turned " + ((settingsDialog.moneroDaemonAutoSync) ? "on" : "off"))
         if(!settingsDialog.moneroDaemonAutoSync) return;
         startWalletSync(); // connects to a monero daemon (either local or remote) then starts the sync process
@@ -67,6 +69,7 @@ Page {
     }
 
     function finishWalletSync(missingPath, connected, nodeAddress) {
+        if (!User.logged) return
         if (missingPath) {
             messageBox.text = "You've selected Local node, but the path to monerod has not been specified"
             messageBox.open()

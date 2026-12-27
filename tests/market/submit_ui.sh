@@ -8,7 +8,7 @@ python3 -I -S - "$build" <<'PY'
 import pathlib, sys
 source = pathlib.Path("src/gui/user_manager.cpp").read_text()
 methods = []
-for name in ("bool beginSubmit", "void finishSubmit", "void createOrder", "bool sendMessage"):
+for name in ("bool isSubmitting", "bool needsCheck", "void checkSubmit", "void completeWrite", "bool beginSubmit", "void finishSubmit", "void createOrder", "bool sendMessage"):
     result, method = name.split()
     start = source.index(result + " neroshop::UserManager::" + method + "(")
     methods.append(source[start:source.index("\n}", start) + 2])

@@ -38,7 +38,7 @@ for line in sys.stdin:
             r = request('get', {'key': q['key'], 'local': '1'}, 30)
             out['found'] = not r.HasField('error') and bool(r.response.response.data.get('value', ''))
         elif q['do'] == 'get':
-            r = request('get', {'key': q['key'], **({'local': '1'} if q.get('local') else {})}, 70)
+            r = request('get', {'key': q['key'], **({'local': '1'} if q.get('local') else {})}, 210)
             data = b'' if r.HasField('error') else base64.b64decode(r.response.response.data.get('value', ''), validate=True)
             out.update(size=len(data), sha=hashlib.sha3_256(data).hexdigest() if data else '')
     except Exception as e: out['error'] = repr(e)

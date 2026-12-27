@@ -104,10 +104,10 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
-        # a commit message with [load] runs only the two load tests
-        mode: ${{ fromJSON(contains(github.event.head_commit.message, '[load]') && '["load","torload"]' || '["windows","slow","tor","tor2"]') }}
+        # a commit message with [more] runs the slow link and the two load tests
+        mode: ${{ fromJSON(contains(github.event.head_commit.message, '[more]') && '["slow","load","torload"]' || '["windows","slow","tor","tor2"]') }}
         r: [1]
     steps:
       - uses: actions/checkout@v4

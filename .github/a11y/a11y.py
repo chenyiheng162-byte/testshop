@@ -72,7 +72,7 @@ def open_page(code):
     cmd('reset()')
     time.sleep(0.3)
     cmd(code)
-    time.sleep(1.2)
+    time.sleep(2.5)
 
 def walk_tab(back=False):
     """Press Tab until the first stop comes round again (or nothing moves any more)."""
@@ -97,13 +97,13 @@ def activate(code, stops):
     results, done = [], {}
     for stop in stops:
         n = stop.get('node')
-        if not n or n['role'] in ('text', 'password text', 'spin button'):
+        if not n or n['role'] in ('text', 'password text'):
             continue
         family = (n['role'], re.sub(r'\d+', '#', n['name']))
         if family in done or len(done) >= 14:
             continue
         done[family] = True
-        for k in ('space', 'Return', 'action'):
+        for k in (('Up',) if n['role'] == 'spin button' else ('space', 'Return', 'action')):
             open_page(code)
             nodes = tree()
             at = next((i for i, m in enumerate(nodes) if ident(m) == ident(n)),
@@ -133,7 +133,8 @@ def activate(code, stops):
             after = cmd('state()')
             changed = {x: [before[x], after[x]] for x in after if before.get(x) != after[x]}
             results.append(dict(role=n['role'], name=n['name'], key=k, actions=now['actions'], changed=changed,
-                                tree_changed=shown(before_nodes) != shown(tree()), speech=speech(mark)))
+                                tree_changed=shown(before_nodes) != shown(tree()), speech=speech(mark),
+                                focus_after=ident(focused(tree())[1])))
             if changed.get('dialogs'):
                 sh('xdotool', 'key', 'Escape')
     return results
@@ -208,11 +209,14 @@ try:
 
     def url(p, props=None):
         return 'open("qrc:/qml/pages/%s.qml"%s)' % (p, ', ' + props if props else '')
-    listing = 'Backend.getListings(false, false)'
+    cmd('listings().length')
+    time.sleep(8)
+    print('listings', cmd('listings().length'), flush=True)
+    listing = 'listings()'
     item = '%s.filter(function(x) { return x.seller_id === made.seller.id })[0]' % listing
     page('04-home', url('HomePage'))
-    page('05-catalog-grid', url('CatalogPage', '{model: %s}' % listing))
-    page('06-catalog-list', url('CatalogPage', '{model: %s}' % listing) + '; find(pageStack.currentItem, /StackLayout/); settingsDialog.catalogViewBox.currentIndex = 1', activation=False)
+    page('05-catalog-grid', url('CatalogPage', '{searchTerm: ""}'))
+    page('06-catalog-list', url('CatalogPage', '{searchTerm: ""}') + '; find(pageStack.currentItem, /StackLayout/); settingsDialog.catalogViewBox.currentIndex = 1', activation=False)
     cmd('settingsDialog.catalogViewBox.currentIndex = 0')
     page('07-product', url('ProductPage', '{model: %s}' % item))
     page('08-seller', url('ProfilePage', '{productModel: %s}' % item))

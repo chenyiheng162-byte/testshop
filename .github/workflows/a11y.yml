@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 150
     strategy:
       fail-fast: false
-      matrix: { kind: [new] }
+      matrix: { kind: [base, new] }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }

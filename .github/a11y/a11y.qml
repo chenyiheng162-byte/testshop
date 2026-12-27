@@ -7,6 +7,14 @@ Item {
     readonly property string work: Bench.env("NS_WORK")
     property int last: 0
     property var made: null
+    property var model: null
+    // main loads listings in the background now, so the test keeps its own model of all of them
+    function listings() {
+        if (!model) model = Qt.createQmlObject('import neroshop.ListingsModel 1.0; ListingsModel { hideNsfw: false; hideIllicit: false }', driver)
+        const out = []
+        for (let i = 0; i < model.count; i++) out.push(model.get(i))
+        return out
+    }
     Timer {
         interval: 100; repeat: true; running: true
         onTriggered: {

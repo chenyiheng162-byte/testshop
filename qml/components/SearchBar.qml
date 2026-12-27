@@ -2,25 +2,14 @@ import QtQuick 2.12
 import QtQuick.Controls 2.12
 //import QtQuick.Layouts 1.12
 
-import neroshop.ListingsModel 1.0
+import neroshop.Enums 1.0
 
 import "." as NeroshopComponents
 
 Item {
     id: searchBar
     width: childrenRect.width; height: childrenRect.height
-    property string searchTerm
-    property var model: ListingsModel {
-        active: searchBar.searchTerm.length > 0
-        searchTerm: searchBar.searchTerm
-        hideNsfw: settingsDialog.hideNsfwProducts
-        hideIllicit: settingsDialog.hideIllicitProducts
-    }
-    Timer { // Search when the user stops typing
-        id: searchTimer
-        interval: 300
-        onTriggered: searchBar.searchTerm = searchField.text
-    }
+    property var model: Backend.getListingsBySearchTerm(searchField.text, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts)
     property alias searchButton: searchButton
     TextField {
         id: searchField
@@ -33,7 +22,6 @@ Item {
             color: (NeroshopComponents.Style.darkTheme) ? "#101010" : "#efefef"
             radius: 5
         }
-        onTextChanged: searchTimer.restart()
         Keys.onEnterPressed: searchButton.activate()
         Keys.onReturnPressed: searchButton.activate()
     }
@@ -63,7 +51,7 @@ Item {
             console.log("Searching for " + searchField.text)
             navBar.uncheckAllButtons()
             suggestionsPopup.close()
-            pageStack.pushPageWithProperties("qrc:/qml/pages/CatalogPage.qml", {"searchTerm": searchField.text}, StackView.Immediate)
+            pageStack.pushPageWithProperties("qrc:/qml/pages/CatalogPage.qml", {"model": (searchField.text.length < 1) ? Backend.getListings(Enum.Sorting.SortNone, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts) : searchBar.model }, StackView.Immediate)//, {"model": [""]})
             //console.log("page Loader Item (CatalogPage):", pageLoader.item)
             //console.log("page Loader Item (CatalogPage.catalog):", pageLoader.catalog)//.item)
         
@@ -107,9 +95,9 @@ Item {
             property real delegateHeight: 32
             model: {
                 let uniqueProductNames = [];
-                let items = suggestionsPopup.baseModel;
-                for (let i = 0; i < items.count && uniqueProductNames.length < suggestionsPopup.maxSuggestions; i++) { // The list does not scroll
-                    let item = items.get(i);
+                let items = suggestionsPopup.baseModel || [];
+                for (let i = 0; i < items.length/*searchBar.model.length*/; i++) {
+                    let item = items[i];//searchBar.model[i];
                     let lowercaseName = item.product_name.toLowerCase(); // Convert to lowercase
                     if (uniqueProductNames.indexOf(lowercaseName) === -1) {
                         uniqueProductNames.push(lowercaseName);
@@ -117,7 +105,7 @@ Item {
                 }
 
                 return uniqueProductNames;
-            }
+            }//.slice(0, suggestionsPopup.maxSuggestions) // Limit to the first 10 items
             delegate: Rectangle {
                 width: suggestionsList.width
                 height: suggestionsList.delegateHeight

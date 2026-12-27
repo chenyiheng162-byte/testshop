@@ -21,6 +21,7 @@ public:
     ~Backend();
 
     //Q_PROPERTY(int categoryProductCount READ getCategoryProductCount NOTIFY categoryProductCountChanged)
+    //Q_PROPERTY(QVariantList searchResults READ getListingsBySearchTerm NOTIFY searchResultsChanged)
 
     Q_INVOKABLE QString urlToLocalFile(const QUrl& url) const;
     Q_INVOKABLE void copyTextToClipboard(const QString& text);
@@ -65,6 +66,13 @@ public:
     Q_INVOKABLE int loginWithMnemonic(WalletManager* wallet_manager, const QString& mnemonic, unsigned int restore_height, UserManager * user_manager);
     Q_INVOKABLE int loginWithKeys(WalletManager* wallet_manager, UserManager * user_manager);
     Q_INVOKABLE int loginWithHW(WalletManager* wallet_manager, UserManager * user_manager);
+    
+    Q_INVOKABLE QVariantList getListings(bool hideNsfw = false, bool hideIllicit = true); // Products listed by sellers
+    Q_INVOKABLE QVariantList getListingsByCategory(int categoryId, bool hideNsfw = false, bool hideIllicit = true);
+    Q_INVOKABLE QVariantList getListingsByMostRecent(int limit, bool hideNsfw = false, bool hideIllicit = true);
+    Q_INVOKABLE QVariantList getListingsBySearchTerm(const QString& searchTerm, bool hideNsfw = false, bool hideIllicit = true); // count is the maximum number of search results (total). The search results (per page) can be between 10-100 or 50-100
+
+    Q_INVOKABLE QVariantList sortBy(const QVariantList& catalog, int sorting = 0);
 
     Q_INVOKABLE bool saveAvatarImage(const QString& fileName, const QString& userAccountKey);
         
@@ -107,8 +115,8 @@ public:
     
     Q_INVOKABLE void createOrder(UserManager * user_manager, const QString& shipping_address);
 
-    static bool hasNsfwTag(const QVariantMap& listing);
-    static bool isIllicitItem(const QVariantMap& listing);
+    bool hasNsfwTag(const QVariantMap& listing);
+    bool isIllicitItem(const QVariantMap& listing);
     
     Q_INVOKABLE QString getPaymentCoinAsString(int paymentCoin);
     Q_INVOKABLE QString getShippingOptionAsString(int shippingOption);

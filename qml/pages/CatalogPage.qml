@@ -8,7 +8,6 @@ import QtGraphicalEffects 1.12//Qt5Compat.GraphicalEffects 1.15//= Qt6// ColorOv
 import FontAwesome 1.0
 
 import neroshop.Enums 1.0
-import neroshop.ListingsModel 1.0
 
 import "../components" as NeroshopComponents
 
@@ -49,17 +48,10 @@ Page {
         return catalogStack.pages.currentIndex;
     }
     function getItemsCount() {
-        return catalogPage.model.count;// ... boxesPerGrid * pageCount
+        return catalogPage.model.length;// ... boxesPerGrid * pageCount
     }    
     //property alias catalogIndex: catalogStack.currentIndex
-    property string searchTerm: "" // Shows all listings if neither this nor the category is set
-    property int categoryId: -1
-    property var model: ListingsModel {
-        searchTerm: catalogPage.searchTerm
-        categoryId: catalogPage.categoryId
-        hideNsfw: settingsDialog.hideNsfwProducts
-        hideIllicit: settingsDialog.hideIllicitProducts
-    }
+    property var model: null
 
         Rectangle {
             id: topPanel
@@ -71,7 +63,7 @@ Page {
             // Text that displays current page results information
             Text {
                 id: pageResultsDisplay
-                text: qsTr("Page %1 of %2 (Results: %3)").arg(catalogStack.pages.currentIndex + 1).arg(catalogStack.pages.count).arg(catalogPage.model.count)
+                text: qsTr("Page %1 of %2 (Results: %3)").arg(catalogStack.pages.currentIndex + 1).arg(catalogStack.pages.count).arg(catalogPage.model.length)
                 font.bold: true
                 anchors.left: parent.left
                 anchors.verticalCenter: viewToggle.verticalCenter//anchors.top: viewToggle.top
@@ -145,23 +137,23 @@ Page {
                     indicatorDoNotPassBorder: true
                     onActivated: {
                         if(currentIndex == find("Default")) {
-                            catalogPage.model.sorting = Enum.Sorting.SortByOldest//Enum.Sorting.SortNone)
+                            catalogPage.model = Backend.sortBy(catalogPage.model, Enum.Sorting.SortByOldest)//Enum.Sorting.SortNone)
                             settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByOldest//Enum.Sorting.SortNone
                         }
                         if(currentIndex == find("Most Recent")) {
-                            catalogPage.model.sorting = Enum.Sorting.SortByMostRecent
+                            catalogPage.model = Backend.sortBy(catalogPage.model, Enum.Sorting.SortByMostRecent)
                             settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByMostRecent
                         }
                         if(currentIndex == find("Name - A to Z")) {
-                            catalogPage.model.sorting = Enum.Sorting.SortByAlphabeticalOrder
+                            catalogPage.model = Backend.sortBy(catalogPage.model, Enum.Sorting.SortByAlphabeticalOrder)
                             settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByAlphabeticalOrder
                         }
                         if(currentIndex == find("Price - Low to High")) {
-                            catalogPage.model.sorting = Enum.Sorting.SortByPriceLowest
+                            catalogPage.model = Backend.sortBy(catalogPage.model, Enum.Sorting.SortByPriceLowest)
                             settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByPriceLowest
                         }
                         if(currentIndex == find("Price - High to Low")) {
-                            catalogPage.model.sorting = Enum.Sorting.SortByPriceHighest
+                            catalogPage.model = Backend.sortBy(catalogPage.model, Enum.Sorting.SortByPriceHighest)
                             settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByPriceHighest
                         }
                     }
@@ -185,7 +177,7 @@ Page {
             clip: true // because this is clipped, I cannot see all the grid/list items
 
             NeroshopComponents.CatalogGrid {
-                model: catalogPage.model
+                model: (catalogPage.model != null) ? catalogPage.model : this.model
                 footer: Item {
                     visible: false // <- hide this for now
                     width: parent.width
@@ -199,7 +191,7 @@ Page {
             }    
             
             NeroshopComponents.CatalogList {
-                model: catalogPage.model
+                model: (catalogPage.model != null) ? catalogPage.model : this.model
             }
         }        
         // Custom pagination bar

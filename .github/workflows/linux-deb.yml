@@ -2,6 +2,9 @@ name: Ubuntu packages
 
 "on":
   workflow_dispatch:
+  push:
+    branches: [nf/pkg]
+    paths: [packaging/linux/**]
 
 permissions:
   contents: read

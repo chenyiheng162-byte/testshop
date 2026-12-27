@@ -241,8 +241,7 @@ GridView {
                                 
                     TextField { // Allows us to copy the string unlike Text
                         id: priceMonero
-                        Accessible.name: qsTr("Price in XMR")
-                        Accessible.description: text // the name is a label, so this is what gets the value read
+                        Accessible.name: qsTr("Price in XMR") + (priceMonero.text ? ": " + priceMonero.text : "")
                         text: {
                             if(modelData.currency == "XMR") {
                                 return Number(modelData.price).toFixed(Backend.getCurrencyDecimals(modelData.currency))
@@ -265,8 +264,7 @@ GridView {
                         
                 TextField {
                     id: priceFiat
-                    Accessible.name: qsTr("Price")
-                    Accessible.description: text // the name is a label, so this is what gets the value read
+                    Accessible.name: qsTr("Price") + (priceFiat.text ? ": " + priceFiat.text : "")
                     states: [
                         State {
                             name: "left"

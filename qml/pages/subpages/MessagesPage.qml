@@ -207,8 +207,7 @@ Page {
                     
                             TextArea {
                                 id: contentText
-                                Accessible.name: qsTr("Message from %1").arg(senderNameText.text)
-                                Accessible.description: text // the name is a label, so this is what gets the value read
+                                Accessible.name: qsTr("Message from %1").arg(senderNameText.text) + (contentText.text ? ": " + contentText.text : "")
                                 Layout.preferredWidth: parent.width//Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 text: modelData.content

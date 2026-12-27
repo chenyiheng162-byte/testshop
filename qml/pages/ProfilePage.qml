@@ -570,8 +570,7 @@ Page {
                         }
                         // user id
                         TextArea {
-                            Accessible.name: qsTr("Wallet address")
-                            Accessible.description: text // the name is a label, so this is what gets the value read
+                            Accessible.name: qsTr("Wallet address") + (text ? ": " + text : "")
                             text: userModel.monero_address
                             font.pixelSize: 16
                             //font.bold: true

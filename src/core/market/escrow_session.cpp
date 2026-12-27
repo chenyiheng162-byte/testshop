@@ -1,3 +1,7 @@
+// EscrowSession: the state machine of one escrow order. In this file: parsing of the message
+// payloads, terms and fees, storage and crash recovery, setup, payouts, incoming messages,
+// user decisions, status(). advance() is the loop that moves the order forward.
+
 #include "escrow_session.hpp"
 
 #include "../crypto/sha256.hpp"
@@ -16,7 +20,6 @@ using json = nlohmann::json;
 
 namespace {
 
-constexpr int message_version = 1;
 constexpr int state_version = 1;
 constexpr int max_kex_round = 4;                      // 2-of-3 needs 0..2
 constexpr size_t max_payload = 1024 * 1024;
@@ -436,7 +439,7 @@ void EscrowSession::commit_wallet(const std::string& change) {
     flush();
 }
 
-std::vector<EscrowMessage> EscrowSession::finish() {
+std::vector<EscrowMessage> EscrowSession::take_messages() {
     if(dirty) flush();
     return std::exchange(out, {});
 }
@@ -457,7 +460,7 @@ const std::string& EscrowSession::id_of(EscrowRole role) const {
 }
 
 EscrowMessage EscrowSession::message(const std::string& type, const Slot& slot) const {
-    return { message_version, terms.order_id, hash, type, id_of(self), slot.round, slot.payload };
+    return { escrow_message_version, terms.order_id, hash, type, id_of(self), slot.round, slot.payload };
 }
 
 void EscrowSession::send(const std::string& type, uint32_t round, const std::string& payload) {
@@ -514,8 +517,6 @@ void EscrowSession::refresh_balance() {
     if(balance >= terms.amount) state.funded = true;
     progress();
 }
-
-EscrowRole EscrowSession::cosigner_of(const Attempt& attempt) const { return attempt.winner; }
 
 bool EscrowSession::is_opener() const { return opener_of(state.attempt.path) == self; }
 
@@ -641,7 +642,7 @@ bool EscrowSession::join_attempt() {
         a.total = open.total;
         a.step = path == EscrowPath::Ruling && !dispute_known() ? Step::NeedConfirm : Step::NeedExport;
         state.attempt = a;
-        if(state.last_error != "unlocked_balance") state.last_error.clear(); // it belonged to the old attempt
+        forget_attempt_error();
         state.handled[path_name(path)] = slot->round;
         progress();
         return true;
@@ -649,11 +650,16 @@ bool EscrowSession::join_attempt() {
     return false;
 }
 
+// The error belonged to the attempt that ends here. A wallet that cannot be read is still one.
+void EscrowSession::forget_attempt_error() {
+    if(state.last_error != "unlocked_balance") state.last_error.clear();
+}
+
 void EscrowSession::refuse(const std::string& code, bool tell) {
     Attempt& a = state.attempt;
     a.step = Step::Void;
     a.info.clear();
-    if(state.last_error != "unlocked_balance") state.last_error.clear();
+    forget_attempt_error();
     state.nonces_used = true;
     if(tell) send(type_of(a.path, "reject"), a.round, json { { "code", code } }.dump());
     progress();
@@ -745,7 +751,7 @@ bool EscrowSession::advance_attempt() {
 
 bool EscrowSession::advance_opener() {
     Attempt& a = state.attempt;
-    const EscrowRole other = cosigner_of(a);
+    const EscrowRole other = a.winner; // the receiving side signs second
     if(a.step == Step::WaitPeer || a.step == Step::WaitDone) {
         const Slot * reject = got(type_of(a.path, "reject"), other);
         if(reject && reject->round == a.round) {
@@ -792,7 +798,7 @@ bool EscrowSession::advance_opener() {
                 if(state.least_input > 0) {
                     refresh_balance();
                     if(!balance_current) return false;
-                    if(!gone() && paid_out()) { alert("own_payout:already_paid", self); refuse("", false); return true; }
+                    if(!escrow_empty() && paid_out()) { alert("own_payout:already_paid", self); refuse("", false); return true; }
                 }
                 std::string hex, problem;
                 uint64_t input = 0;
@@ -901,16 +907,16 @@ bool EscrowSession::advance_cosigner() {
     }
 }
 
-bool EscrowSession::gone() const { return state.balance < min_surplus; } // dust may stay behind
+bool EscrowSession::escrow_empty() const { return state.balance < min_surplus; } // dust may stay behind
 
 // A payout can leave a whole deposit behind when the buyer paid twice. So for the one who signed it, the payout
 // is only lost while everything is there that was there at that time, except for dust.
-bool EscrowSession::paid_out() const { return gone() || state.balance + locked + min_surplus <= state.money; }
+bool EscrowSession::paid_out() const { return escrow_empty() || state.balance + locked + min_surplus <= state.money; }
 
 // We are the receiving side, our payout was sent and is neither in the pool nor in the chain any more, and
 // the network refuses it: the fee is too low by now, or a reorganization took the outputs it refers to
 bool EscrowSession::payout_lost() const {
-    return !state.outcome.empty() && !is_opener() && !state.final && !state.attempt.signed_tx.empty() && state.last_error == "submit" && !gone();
+    return !state.outcome.empty() && !is_opener() && !state.final && !state.attempt.signed_tx.empty() && state.last_error == "submit" && !escrow_empty();
 }
 
 // The other side of it: the payout that we signed was lost. We gave that money up and may only sign it again.
@@ -947,7 +953,7 @@ bool EscrowSession::kept_payout_back() {
         if(state.attempt.step == Step::NeedSubmit || (!state.outcome.empty() && !is_opener())) keep(state.attempt); // may still win
         state.attempt = back;
         state.nonces_used = true;
-        if(state.last_error != "unlocked_balance") state.last_error.clear();
+        forget_attempt_error();
         settle(back.path, back.winner, back.txids);
         revise(back, back.txids);
         if(sent) commit_wallet("submit");
@@ -987,15 +993,15 @@ std::vector<EscrowMessage> EscrowSession::start() {
     state.started = true;
     progress();
     advance();
-    return finish();
+    return take_messages();
 }
 
 std::vector<EscrowMessage> EscrowSession::on_message(const EscrowMessage& message, const std::string& authenticated_sender) {
     guard();
     out.clear();
-    auto reject = [this](EscrowReceipt reason) { receipt = reason; return finish(); };
+    auto reject = [this](EscrowReceipt reason) { receipt = reason; return take_messages(); };
 
-    if(message.version != message_version || message.order_id != terms.order_id) return reject(EscrowReceipt::NotForUs);
+    if(message.version != escrow_message_version || message.order_id != terms.order_id) return reject(EscrowReceipt::NotForUs);
     EscrowRole from = self;
     for(EscrowRole peer : peers()) if(id_of(peer) == authenticated_sender) from = peer;
     if(from == self || message.sender_id != authenticated_sender) return reject(EscrowReceipt::NotParticipant);
@@ -1058,7 +1064,7 @@ std::vector<EscrowMessage> EscrowSession::on_message(const EscrowMessage& messag
     receipt = EscrowReceipt::Accepted;
     if(part == "revised") review_outcome();
     advance();
-    return finish();
+    return take_messages();
 }
 
 std::vector<EscrowMessage> EscrowSession::poll() {
@@ -1071,21 +1077,21 @@ std::vector<EscrowMessage> EscrowSession::poll() {
         if(try_wallet("payout_state", [&] { seen = wallet.payout_state(state.attempt.txids); })) {
             if(seen == PayoutState::Final) { state.final = true; progress(); }
             else if(seen == PayoutState::Missing && !try_wallet("submit", [&] { wallet.submit(state.attempt.signed_tx); })) {
-                if(kept_payout_back()) return finish(); // one we had given up took the money: we are paid
+                if(kept_payout_back()) return take_messages(); // one we had given up took the money: we are paid
                 const uint64_t before = state.balance; // status() tells whether the money is gone
                 try { state.balance = wallet.unlocked_balance(); } catch(const std::exception&) {}
                 if(state.balance != before) dirty = true;
             }
             if(seen != PayoutState::Missing && state.last_error == "submit") { state.last_error.clear(); dirty = true; }
         }
-        return finish();
+        return take_messages();
     }
     review_outcome();
-    if(!state.outcome.empty()) return finish();
+    if(!state.outcome.empty()) return take_messages();
     if(mine("setup.ready#0")) refresh_balance();
-    if(kept_payout_back()) return finish();
+    if(kept_payout_back()) return take_messages();
     advance();
-    return finish();
+    return take_messages();
 }
 
 // A crash can come between our state and the outbox at any step, so nothing we sent may be missing
@@ -1121,11 +1127,16 @@ bool EscrowSession::ruling_blocked(EscrowRole winner) const {
     return state.ruled_for >= 0 && state.ruled_for != static_cast<int>(winner) && clock() - state.ruled_at <= policy.stall_after;
 }
 
-void EscrowSession::begin(EscrowPath path, EscrowRole winner, bool leave_surplus) {
-    guard();
+// What every user decision about the money needs
+void EscrowSession::require_open() const {
     if(state.halted) throw EscrowError("halted");
     if(!state.setup_done) throw EscrowError("setup_not_finished");
     if(!state.outcome.empty()) throw EscrowError("already_settled");
+}
+
+void EscrowSession::begin(EscrowPath path, EscrowRole winner, bool leave_surplus) {
+    guard();
+    require_open();
     const Attempt& active = state.attempt;
     if(active.step == Step::NeedSubmit) throw EscrowError("payout_already_signed");
     if(attempt_live() && active.path == EscrowPath::Ruling && self != EscrowRole::Arbiter) throw EscrowError("ruling_in_progress");
@@ -1165,21 +1176,19 @@ void EscrowSession::begin(EscrowPath path, EscrowRole winner, bool leave_surplus
 std::vector<EscrowMessage> EscrowSession::approve_release(bool leave_surplus) {
     if(self != EscrowRole::Buyer) throw EscrowError("not_allowed");
     begin(EscrowPath::Release, EscrowRole::Seller, leave_surplus);
-    return finish();
+    return take_messages();
 }
 
 std::vector<EscrowMessage> EscrowSession::request_refund(bool leave_surplus) {
     if(self != EscrowRole::Seller) throw EscrowError("not_allowed");
     begin(EscrowPath::Refund, EscrowRole::Buyer, leave_surplus);
-    return finish();
+    return take_messages();
 }
 
 std::vector<EscrowMessage> EscrowSession::open_dispute(const std::string& reason) {
     guard();
     if(self == EscrowRole::Arbiter || terms.mode == EscrowMode::TwoOfTwo) throw EscrowError("not_allowed");
-    if(state.halted) throw EscrowError("halted");
-    if(!state.setup_done) throw EscrowError("setup_not_finished");
-    if(!state.outcome.empty()) throw EscrowError("already_settled");
+    require_open();
     if(state.balance == 0) throw EscrowError("not_funded");
     if(own_payout_lost()) throw EscrowError("payout_lost"); // it could not be disputed while it was paid either
     if(mine("dispute.open")) throw EscrowError("dispute_already_open");
@@ -1189,14 +1198,14 @@ std::vector<EscrowMessage> EscrowSession::open_dispute(const std::string& reason
     out.clear();
     send("dispute.open", 0, payload);
     advance();
-    return finish();
+    return take_messages();
 }
 
 std::vector<EscrowMessage> EscrowSession::rule_dispute(EscrowRole winner, bool leave_surplus) {
     if(self != EscrowRole::Arbiter || winner == EscrowRole::Arbiter) throw EscrowError("not_allowed");
     if(!dispute_known()) throw EscrowError("no_dispute");
     begin(EscrowPath::Ruling, winner, leave_surplus);
-    return finish();
+    return take_messages();
 }
 
 std::vector<EscrowMessage> EscrowSession::confirm_ruling() {
@@ -1207,7 +1216,7 @@ std::vector<EscrowMessage> EscrowSession::confirm_ruling() {
     state.attempt.step = Step::NeedExport;
     progress();
     advance();
-    return finish();
+    return take_messages();
 }
 
 std::vector<EscrowMessage> EscrowSession::cancel_attempt() {
@@ -1217,7 +1226,7 @@ std::vector<EscrowMessage> EscrowSession::cancel_attempt() {
         try { seen = wallet.payout_state(state.attempt.txids); } catch(const std::exception&) { throw EscrowError("wallet_not_available"); }
         refresh_balance();
         if(!balance_current) throw EscrowError("wallet_not_available");
-        if(seen != PayoutState::Missing || gone()) throw EscrowError("nothing_to_cancel");
+        if(seen != PayoutState::Missing || escrow_empty()) throw EscrowError("nothing_to_cancel");
         out.clear();
         keep(state.attempt);
         const Attempt lost = state.attempt;
@@ -1228,13 +1237,13 @@ std::vector<EscrowMessage> EscrowSession::cancel_attempt() {
         state.attempt.signed_tx.clear();
         revise(lost, {});
         advance();
-        return finish();
+        return take_messages();
     }
     if(!attempt_live() || !state.outcome.empty()) throw EscrowError("nothing_to_cancel");
     out.clear();
     refuse("cancelled", !is_opener());
     advance();
-    return finish();
+    return take_messages();
 }
 
 //-----------------------------------------------------------------------------
@@ -1298,7 +1307,7 @@ EscrowStatus EscrowSession::status() const {
         const Report said = report(path, winner);
         const bool lost = said.word == Report::Lost;
         // The one that was paid need not be the last one proposed. Only a ruling can change its winner in between.
-        if(lost ? observed.empty() && balance_current && gone() : said.word == Report::Paid
+        if(lost ? observed.empty() && balance_current && escrow_empty() : said.word == Report::Paid
             && (path != EscrowPath::Ruling || tx->round == open->round || got(type_of(path, "revised"), winner))) {
             observed = path_name(path);
             if(path == EscrowPath::Ruling) observed += std::string(":") + role_name(winner);
@@ -1307,10 +1316,10 @@ EscrowStatus EscrowSession::status() const {
         }
     }
 
-    const bool gone = this->gone();
+    const bool emptied = escrow_empty();
     // We missed the ruling itself. The winner's word counts only once the money is really gone,
     // and before the deposit there was none.
-    if(observed.empty() && state.funded && gone) for(EscrowRole winner : { EscrowRole::Buyer, EscrowRole::Seller }) {
+    if(observed.empty() && state.funded && emptied) for(EscrowRole winner : { EscrowRole::Buyer, EscrowRole::Seller }) {
         const Slot * done = winner == self ? nullptr : got("ruling.done", winner);
         if(!done) continue;
         observed = std::string("ruling:") + role_name(winner);
@@ -1320,24 +1329,24 @@ EscrowStatus EscrowSession::status() const {
 
     if(state.halted) {
         s.phase = EscrowPhase::Halted;
-        s.text = "Stopped during setup. Do not pay. Start a new order.";
+        s.text = "Stopped during setup, before any payment address was shown. Do not pay. Start a new order.";
         can_stall = false;
     } else if(!state.started) {
-        s.text = "Not started";
+        s.text = "Not started. Do not send any money.";
         can_stall = false;
     } else if(!state.outcome.empty() && !is_opener() && !state.final && state.last_error == "submit") {
         s.phase = EscrowPhase::Broadcasting;
-        s.text = gone ? "Your payout cannot be sent, the money has left the escrow another way. You have not been paid. Do not ship."
-            : std::string("The payout is no longer in the network and sending it again failed. You have not been paid. Do not ship. If this lasts, cancel it to ask the ")
-                + role_name(opener_of(a.path)) + " for a new one.";
+        s.text = emptied ? "Your payout cannot be sent, the money has left the escrow another way. You have not been paid. Do not ship. Check with the other side."
+            : std::string("The Monero network dropped your payout and sending it again failed. You have not been paid. Do not ship. If this goes on, press Cancel pending payout to ask the ")
+                + role_name(opener_of(a.path)) + " to sign a new one.";
         can_stall = false;
     } else if(!state.outcome.empty() || (!observed.empty() && (a.step != Step::NeedSubmit || state.last_error == "submit"))) {
         s.phase = EscrowPhase::Settled;
         if(state.outcome.empty()) {
             s.outcome = observed;
-            s.text = only_a_claim ? "One participant reports a payout. This wallet has not verified it."
-                : "Settled, as reported by the other participants. This wallet does not track confirmations.";
-        } else if(is_opener()) s.text = "Settled locally. The recipient reports submitting the payout. This wallet does not track confirmations.";
+            s.text = only_a_claim ? "One participant reports a payout. This wallet has not verified it. Check your own wallet before you rely on it."
+                : "Settled, as reported by the other participants. This wallet does not track confirmations. Nothing else to do here.";
+        } else if(is_opener()) s.text = "Settled. The recipient reports that the payout was sent. This wallet does not track confirmations. Nothing else to do here.";
         else if(state.final) s.text = "Settled on chain";
         else s.text = "Paid out, waiting for 10 confirmations";
         s.finished = state.outcome.empty() ? a.step != Step::NeedSubmit && !only_a_claim : is_opener() || state.final; // keep trying to send ours
@@ -1355,14 +1364,14 @@ EscrowStatus EscrowSession::status() const {
             s.phase = EscrowPhase::AddressCheck;
             missing("setup.address#0");
             if(s.waiting_on.empty()) missing("setup.ready#0");
-            s.text = "Comparing the escrow address";
+            s.text = "Checking that everyone has the same escrow address";
         }
         if(!s.waiting_on.empty()) s.text += ", waiting for " + names();
         s.text += ". Do not pay yet.";
     } else if(a.step == Step::NeedSubmit) {
         s.phase = EscrowPhase::Broadcasting;
-        s.text = state.last_error == "submit" && gone ? "Your payout cannot be sent, the money has left the escrow another way. You have not been paid. Do not ship."
-            : state.last_error == "submit" ? "The payout is signed, but the network has not accepted it. You have not been paid. Do not ship."
+        s.text = state.last_error == "submit" && emptied ? "Your payout cannot be sent, the money has left the escrow another way. You have not been paid. Do not ship. Check with the other side."
+            : state.last_error == "submit" ? "The payout is signed, but the network has not accepted it. You have not been paid. Do not ship. Keep neroshop running, it keeps trying."
             : "The payout is fully signed and is being sent to the network";
         can_stall = false;
     } else if(attempt_live()) {
@@ -1372,23 +1381,23 @@ EscrowStatus EscrowSession::status() const {
         s.needs_confirmation = a.step == Step::NeedConfirm;
         if(s.needs_confirmation && a.surplus == 1) s.text += locked >= min_surplus
             ? ", but a payment is still arriving and would stay behind for good. Cancel and ask for a new payout in 20 minutes, or confirm to accept that."
-            : ", but part of the money would stay behind for good. Confirm to accept that.";
-        else if(s.needs_confirmation) s.text += ", but no dispute was opened here. Confirm to accept the ruling and the arbiter fee.";
+            : ", but this payout does not move everything in escrow, and the rest would be stuck there for good. Cancel and ask for a new payout, or confirm to accept that.";
+        else if(s.needs_confirmation) s.text += ", but your app has not seen a dispute for this order. Confirm only if you accept the ruling and the arbiter fee.";
         if(a.step == Step::WaitPeer || a.step == Step::WaitDone) {
-            s.waiting_on = { is_opener() ? cosigner_of(a) : opener_of(a.path) };
+            s.waiting_on = { is_opener() ? a.winner : opener_of(a.path) };
             s.text += ", waiting for " + names();
         } else if(a.step == Step::NeedExport && a.total > state.balance) s.text += ", waiting for this wallet to sync";
     } else if(ruled_against_us) {
         s.phase = EscrowPhase::Ruling;
-        s.text = "The arbiter ruled for the other side";
+        s.text = "The arbiter ruled for the other side, so this payout goes to them";
         can_stall = false;
-    } else if(state.funded && gone) {
+    } else if(state.funded && emptied) {
         s.phase = EscrowPhase::DepositMissing;
-        s.text = "The money has left the escrow, but nobody told us how it ended. Do not ship.";
+        s.text = "The money has left the escrow, but nobody told us how it ended. Do not ship. Check your own wallet and ask the other side.";
     } else if(dispute_known()) {
         s.phase = EscrowPhase::Disputed;
         if(self != EscrowRole::Arbiter) s.waiting_on = { EscrowRole::Arbiter };
-        s.text = self == EscrowRole::Arbiter ? "Dispute open, your decision is needed" : "Dispute open, waiting for the arbiter";
+        s.text = self == EscrowRole::Arbiter ? "Dispute open, your decision is needed. Rule for the buyer or for the seller." : "Dispute open, waiting for the arbiter";
     } else if(!state.kept.empty()) {
         const EscrowRole signer = opener_of(state.kept.back().path);
         s.phase = EscrowPhase::Broadcasting;
@@ -1399,7 +1408,7 @@ EscrowStatus EscrowSession::status() const {
         s.text = "Paid into escrow";
     } else if(state.funded && state.balance < terms.amount) {
         s.phase = EscrowPhase::DepositMissing;
-        s.text = "The deposit is no longer visible. Do not ship.";
+        s.text = "Your wallet no longer sees the full payment in escrow. Do not ship or pay again. Wait, and if this stays, ask the other side.";
     } else if(state.funded) {
         s.phase = EscrowPhase::Funded;
         if(self != EscrowRole::Buyer) s.waiting_on = { EscrowRole::Buyer };
@@ -1409,7 +1418,7 @@ EscrowStatus EscrowSession::status() const {
     } else {
         s.phase = state.balance > 0 ? EscrowPhase::PartlyFunded : EscrowPhase::AwaitingDeposit;
         if(self != EscrowRole::Buyer) s.waiting_on = { EscrowRole::Buyer };
-        s.text = state.balance > 0 ? "The deposit is too small so far" : "Waiting for the deposit";
+        s.text = state.balance > 0 ? "The deposit is too small so far, the rest of the price is still missing" : "Waiting for the deposit";
     }
     if((!balance_current || locked) && (s.phase == EscrowPhase::AwaitingDeposit || s.phase == EscrowPhase::PartlyFunded || s.phase == EscrowPhase::Funded)) {
         s.text = balance_current ? "A payment is awaiting confirmation. Do not pay again or ship yet."
@@ -1419,15 +1428,17 @@ EscrowStatus EscrowSession::status() const {
     }
     if(signed_away() && s.phase != EscrowPhase::Settled) {
         if(s.text.back() != '.') s.text += ".";
-        s.text += self == EscrowRole::Seller ? " You signed a refund. The buyer can complete it at any time, whatever the buyer says. Do not ship."
+        s.text += self == EscrowRole::Seller ? " You signed a refund. The buyer can complete it at any time, even after saying otherwise. Do not ship."
             : " You signed a release. The seller can complete it at any time.";
     }
-    if(state.outcome.empty() && s.phase != EscrowPhase::Settled && !attempt_live() && !gone) for(EscrowPath path : all_paths) {
+    bool reported_lost = false;
+    if(state.outcome.empty() && s.phase != EscrowPhase::Settled && !attempt_live() && !emptied) for(EscrowPath path : all_paths) {
         for(EscrowRole winner : { EscrowRole::Buyer, EscrowRole::Seller }) if(winner != self && report(path, winner).word == Report::Lost) {
+            reported_lost = true;
             if(s.text.back() != '.') s.text += ".";
             s.text += std::string(" The ") + role_name(winner) + " says that the " + path_name(path) + " was lost before it was confirmed.";
-            if(opener_of(path) == self) s.text += " Sign it again with today's network fee: both spend the same money, so only one can be paid.";
-            if(path == EscrowPath::Release && self == EscrowRole::Buyer) s.text += " Do not if you have sent money to the escrow again since you signed.";
+            if(opener_of(path) == self) s.text += " Sign it again to send it with today's network fee. Old and new spend the same money, so only one can be paid.";
+            if(path == EscrowPath::Release && self == EscrowRole::Buyer) s.text += " Do not sign again if you have sent more money to the escrow since you first signed.";
         }
     }
     if(self == EscrowRole::Seller && ruled_against_us && s.phase == EscrowPhase::Releasing) s.text += ". The arbiter ruled for the other side meanwhile. Do not ship.";
@@ -1437,7 +1448,7 @@ EscrowStatus EscrowSession::status() const {
     if(can_stall && clock() - state.last_progress > policy.stall_after) {
         s.stalled = true;
         if(s.text.back() != '.') s.text += ".";
-        s.text += " No progress for a long time.";
+        s.text += " No progress for a long time, ask the others to open neroshop.";
         if(state.setup_done && terms.mode == EscrowMode::TwoOfTwo) s.text += " Without the other side the money cannot be moved.";
         else if(!state.setup_done) s.text += " No money is at risk, the order can be dropped.";
     }
@@ -1463,6 +1474,12 @@ EscrowStatus EscrowSession::status() const {
             if(self == EscrowRole::Seller && s.phase != EscrowPhase::Refunding) s.actions.emplace_back("refund");
         }
     }
+    // A funded order can still carry a warning. Never replace it with a short instruction.
+    if(s.outcome == "ruling:buyer" || s.outcome == "ruling:seller" ||
+        (s.phase == EscrowPhase::Broadcasting && a.path == EscrowPath::Ruling)) s.hint = "ruling";
+    else if(!reported_lost && s.may_ship && s.outcome.empty()) s.hint = "ship";
+    else if(!reported_lost && s.phase == EscrowPhase::Funded && self == EscrowRole::Buyer && balance_current && !locked)
+        s.hint = "release";
     return s;
 }
 

@@ -53,11 +53,11 @@ inline PaymentChoice payment_choice(const std::vector<CartListing>& cart, const 
             return choice;
         }
         if(listing.at("seller_id") != seller_id || !verify(listing.at("id").get<std::string>(), seller_id, listing.at("signature").get<std::string>())) {
-            choice.problem = "A listing in your cart is not signed by its seller. Do not order it.";
+            choice.problem = "A listing in your cart is not signed by its seller. Do not order it, remove it from your cart.";
             return choice;
         }
         if(!listing.at("price").is_number() || !(listing.at("price").get<double>() > 0.0)) {
-            choice.problem = "A listing in your cart has no price.";
+            choice.problem = "A listing in your cart has no price. Remove it from your cart.";
             return choice;
         }
         // Each seller gets one order, and create_order adds up its prices as if they were in one currency
@@ -73,7 +73,7 @@ inline PaymentChoice payment_choice(const std::vector<CartListing>& cart, const 
             if(!found) choice.refused.emplace(option, "not accepted for \"" + listing.at("product").at("name").get<std::string>() + "\"");
         }
     } catch(const std::exception&) { // malformed listing from the network, or not an address
-        choice.problem = "A listing in your cart is damaged.";
+        choice.problem = "A listing in your cart is damaged. Remove it from your cart.";
         return choice;
     }
     if(choice.problem.empty() && choice.refused.size() == 3) {

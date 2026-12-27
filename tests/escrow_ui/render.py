@@ -4,36 +4,41 @@ saves screenshots and a report of the buttons offered in every state. Exits
 with 1 if a check in check() fails.
 
     python3 tests/escrow_ui/render.py --out shots
+    python3 tests/escrow_ui/render.py --large-fonts --out shots/large
 """
 
 import argparse
 import http.server
 import json
 import os
+import runpy
 import sys
 import tempfile
 import threading
+from functools import lru_cache
+from itertools import combinations, product
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
 
-from PyQt5.QtCore import QEvent, QPoint, QPointF, Qt, QTimer, QEventLoop, QUrl, qInstallMessageHandler
-from PyQt5.QtGui import QFont, QFontDatabase, QGuiApplication
-from PyQt5.QtQml import QQmlApplicationEngine
-from PyQt5.QtQuick import QQuickItem
+from PyQt5 import pyrcc_main
+from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer, QEventLoop, QUrl, qInstallMessageHandler
+from PyQt5.QtGui import QGuiApplication
+from PyQt5.QtQml import QQmlApplicationEngine, QQmlNetworkAccessManagerFactory
+from PyQt5.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PyQt5.QtTest import QTest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from fake_backend import Settings, User
+from fake_backend import Backend, Settings, User, WalletQr
 from scenarios import ADDRESS, ENABLED, MONEY_BUTTONS, PAY_AMOUNT, SCENARIOS, SELLER, escrow, order
 
 ROOT = Path(__file__).resolve().parents[2]
 ORDERS = ROOT / "qml/pages/subpages/OrdersPage.qml"
 CHECKOUT = ROOT / "qml/pages/OrderCheckoutPage.qml"
-ESCROW = "Escrow, 2-of-3 with an arbiter (experimental)"
-MULTISIG = "Multisig, 2-of-2, no arbiter (experimental)"
-DIRECT = "Finalize, pay the seller directly"
+ESCROW = "Escrow with an arbiter"
+MULTISIG = "Escrow without an arbiter"
+DIRECT = "Pay the seller directly"
 HOST = """
 import QtQuick 2.12
 import QtQuick.Controls 2.12
@@ -59,11 +64,27 @@ def wait(ms=80):
     loop.exec_()
 
 
+@lru_cache(maxsize=1)  # Keep the registered bytes alive while Qt still references them.
+def load_resources():
+    # Register the same fonts and QML resources as the desktop app.
+    with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as temp:
+        resources = str(Path(temp) / "resources.py")
+        if not pyrcc_main.processResourceFile([str(ROOT / "qml.qrc")], resources, False):
+            raise RuntimeError("Cannot build qml.qrc")
+        return runpy.run_path(resources)
+
+
 class Page:
-    def __init__(self, page, size, dark=True, **backend):
+    def __init__(self, page, size, dark=True, network=None, **backend):
         self.user, self.settings = User(**backend), Settings(dark)
+        load_resources()
         self.engine = QQmlApplicationEngine()
+        self.backend, self.qr = Backend(), WalletQr()
+        self.engine.addImageProvider("wallet_qr", self.qr)
+        if network:
+            self.engine.setNetworkAccessManagerFactory(network)
         context = self.engine.rootContext()
+        context.setContextProperty("Backend", self.backend)
         context.setContextProperty("User", self.user)
         context.setContextProperty("Settings", self.settings)
         host = HOST % (QUrl.fromLocalFile(str(ROOT / "qml/components")).toString(),
@@ -72,7 +93,7 @@ class Page:
         if not self.engine.rootObjects():
             raise RuntimeError("cannot load " + str(page))
         self.window = self.engine.rootObjects()[0]
-        wait(200)
+        wait(120)
 
     def items(self, root=None):
         """Visible items, including popups (they live in the window overlay)."""
@@ -105,7 +126,7 @@ class Page:
             raise AssertionError("no button " + repr(text))
         centre = item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
         QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, centre)
-        wait(250)
+        wait(120)
 
     def overflowing(self):
         """Texts that do not fit into the window."""
@@ -120,7 +141,7 @@ class Page:
         return cut
 
     def shot(self, path):
-        wait()
+        wait(40)
         # QQuickWindow.grabWindow() returns nothing with the software renderer offscreen
         grab = self.window.contentItem().grabToImage()
         loop = QEventLoop()
@@ -171,10 +192,49 @@ def check(report):
     return failed
 
 
+def large_fonts(record):
+    def box(item):
+        return QRectF(item.mapToScene(QPointF()), item.size())
+
+    orders = ("06_ready_to_pay", "13_dispute_arbiter", "26_money_stays_behind",
+              "31_direct_buyer", "34_settled_ruling")
+    cases = {"orders_" + name: (ORDERS, SCENARIOS[name]) for name in orders}
+    cases["checkout"] = (CHECKOUT, {})
+    for width, scale, dark, name in product((420, 540), (125, 150), (True, False), cases):
+        key = f"{name}_{width}_{scale}_{'dark' if dark else 'light'}"
+        path, scenario = cases[name]
+        page = Page(path, (width, 640), dark=dark, **scenario)
+        # Scaling the whole window would leave the same space for each label.
+        # Change the rendered text itself, including labels with fixed pixel sizes.
+        labels = [i for i in page.items() if i.property("text") and i.property("textFormat") is not None]
+        for item in labels:
+            font = item.property("font")
+            if font.pixelSize() > 0:
+                font.setPixelSize(round(font.pixelSize() * scale / 100))
+            else:
+                font.setPointSizeF(font.pointSizeF() * scale / 100)
+            item.setProperty("font", font)
+        wait()
+        record(key, page)
+        for item in labels:
+            painted = item.property("paintedWidth") or item.property("contentWidth") or 0
+            assert painted <= item.width() + 1, (key, item.property("text"), painted, item.width())
+        for group in (labels, page.buttons()):
+            for a, b in combinations(group, 2):
+                assert not box(a).intersects(box(b)), (key, a.property("text"), b.property("text"))
+        for card in (i for i in page.items() if i.objectName() == "orderCard"):
+            for item in page.items(card):
+                if item.property("text"):
+                    assert box(card).contains(box(item)), (key, item.property("text"))
+        page.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default="shots")
-    out = Path(parser.parse_args().out)
+    parser.add_argument("--large-fonts", action="store_true", help="check narrow pages with 125%% and 150%% text")
+    args = parser.parse_args()
+    out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
     qInstallMessageHandler(lambda mode, context, message: warnings.append(message))
@@ -188,7 +248,11 @@ def main():
             "overflowing": page.overflowing(),
         }
 
-    sizes = {"": (1024, 600), "_narrow": (560, 640)}
+    if args.large_fonts:
+        large_fonts(record)
+        return finish(report, out, [])
+
+    sizes = {"": (1024, 600), "_narrow": (540, 640)}
     for name, scenario in SCENARIOS.items():
         for suffix, size in sizes.items():
             page = Page(ORDERS, size, **scenario)
@@ -199,8 +263,21 @@ def main():
     record("orders_light_theme", page)
     page.close()
 
+    for scenario in ("06_ready_to_pay", "31_direct_buyer"):
+        page = Page(ORDERS, (540, 640), dark=False, **SCENARIOS[scenario])
+        if scenario.startswith("06"):
+            page.click("Back up to see the address")
+            page.click("I saved it")
+        record("orders_" + scenario + "_light_narrow", page)
+        page.close()
+    page = Page(CHECKOUT, (540, 640), dark=False)
+    record("checkout_light_narrow", page)
+    page.close()
+
     # What a click on each dangerous action does (first click only)
     clicks = {
+        "open": ("01_no_escrow_yet", "Open escrow (experimental)"),
+        "accept": ("03_seller_has_offer", "Accept"),
         "release": ("08_paid_buyer_can_release", "Approve release"),
         "refund": ("09_paid_seller", "Request refund"),
         "dispute": ("08_paid_buyer_can_release", "Open dispute"),
@@ -216,10 +293,9 @@ def main():
             page.click(button)
             record("click_" + name + suffix, page)
             report["click_" + name + suffix]["calls_after_one_click"] = list(page.user.calls)
-            if page.button("Yes, do it") is not None:
-                page.click("Yes, do it")
-                record("click_" + name + suffix + "_confirmed", page)
-                report["click_" + name + suffix + "_confirmed"]["calls"] = list(page.user.calls)
+            page.click("Yes, do it")
+            record("click_" + name + suffix + "_confirmed", page)
+            report["click_" + name + suffix + "_confirmed"]["calls"] = list(page.user.calls)
             page.close()
 
     # The address to pay is shown only after the escrow wallet was backed up
@@ -235,7 +311,8 @@ def main():
             report["backup_" + name + suffix].update(address_before=before, address_after=page.shows(ADDRESS),
                                                       asked_to_pay=asked, should_pay=not name.startswith("27"))
             if name.startswith("06"):
-                texts = ["5000.000000000006 XMR  |  Escrow", "Send exactly 5000.000000000006 XMR"]
+                assert any(i.objectName() == "orderAmount" and i.property("text") == "5000.000000000006 XMR" for i in page.items())
+                texts = ["5000.000000000006 XMR", "2-of-3", "Send exactly 5000.000000000006 XMR"]
                 report["backup_" + name + suffix + "_saved"].update(should_show=texts, missing=[t for t in texts if not page.shows(t)])
             page.close()
 
@@ -246,7 +323,7 @@ def main():
         report["checkout_2of3" + suffix].update(should_show=texts, missing=[t for t in texts if not page.shows(t)])
         page.click(MULTISIG)
         record("checkout_2of2" + suffix, page)
-        page.click("Place order")
+        assert not page.button("Place order")
         record("checkout_2of2_after_click" + suffix, page)
         report["checkout_2of2_after_click" + suffix]["calls_after_one_click"] = list(page.user.calls)
         page.click("I accept that the money can be locked forever")
@@ -273,29 +350,35 @@ def main():
             "only_multisig": ({**no_escrow, **direct}, "", [False, True, False], []),
             "nothing": ({**no_escrow, **no_multisig, **direct}, "There is no payment option that works for everything in your cart. "
                         "Order from one seller at a time, or ask the seller to accept another option.", [False] * 3, []),
-            "bad_listing": ({}, "A listing in your cart is not signed by its seller. Do not order it.", [False] * 3, []),
+            "bad_listing": ({}, "A listing in your cart is not signed by its seller. Do not order it, remove it from your cart.", [False] * 3, []),
         }
         for name, (refused, problem, options, calls) in cases.items():
             page = Page(CHECKOUT, size, refused=refused, problem=problem)
             name = "checkout_options_" + name + suffix
             record(name, page)
-            page.click("Place order")
+            # The success screen replaces the choices. Check every reason while choosing.
             texts = [t for t in [problem, *refused.values()] if t]
             report[name].update(options=[on for text, on in report[name]["buttons"] if text in (ESCROW, MULTISIG, DIRECT)], expected_options=options,
-                                calls=list(page.user.calls), expected_calls=calls, should_show=texts, missing=[t for t in texts if not page.shows(t)])
+                                should_show=texts, missing=[t for t in texts if not page.shows(t)])
+            if calls:
+                page.click("Place order")
+                assert page.shows("Order placed.") and not page.button("Place order")
+            else:
+                assert not page.button("Place order"), name
+            report[name].update(calls=list(page.user.calls), expected_calls=calls)
             page.close()
 
         page = Page(CHECKOUT, size)
         page.click(DIRECT)
         record("checkout_direct" + suffix, page)
-        page.click("Place order") # nothing yet
+        assert not page.button("Place order")  # nothing yet
         page.click("I trust this seller and accept the risk")
         page.click(ESCROW) # changing the option takes the consent back
         page.click(DIRECT)
-        page.click("Place order") # still nothing
+        assert not page.button("Place order")  # still nothing
         page.click("I trust this seller and accept the risk")
         page.click("Place order")
-        page.click("Place order") # already placed
+        assert not page.button("Place order")  # already placed
         record("checkout_direct_placed" + suffix, page)
         texts = ["Order placed."]
         report["checkout_direct_placed" + suffix].update(calls=list(page.user.calls), expected_calls=[["createOrder", 2]], should_show=texts,
@@ -307,13 +390,19 @@ def main():
         report["checkout_failed" + suffix].update(should_show=["The order could not"], missing=[] if page.shows("The order could not") else ["the reason"])
         page.close()
 
-        for name, texts in {"31_direct_buyer": [SELLER, "Send exactly " + PAY_AMOUNT, PAY_AMOUNT + " XMR  |  Finalize"],
+        for name, texts in {"31_direct_buyer": [SELLER, "Send exactly " + PAY_AMOUNT, PAY_AMOUNT + " XMR", "Direct"],
                             "32_direct_seller": [PAY_AMOUNT, "check your wallet"],
-                            "33_fee_only_for_rulings": ["After a ruling", "receives 1.250000000000"],
-                            "03_seller_has_offer": ["receives 1.243750000000", "0.006250000000 XMR even without a dispute"],
+                            "33_fee_only_for_rulings": ["After a ruling", "receives 1.25 XMR"],
+                            "03_seller_has_offer": ["receives 1.24375 XMR", "0.00625 XMR even without a dispute"],
                             "07_deposit_too_small": ["With the exact deposit", "Short deposits pay no arbiter fee"],
-                            "13_dispute_arbiter": ["With the exact deposit", "Excess may stay locked", "network fee"]}.items():
+                            "13_dispute_arbiter": ["With the exact deposit", "0.001 XMR or more", "Smaller amounts and late payments can be lost", "network fee"]}.items():
             page = Page(ORDERS, size, **SCENARIOS[name])
+            if name[:2] in ("31", "32"):
+                assert any(i.objectName() == "orderAmount" and i.property("text") == PAY_AMOUNT + " XMR" for i in page.items())
+            else:
+                assert not page.shows("With the exact deposit")
+                page.click("Details")
+                record("details_" + name + suffix, page)
             missing = [t for t in texts if not page.shows(t)] + (["no escrow button"] if name[0:2] in ("31", "32") and page.button("Open escrow (experimental)") else [])
             report["orders_" + name + suffix].update(should_show=texts, missing=missing)
             page.close()
@@ -335,19 +424,54 @@ def main():
             self.send_error(404)
         def log_message(self, *args):
             pass
-    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # Also run in sandboxes that forbid a loopback listener. In that case catch
+    # requests at Qt's network boundary, before any bytes leave the process.
+    class Monitor(QNetworkAccessManager):
+        def createRequest(self, operation, request, data):
+            if request.url().scheme() in ("http", "https"):
+                calls.append(request.url().toString())
+                request = QNetworkRequest(QUrl("data:,blocked"))
+            return super().createRequest(operation, request, data)
+
+    class Factory(QQmlNetworkAccessManagerFactory):
+        def create(self, parent):
+            self.manager = Monitor(parent)
+            return self.manager
+
+    network = None
+    try:
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    except PermissionError:
+        server, network = None, Factory()
+    if server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
     def markup(name):
-        return 'x <img src="http://127.0.0.1:%d/%s">' % (server.server_port, name)
+        return 'x <img src="http://127.0.0.1:%d/%s">' % (server.server_port if server else 80, name)
     sale = dict(order("seller"), **{f: markup("order_" + f) for f in ("id", "status", "created_at", "shipping_address")})
     offer = escrow("seller", stage="offered", **{f: markup(f) for f in ("title", "state", "error", "notice", "arbiter_id")})
-    page = Page(ORDERS, (1024, 600), orders=[sale], escrows=[offer, dict(offer, alarm=markup("alarm"))])
+    page = Page(ORDERS, (1024, 2200), network=network, orders=[sale],
+                escrows=[offer, dict(offer, alarm=markup("alarm")), dict(offer, stage="active", phase="funded")])
+    for button in page.buttons():
+        if button.property("text") == "Details":
+            button.setProperty("checked", True)
     wait(400)
+    for field in ("order_id", "order_status", "order_created_at", "order_shipping_address", "title",
+                  "state", "error", "notice", "arbiter_id", "alarm"):
+        assert page.shows(markup(field)), field
+    for item in page.items():
+        if "<img" in str(item.property("text")):
+            assert item.property("textFormat") == Qt.PlainText
     page.click("Decline")
     wait(400)
     page.close()
-    server.shutdown()
+    if server:
+        server.shutdown()
+        server.server_close()
 
+    return finish(report, out, calls)
+
+
+def finish(report, out, calls):
     failures = check(report)
     failures += ["markup loaded " + path for path in calls]
     failures += [name + ": Go back still acted" for name, result in report.items()

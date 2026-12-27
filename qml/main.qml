@@ -272,6 +272,7 @@ ApplicationWindow {
                 }      
             }
             Rectangle {
+                visible: !settingsDialog.hideWalletSyncBarOnFull || moneroDaemonSyncBar.value < 1.0
                 width: moneroDaemonSyncBar.width
                 height: footer.height
                 color: "transparent"
@@ -288,24 +289,19 @@ ApplicationWindow {
                     //textObject.color: "#ffffff"
                     hoverEnabled: true
                     anchors.verticalCenter: parent.verticalCenter//anchors.top: parent.top; anchors.topMargin: (parent.height - this.height) / 2
-                    ////value: Wallet.opened ? Wallet.getSyncPercentage() : 0.0 // this does not work (fails to update value so we use Timer instead)
                     barWidth: daemonSyncBar.barWidth
                     property string title: "monerod"
                     Timer {
-                        interval: 1 // trigger every x miliseconds
-                        running: true
-                        repeat: true // If repeat is true the timer is triggered repeatedly at the specified interval
-                        onTriggered: {
-                            moneroDaemonSyncBar.value = Wallet.getSyncPercentage()
-                            
-                            if(settingsDialog.hideWalletSyncBarOnFull && (moneroDaemonSyncBar.value >= 1.0)) {
-                                moneroDaemonSyncBar.parent.visible = false
-                            } else {
-                                moneroDaemonSyncBar.parent.visible = true
-                            }
-                        }
-                    }                    
-                
+                        // Both local and remote sync write the same progress value.
+                        // Keep checking for a new sync even when the full bar is hidden.
+                        interval: moneroDaemonSyncBar.value >= 1.0 ? 5000 : 250
+                        running: Wallet.opened
+                        triggeredOnStart: true
+                        repeat: true
+                        onRunningChanged: if (!running) moneroDaemonSyncBar.value = 0
+                        onTriggered: moneroDaemonSyncBar.value = Wallet.getSyncPercentage()
+                    }
+
                     NeroshopComponents.Hint {
                         visible: parent.hovered
                         x: parent.x + (parent.width - this.width) / 2

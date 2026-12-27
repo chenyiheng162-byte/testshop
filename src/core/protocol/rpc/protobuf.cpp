@@ -170,6 +170,9 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
                 } else {
                     value = node.get(key);
                 }
+                if (!value.empty() && node.prune_if_stale(key, value)) {
+                    value.clear();
+                }
                 if (value.empty()) {
                     code = static_cast<int>(DhtResultCode::RetrieveFailed);
                     auto* error = response_msg.mutable_error();

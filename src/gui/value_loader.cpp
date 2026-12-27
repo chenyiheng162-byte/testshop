@@ -14,6 +14,9 @@ constexpr int LOADER_MAX_UNREAD = 16; // Background reads pause while the GUI is
 constexpr int LOADER_TIMEOUT = 60000; // In milliseconds. The daemon needs this long if it has to ask many nodes that are offline
 constexpr size_t LOADER_MAX_VALUES = 5000;
 constexpr std::chrono::minutes LOADER_REFRESH_INTERVAL{5}; // Values from other nodes are requested again after this time
+// Stays just below ListingsModel's retry schedule (3, 9, 20, 40, 60, 90, 90 s) so startup
+// retries are not blocked, while dead keys back off up to LOADER_REFRESH_INTERVAL across reloads.
+constexpr int LOADER_MISS_BACKOFF_SECONDS[] = { 2, 8, 18, 38, 58, 88, 88, 180, 300 };
 }
 
 namespace neroshop {
@@ -152,6 +155,24 @@ void ValueLoader::run(bool is_first) {
         // check the queue until we release the lock after requeuing the key.
         if (!sent && !is_first) cv.notify_all();
 
+        // Both catalog subscriptions and seller pages try the local store first.
+        // A silent daemon is not evidence that a previously shown row is gone.
+        const auto now = std::chrono::steady_clock::now();
+        bool cooldown = false;
+        if (result == Result::Found) {
+            misses.erase(key);
+        } else if (sent && !local) {
+            if (misses.size() >= LOADER_MAX_VALUES && !misses.count(key)) misses.erase(misses.begin());
+            auto& miss = misses[key];
+            miss.result = result;
+            miss.retry_at = now + std::chrono::seconds(LOADER_MISS_BACKOFF_SECONDS[miss.count]);
+            if (miss.count + 1 < std::size(LOADER_MISS_BACKOFF_SECONDS)) ++miss.count;
+        } else if (sent) {
+            const auto miss = misses.find(key);
+            cooldown = miss != misses.end() && now < miss->second.retry_at;
+            if (cooldown && result == Result::NotFound) result = miss->second.result;
+        }
+
         if (item.ticket) {
             if (sent) {
                 connected = true;
@@ -159,7 +180,7 @@ void ValueLoader::run(bool is_first) {
             }
             auto waiting = fresh.find(item.ticket);
             if (waiting == fresh.end()) continue; // Cancelled while waiting for the daemon
-            if (sent && local && result != Result::Found) {
+            if (sent && local && !cooldown && result != Result::Found) {
                 network_queue.push(std::move(item));
                 continue;
             }
@@ -190,16 +211,20 @@ void ValueLoader::run(bool is_first) {
         auto it = values.find(key);
         if (local && result != Result::Found) {
             // If our own node had it before, it was probably removed
-            if (it == values.end() || it->second.local || std::chrono::steady_clock::now() - it->second.time > LOADER_REFRESH_INTERVAL) {
-                state.queued = true;
-                network_queue.push(std::move(item));
-                continue;
+            if (it == values.end() || it->second.local || now - it->second.time > LOADER_REFRESH_INTERVAL) {
+                if (!cooldown) {
+                    state.queued = true;
+                    network_queue.push(std::move(item));
+                    continue;
+                }
+                if (result == Result::NotFound) values.erase(key);
+            } else {
+                value = it->second.text; // From another node, but still new
+                result = Result::Found;
             }
-            value = it->second.text; // From another node, but still new
-            result = Result::Found;
         } else if (result == Result::Found) {
             if (values.size() >= LOADER_MAX_VALUES) values.clear();
-            values[key] = Value{ value, std::chrono::steady_clock::now(), local };
+            values[key] = Value{ value, now, local };
         } else if (result == Result::NotFound) {
             values.erase(key);
         }

@@ -9,6 +9,7 @@
 #include "../tools/uuid.hpp" // neroshop::uuid::generate()
 #include "../protocol/p2p/serializer.hpp"
 #include "../protocol/transport/client.hpp"
+#include "../protocol/transport/get_value.hpp"
 #include "../tools/timestamp.hpp"
 #include "../protocol/rpc/protobuf.hpp"
 
@@ -40,36 +41,16 @@ Order::~Order() {
 ////////////////////
 static nlohmann::json get_listing_object(const std::string& listing_key) {
     neroshop::Client * client = neroshop::Client::get_main_client();
-    
-    // Get the value of the corresponding key from the DHT
-    std::vector<uint8_t> response;
-    client->get(listing_key, response);
-    // Skip empty and invalid responses
-    if(response.empty()) return nlohmann::json();
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return nlohmann::json(); // Parsing error, return empty object
+    std::string value;
+    if (!get_dht_value(*client, listing_key, value)) {
+        return nlohmann::json();
     }
-    if (resp_msg.has_error()) {
-        log_trace("Received error (get): {}", resp_msg.error().DebugString());
-        return nlohmann::json(); // The seller may just be offline, so keep the key
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (get): {}", resp_msg.response().DebugString());
-    }
-    
-    const auto& payload = resp_msg.response().response();
-    const auto& data_map = payload.data();
-    if (data_map.find("value") != data_map.end()) {
-        std::string value = data_map.at("value");
-    #endif
-        nlohmann::json value_obj = nlohmann::json::parse(value);
-        assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
-        std::string metadata = value_obj["metadata"].get<std::string>();
-        if (metadata != "listing") { std::cerr << "Invalid metadata. \"listing\" expected, got \"" << metadata << "\" instead\n"; return nlohmann::json(); }
-        return value_obj;
-    }
-    return nlohmann::json(); // Return an empty JSON object if "value" is not found or not a string
+    auto value_obj = nlohmann::json::parse(value, nullptr, false);
+    if (!value_obj.is_object() || value_obj["metadata"] != "listing" ||
+        !value_obj["product"].is_object() || !value_obj["product"]["name"].is_string() ||
+        !value_obj["currency"].is_string() || !value_obj["price"].is_number() ||
+        !value_obj["quantity"].is_number_integer()) return {};
+    return value_obj;
 }
 ////////////////////
 void Order::create_order(const neroshop::Cart& cart, const std::string& shipping_address) {

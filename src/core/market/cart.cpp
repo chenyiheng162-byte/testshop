@@ -3,6 +3,7 @@
 #include "../database/database.hpp"
 #include "../tools/logger.hpp"
 #include "../protocol/transport/client.hpp"
+#include "../protocol/transport/get_value.hpp"
 #include "../tools/uuid.hpp"
 #include "../protocol/rpc/protobuf.hpp"
 
@@ -23,36 +24,16 @@ Cart::~Cart() {
 }
 ////////////////////
 ////////////////////
-static nlohmann::json get_listing_object(const std::string& listing_key) {
-    neroshop::Client * client = neroshop::Client::get_main_client();
-    
-    // Get the value of the corresponding key from the DHT
-    std::vector<uint8_t> response;
-    client->get(listing_key, response);
-    // Skip empty and invalid responses
-    if(response.empty()) return nlohmann::json();
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return nlohmann::json(); // Parsing error, return empty object
+static nlohmann::json get_listing_object(const std::string& listing_key, DhtScan* scan = nullptr) {
+    std::string value;
+    const bool found = scan ? scan->get(listing_key, value)
+                            : get_dht_value(*Client::get_main_client(), listing_key, value);
+    if (!found) {
+        return nlohmann::json();
     }
-    if (resp_msg.has_error()) {
-        log_trace("Received error (get): {}", resp_msg.error().DebugString());
-        return nlohmann::json(); // The seller may just be offline, so keep the key
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (get): {}", resp_msg.response().DebugString());
-    }
-    
-    const auto& payload = resp_msg.response().response();
-    const auto& data_map = payload.data();
-    if (data_map.find("value") != data_map.end()) {
-        std::string value = data_map.at("value");
-    #endif
-        auto value_obj = nlohmann::json::parse(value, nullptr, false);
-        if (!value_obj.contains("metadata") || value_obj["metadata"] != "listing") return {};
-        return value_obj;
-    }
-    return nlohmann::json(); // Return an empty JSON object if "value" is not found or not a string
+    auto value_obj = nlohmann::json::parse(value, nullptr, false);
+    if (!value_obj.contains("metadata") || value_obj["metadata"] != "listing") return {};
+    return value_obj;
 }
 
 ////////////////////
@@ -105,16 +86,19 @@ void Cart::load(const std::string& user_id) {
     } // Mutex released here
     //----------------------------------
     // Update item quantities based on stock available
+    DhtScan scan;
     for (std::size_t i = 0; i < contents.size(); ) {
         auto& cart_item = contents[i];
         std::string listing_key = cart_item.key;
         int quantity = cart_item.quantity;
         std::string item_name = listing_key;
         // Get listing object from DHT and use it to check the stock available.
-        nlohmann::json listing_obj = get_listing_object(listing_key);
-        // Missing or invalid stock is not a sellout.
+        nlohmann::json listing_obj = get_listing_object(listing_key, &scan);
+        // Do not change a saved cart row on partial or mismatched listing data.
         const auto stock = listing_obj.find("quantity");
-        if (stock == listing_obj.end() || !stock->is_number_unsigned()) {
+        if (stock == listing_obj.end() || !stock->is_number_unsigned() ||
+            !listing_obj["id"].is_string() || listing_obj["id"] == "" ||
+            cart_item.seller_id.empty() || listing_obj["seller_id"] != cart_item.seller_id) {
             ++i;
             continue;
         }
@@ -154,8 +138,11 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
     std::string item_name = listing_key;
     // Get listing object from DHT and use it to check the stock available.
     nlohmann::json listing_obj = get_listing_object(listing_key);
+    if (!listing_obj.is_object() || !listing_obj["seller_id"].is_string() ||
+        listing_obj["seller_id"] == "") return CartError::StockUnknown;
     if (listing_obj.contains("product") && listing_obj["product"].is_object()) {
         nlohmann::json product_obj = listing_obj["product"];
+        if (!product_obj["name"].is_string()) return CartError::StockUnknown;
         item_name = product_obj["name"].get<std::string>();
     }    
     // Make sure the user adding the item in the cart isn't the seller itself ... lol

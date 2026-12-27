@@ -65,17 +65,18 @@ std::string get_current_utc_timestamp() {
 }
 
 bool is_expired(const std::string& expiration_date) {
-    // Get the current UTC time
-    std::time_t current_time = std::time(nullptr);
-    std::tm* current_tm = std::gmtime(&current_time);
-
-    // Parse the expiration date string
-    std::tm expiration_tm{};
-    std::istringstream ss(expiration_date);
-    ss >> std::get_time(&expiration_tm, "%Y-%m-%dT%H:%M:%SZ");
-
-    // Compare the expiration time with the current time
-    return (std::mktime(&expiration_tm) <= std::mktime(current_tm));
+    // Only the exact UTC format written by set_expiration is evidence of expiry.
+    // Round-trip through UTC to reject dates that timegm would silently normalize.
+    if (expiration_date.size() != 20) return false;
+    constexpr auto format = "%Y-%m-%dT%H:%M:%SZ";
+    std::tm utc{};
+    std::istringstream input(expiration_date);
+    if (!(input >> std::get_time(&utc, format))) return false;
+    const auto expiration = timegm(&utc);
+    char canonical[21];
+    if (expiration == -1 || !std::strftime(canonical, sizeof(canonical), format, &utc) ||
+        expiration_date != canonical) return false;
+    return expiration <= std::time(nullptr);
 }
 
 std::string get_most_recent_timestamp(const std::string& timestamp1, const std::string& timestamp2) {

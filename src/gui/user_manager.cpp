@@ -6,6 +6,7 @@
 #include "../core/market/category.hpp"
 #include "../core/database/database.hpp"
 #include "../core/protocol/transport/client.hpp"
+#include "../core/protocol/transport/get_value.hpp"
 #include "../core/tools/logger.hpp"
 #include "enum_wrapper.hpp"
 #include "../core/protocol/rpc/protobuf.hpp"
@@ -386,7 +387,6 @@ int neroshop::UserManager::getCartQuantity() const {
 QVariantList neroshop::UserManager::getInventory(int sorting) const {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
     
-    Client * client = Client::get_main_client();
     
     neroshop::db::Sqlite3 * database = neroshop::get_database();
     if(!database) throw std::runtime_error("database is NULL");
@@ -410,6 +410,7 @@ QVariantList neroshop::UserManager::getInventory(int sorting) const {
         return {};
     }
     
+    DhtScan scan;
     QVariantList inventory_array;
     // Get all table values row by row
     while(sqlite3_step(stmt) == SQLITE_ROW) {
@@ -423,38 +424,11 @@ QVariantList neroshop::UserManager::getInventory(int sorting) const {
             QString key = QString::fromStdString(column_value);
             
             // Get the value of the corresponding key from the DHT
-            std::vector<uint8_t> response;
-            client->get(key.toStdString(), response);
-            // Skip empty and invalid responses
-            if(response.empty()) continue;
-            #if defined(NEROSHOP_USE_PROTOBUF)
-            neroshop::DhtMessage resp_msg;
-            if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-                continue; // Parsing error, skip to next iteration
-            }
-            if (resp_msg.has_error()) {
-                log_trace("Received error (get): {}", resp_msg.error().DebugString());
-                // Remove obsolete keys from our datastore
-                std::vector<uint8_t> response2;
-                client->remove(key.toStdString(), response2);
-                neroshop::DhtMessage resp_msg2;
-                if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-                    if(resp_msg2.has_response()) log_info("Removed key {}", key.toStdString());//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-                }
-                //emit productsCountChanged();
-                //emit inventoryChanged();
-                continue; // Key is lost or missing from DHT, skip to next iteration
-            } else if(resp_msg.has_response()) {
-                log_trace("Received response (get): {}", resp_msg.response().DebugString());
-            }
-            
-            const auto& payload = resp_msg.response().response();
-            const auto& data_map = payload.data();
-            if (data_map.find("value") != data_map.end()) {
-                std::string value = data_map.at("value");
-            #endif
+            std::string value;
+            if (!scan.get(key.toStdString(), value)) continue;
+            try {
                 nlohmann::json value_obj = nlohmann::json::parse(value);
-                assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
+                if (!value_obj.is_object()) continue;
                 std::string metadata = value_obj["metadata"].get<std::string>();
                 if (metadata != "listing") { std::cerr << "Invalid metadata. \"listing\" expected, got \"" << metadata << "\" instead\n"; continue; }
                 inventory_object.insert("key", key);
@@ -514,8 +488,8 @@ QVariantList neroshop::UserManager::getInventory(int sorting) const {
                 if(value_obj.contains("expiration_date") && value_obj["expiration_date"].is_string()) {
                     inventory_object.insert("expiration_date", QString::fromStdString(value_obj["expiration_date"].get<std::string>()));
                 }
-                assert(value_obj["product"].is_object());
-                const auto& product_obj = value_obj["product"];
+                auto& product_obj = value_obj["product"];
+                if (!product_obj.is_object()) continue;
                 ////inventory_object.insert("product_uuid", QString::fromStdString(product_obj["id"].get<std::string>()));
                 inventory_object.insert("product_name", QString::fromStdString(product_obj["name"].get<std::string>()));
                 inventory_object.insert("product_description", QString::fromStdString(product_obj["description"].get<std::string>()));
@@ -621,8 +595,9 @@ QVariantList neroshop::UserManager::getInventory(int sorting) const {
                 if (product_obj.contains("thumbnail") && product_obj["thumbnail"].is_string()) {
                     inventory_object.insert("product_thumbnail", QString::fromStdString(product_obj["thumbnail"].get<std::string>()));
                 }
+            } catch (const nlohmann::json::exception&) {
+                continue;
             }
-            if(inventory_object.isEmpty()) continue; // the answer had no value
             inventory_array.append(inventory_object);
         }
     }
@@ -728,7 +703,6 @@ QVariantList neroshop::UserManager::getInventory(int sorting) const {
 //----------------------------------------------------------------
 QVariantList neroshop::UserManager::getMessages() const {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
-    Client * client = Client::get_main_client();
     
     neroshop::db::Sqlite3 * database = neroshop::get_database();
     if(!database) throw std::runtime_error("database is NULL");
@@ -747,6 +721,7 @@ QVariantList neroshop::UserManager::getMessages() const {
         return {};
     }    
     
+    DhtScan scan;
     QVariantList messages_array;
     // Get all table values row by row
     while(sqlite3_step(stmt) == SQLITE_ROW) {
@@ -758,42 +733,18 @@ QVariantList neroshop::UserManager::getMessages() const {
             QString key = QString::fromStdString(column_value);
             
             // Get the value of the corresponding key from the DHT
-            std::vector<uint8_t> response;
-            client->get(key.toStdString(), response);
-            // Skip empty and invalid responses
-            if(response.empty()) continue;
-            #if defined(NEROSHOP_USE_PROTOBUF)
-            neroshop::DhtMessage resp_msg;
-            if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-                continue; // Parsing error, skip to next iteration
-            }
-            if (resp_msg.has_error()) {
-                log_trace("Received error (get): {}", resp_msg.error().DebugString());
-                // Remove obsolete keys from our datastore
-                std::vector<uint8_t> response2;
-                client->remove(key.toStdString(), response2);
-                neroshop::DhtMessage resp_msg2;
-                if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-                    if(resp_msg2.has_response()) log_info("Removed key {}", key.toStdString());//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-                }
-                continue; // Key is lost or missing from DHT, skip to next iteration
-            } else if(resp_msg.has_response()) {
-                log_trace("Received response (get): {}", resp_msg.response().DebugString());
-            }
-            
-            const auto& payload = resp_msg.response().response();
-            const auto& data_map = payload.data();
-            if (data_map.find("value") != data_map.end()) {
-                std::string value = data_map.at("value");
-            #endif
+            std::string value;
+            if (!scan.get(key.toStdString(), value)) continue;
+            try {
                 nlohmann::json value_obj = nlohmann::json::parse(value);
-                assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
+                if (!value_obj.is_object()) continue;
                 std::string metadata = value_obj["metadata"].get<std::string>();
                 if (metadata != "message") { std::cerr << "Invalid metadata. \"message\" expected, got \"" << metadata << "\" instead\n"; continue; }
                 message_object.insert("key", key);
                 std::string content = value_obj["content"].get<std::string>();
                 std::string sender_id = value_obj["sender_id"].get<std::string>();
                 auto message_decrypted = _user->decrypt_message(content, sender_id);
+                if (message_decrypted.first.empty() || message_decrypted.second.empty()) continue;
                 message_object.insert("content", QString::fromStdString(message_decrypted.first));
                 message_object.insert("sender_id", QString::fromStdString(message_decrypted.second));
                 message_object.insert("recipient_id", QString::fromStdString(value_obj["recipient_id"].get<std::string>()));
@@ -801,8 +752,9 @@ QVariantList neroshop::UserManager::getMessages() const {
                 std::string signature = value_obj["signature"].get<std::string>();
                 auto verified = _user->get_wallet()->get_monero_wallet()->verify_message(message_decrypted.first, message_decrypted.second, signature).m_is_good;
                 message_object.insert("verified", verified);
+            } catch (const nlohmann::json::exception&) {
+                continue;
             }
-            if(message_object.isEmpty()) continue; // the answer had no value
             messages_array.append(message_object);
         }
     }

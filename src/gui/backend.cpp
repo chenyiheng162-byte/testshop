@@ -30,6 +30,7 @@
 #include "daemon_manager.hpp"
 //#include "../core/market/cart.hpp"
 #include "../core/protocol/transport/client.hpp"
+#include "../core/protocol/transport/get_value.hpp"
 #include "../core/price_api/currency_converter.hpp" // neroshop::Converter::is_supported_currency
 #include "../core/price_api/currency_map.hpp"
 #include "../core/crypto/sha3.hpp"
@@ -590,7 +591,6 @@ float neroshop::Backend::getProductAverageStars(const QString& product_id) {
 }
 //----------------------------------------------------------------
 QVariantList neroshop::Backend::getProductRatings(const QString& product_id) {
-    Client * client = Client::get_main_client();
     //----------------------------------
     std::string command = "SELECT DISTINCT key FROM mappings WHERE search_term = $1 AND content = 'product_rating'";
     db::Sqlite3 * database = neroshop::get_database();
@@ -608,6 +608,7 @@ QVariantList neroshop::Backend::getProductRatings(const QString& product_id) {
         return {};
     }
     //----------------------------------
+    DhtScan scan;
     QVariantList product_ratings;
     // Get all table values row by row
     while(sqlite3_step(stmt) == SQLITE_ROW) {
@@ -619,38 +620,12 @@ QVariantList neroshop::Backend::getProductRatings(const QString& product_id) {
             QString key = QString::fromStdString(column_value);//std::cout << key.toStdString() << "\n";
             
             // Get the value of the corresponding key from the DHT
-            std::vector<uint8_t> response;
-            client->get(key.toStdString(), response);
-            // Skip empty and invalid responses
-            if(response.empty()) continue;
-            #if defined(NEROSHOP_USE_PROTOBUF)
-            neroshop::DhtMessage resp_msg;
-            if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-                continue; // Parsing error, skip to next iteration
-            }
-            if (resp_msg.has_error()) {
-                log_trace("Received error (get): {}", resp_msg.error().DebugString());
-                // Remove obsolete keys from our datastore
-                std::vector<uint8_t> response2;
-                client->remove(key.toStdString(), response2);
-                neroshop::DhtMessage resp_msg2;
-                if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-                    if(resp_msg2.has_response()) log_info("Removed key {}", key.toStdString());//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-                }
-                //emit productRatingsChanged();
-                continue; // Key is lost or missing from DHT, skip to next iteration
-            } else if(resp_msg.has_response()) {
-                log_trace("Received response (get): {}", resp_msg.response().DebugString());
-            }
-            
-            const auto& payload = resp_msg.response().response();
-            const auto& data_map = payload.data();
-            if (data_map.find("value") != data_map.end()) {
-                std::string value = data_map.at("value");
-            #endif    
+            std::string value;
+            if (!scan.get(key.toStdString(), value)) continue;
+            {
                 try {
                     nlohmann::json value_obj = nlohmann::json::parse(value);
-                    assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
+                    if (!value_obj.is_object()) continue;
                     std::string metadata = value_obj["metadata"].get<std::string>();
                     if (metadata != "product_rating") { std::cerr << "Invalid metadata. \"product_rating\" expected, got \"" << metadata << "\" instead\n"; continue; }
                     product_rating_obj.insert("key", key);
@@ -661,7 +636,7 @@ QVariantList neroshop::Backend::getProductRatings(const QString& product_id) {
                     if(value_obj.contains("expiration_date") && value_obj["expiration_date"].is_string()) {
                         product_rating_obj.insert("expiration_date", QString::fromStdString(value_obj["expiration_date"].get<std::string>()));
                     }
-                } catch (const nlohmann::json::parse_error& e) {
+                } catch (const nlohmann::json::exception& e) {
                     std::cerr << "Failed to parse JSON value: " << e.what() << std::endl;
                     continue;
                 }
@@ -820,43 +795,12 @@ int neroshop::Backend::getStockAvailable(const QString& product_id) {
     if(key.empty()) return 0;
     
     // Get the value of the corresponding key from the DHT
-    std::vector<uint8_t> response;
-    client->get(key, response);
-    // Skip empty and invalid responses
-    if(response.empty()) return 0;
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return 0; // Parsing error, return zero
-    }
-    if (resp_msg.has_error()) {
-        log_trace("Received error (get): {}", resp_msg.error().DebugString());
-        // Remove obsolete keys from our datastore
-        std::vector<uint8_t> response2;
-        client->remove(key, response2);
-        neroshop::DhtMessage resp_msg2;
-        if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-            if(resp_msg2.has_response()) log_info("Removed key {}", key);//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-        }
-        return 0; // Key is lost or missing from DHT, return zero
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (get): {}", resp_msg.response().DebugString());
-    }
-    
-    const auto& payload = resp_msg.response().response();
-    const auto& data_map = payload.data();
-    if (data_map.find("value") != data_map.end()) {
-        std::string value = data_map.at("value");
-    #endif
-        nlohmann::json value_obj = nlohmann::json::parse(value);
-        assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
-        std::string metadata = value_obj["metadata"].get<std::string>();
-        if (metadata != "listing") { std::cerr << "Invalid metadata. \"listing\" expected, got \"" << metadata << "\" instead\n"; return 0; }
-        int quantity = value_obj["quantity"].get<int>();
-        return quantity;
-    }
-    
-    return 0;
+    std::string value;
+    if (!get_dht_value(*client, key, value)) return 0;
+    auto value_obj = nlohmann::json::parse(value, nullptr, false);
+    if (!value_obj.is_object() || value_obj["metadata"] != "listing" ||
+        !value_obj["quantity"].is_number_integer()) return 0;
+    return value_obj["quantity"].get<int>();
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------

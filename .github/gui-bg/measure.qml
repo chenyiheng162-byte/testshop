@@ -31,9 +31,16 @@ Driver {
             open("qrc:/qml/pages/subpages/OrdersPage.qml")
         }, done: function() { return true }},
         {name: "publish listing", limit: 90000, start: function() {
-            const r = User.listProduct("Bench published", "Published while measuring", 1.0, [], "", 0, [], [], [],
+            // the same calls the listing dialog makes, with one image (it requires at least one)
+            const path = "/tmp/gbg/item.png"
+            const image = driver.isNew ? path : Backend.uploadImageToObject(path, 0)
+            const r = User.listProduct("Bench published", "Published while measuring", 1.0, [], "", 0, [], [], [image],
                                        5, 0.5, "XMR", "New", "Worldwide", 5, [0], [0], [0], [], [], [])
-            if (!driver.isNew) driver.events.listed = !!r
+            if (!driver.isNew) {
+                Backend.saveProductThumbnail(image.source, r)
+                Backend.saveProductImage(image.source, r)
+                driver.events.listed = !!r
+            }
             Bench.log("started publish=" + r)
         }, done: function() { return driver.events.listed === true }},
         {name: "send message", limit: 90000, start: function() {

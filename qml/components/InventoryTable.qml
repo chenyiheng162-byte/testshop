@@ -289,17 +289,7 @@ Item {
                             Component.onCompleted: {
                                 quantityField.originalText = text
                             }
-                            /*onEditingFinished: { // Pretty much acts like onFocusChanged
-                                if(editIcon.activated == true) {
-                                    adjustQuantity()
-                                    User.setStockQuantity(modelData.key, text);
-                                    editIcon.activated = false
-                                    console.log("Finished editing")
-                                }
-                            }
-                            onFocusChanged: {
-                                if(!focus) {}
-                            }*/
+                            onAccepted: if (!readOnly && text.length > 0) saveQuantityButton.clicked()
                         }
                         Button {
                             id: saveQuantityButton

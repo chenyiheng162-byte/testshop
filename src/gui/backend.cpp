@@ -3,6 +3,7 @@
 #include <QClipboard>
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -90,6 +91,21 @@ QImage neroshop::Backend::base64ToImage(const QString& base64Data) {
     return image;
 }
 //----------------------------------------------------------------
+//----------------------------------------------------------------
+// A source file can change while the daemon handles the write. Cache only
+// the bytes whose hashes went into the signed record.
+static bool saveUploadedImage(const neroshop::Image& image, const QString& key, const char *folderName) {
+    const auto name = QString::fromStdString(image.name);
+    if (name.isEmpty() || QFileInfo(name).fileName() != name || image.data.empty()) return false;
+    const auto folder = neroshop::get_default_database_path() + "/" + folderName + "/" + key.toStdString();
+    if (!neroshop_filesystem::is_directory(folder) && !neroshop_filesystem::make_directory(folder)) return false;
+    const auto path = QString::fromStdString(folder) + "/" + name;
+    if (QFileInfo::exists(path)) return true;
+    QSaveFile file(path);
+    const auto bytes = static_cast<qint64>(image.data.size());
+    return file.open(QIODevice::WriteOnly) &&
+           file.write(reinterpret_cast<const char *>(image.data.data()), bytes) == bytes && file.commit();
+}
 //----------------------------------------------------------------
 bool neroshop::Backend::isSupportedImageDimension(int width, int height) {
     // App will crash if images are the following dimensions or larger: 1700×1700, 1800×1800, 1920×1440, 1920x1920, 2048x2048

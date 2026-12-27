@@ -494,7 +494,7 @@ QVariantMap neroshop::Backend::uploadImageToObject(const QString& fileName, int 
     }
     
     // Create the image VariantMap (object)
-    assert(file_size == size);
+    if (size < 0 || file_size != static_cast<size_t>(size)) return {}; // File changed during upload
     std::string image_file = fileName.toStdString(); // Full path with file name
     std::string image_name = image_file.substr(image_file.find_last_of("\\/") + 1);
     image_name = image_name.substr(0, image_name.find_last_of(".")); // Remove ext

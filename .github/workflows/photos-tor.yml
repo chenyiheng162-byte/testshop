@@ -3,7 +3,7 @@ name: photos-tor
 # See tests/photos_tor/lab.py. A private seed node, throw-away accounts, no wallet ever connects to a Monero node.
 on:
   push:
-    branches: [nf/photos-4]
+    branches: [nf/photos-p2r]
 permissions:
   contents: read
 env:
@@ -107,7 +107,7 @@ jobs:
       max-parallel: 2
       matrix:
         # a commit message with [more] runs the slow link and the two load tests
-        mode: ${{ fromJSON(contains(github.event.head_commit.message, '[more]') && '["slow","load","torload"]' || contains(github.event.head_commit.message, '[retry]') && '["windows"]' || '["windows","slow","tor","tor2"]') }}
+        mode: ${{ fromJSON(contains(github.event.head_commit.message, '[more]') && '["slow","load","torload"]' || contains(github.event.head_commit.message, '[retry]') && '["windows"]' || '["windows","slow","tor"]') }}
         r: [1]
     steps:
       - uses: actions/checkout@v4

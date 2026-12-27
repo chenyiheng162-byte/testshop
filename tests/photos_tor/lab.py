@@ -535,6 +535,8 @@ def slow():
     data = {n: photo(size, hue, n) for n, size, hue in SIZES}
     buyer.up(login=False); buyer.register(); seller.up(login=False); seller.register()
     for n, _, _ in SIZES: seller.sell(f'{n} item', [data[n]]); say('listed', n)
+    three = [photo(1_900_000, hue, 'triple%d' % i) for i, hue in enumerate(((150, 40, 150), (40, 150, 150), (150, 150, 40)))]
+    seller.sell('Triplephoto set', three); say('listed Triplephoto')
     mine = seller.listings(); out = R['slow'] = []
     for variant in ('orig', 'new'):
         (LOOP / 'rate').unlink(missing_ok=True); buyer.down(); buyer.variant = None if variant == 'new' else variant; buyer.up()
@@ -547,6 +549,17 @@ def slow():
     buyer.open(); buyer.login(); buyer.ask('resize', w=1100, h=1150); buyer.search('Bigbox', 1); buyer.click(type='ListingImage', nth=0); buyer.wait(text='Add to cart')
     began = time.time(); shown = until(lambda: [f for f in buyer.pictures()[0] if f['status'] == 1], 400, 'the window does not show the large photo')
     R['slow_window_s'] = round(time.time() - began, 1); buyer.shot('slow-large-photo')
+    time.sleep(20)
+    # a product with three large photos of one seller: they are downloaded one after the other
+    buyer.new_window(); buyer.ask('resize', w=1100, h=1150); buyer.search('Triplephoto', 1); buyer.click(type='ListingImage', nth=0); buyer.wait(text='Add to cart')
+    began, seen = time.time(), []
+    while time.time() - began < 900:
+        big, small = buyer.pictures(); st = [f['status'] for f in big + small]
+        if not seen or seen[-1][1] != st: seen.append([round(time.time() - began, 1), st]); say('triple', seen[-1]); R['triple'] = seen; save()
+        if len(st) == 4 and all(x == 1 for x in st): break
+        time.sleep(1)
+    R['triple_end_s'] = round(time.time() - began, 1); buyer.shot('slow-three-photos')
+    R['triple_log'] = [l[:200] for l in buyer.text().splitlines() if 'No answer' in l or 'timed out' in l][-8:]
     (LOOP / 'rate').unlink(missing_ok=True)
     need(all(x['ok'] for x in out if x['version'] == 'new'), f'slow link: {out}')
 

@@ -1,6 +1,9 @@
 #include "user_manager.hpp"
 
 #include <QDateTime>
+#include <QtConcurrent>
+#include <limits>
+#include "message_inbox.hpp"
 
 #include "../core/market/cart.hpp"
 #include "../core/market/category.hpp"
@@ -12,6 +15,7 @@
 
 neroshop::UserManager::UserManager(QObject *parent) : QObject(parent)
 {
+    connect(this, &UserManager::userChanged, this, [this] { inbox.reset(); });
     // Should user not be initialized until they are logged in or?
     ////user = std::make_unique<neroshop::Seller>();
 }
@@ -702,139 +706,100 @@ QVariantList neroshop::UserManager::getInventory(int sorting) const {
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
-QVariantList neroshop::UserManager::getMessages() const {
-    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
-    Client * client = Client::get_main_client();
-    
-    neroshop::db::Sqlite3 * database = neroshop::get_database();
-    if(!database) throw std::runtime_error("database is NULL");
-    std::string command = "SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'message'";
-    sqlite3_stmt * stmt = nullptr;
-    // Prepare (compile) statement
-    if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-        neroshop::log_error("sqlite3_prepare_v2: " + std::string(sqlite3_errmsg(database->get_handle())));
-        return {};
-    }
-    // Bind user_id to TEXT
-    std::string user_id = _user->get_id();
-    if(sqlite3_bind_text(stmt, 1, user_id.c_str(), user_id.length(), SQLITE_STATIC) != SQLITE_OK) {
-        neroshop::log_error("sqlite3_bind_text (arg: 1): " + std::string(sqlite3_errmsg(database->get_handle())));
-        sqlite3_finalize(stmt);
-        return {};
-    }    
-    
-    QVariantList messages_array;
-    // Get all table values row by row
-    while(sqlite3_step(stmt) == SQLITE_ROW) {
-        QVariantMap message_object; // Create an object for each row
+int neroshop::UserManager::startMessages() {
+    inbox.reset();
+    if (!_user || !_user->get_wallet() || !_user->get_wallet()->get_monero_wallet()) return 0;
+    const auto account = _user->get_id();
+    const auto network = _user->get_wallet()->get_wallet_network_type();
+    const auto file = get_default_database_path() + "/" + NEROSHOP_DATABASE_FILENAME;
+    inbox = std::make_shared<MessageInbox>(account);
+    inboxRequest = inboxRequest == std::numeric_limits<int>::max() ? 1 : inboxRequest + 1;
 
-        for(int i = 0; i < sqlite3_column_count(stmt); i++) {
-            std::string column_value = (sqlite3_column_text(stmt, i) == nullptr) ? "NULL" : reinterpret_cast<const char *>(sqlite3_column_text(stmt, i));//std::cout << column_value  << " (" << i << ")" << std::endl;
-            if(column_value == "NULL") continue; // Skip invalid columns
-            QString key = QString::fromStdString(column_value);
-            
-            // Get the value of the corresponding key from the DHT
-            std::vector<uint8_t> response;
-            client->get(key.toStdString(), response);
-            // Skip empty and invalid responses
-            if(response.empty()) continue;
-            #if defined(NEROSHOP_USE_PROTOBUF)
-            neroshop::DhtMessage resp_msg;
-            if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-                continue; // Parsing error, skip to next iteration
+    // No QObject, live wallet or shared IPC connection crosses into the worker.
+    QtConcurrent::run([target = std::weak_ptr<MessageInbox>(inbox), account, network, file,
+                       privateKey = _user->get_private_key()] {
+        if (target.expired()) return;
+        try {
+            User reader;
+            reader.set_private_key(privateKey);
+            auto client = std::make_shared<Client>();
+            if (!client->connect(NEROSHOP_IPC_DEFAULT_PORT, "127.0.0.1")) {
+                if (auto page = target.lock()) page->finish(true);
+                return;
             }
-            if (resp_msg.has_error()) {
-                log_trace("Received error (get): {}", resp_msg.error().DebugString());
-                // Remove obsolete keys from our datastore
-                std::vector<uint8_t> response2;
-                client->remove(key.toStdString(), response2);
-                neroshop::DhtMessage resp_msg2;
-                if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-                    if(resp_msg2.has_response()) log_info("Removed key {}", key.toStdString());//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
+
+            if (auto page = target.lock()) {
+                page->interrupt = [connection = std::weak_ptr<Client>(client)] {
+                    if (auto active = connection.lock()) active->shutdown();
+                };
+            } else return;
+
+            std::unique_ptr<monero::monero_wallet_full> verifier;
+            MessageInbox::load(target, file, account, [&](const std::string& key) -> std::string {
+                std::vector<uint8_t> bytes;
+                client->get(key, bytes);
+#if defined(NEROSHOP_USE_PROTOBUF)
+                DhtMessage reply;
+                if (bytes.empty() || !reply.ParseFromArray(bytes.data(), static_cast<int>(bytes.size())) ||
+                    !reply.has_response()) return {};
+                const auto& data = reply.response().response().data();
+                auto it = data.find("value");
+                if (it == data.end()) return {};
+                if (!verifier) {
+                    // As in Node::verify, use a pathless wallet for public signature checks.
+                    monero::monero_wallet_config config;
+                    config.m_path = "";
+                    config.m_password = "";
+                    config.m_network_type = static_cast<monero::monero_network_type>(network);
+                    verifier.reset(monero::monero_wallet_full::create_wallet(config, nullptr));
+                    if (!verifier) throw std::runtime_error("Could not start message verifier");
                 }
-                continue; // Key is lost or missing from DHT, skip to next iteration
-            } else if(resp_msg.has_response()) {
-                log_trace("Received response (get): {}", resp_msg.response().DebugString());
-            }
-            
-            const auto& payload = resp_msg.response().response();
-            const auto& data_map = payload.data();
-            if (data_map.find("value") != data_map.end()) {
-                std::string value = data_map.at("value");
-            #endif
-                nlohmann::json value_obj = nlohmann::json::parse(value);
-                assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
-                std::string metadata = value_obj["metadata"].get<std::string>();
-                if (metadata != "message") { std::cerr << "Invalid metadata. \"message\" expected, got \"" << metadata << "\" instead\n"; continue; }
-                message_object.insert("key", key);
-                std::string content = value_obj["content"].get<std::string>();
-                std::string sender_id = value_obj["sender_id"].get<std::string>();
-                auto message_decrypted = _user->decrypt_message(content, sender_id);
-                message_object.insert("content", QString::fromStdString(message_decrypted.first));
-                message_object.insert("sender_id", QString::fromStdString(message_decrypted.second));
-                message_object.insert("recipient_id", QString::fromStdString(value_obj["recipient_id"].get<std::string>()));
-                message_object.insert("timestamp", QString::fromStdString(value_obj["timestamp"].get<std::string>()));
-                std::string signature = value_obj["signature"].get<std::string>();
-                auto verified = _user->get_wallet()->get_monero_wallet()->verify_message(message_decrypted.first, message_decrypted.second, signature).m_is_good;
-                message_object.insert("verified", verified);
-            }
-            if(message_object.isEmpty()) continue; // the answer had no value
-            messages_array.append(message_object);
+                return it->second;
+#else
+                return {};
+#endif
+            }, [&](const auto& content, const auto& sender) {
+                return reader.decrypt_message(content, sender);
+            }, [&](const auto& content, const auto& sender, const auto& signature) {
+                return monero_utils::is_valid_address(sender, verifier->get_network_type())
+                    && verifier->verify_message(content, sender, signature).m_is_good;
+            });
+            if (verifier) verifier->close(false);
+        } catch (const std::exception&) {
+            if (auto page = target.lock()) page->finish(true);
         }
-    }
-    
-    std::sort(messages_array.begin(), messages_array.end(), [](const QVariant& a, const QVariant& b) {
-        QVariantMap mapA = a.toMap();
-        QVariantMap mapB = b.toMap();
-        QString timestampA = mapA.value("timestamp").toString();
-        QString timestampB = mapB.value("timestamp").toString();
-        
-        // Convert 'Z' to UTC+0 offset
-        if (timestampA.endsWith("Z")) {
-            timestampA.replace(timestampA.length() - 1, 1, "+00:00");
-        }
-        if (timestampB.endsWith("Z")) {
-            timestampB.replace(timestampB.length() - 1, 1, "+00:00");
-        }
-                
-        QDateTime dateTimeA = QDateTime::fromString(timestampA, Qt::ISODateWithMs);
-        QDateTime dateTimeB = QDateTime::fromString(timestampB, Qt::ISODateWithMs);
-        
-        return dateTimeA > dateTimeB;
     });
-    
-    sqlite3_finalize(stmt);
-    
-    return messages_array;
+    return inboxRequest;
 }
 //----------------------------------------------------------------
-QVariantList neroshop::UserManager::getMessages(const QString& sender_id) const {
-    QVariantList allMessages = getMessages();
-    QVariantList filteredMessages;
-
-    // Filter the messages based on the specified sender_id
-    for (const QVariant &message : allMessages) {
-        QVariantMap messageMap = message.toMap();
-        if (messageMap["sender_id"].toString() == sender_id) {
-            filteredMessages.append(messageMap);
-        }
-    }
-
-    return filteredMessages;
+void neroshop::UserManager::stopMessages(int request) {
+    if (request == inboxRequest) inbox.reset();
 }
 //----------------------------------------------------------------
-QVariantList neroshop::UserManager::getMessages(const QString& sender_id, const QVariantList& messages) const {
-    QVariantList filteredMessages;
+QVariantMap neroshop::UserManager::takeMessages(int request) {
+    if (!inbox || request != inboxRequest || !_user || _user->get_id() != inbox->account)
+        return {{"discard", true}};
 
-    // Filter the messages based on the specified sender_id
-    for (const QVariant &message : messages) {
-        QVariantMap messageMap = message.toMap();
-        if (messageMap["sender_id"].toString() == sender_id) {
-            filteredMessages.append(messageMap);
-        }
+    const auto batch = inbox->take();
+    QVariantList rows;
+    for (const auto& row : batch.rows) {
+        const QString timestamp = QString::fromStdString(row.timestamp);
+        QString iso = timestamp;
+        if (iso.endsWith("Z")) iso.replace(iso.size() - 1, 1, "+00:00");
+        const auto date = QDateTime::fromString(iso, Qt::ISODateWithMs);
+        rows.append(QVariantMap{
+            {"key", QString::fromStdString(row.key)},
+            {"sender_id", QString::fromStdString(row.sender)},
+            {"display_name", QString::fromStdString(row.name)},
+            {"content", QString::fromStdString(row.content)},
+            {"recipient_id", QString::fromStdString(inbox->account)},
+            {"timestamp", timestamp},
+            {"stamp", date.isValid() ? double(date.toMSecsSinceEpoch()) : -1e18},
+            {"verified", row.verified}
+        });
     }
-
-    return filteredMessages;
+    if (batch.done) inbox.reset();
+    return {{"rows", rows}, {"done", batch.done}, {"failed", batch.failed}};
 }
 //----------------------------------------------------------------
 int neroshop::UserManager::getMessagesCount() const {

@@ -16,6 +16,8 @@
 
 namespace neroshop {
 
+class MessageInbox;
+
 class UserManager : public QObject, public neroshop::Seller {
     Q_OBJECT
 public:
@@ -88,9 +90,9 @@ public:
     
     Q_INVOKABLE QVariantList getInventory(int sorting = 0) const;
 
-    Q_INVOKABLE QVariantList getMessages() const;
-    Q_INVOKABLE QVariantList getMessages(const QString& sender_id) const;
-    Q_INVOKABLE QVariantList getMessages(const QString& sender_id, const QVariantList& messages) const;
+    Q_INVOKABLE int startMessages();
+    Q_INVOKABLE void stopMessages(int request);
+    Q_INVOKABLE QVariantMap takeMessages(int request);
     Q_INVOKABLE int getMessagesCount() const;
 
     Q_INVOKABLE neroshop::User * getUser() const;
@@ -107,6 +109,8 @@ signals:
     void cartQuantityChanged();
     void messagesCountChanged();
 private:
+    std::shared_ptr<MessageInbox> inbox;
+    int inboxRequest = 0;
     std::unique_ptr<neroshop::User> _user;
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;
 };

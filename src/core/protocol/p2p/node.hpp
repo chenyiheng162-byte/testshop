@@ -74,7 +74,9 @@ public:
     void send_remove(const std::string& key);
     void send_map(const std::string& destination, uint16_t port); // Distributes indexing data to a single node
     std::future<std::vector<uint8_t>> send_map_v2(const std::string& destination, uint16_t port, const std::string& key, std::string& transaction_id);
-    std::deque<Peer> send_get_providers(const std::string& data_hash);
+    std::string send_get_image(const Peer& peer, const std::string& key, std::size_t offset);
+    std::deque<Peer> send_get_providers(const std::string& data_hash,
+        std::chrono::steady_clock::time_point image_deadline = std::chrono::steady_clock::time_point::max());
 
     // DHT Query Types
     bool ping(const std::string& destination, uint16_t port); // A simple query to check if a node is online and responsive.

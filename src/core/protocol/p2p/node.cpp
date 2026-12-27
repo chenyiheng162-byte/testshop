@@ -10,6 +10,7 @@
 #include "../../crypto/sha3.hpp"
 #include "../rpc/msgpack.hpp"
 #include "../rpc/protobuf.hpp"
+#include "../rpc/image_rpc.hpp"
 //#include "../rpc/lxmf.hpp"
 #include "../../database/database.hpp"
 #include "../../tools/logger.hpp"
@@ -1817,7 +1818,54 @@ std::future<std::vector<uint8_t>> Node::send_map_v2(const std::string& destinati
 
 //-----------------------------------------------------------------------------
 
-std::deque<Peer> Node::send_get_providers(const std::string& key) {
+#if defined(NEROSHOP_USE_PROTOBUF)
+std::string Node::send_get_image(const Peer& peer, const std::string& key, std::size_t offset) {
+    DhtMessage message;
+    auto* query = message.mutable_query();
+    query->set_version(NEROSHOP_DHT_VERSION);
+    query->set_query("get_image");
+    auto* args = query->mutable_args();
+    (*args)["id"] = get_id();
+    (*args)["key"] = key;
+    (*args)["offset"] = std::to_string(offset);
+
+    std::string tid;
+    std::future<std::vector<uint8_t>> reply;
+    {
+        std::scoped_lock lock(pending_mutex);
+        do {
+            tid = "image-" + generate_transaction_id();
+        } while (pending_requests.count(tid));
+        reply = pending_requests[tid].get_future();
+    }
+    bool ready = false;
+    try {
+        query->set_tid(tid);
+        std::vector<uint8_t> bytes(message.ByteSizeLong());
+        if (message.SerializeToArray(bytes.data(), bytes.size())) {
+            send_query(peer.address, peer.port, bytes);
+            // Older peers return an error without a tid, so time out like a lost reply.
+            ready = reply.wait_for(std::chrono::milliseconds(NEROSHOP_DHT_RECV_TIMEOUT)) == std::future_status::ready;
+        }
+    } catch (const std::exception& e) {
+        log_warn("Image request failed: {}", e.what());
+    }
+    if (!ready) {
+        std::scoped_lock lock(pending_mutex);
+        pending_requests.erase(tid);
+        return {};
+    }
+    auto data = reply.get();
+    DhtMessage response;
+    if (!response.ParseFromArray(data.data(), data.size()) || !response.has_response()) return {};
+    const auto& fields = response.response().response().data();
+    const auto value = fields.find("value");
+    if (value == fields.end() || value->second.size() > images::chunk_size / 3 * 4) return {};
+    return value->second;
+}
+#endif
+
+std::deque<Peer> Node::send_get_providers(const std::string& key, std::chrono::steady_clock::time_point image_deadline) {
     std::deque<Peer> peers = {};
     std::set<std::pair<std::string, uint16_t>> unique_peers; // Set to store unique IP-port pairs
 
@@ -1847,6 +1895,10 @@ std::deque<Peer> Node::send_get_providers(const std::string& key) {
     for (auto const& node : closest_nodes) {
         if (node == nullptr) continue;
         if (node->get_status() != NodeStatus::Active) continue;
+        if (image_deadline != std::chrono::steady_clock::time_point::max()) {
+            if (!is_running() || std::chrono::steady_clock::now() >= image_deadline) break;
+            if (!images::onion_address(node->get_address())) continue;
+        }
         // Construct message with a unique tid
         std::string transaction_id = generate_transaction_id();
         query.set_tid(transaction_id);
@@ -3108,9 +3160,8 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
         return;
     }
 
-    std::string raw(reinterpret_cast<const char*>(message.data()),
-                message.size());
-    log_info("RECEIVED from {}:{} ({} bytes):\n{}", sender_onion, sender_port, message.size(), raw);
+    // Replies can contain entire image chunks. Keep their contents out of the log.
+    log_info("RECEIVED from {}:{} ({} bytes)", sender_onion, sender_port, message.size());
 
     if (msg.has_query()) {
         const auto& query = msg.query();
@@ -3120,7 +3171,7 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
 
         // Send back the response on the same connection. Connecting back takes another onion circuit,
         // and fails while the sender's hidden service is not published yet
-        if (!send_tor_reply(connection, response)) {
+        if (!send_tor_reply(connection, response) && query.query() != "get_image") {
             send_query(sender_onion, sender_port, response);
         }
 
@@ -3131,7 +3182,8 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
     else if (msg.has_response()) {
         const auto& response = msg.response();
         #ifdef NEROSHOP_DEBUG
-        std::cout << "\033[32m" << response.DebugString() << "\033[0m\n";
+        if (response.tid().compare(0, 6, "image-") != 0)
+            std::cout << "\033[32m" << response.DebugString() << "\033[0m\n";
         #endif
 
         std::string tid = response.tid();

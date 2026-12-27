@@ -2145,7 +2145,7 @@ bool Node::validate_fields(const std::string& value) {
 
 //-----------------------------------------------------------------------------
 
-bool Node::verify(const std::string& value) const {
+bool Node::verify(const std::string& value) const try {
     nlohmann::json json = nlohmann::json::parse(value);
 
     // Get required fields from the value
@@ -2190,23 +2190,34 @@ bool Node::verify(const std::string& value) const {
         return false;
     }
 
-    // Verify the signed message
-    monero::monero_wallet_config wallet_config_obj;
-    wallet_config_obj.m_path = "";
-    wallet_config_obj.m_password = "";
-    wallet_config_obj.m_network_type = network_type;
-    std::unique_ptr<monero::monero_wallet_full> monero_wallet_obj = std::unique_ptr<monero_wallet_full>(monero_wallet_full::create_wallet (wallet_config_obj, nullptr));
-    bool verified = monero_wallet_obj->verify_message(signed_message, signing_address, signature).m_is_good;
-    if(!verified) {
+    // Keep this in-memory wallet alive for the process. Its destructor could
+    // otherwise run after Monero's own statics have been destroyed.
+    struct Verifier {
+        std::mutex mutex;
+        std::unique_ptr<monero::monero_wallet_full> wallet;
+    };
+    static auto* const verifier = new Verifier;
+    std::lock_guard<std::mutex> lock(verifier->mutex);
+    auto& wallet = verifier->wallet;
+    if(wallet && wallet->get_network_type() != network_type) {
+        auto old = std::move(wallet);
+        old->close(false);
+    }
+    if(!wallet) {
+        monero::monero_wallet_config config;
+        config.m_path = "";
+        config.m_password = "";
+        config.m_network_type = network_type;
+        wallet.reset(monero::monero_wallet_full::create_wallet(config, nullptr));
+        if(!wallet) return false;
+    }
+    if(!wallet->verify_message(signed_message, signing_address, signature).m_is_good) {
         log_error("verify: Data verification failed");
-        monero_wallet_obj->close(false);
-        monero_wallet_obj.reset();
         return false;
     }
-    monero_wallet_obj->close(false);
-    monero_wallet_obj.reset();
-
     return true;
+} catch (...) {
+    return false;
 }
 
 //-----------------------------------------------------------------------------

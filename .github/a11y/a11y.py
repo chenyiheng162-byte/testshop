@@ -104,6 +104,7 @@ def activate(code, stops):
             continue
         done[family] = True
         for k in (('Up',) if n['role'] == 'spin button' else ('space', 'Return', 'action')):
+            print('     activate %s %r %s' % (n['role'], n['name'], k), time.strftime('%T'), flush=True)
             open_page(code)
             nodes = tree()
             at = next((i for i, m in enumerate(nodes) if ident(m) == ident(n)),
@@ -132,6 +133,7 @@ def activate(code, stops):
             time.sleep(1.0)
             after = cmd('state()')
             changed = {x: [before[x], after[x]] for x in after if before.get(x) != after[x]}
+            print('       ->', changed, flush=True)
             results.append(dict(role=n['role'], name=n['name'], key=k, actions=now['actions'], changed=changed,
                                 tree_changed=shown(before_nodes) != shown(tree()), speech=speech(mark),
                                 focus_after=ident(focused(tree())[1])))

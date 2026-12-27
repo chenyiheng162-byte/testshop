@@ -35,7 +35,12 @@ struct DhtMessage {
         if (size) fields["value"] = std::string(static_cast<const char*>(bytes), size);
         return true;
     }
-    bool has_error() const { return fields.count("value") && fields.at("value") == "error"; }
+    // "partial", "self" and "error" stand for the daemon's error replies
+    bool has_error() const { return fields.count("value") && code() != 0; }
+    int code() const {
+        const auto& value = fields.at("value");
+        return value == "partial" ? 9 : value == "self" ? 10 : value == "error" ? 8 : 0;
+    }
     bool has_response() const { return !fields.empty() && !has_error(); }
     const DhtMessage& response() const { return *this; }
     const DhtMessage& error() const { return *this; }

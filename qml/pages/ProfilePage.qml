@@ -46,15 +46,25 @@ Page {
             closePolicy: Popup.NoAutoClose | Popup.CloseOnEscape
             focus: true // The Popup will receive focus when it is shown
             
-            onAccepted: {
-                console.log("Ok clicked")
-                if(commentTextArea.text.length > 0 && rateButtonGroup.checkedButton != null) {
-                    User.rateSeller(userModel.monero_address, rateButtonGroup.checkedButton.buttonValue, commentTextArea.text)
-                    commentTextArea.text = "" // clear message after sending it
-                    rateButtonGroup.checkedButton = null
+            property bool waiting: false
+            Connections {
+                target: User
+                function onSellerRatingFinished(ok) {
+                    if (!rateDialog.waiting) return
+                    rateDialog.waiting = false
+                    if (ok) rateDialog.accept()
+                    else {
+                        messageBox.text = qsTr("Could not confirm your rating. Check the seller's profile before retrying.")
+                        messageBox.open()
+                    }
                 }
             }
+            onAccepted: {
+                commentTextArea.text = ""
+                rateButtonGroup.checkedButton = null
+            }
             onRejected: {
+                waiting = false
                 console.log("Cancel clicked")
                 commentTextArea.text = ""
                 rateButtonGroup.checkedButton = null
@@ -78,7 +88,7 @@ Page {
                 }
             
                 Label {
-                    text: "Rate seller"
+                    text: rateDialog.waiting ? qsTr("Sending rating… Closing this dialog won't cancel it.") : qsTr("Rate seller")
                     color: "#ffffff"
                     font.bold: true
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -122,7 +132,7 @@ Page {
                     Button {
                         Layout.fillWidth: true
                         implicitHeight: 40
-                        text: "Cancel"
+                        text: rateDialog.waiting ? qsTr("Close") : qsTr("Cancel")
                         background: Rectangle {
                             color: "#f5c5c5"
                             radius: 18
@@ -148,6 +158,7 @@ Page {
                         visible: profilePage.sellerReady
                         implicitHeight: 40
                         text: "Rate"
+                        enabled: !User.rating && commentTextArea.text.length > 0 && rateButtonGroup.checkedButton !== null
                         background: Rectangle {
                             color: "#e0e0c0"//"#e0e0e0"
                             radius: 18
@@ -164,7 +175,13 @@ Page {
                             cursorShape: Qt.PointingHandCursor
                         }
                         onClicked: {
-                            rateDialog.accept()
+                            if (User.rating || !rateButtonGroup.checkedButton) return
+                            rateDialog.waiting = User.rateSeller(userModel.monero_address,
+                                rateButtonGroup.checkedButton.buttonValue, commentTextArea.text)
+                            if (!rateDialog.waiting) {
+                                messageBox.text = qsTr("Could not submit your rating.")
+                                messageBox.open()
+                            }
                         }
                     }
                 }
@@ -178,6 +195,7 @@ Page {
             // Dialog content
             Rectangle {
                 id: rateDialogContent
+                enabled: !rateDialog.waiting
                 anchors.centerIn: parent
                 anchors.margins: 20
                 width: parent.width; height: parent.height

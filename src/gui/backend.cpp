@@ -1539,57 +1539,7 @@ int neroshop::Backend::loginWithWalletFile(WalletManager* wallet_manager, const 
     worker.detach(); // join may block but detach won't
     int login_error = future_result.get();
     if(login_error != 0) return login_error;
-    // Get the primary address
-    std::string primary_address = wallet_manager->getPrimaryAddress().toStdString();
-    //----------------------------------------
-    // Check database to see if user key (hash of primary address) exists
-    bool user_found = database->get_integer_params("SELECT EXISTS(SELECT * FROM mappings WHERE search_term = ?1 AND content = 'user')", { primary_address });
-    // If user key is not found in the database, then create one. This is like registering for an account
-    if(!user_found) {
-        // In reality, this function will return false if user key is not registered in the database
-        neroshop::log_error("Account not found in database. Please try again or register");
-        wallet_manager->close();
-        return static_cast<int>(EnumWrapper::LoginError::UserNotFound);
-    }
-    // Get the account DHT key
-    std::string user_key = database->get_text_params("SELECT key FROM mappings WHERE search_term = ?1 AND content = 'user'", { primary_address });
-    // Save user information in memory
-    std::string display_name = database->get_text_params("SELECT search_term FROM mappings WHERE key = ?1 AND LENGTH(search_term) <= 30 AND content = 'user'", { user_key });
-    std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
-    user_manager->_user = std::move(seller);
-    if(user_manager->getUser() == nullptr) {
-        return static_cast<int>(EnumWrapper::LoginError::UserIsNullPointer);
-    }
-    //----------------------------------------
-    // Load RSA keys from file
-    std::string keys_path = neroshop::get_default_keys_path();
-    std::string public_key_path = keys_path + "/" + (primary_address + ".pub");
-    std::string private_key_path = keys_path + "/" + (primary_address + ".key");
-    //----------------------------------------
-    // Load public_key (optional)
-    std::ifstream public_key_file(public_key_path);
-    if (public_key_file) {
-        std::ostringstream buffer;
-        buffer << public_key_file.rdbuf();
-        std::string public_key = buffer.str();
-        user_manager->_user->set_public_key(public_key);
-    }
-    //----------------------------------------
-    // Load private_key (mandatory)
-    std::ifstream private_key_file(private_key_path);
-    if (!private_key_file) {
-        throw std::runtime_error("Failed to open private key file: " + private_key_path);
-    }
-    std::ostringstream buffer;
-    buffer << private_key_file.rdbuf();
-    std::string private_key = buffer.str();    
-    user_manager->_user->set_private_key(private_key); // Set RSA private key
-    //----------------------------------------
-    emit user_manager->userChanged();
-    emit user_manager->userLogged();
-    // Display message
-    neroshop::log_debug("Welcome back, user " + ((!display_name.empty()) ? (display_name + " (id: " + primary_address + ")") : primary_address));
-    return static_cast<int>(EnumWrapper::LoginError::Ok);
+    return finishLogin(wallet_manager, user_manager, database);
 }
 //----------------------------------------------------------------
 int neroshop::Backend::loginWithMnemonic(WalletManager* wallet_manager, const QString& mnemonic, unsigned int restore_height, UserManager * user_manager) {
@@ -1624,53 +1574,41 @@ int neroshop::Backend::loginWithMnemonic(WalletManager* wallet_manager, const QS
     worker.detach();
     int login_error = future_result.get();
     if(login_error != 0) return login_error;
-    
-    // Get the primary address
-    std::string primary_address = wallet_manager->getPrimaryAddress().toStdString();
-    // Check database to see if user key (hash of primary address) exists
-    bool user_found = database->get_integer_params("SELECT EXISTS(SELECT * FROM mappings WHERE search_term = ?1 AND content = 'user')", { primary_address });
-    // If user key is not found in the database, then create one. This is like registering for an account
-    if(!user_found) {
-        // In reality, this function will return false if user key is not registered in the database
-        neroshop::log_error("user key not found in database. Please try again or register");
+    return finishLogin(wallet_manager, user_manager, database);
+}
+//----------------------------------------------------------------
+int neroshop::Backend::finishLogin(WalletManager* wallet_manager, UserManager* user_manager, db::Sqlite3* database) {
+    const std::string primary_address = wallet_manager->getPrimaryAddress().toStdString();
+    if(!database->get_integer_params("SELECT EXISTS(SELECT * FROM mappings WHERE search_term = ?1 AND content = 'user')", { primary_address })) {
+        neroshop::log_error("Account not found in database. Please try again or register");
         wallet_manager->close();
         return static_cast<int>(EnumWrapper::LoginError::UserNotFound);
     }
-    // Get the account DHT key
+
+    // A wallet restore alone does not restore the local message key.
+    const std::string key_path = neroshop::get_default_keys_path() + "/" + primary_address;
+    std::ifstream private_file(key_path + ".key");
+    std::ostringstream private_key;
+    if(!private_file || !(private_key << private_file.rdbuf()) || private_file.bad()) {
+        wallet_manager->close();
+        return static_cast<int>(EnumWrapper::LoginError::MessageKeyUnavailable);
+    }
+
     std::string user_key = database->get_text_params("SELECT key FROM mappings WHERE search_term = ?1 AND content = 'user'", { primary_address });
-    // Save user information in memory
     std::string display_name = database->get_text_params("SELECT search_term FROM mappings WHERE key = ?1 AND LENGTH(search_term) <= 30 AND content = 'user'", { user_key });
     std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
-    user_manager->_user = std::move(seller);
-    if(user_manager->getUser() == nullptr) {
+    if(!seller) {
+        wallet_manager->close();
         return static_cast<int>(EnumWrapper::LoginError::UserIsNullPointer);
     }
-    
-    // Load RSA keys from file
-    std::string keys_path = neroshop::get_default_keys_path();
-    std::string public_key_path = keys_path + "/" + (primary_address + ".pub");
-    std::string private_key_path = keys_path + "/" + (primary_address + ".key");
-    
-    // Load public_key (optional)
-    std::ifstream public_key_file(public_key_path);
-    if (public_key_file) {
-        std::ostringstream buffer;
-        buffer << public_key_file.rdbuf();
-        std::string public_key = buffer.str();
-        user_manager->_user->set_public_key(public_key);
+    seller->set_private_key(private_key.str());
+    std::ifstream public_file(key_path + ".pub");
+    if(public_file) {
+        std::ostringstream public_key;
+        public_key << public_file.rdbuf();
+        seller->set_public_key(public_key.str());
     }
-    
-    // Load private_key (mandatory)
-    std::ifstream private_key_file(private_key_path);
-    if (!private_key_file) {
-        throw std::runtime_error("Failed to open private key file: " + private_key_path);
-    }
-    std::ostringstream buffer;
-    buffer << private_key_file.rdbuf();
-    std::string private_key = buffer.str();    
-    user_manager->_user->set_private_key(private_key); // Set RSA private key
-    
-    // Emit signals
+    user_manager->_user = std::move(seller);
     emit user_manager->userChanged();
     emit user_manager->userLogged();
 

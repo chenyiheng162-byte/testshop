@@ -165,6 +165,7 @@ Page {
                     TextArea {
                         id: productNameText
                         Accessible.name: qsTr("Product name")
+                        Accessible.description: text // the name is a label, so this is what gets the value read
                         text: qsTr(productPage.model.product_name)
                         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         readOnly: true
@@ -193,6 +194,7 @@ Page {
                             TextField { 
                                 id: priceMonero
                                 Accessible.name: qsTr("Price in XMR")
+                                Accessible.description: text // the name is a label, so this is what gets the value read
                                 text: {
                                     if(productPage.model.currency == "XMR") {
                                         return Number(productPage.model.price).toFixed(Backend.getCurrencyDecimals(productPage.model.currency))
@@ -215,6 +217,7 @@ Page {
                         TextField {
                             id: priceFiat
                             Accessible.name: qsTr("Price")
+                            Accessible.description: text // the name is a label, so this is what gets the value read
                             anchors.left: parent.left
                             text: {
                                 if(productPage.model.currency == "XMR") {
@@ -288,6 +291,7 @@ Page {
                         TextArea {
                             id: sellerNameText
                             Accessible.name: qsTr("Seller")
+                            Accessible.description: text // the name is a label, so this is what gets the value read
                             property string displayName: Backend.getDisplayNameByUserId(productPage.model.seller_id)
                             text: qsTr(displayName.length > 0 ? displayName : productPage.model.seller_id)
                             color: "#4169e1"//royalblue
@@ -346,6 +350,7 @@ Page {
                             TextArea {
                                 id: productDescText
                                 Accessible.name: qsTr("Description")
+                                Accessible.description: text // the name is a label, so this is what gets the value read
                                 text: qsTr(productPage.model.product_description)
                                 color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                                 readOnly: true

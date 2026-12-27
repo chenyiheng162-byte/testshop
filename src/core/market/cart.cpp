@@ -175,7 +175,9 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
         log_debug("Cart {} created", cart_id);
     }
     // Cart is full - exit function
-    if(is_full()) { 
+    // The row limit only applies to new listings.
+    const int remaining = get_max_quantity() - get_quantity();
+    if (remaining <= 0 || (contents.size() >= max_items && !in_cart(listing_key))) {
         neroshop::log_error("Cart is full"); 
         return CartError::Full;
     }
@@ -192,6 +194,15 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
     //-------------------------------
     // Make sure user-specified quantity does not exceed amount in stock
     int item_qty = database->get_integer_params("SELECT quantity FROM cart_item WHERE cart_id = $1 AND listing_key = $2", { cart_id, listing_key });
+    if (item_qty < 0 || item_qty > get_max_quantity()) return CartError::Missing;
+    // Bound the increment before adding it, including on repeated clicks.
+    quantity = std::min(quantity, remaining);
+    const auto limit = listing_obj.find("quantity_per_order");
+    if (limit != listing_obj.end() && limit->is_number_integer() && *limit > 0) {
+        const auto allowed = limit->get<uint64_t>();
+        if (static_cast<uint64_t>(item_qty) >= allowed) return CartError::ItemQuantitySurpassed;
+        quantity = static_cast<int>(std::min<uint64_t>(quantity, allowed - item_qty));
+    }
     // If item quantity surpasses the amount in stock, set item quantity to the amount in stock
     if((item_qty + quantity) > stock_available) {
         neroshop::log_error("Only " + std::to_string(stock_available) + " " + item_name + "s left in stock");

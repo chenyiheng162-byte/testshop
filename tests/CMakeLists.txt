@@ -516,6 +516,9 @@ add_executable(haveno_price_test haveno_price_test.cpp ${NEROSHOP_CORE_SRC_DIR}/
 add_test(NAME haveno_price_test COMMAND haveno_price_test)
 set_tests_properties(haveno_price_test PROPERTIES TIMEOUT 10)
 
+add_executable(catalog_page_test catalog_page_test.cpp)
+add_test(NAME catalog_page_test COMMAND catalog_page_test)
+
 # GUI test (Qt)
 if(NEROSHOP_BUILD_GUI)
     set(CMAKE_AUTOMOC ON)
@@ -602,6 +605,10 @@ if(Qt5_FOUND)
     target_link_libraries(${test_search_query} Qt5::Core)
     target_compile_definitions(haveno_price_test PRIVATE NEROSHOP_USE_QT)
     target_link_libraries(haveno_price_test Qt5::Network)
+
+    add_executable(catalog_page_model_test catalog_page_model_test.cpp ${NEROSHOP_GUI_SRC_DIR}/catalog_page_model.hpp)
+    target_link_libraries(catalog_page_model_test Qt5::Core)
+    add_test(NAME catalog_page_model_test COMMAND catalog_page_model_test)
 
     add_executable(price_source_test price_source_test.cpp
         ${NEROSHOP_CORE_SRC_DIR}/price_api/currency_converter.cpp

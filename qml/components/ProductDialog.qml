@@ -167,7 +167,8 @@ Popup {
                             function adjustPriceDecimals() {
                                 const price = Number(productPriceField.text)
                                 if (!productPriceField.text.trim() || !isFinite(price) || price < 0) return
-                                productPriceField.text = price.toFixed(Backend.getCurrencyDecimals(currencyBox.currentText))
+                                const formatted = price.toFixed(Backend.getCurrencyDecimals(currencyBox.currentText))
+                                if (Number(formatted) === price) productPriceField.text = formatted
                             }
                             onEditingFinished: adjustPriceDecimals() // does not update when switching from crypto to fiat :(
                         }
@@ -1717,6 +1718,12 @@ Popup {
                                     }
                                 }
                                 //---------------------------------------
+                                const enteredPrice = Number(productPriceField.text)
+                                if (Number(enteredPrice.toFixed(Backend.getCurrencyDecimals(currencyBox.currentText))) !== enteredPrice) {
+                                    messageBox.text = qsTr("The price has too many decimal places for the selected currency.")
+                                    messageBox.open()
+                                    return
+                                }
                                 // Product weight
                                 let weightValue = 0;
                                 if(productWeightField.text.length > 0 && Number(productWeightField.text) > 0.00) {

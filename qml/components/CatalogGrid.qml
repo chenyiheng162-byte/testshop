@@ -231,14 +231,10 @@ GridView {
                                 
                     TextField { // Allows us to copy the string unlike Text
                         id: priceMonero
-                        text: {
-                            if(modelData.currency == "XMR") {
-                                return Number(modelData.price).toFixed(Backend.getCurrencyDecimals(modelData.currency))
-                            }
-                            return CurrencyExchangeRates.convertToXmr(Number(modelData.price), modelData.currency).toFixed(Backend.getCurrencyDecimals("XMR")) // TODO: allow users to specificy their preferred number of digits
-                        }
+                        readonly property var amount: CurrencyExchangeRates.convertToXmr(Number(modelData.price), modelData.currency)
+                        text: amount === null ? qsTr("Rate unavailable") : amount.toFixed(Backend.getCurrencyDecimals("XMR"))
                         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                        visible: (settingsDialog.catalogPriceBox.currentIndex == 1) ? false : true//!settingsDialog.hideProductDetails
+                        visible: amount !== null && (settingsDialog.catalogPriceBox.currentIndex !== 1 || priceFiat.amount === null)
                         anchors.verticalCenter: moneroSymbol.verticalCenter
                         font.bold: true
                         font.pointSize: 16
@@ -270,22 +266,14 @@ GridView {
                         }                        
                     ]
                     state: (!settingsDialog.gridDetailsAlignCenter) ? "left" : "centered"
-                    text: {
-                        if(modelData.currency == "XMR") {
-                            let fiatCode = "USD"
-                            let xmrAmount = modelData.price // how much XMR this listing is worth
-                            let rate = CurrencyExchangeRates.getXmrPrice(fiatCode) // 1 XMR = ? target fiat currency
-                            let fiatPrice = xmrAmount * rate;
-                            return qsTr("%1%2 %3").arg(Backend.getCurrencySign(fiatCode))
-                                .arg(fiatPrice.toFixed(Backend.getCurrencyDecimals(fiatCode)))
-                                .arg(fiatCode)
-                        }
-                        return qsTr("%1%2 %3").arg(Backend.getCurrencySign(modelData.currency)).arg(Number(modelData.price).toFixed(Backend.getCurrencyDecimals(modelData.currency))).arg(modelData.currency)
-                    }
+                    readonly property string originalCode: String(modelData.currency || "").toUpperCase()
+                    readonly property string fiatCode: originalCode === "XMR" ? "USD" : originalCode
+                    readonly property var amount: originalCode === "XMR" ? CurrencyExchangeRates.convertFromXmr(Number(modelData.price), fiatCode) : Number(modelData.price)
+                    text: amount === null ? qsTr("Rate unavailable") : qsTr("%1%2 %3").arg(Backend.getCurrencySign(fiatCode)).arg(amount.toFixed(Backend.getCurrencyDecimals(fiatCode))).arg(fiatCode)
                     color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                     font.bold: !priceMonero.visible ? true : false
                     font.pointSize: !priceMonero.visible ? 16 : Qt.application.font.pointSize
-                    visible: (settingsDialog.catalogPriceBox.currentIndex == 2) ? false : true//!settingsDialog.hideProductDetails
+                    visible: amount !== null && (settingsDialog.catalogPriceBox.currentIndex !== 2 || priceMonero.amount === null)
                     readOnly: true
                     selectByMouse: true
                     background: Rectangle {

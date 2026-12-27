@@ -209,6 +209,30 @@ private slots:
         QVERIFY(!model.hasPages());
     }
 
+    void slowDecryptionDoesNotBlockOtherSenders() {
+        if (QThreadPool::globalInstance()->maxThreadCount() < 2) QSKIP("Single worker");
+        auto started = std::make_shared<QSemaphore>();
+        auto resume = std::make_shared<QSemaphore>();
+        MessagesModel model;
+        model.reload([] { return QStringList{"a1", "b"}; }, [=](const MessagesModel::Batch &batch) {
+            if (batch.first().first == "a1") {
+                started->release();
+                resume->tryAcquire(1, 5000);
+            }
+            return decode(batch);
+        }, verify);
+        QTRY_COMPARE(loader->pending.size(), 2);
+        loader->reply(loader->token("a1"), "a1", "slow");
+        QTRY_VERIFY(started->available());
+        loader->reply(loader->token("b"), "b", "ready");
+        QTRY_COMPARE_WITH_TIMEOUT(model.rowCount(), 1, 1500);
+        QCOMPARE(model.data(model.index(0), MessagesModel::SenderRole).toString(), QString("Bob"));
+        QVERIFY(model.loading());
+        resume->release();
+        QTRY_VERIFY(!model.loading());
+        QCOMPARE(model.rowCount(), 2);
+    }
+
     void dropsDecodedMessagesAfterLogout() {
         auto started = std::make_shared<QSemaphore>();
         auto resume = std::make_shared<QSemaphore>();

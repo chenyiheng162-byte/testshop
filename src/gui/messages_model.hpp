@@ -117,7 +117,8 @@ private:
         requests.clear();
         pending.clear();
         ready.clear();
-        busy = false;
+        decoding = 0;
+        verifying = false;
         hasFailure = false;
         decoder = {};
         verifier = {};
@@ -147,12 +148,26 @@ private:
         advance();
     }
 
-    // Keep one batch in flight. Signature checks are local, but leave a
-    // turn of the event loop between them so a full inbox cannot stall input.
+    // Decrypt independent replies in small batches. Limit this inbox to two
+    // workers so other pages can still use the shared pool.
     void advance() {
-        if (busy) return;
+        while (decoding < 2 && !pending.isEmpty()) {
+            ++decoding;
+            Batch batch;
+            while (!pending.isEmpty() && batch.size() < 8) batch.append(pending.dequeue());
+            run<QVariantList>([decode = decoder, batch] { return decode(batch); },
+                              [this, size = batch.size()](const QVariantList& result) {
+                --decoding;
+                if (result.size() < size) hasFailure = true;
+                for (const auto& message : result) ready.append(message);
+                advance();
+            });
+        }
+
+        // Leave a turn of the event loop between local wallet checks.
+        if (verifying) return;
         if (!ready.isEmpty()) {
-            busy = true;
+            verifying = true;
             QTimer::singleShot(0, this, [this, id = generation] {
                 if (id != generation) return;
                 auto message = ready.takeFirst().toMap();
@@ -171,21 +186,10 @@ private:
                 if (!message.isEmpty()) insertMessage(message);
                 // A row notification can close the page or replace the session.
                 if (!alive || id != generation) return;
-                busy = false;
+                verifying = false;
                 advance();
             });
-        } else if (!pending.isEmpty()) {
-            busy = true;
-            Batch batch;
-            while (!pending.isEmpty() && batch.size() < 16) batch.append(pending.dequeue());
-            run<QVariantList>([decode = decoder, batch] { return decode(batch); },
-                              [this, size = batch.size()](const QVariantList& result) {
-                if (result.size() < size) hasFailure = true;
-                ready = result;
-                busy = false;
-                advance();
-            });
-        } else if (requests.isEmpty()) {
+        } else if (!decoding && requests.isEmpty()) {
             decoder = {};
             verifier = {};
             emit statusChanged();
@@ -236,7 +240,8 @@ private:
     QVariantList ready;
     Decode decoder;
     Verify verifier;
-    bool busy = false;
+    int decoding = 0;
+    bool verifying = false;
     bool hasFailure = false;
     QVector<Conversation> rows;
 };

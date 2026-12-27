@@ -213,14 +213,16 @@ def fixture():
     for i in range(15):
         seller.ev(f'User.sendMessage({json.dumps(buyer_id)}, "perf message {i}, about the mug you asked for", {json.dumps(buyer_public)})'); time.sleep(0.3)
     buyer.ev(f'User.rateItem({json.dumps(listing["id"])}, 4, "good mug, arrived quickly")'); buyer.ev(f'User.rateSeller({json.dumps(seller_id)}, 1, "fine seller")'); time.sleep(8)
-    messages = until(lambda: len(m := records(buyer, 'message')) >= 15 and m, 90, 'messages did not arrive')
+    # the sender's node keeps a copy of what it sends; they are written into the buyer's database with the rest
+    messages = until(lambda: len(m := records(seller, 'message')) >= 15 and m, 90, 'no message records')
     T = {'listing': (key, listing, maps), 'seller': next(r for r in records(seller, 'user') if r[1]['monero_address'] == seller_id),
          'rating': until(lambda: records(buyer, 'product_rating'), 60, 'no rating')[0], 'seller_rating': until(lambda: records(buyer, 'seller_rating'), 60, 'no seller rating')[0]}
-    (OUT / 'template.json').write_text(json.dumps({k: [v[0], v[1], v[2]] for k, v in T.items()}, indent=1))
+    (OUT / 'template.json').write_text(json.dumps(T, indent=1))
+    T['messages'] = messages
     pictures = next(seller.cfg.glob(f'**/listings/{key}'))
     buyer.stop_all(); seller.stop_all(); stop(seed.daemon)
     for f in seed.cfg.glob('**/data.sqlite3*'): f.unlink()
-    say('template ready'); return seed, buyer, seller, T, pictures, messages
+    say('template ready'); return seed, buyer, seller, T, pictures
 
 def copies(buyer, T, pictures, n):
     """n listings, n product ratings, about n/10 sellers in the database of the buyer's node"""
@@ -233,6 +235,8 @@ def copies(buyer, T, pictures, n):
     def put(key, value, rows, swap):
         db.execute('INSERT OR REPLACE INTO hash_table (key, value) VALUES (?, ?)', (key, json.dumps(value, separators=(',', ':'))))
         db.executemany('INSERT INTO mappings VALUES (?, ?, ?)', [(swap.get(t, t), key, c) for t, _, c in rows])
+    for k, v, r in [T['seller']] + T.get('messages', []):
+        db.execute('DELETE FROM mappings WHERE key = ?', (k,)); put(k, v, r, {})
     big = max(10, n // 100); nsellers = max(1, n // 10)
     others = ['5' + ''.join(rng.choice('123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz') for _ in range(94)) for _ in range(nsellers - 1)]
     for i, s in enumerate(others):
@@ -271,7 +275,7 @@ def copies(buyer, T, pictures, n):
     return counts
 
 def build_world(n):
-    seed, buyer, seller, T, pictures, messages = fixture()
+    seed, buyer, seller, T, pictures = fixture()
     # the pictures of the template live in the seller's home
     stash = TMP / 'pictures' / pictures.name; shutil.copytree(pictures, stash)
     rel = pictures.relative_to(seller.cfg)

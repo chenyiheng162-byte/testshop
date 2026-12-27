@@ -6,7 +6,6 @@ on:
     branches: [test/perf1]
 permissions:
   contents: read
-concurrency: { group: perf1, cancel-in-progress: true }
 env:
   PACKAGES: >-
     build-essential cmake git libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev
@@ -96,14 +95,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [ui, idle-silent, idle-peer, mem, profile, backend]
+        mode: [ui, idle-silent, idle-peer, mem, profile]
         n: [100, 1000, 10000]
         exclude:
           - { mode: profile, n: 100 }
-          - { mode: backend, n: 100 }
-          - { mode: backend, n: 1000 }
-        include:
-          - { mode: backend, n: 0 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

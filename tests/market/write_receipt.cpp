@@ -24,11 +24,12 @@ struct DhtMessage {
 
 int main() {
     using namespace neroshop;
-    assert(!confirmedWrite({}));
-    assert(!confirmedWrite({0, 0}));
+    assert(writeReceipt({}) == WriteReceipt::Unknown);
+    assert(writeReceipt({0, 0}) == WriteReceipt::Unknown);
+    assert(writeReceipt({static_cast<uint8_t>(DhtResultCode::StoreFailed)}) == WriteReceipt::Rejected);
     assert(confirmedWrite({0}));
     for (const auto code : {DhtResultCode::StorePartial, DhtResultCode::StoreToSelf})
         assert(confirmedWrite({static_cast<uint8_t>(code)}));
-    for (const auto code : {DhtResultCode::StoreFailed, DhtResultCode::Timeout})
-        assert(!confirmedWrite({static_cast<uint8_t>(code)}));
+    for (const auto code : {DhtResultCode::NetworkError, DhtResultCode::Timeout})
+        assert(writeReceipt({static_cast<uint8_t>(code)}) == WriteReceipt::Unknown);
 }

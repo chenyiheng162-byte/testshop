@@ -161,7 +161,10 @@ wm = subprocess.Popen(['openbox'], stdout=subprocess.DEVNULL, stderr=subprocess.
 sh('dbus-send', '--session', '--print-reply', '--dest=org.a11y.Bus', '/org/a11y/bus',
    'org.freedesktop.DBus.Properties.Set', 'string:org.a11y.Status', 'string:IsEnabled', 'variant:boolean:true')
 # Orca leaves its debug file block-buffered; open it line-buffered so speech can be read as it happens
-unbuffered = ('import builtins, runpy, sys; o = builtins.open; log = sys.argv[1]; '
+# No sound card here and speech-dispatcher never answers the first sentence, which would freeze Orca: the text is
+# still written to the debug log ("SPEECH OUTPUT"), it is just not handed to a synthesiser.
+unbuffered = ('import builtins, runpy, sys, speechd; o = builtins.open; log = sys.argv[1]; '
+              '[setattr(speechd.SSIPClient, n, lambda *a, **k: None) for n in ("speak", "char", "key", "sound_icon")]; '
               'builtins.open = lambda f, *a, **k: o(f, "w", 1) if f == log else o(f, *a, **k); '
               'sys.argv = ["/usr/bin/orca", "--replace", "--debug", "--debug-file=" + log]; runpy.run_path("/usr/bin/orca", run_name="__main__")')
 orca = subprocess.Popen(['python3', '-c', unbuffered, ORCA_LOG],

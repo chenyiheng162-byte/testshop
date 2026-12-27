@@ -482,6 +482,15 @@ target_link_libraries(plugin_manager_test ${lua_src})
 add_test(NAME plugin_manager_test COMMAND plugin_manager_test WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set_tests_properties(plugin_manager_test PROPERTIES TIMEOUT 10)
 
+if(NEROSHOP_BUILD_GUI)
+    add_executable(notification_manager_test notification_manager_test.cpp
+        ${NEROSHOP_GUI_SRC_DIR}/notification_manager.cpp ${NEROSHOP_GUI_SRC_DIR}/plugin_manager.cpp)
+    target_compile_definitions(notification_manager_test PRIVATE NEROSHOP_USE_QT)
+    target_link_libraries(notification_manager_test Qt5::Core ${lua_src})
+    add_test(NAME notification_manager_test COMMAND notification_manager_test)
+    set_tests_properties(notification_manager_test PROPERTIES TIMEOUT 10 SKIP_RETURN_CODE 77)
+endif()
+
 # Encryption, Decryption, Signing, & Verifying tests by @yuriio147
 set(test_sign_verify_yuriio147 "sign_verify_test_yuriio147")
 add_executable(${test_sign_verify_yuriio147} sign_verify_test_yuriio147.cpp)
@@ -572,6 +581,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
     foreach(test_target
         plugin_manager_test
+        notification_manager_test
         ${test_utility}
         #${test_uuid}
         ${test_encrypt_decrypt}

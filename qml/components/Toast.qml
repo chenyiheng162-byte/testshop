@@ -77,6 +77,7 @@ Item {
             font.pointSize: 10
             width: popup.messageWidth
             wrapMode: Text.Wrap
+            textFormat: Text.PlainText
             text: ""
 
             TextMetrics {

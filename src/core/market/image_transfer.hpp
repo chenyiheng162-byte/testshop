@@ -8,9 +8,19 @@
 #include <algorithm>
 #include <charconv>
 #include <cctype>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <mutex>
+#include <optional>
+
+#ifndef _WIN32
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace neroshop::images {
 
@@ -58,27 +68,96 @@ inline std::string published_name(const Manifest& m, const std::string& cached) 
     return {};
 }
 
-inline std::string published(const Request& r, const std::string& cached, const std::filesystem::path& root) {
-    namespace fs = std::filesystem;
+#ifndef _WIN32
+struct PhotoFile {
+    const int fd;
+    explicit PhotoFile(int fd) : fd(fd) {}
+    PhotoFile(const PhotoFile&) = delete;
+    ~PhotoFile() { if (fd >= 0) ::close(fd); }
+};
+
+inline bool same_file(const struct stat& a, const struct stat& b) {
+    if (a.st_dev != b.st_dev || a.st_ino != b.st_ino || a.st_size != b.st_size) return false;
+#ifdef __APPLE__
+    return a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec && a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec;
+#else
+    return a.st_ctim.tv_sec == b.st_ctim.tv_sec && a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
+#endif
+}
+#endif
+
+inline std::string published(const Request& r, const std::string& cached, const std::filesystem::path& root,
+                             std::optional<std::size_t> offset) {
     if (!valid_digest(r.listing) || !valid(r.manifest)) return {};
     const auto name = published_name(r.manifest, cached);
     if (name.empty()) return {};
+#ifndef _WIN32
+    // Pin each directory while opening its child. No component supplied by a listing
+    // can redirect a later open, and a non-regular file cannot block the worker.
+    constexpr int flags = O_RDONLY | O_NOFOLLOW | O_CLOEXEC;
+    const PhotoFile catalog(::open(root.c_str(), flags | O_DIRECTORY));
+    if (catalog.fd < 0) return {};
+    const PhotoFile folder(::openat(catalog.fd, r.listing.c_str(), flags | O_DIRECTORY));
+    if (folder.fd < 0) return {};
+    const PhotoFile file(::openat(folder.fd, name.c_str(), flags | O_NONBLOCK));
+    struct stat info{};
+    if (file.fd < 0 || ::fstat(file.fd, &info) || !S_ISREG(info.st_mode) ||
+        info.st_size != static_cast<off_t>(r.manifest.size)) return {};
+
+    // Recheck the publication and opened file on every request. Only cache verified
+    // public snapshots, so the next chunk needs neither a full read nor a rehash.
+    struct Snapshot {
+        std::string key;
+        struct stat info;
+        std::string bytes;
+    };
+    static std::mutex mutex;
+    static std::deque<Snapshot> snapshots;
+    std::string key;
+    if (offset && r.manifest.size > chunk_size) {
+        key = r.listing + name + encode(r.manifest);
+        std::lock_guard lock(mutex);
+        for (const auto& s : snapshots)
+            if (s.key == key && same_file(s.info, info)) return s.bytes.substr(*offset, chunk_size);
+    }
+    std::string bytes(r.manifest.size, '\0');
+    for (std::size_t pos = 0; pos < bytes.size();) {
+        const auto n = ::read(file.fd, bytes.data() + pos, bytes.size() - pos);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return {};
+        pos += n;
+    }
+    struct stat after{};
+    if (::fstat(file.fd, &after) || !same_file(info, after)) return {};
+#else
+    namespace fs = std::filesystem;
     const auto folder = root / r.listing;
     const auto path = folder / name;
     std::error_code error;
-    if (!fs::is_directory(fs::symlink_status(folder, error)) ||
+    if (!fs::is_directory(fs::symlink_status(root, error)) ||
+        !fs::is_directory(fs::symlink_status(folder, error)) ||
         !fs::is_regular_file(fs::symlink_status(path, error))) return {};
     std::ifstream input(path, std::ios::binary);
     std::string bytes(r.manifest.size, '\0');
-    if (!input.read(bytes.data(), bytes.size()) || input.peek() != std::ifstream::traits_type::eof() ||
-        !verify(r.manifest, bytes)) return {};
-    return bytes;
+    if (!input.read(bytes.data(), bytes.size()) || input.peek() != std::ifstream::traits_type::eof()) return {};
+#endif
+    if (!verify(r.manifest, bytes)) return {};
+    if (!offset) return bytes; // Only the local viewer may read an unedited old photo.
+    if (without_metadata(bytes) != bytes) return {};
+    if (bytes.size() <= chunk_size) return bytes;
+    auto chunk = bytes.substr(*offset, chunk_size);
+#ifndef _WIN32
+    std::lock_guard lock(mutex);
+    if (snapshots.size() == 4) snapshots.pop_front(); // At most 8 MiB of image data.
+    snapshots.push_back({std::move(key), info, std::move(bytes)});
+#endif
+    return chunk;
 }
 
 } // namespace detail
 
 inline std::string local(const Request& r, const std::string& cached, const std::filesystem::path& root) {
-    const auto bytes = detail::published(r, cached, root);
+    const auto bytes = detail::published(r, cached, root, std::nullopt);
     return bytes.empty() ? std::string{} : base64_encode(bytes);
 }
 
@@ -89,8 +168,8 @@ inline std::string serve(const Request& r, std::string_view offset, const std::s
     const auto end = offset.data() + offset.size();
     const auto parsed = std::from_chars(offset.data(), end, pos);
     if (parsed.ec != std::errc{} || parsed.ptr != end || pos % chunk_size || pos >= r.manifest.size) return {};
-    const auto bytes = detail::published(r, cached, root);
-    return bytes.empty() ? std::string{} : base64_encode(bytes.substr(pos, chunk_size));
+    const auto bytes = detail::published(r, cached, root, pos);
+    return bytes.empty() ? std::string{} : base64_encode(bytes);
 }
 
 // One provider per attempt. A miss, disconnect or malformed reply discards

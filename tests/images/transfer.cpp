@@ -19,7 +19,8 @@ int main(int argc, char** argv) try {
     const fs::path root = argv[1];
     CHECK(fs::create_directory(root));
     const std::string listing(64, 'a');
-    const std::string name = std::string(64, 'b') + ".png";
+    // Old listings used the original file's stem, not its contents, to name the photo.
+    const std::string name = neroshop::crypto::sha3_256("IMG_0427") + ".PNG";
     const std::string encoded = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptV"
                                 "AAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==";
     const auto bytes = neroshop::base64_decode(encoded);
@@ -50,6 +51,50 @@ int main(int argc, char** argv) try {
     write(bytes);
     CHECK(local(req, cached, root) == encoded);
     CHECK(serve(req, "0", cached, root) == encoded);
+    CHECK(serve(req, "0", "", root).empty()); // Listing withdrawn, file still on disk.
+    CHECK(serve({std::string(64, 'c'), req.manifest}, "0", cached, root).empty());
+    {
+        using namespace std::string_literals;
+        // A valid PNG with location and time chunks, including their CRCs. Its published
+        // pieces describe the original bytes, so stripping them on the fly would be wrong.
+        const auto tagged = std::string(bytes).insert(bytes.size() - 12,
+            "\0\0\0\x1c" "tEXtLocation\0GPS 37.786,-122.401\x05\xc7\xc4\x08"
+            "\0\0\0\x07" "tIME\x07\xe8\x09\x17\x0d\x2d\x12\x2d\x56\x86\xec"s);
+        CHECK(without_metadata(tagged) == bytes);
+        // Empty IDAT chunks are legal. Put the metadata in the second block so even
+        // requests for the first block must consult the complete image.
+        std::string padding;
+        while (padding.size() < chunk_size) padding += "\0\0\0\0IDAT\x35\xaf\x06\x1e"s;
+        auto check = [&](const std::string& data, bool shareable) {
+            const std::size_t piece = 32768;
+            Request old{listing, {data.size(), piece, {}}};
+            for (std::size_t i = 0; i < data.size(); i += piece)
+                old.manifest.pieces.push_back(neroshop::crypto::sha3_256(data.substr(i, piece)));
+            const auto entry = record({{"name", name}, {"size", data.size()}, {"piece_size", piece},
+                                       {"pieces", old.manifest.pieces}});
+            CHECK(verify(old.manifest, data));
+            write(data);
+            CHECK(local(old, entry, root) == neroshop::base64_encode(data));
+            for (std::size_t i = 0; i < data.size(); i += chunk_size) {
+                const auto reply = serve(old, std::to_string(i), entry, root);
+                CHECK(reply == (shareable ? neroshop::base64_encode(data.substr(i, chunk_size)) : ""));
+            }
+            if (shareable) {
+                CHECK(serve(old, "0", "", root).empty());
+                auto changed = data;
+                changed.back() ^= 1;
+                const auto replacement = folder / "replacement";
+                CHECK(std::ofstream(replacement, std::ios::binary).write(changed.data(), changed.size()));
+                fs::rename(replacement, file);
+                CHECK(serve(old, "0", entry, root).empty());
+            }
+            CHECK(serve(req, "0", cached, root).empty());
+        };
+        check(std::string(bytes).insert(33, padding), true);
+        check(std::string(tagged).insert(33, padding), false);
+        write(bytes);
+        CHECK(serve(req, "0", cached, root) == encoded);
+    }
     for (const auto* offset : {"", "00", "-1", "+0", "1", "98304", "0 ", "0x0", "18446744073709551616"}) {
         CHECK(serve(req, offset, cached, root).empty());
     }
@@ -75,6 +120,7 @@ int main(int argc, char** argv) try {
         auto invalid = image;
         invalid.merge_patch(patch);
         CHECK(local(req, record(invalid), root).empty());
+        CHECK(serve(req, "0", record(invalid), root).empty());
     }
 
     // Each check is independent of the buyer's own hash verification.
@@ -86,14 +132,25 @@ int main(int argc, char** argv) try {
     corrupted[42] ^= 1;
     write(corrupted);
     CHECK(serve(req, "0", cached, root).empty());
+    write(bytes);
+    CHECK(serve(req, "0", cached, root) == encoded);
+#ifndef _WIN32
+    const auto alias = root / "linked-catalog";
+    fs::create_directory_symlink(fs::absolute(root), alias);
+    CHECK(serve(req, "0", cached, alias).empty());
+    fs::remove(alias);
+#endif
     fs::remove(file);
+    CHECK(serve(req, "0", cached, root).empty());
 #ifndef _WIN32
     fs::create_symlink(fs::absolute(root / name), file);
     CHECK(local(req, cached, root).empty());
+    CHECK(serve(req, "0", cached, root).empty());
     fs::remove(file);
     fs::remove_all(folder);
     fs::create_directory_symlink(fs::absolute(root), folder);
     CHECK(local(req, cached, root).empty());
+    CHECK(serve(req, "0", cached, root).empty());
 #endif
 
     const auto fetch = [&](const std::string& reply) {

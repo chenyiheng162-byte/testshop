@@ -1,0 +1,66 @@
+// Offline test: cached data comes back after a restart, and expired data can be purged
+#include "core/protocol/p2p/node.hpp"
+#include "core/database/database.hpp"
+#include "core/database/sqlite3/sqlite3.hpp"
+#include "core/tools/filesystem.hpp"
+#include "core/tools/timestamp.hpp"
+#include "neroshop_config.hpp"
+
+#include <chrono>
+#include <iostream>
+#include <thread>
+
+static int failures = 0;
+static void check(bool ok, const char * what) {
+    std::cout << (ok ? "PASS " : "FAIL ") << what << "\n";
+    if(!ok) failures++;
+}
+
+int main() {
+    std::string data_dir = neroshop::get_default_database_path();
+    if(!neroshop::filesystem::is_directory(data_dir)) neroshop::filesystem::make_directory(data_dir);
+    auto * database = neroshop::get_database();
+    database->execute("CREATE TABLE IF NOT EXISTS hash_table(key TEXT, value TEXT, UNIQUE(key));");
+    if(!database->table_exists("mappings")) { // Same table as the daemon's
+        database->execute("CREATE VIRTUAL TABLE mappings USING fts5(search_term, key, content, tokenize = \"porter unicode61 remove_diacritics 1 tokenchars '-_:'\");");
+    }
+    // It uses the daemon's database, so never run over real data
+    if(database->get_integer("SELECT COUNT(*) FROM hash_table;") != 0) {
+        std::cout << "SKIP: hash_table is not empty, not touching it\n";
+        return 1;
+    }
+
+    // Messages are not signature checked by peers, so no wallet is needed here
+    const std::string key_kept(64, 'a'), key_expired(64, 'b'), key_broken(64, 'c'), key_soon(64, 'd'), key_soon2(64, 'e');
+    const std::string kept = R"({"metadata":"message","content":"hello"})";
+    const std::string expired = R"({"metadata":"message","expiration_date":"2001-01-01T00:00:00Z"})";
+
+    // The address is never contacted
+    neroshop::Node node("test.onion", 50881);
+
+    check(node.restore_cache() == 0, "empty cache restores nothing");
+    node.cache(key_kept, kept);
+    node.cache(key_expired, expired);
+    node.cache(key_broken, "not json");
+    check(node.get_data_count() == 0, "hash table starts empty, like after a restart");
+    check(node.restore_cache() == 1, "one valid key is restored");
+    check(node.get(key_kept) == kept, "restored value is unchanged");
+    check(!node.has_key(key_expired) && !node.has_key_cached(key_expired), "expired data is dropped from the cache");
+    check(!node.has_key(key_broken) && node.has_key_cached(key_broken), "invalid data is skipped, not deleted");
+
+    // Several entries that expire while in the hash table, so purge erases during its pass
+    auto soon_time = std::chrono::system_clock::now() + std::chrono::seconds(3);
+    std::time_t t = std::chrono::system_clock::to_time_t(soon_time);
+    char date[32];
+    std::strftime(date, sizeof(date), "%Y-%m-%dT%H:%M:%SZ", std::gmtime(&t));
+    const std::string soon = std::string(R"({"metadata":"message","expiration_date":")") + date + R"("})";
+    check(node.put(key_soon, soon) && node.put(key_soon2, soon), "data that has not expired yet is stored");
+    std::this_thread::sleep_for(std::chrono::seconds(5));
+    node.purge_once();
+    check(!node.has_key(key_soon) && !node.has_key(key_soon2), "expired data is purged");
+    check(node.has_key(key_kept), "other data is kept");
+
+    database->execute("DELETE FROM hash_table;");
+    std::cout << failures << " failures\n";
+    return failures == 0 ? 0 : 1;
+}

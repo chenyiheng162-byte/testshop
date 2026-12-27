@@ -499,6 +499,15 @@ add_executable(${test_uuid} uuid_test.cpp)
 
 # Database test
 
+# Restore cache test
+set(test_restore_cache "restore_cache_test")
+add_executable(${test_restore_cache} restore_cache_test.cpp)
+target_sources(${test_restore_cache} PUBLIC ${neroshop_daemon_src})
+target_link_libraries(${test_restore_cache} ${monero_cpp_src} ${sqlite_src} ${monero_src} ${fmt_src})
+if(NEROSHOP_USE_PROTOBUF)
+    target_compile_definitions(${test_restore_cache} PUBLIC NEROSHOP_USE_PROTOBUF)
+endif()
+
 # Encryption & Decryption test
 set(test_encrypt_decrypt "encrypt_decrypt_test")
 add_executable(${test_encrypt_decrypt} encrypt_decrypt_test.cpp)
@@ -580,6 +589,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         ${test_search_query}
 
         ${test_sign_verify_yuriio147}
+        ${test_restore_cache}
         ${test_routing_table}
     )
         if(TARGET ${test_target})

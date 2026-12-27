@@ -145,6 +145,11 @@ class Person:
             except sp.TimeoutExpired: say(s.name, 'neroshopd still runs after 90 s'); R.setdefault('daemon_stayed', []).append(s.name); stop(s.daemon)
             s.daemon = None
         time.sleep(62)
+    def new_window(s, meanwhile=lambda: None):
+        """closes the window and opens a new one, with nothing in its memory; neroshopd keeps running, so it keeps the
+        listings of others (it holds them in memory only, they would be gone after a restart)"""
+        if not s.ipc: s.holder()
+        s.close_window(); meanwhile(); s.open(); s.login()
     def up(s, login=True):
         s.start_daemon(); s.open()
         if login: s.login()
@@ -277,7 +282,6 @@ def check(name, f):
     try: R[name] = f(); R.setdefault('passed', []).append(name)
     except Exception as e:
         R.setdefault('failed', []).append([name, str(e)[:500]]); say('FAILED', name, e); traceback.print_exc()
-        R['records'] = {p.name: sorted(p.listings()) for p in people}
         for p in people:
             try:
                 if p.app: p.shot('failed-' + name)
@@ -341,7 +345,7 @@ def windows():
         buyer.ipc.stdin.close(); buyer.ipc.wait(30); buyer.ipc = None; return out
     check('same_bytes', same_bytes)
     def offline():
-        buyer.down(); seller.down(); buyer.up(); buyer.ask('resize', w=1100, h=1150)
+        buyer.new_window(seller.down); buyer.ask('resize', w=1100, h=1150)
         ping, out = [], {}
         began, out['results_s'] = buyer.search('Photomug', 1)
         t = time.time(); buyer.ask('click', type='ListingImage', nth=0); buyer.wait(text='Add to cart'); out['page_open_s'] = round(time.time() - t, 2)
@@ -379,7 +383,8 @@ def fetch(buyer, key, want):
 def transfers(seller, buyer, mine, data):
     items = [(n, key_of(mine[f'{n} item'][0], mine[f'{n} item'][1][0]), sha3(data[n]), len(data[n])) for n, _, _ in SIZES]
     def warm():
-        buyer.holder(); buyer.close_window(); time.sleep(5); out = []
+        if not buyer.ipc: buyer.holder()
+        buyer.close_window(); time.sleep(5); out = []
         for n, key, want, size in items: fetch(buyer, key, want) # open the circuit
         for i in range(5):
             for n, key, want, size in items:
@@ -439,12 +444,11 @@ def load():
     seller.up(login=False); seller.register()
     for i in range(20): seller.sell(f'Snapbox {i:02}', [photo(100_000, (60 + i * 6, 60, 200 - i * 7), i)]); say('listed', i)
     for i in range(6): seller.sell(f'Filler {i}', [photo(20_000, (90, 90, 90), 100 + i)]) # the home page shows the newest six
-    time.sleep(20); R['listings'] = len(seller.listings()); R['listings_at_buyer'] = len(buyer.listings())
-    buyer.down(); seller.down(); seller.up(login=False)
+    time.sleep(20); R['listings'] = len(seller.listings()); buyer.holder(); buyer.close_window(); R['join'] = True
     def run(old, seller_online, immediately, rep):
-        buyer.old = old; buyer.up()
+        buyer.old = old; buyer.open(); buyer.login()
         need(buyer.ask('resize', w=1100, h=3100).get('ok'), 'resize'); time.sleep(3)
-        r = {'program': 'main, no transfer' if old else 'with transfer', 'seller': 'online' if seller_online else 'offline', 'product_opened': 'while loading' if immediately else 'after the list finished', 'rep': rep}
+        r = {'window': 'main, no transfer' if old else 'with transfer', 'seller': 'online' if seller_online else 'offline', 'product_opened': 'while loading' if immediately else 'after the list finished', 'rep': rep}
         ping = []; began, r['search_s'] = buyer.search('Snapbox', 20); large = lambda: buyer.pictures()[0]
         r['photos_on_screen'] = len(large())
         if not immediately:
@@ -459,7 +463,7 @@ def load():
         r['other_sellers_photo_done_s'], states = buyer.ready(buyer.main_photo, 600, t, ping); r['other_sellers_photo_loaded'] = states.count(1)
         if immediately and not old: buyer.shot(f"other-seller-{r['seller']}")
         r['longest_ui_answer_s'] = round(max(ping, default=0), 3)
-        buyer.down(); say(json.dumps(r)); return r
+        buyer.close_window(); time.sleep(5); say(json.dumps(r)); return r
     rows = R['rows'] = []
     for online in (True, False):
         if not online: seller.down()
@@ -467,7 +471,7 @@ def load():
             for old, immediately in ((True, False), (False, False), (True, True), (False, True)):
                 if not online and old and rep > 1: continue
                 check(f"{'old' if old else 'new'}-{'on' if online else 'off'}-{'now' if immediately else 'later'}-{rep}", lambda: rows.append(run(old, online, immediately, rep)) or rows[-1])
-                if buyer.daemon: buyer.down()
+                if buyer.app: buyer.close_window()
 
 people = []
 def main():

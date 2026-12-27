@@ -53,7 +53,7 @@ jobs:
           protoc -Iproto --cpp_out=build/pb proto/message.proto
           # A regtest chain has mainnet addresses, the daemon only accepts stagenet ones
           sed -i 's/monero_network_type::STAGENET/monero_network_type::MAINNET/' src/core/protocol/p2p/node.cpp
-          git diff --stat; test "$(git diff --numstat | cut -f1)" = 2
+          git diff --stat; test "$(git diff --numstat | cut -f1)" = 3
           cmake -S tests/escrow_tor -B build/escrow_tor
           cmake --build build/escrow_tor -j4 -- -k 2>&1 | tee build.log | grep -vE '^\[|Scanning|Consolidate' | head -120; test "${PIPESTATUS[0]}" = 0
           mkdir lab && cp bin/libmonero-cpp.so bin/monerod build/escrow_tor/stuck_circuit_test build/escrow_tor/connect build/escrow_tor/neroshopd build/escrow_tor/escrow_tor_party lab/

@@ -333,7 +333,7 @@ GridView {
                         visible: !settingsDialog.hideProductDetails
                         anchors.verticalCenter: parent.children[0].verticalCenter
                         text: qsTr(" %1").arg((starsRect.star_ratings_count <= 0) ? "" : starsRect.star_ratings_count)
-                        color: "#4169e1"//(NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
+                        color: NeroshopComponents.Style.darkTheme ? "#8fa4ff" : "#001677"
                         font.pointSize: 10
                     }
                 }

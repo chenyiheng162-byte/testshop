@@ -62,7 +62,7 @@ Page {
                         text: qsTr("XMR")
                         font.bold: balanceUnlockedText.font.bold
                         font.pointSize: balanceUnlockedText.font.pointSize
-                        color: "#404040"
+                        color: balanceTxColumn.textColor
                         visible: settingsDialog.showCurrencySign && balanceUnlockedText.visible
                     }
                 }
@@ -114,7 +114,7 @@ Page {
                         text: qsTr("XMR")
                         font.bold: balanceLockedText.font.bold
                         font.pointSize: balanceLockedText.font.pointSize
-                        color: "#404040"
+                        color: balanceTxColumn.textColor
                         visible: settingsDialog.showCurrencySign && balanceLockedText.visible
                     } 
                 }                               

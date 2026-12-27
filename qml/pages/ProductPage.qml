@@ -270,7 +270,7 @@ Page {
                         property int stockAvailable: productPage.model.quantity
                         property int quantityPerOrder: productPage.model.hasOwnProperty("quantity_per_order") ? productPage.model.quantity_per_order : stockAvailable
                         text: qsTr(status ? "In stock" : "Out of stock")
-                        color: status ? "#31652c" : "#d61f1f"
+                        color: NeroshopComponents.Style.darkTheme ? (status ? "#8fbc8f" : "#ff4d4d") : (status ? "#000000" : "#921c1c")
                         font.bold: true
                     }
                     // Sold by
@@ -289,7 +289,9 @@ Page {
                             Accessible.name: qsTr("Seller") + (sellerNameText.text ? ": " + sellerNameText.text : "")
                             property string displayName: Backend.getDisplayNameByUserId(productPage.model.seller_id)
                             text: qsTr(displayName.length > 0 ? displayName : productPage.model.seller_id)
-                            color: "#4169e1"//royalblue
+                            color: (sellerMouse.containsMouse || sellerMouse.activeFocus)
+                                   ? (NeroshopComponents.Style.darkTheme ? "#ffffff" : "#000000")
+                                   : (NeroshopComponents.Style.darkTheme ? "#8fa4ff" : "#001677")
                             font.bold: true
                             //font.underline: true
                             readOnly: true
@@ -298,19 +300,17 @@ Page {
                             background: Rectangle { color: "transparent" }
                             padding: 0; leftPadding: 0
                             MouseArea {
+                                id: sellerMouse
                                 Accessible.role: Accessible.Button
                                 Accessible.name: qsTr("View seller profile")
                                 Accessible.onPressAction: clicked(null)
                                 activeFocusOnTab: true
-                                onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
                                 Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
                                 Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
                                 Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 onClicked: productPage.openSellerPage()
-                                onEntered: parent.color = "blue"
-                                onExited: parent.color = "#4169e1"
                                 cursorShape: Qt.PointingHandCursor
                             }
                         }

@@ -133,7 +133,7 @@ Page {
                             anchors.horizontalCenter: parent.horizontalCenter
                             implicitWidth: 75
                             implicitHeight: 25
-                            color: parent.color//"#000000"
+                            color: NeroshopComponents.Style.darkTheme ? parent.color : NeroshopComponents.Style.neroshopPurpleShadedColor
                             radius: 5
                             border.color: "#ffffff"
                             Text {

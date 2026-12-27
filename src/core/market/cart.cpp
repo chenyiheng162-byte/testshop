@@ -193,13 +193,8 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
     // If item quantity surpasses the amount in stock, set item quantity to the amount in stock
     if((item_qty + quantity) > stock_available) {
         neroshop::log_error("Only " + std::to_string(stock_available) + " " + item_name + "s left in stock");
-        int remainder = (stock_available - item_qty);
-        if(remainder == 0) return CartError::ItemQuantitySurpassed; // If zero then there's no more that you can add to the cart
-        quantity = item_qty + remainder; // Increase item quantity by whatever is left of the stock available
-        database->execute_params("UPDATE cart_item SET quantity = $1 WHERE cart_id = $2 AND listing_key = $3", { std::to_string(quantity), cart_id, listing_key });
-        neroshop::log_info(std::string("Already in cart: ") + item_name + " +" + std::to_string(remainder) + " (" + std::to_string(quantity) + ")");
-        contents[listing_index].quantity = quantity; print_cart(); 
-        return CartError::Ok; // exit function since item_qty has surpassed the amount in stock
+        if(item_qty >= stock_available) return CartError::ItemQuantitySurpassed; // If zero then there's no more that you can add to the cart
+        quantity = stock_available - item_qty; // add only what is left, through the same path as below
     }
     //-------------------------------
     // If cart_qty added with the user-specified quantity exceeds max_quantity (cart does not have to be full)

@@ -10,6 +10,7 @@
 #include "../../crypto/sha3.hpp"
 #include "../rpc/msgpack.hpp"
 #include "../rpc/protobuf.hpp"
+#include "../rpc/image_rpc.hpp"
 //#include "../rpc/lxmf.hpp"
 #include "../../database/database.hpp"
 #include "../../tools/logger.hpp"
@@ -623,7 +624,8 @@ void Node::rebuild_routing_table() {
 // Three times the wait for one reply (NEROSHOP_DHT_RECV_TIMEOUT)
 static constexpr std::chrono::seconds TOR_SILENCE_LIMIT{15};
 
-void Node::send_query(const std::string& destination, uint16_t port, const std::vector<uint8_t>& payload) {
+std::weak_ptr<Socks5Client> Node::send_query(const std::string& destination, uint16_t port,
+        const std::vector<uint8_t>& payload, std::optional<std::chrono::steady_clock::time_point> image_deadline) {
     auto network_type = get_network_type();
     switch (network_type) {
         case NetworkType::I2P: {
@@ -636,7 +638,7 @@ void Node::send_query(const std::string& destination, uint16_t port, const std::
             sam_client->datagram_send(destination, payload, std::chrono::milliseconds(SAM_DEFAULT_LOOKUP_TIMEOUT));
 
             log_info("SENT datagram to {}", destination);
-            return;
+            return {};
         }
         case NetworkType::Tor: {
             // Unlike UDP where we ::sendto() right away without any connections, in TCP we have to connect to a client before we can send payloads to them
@@ -649,14 +651,14 @@ void Node::send_query(const std::string& destination, uint16_t port, const std::
                 // Tor accepts what we write even if the circuit behind the connection is gone, and may take
                 // many minutes to close it. So a peer that stays silent gets a new connection
                 const auto now = std::chrono::steady_clock::now();
-                const auto waiting = tor_unanswered.try_emplace(destination, now).first;
-                if (it != tor_peers.end() && now - waiting->second > TOR_SILENCE_LIMIT) {
+                auto& reconnect = tor_unanswered.try_emplace(destination, now + TOR_SILENCE_LIMIT).first->second;
+                if (it != tor_peers.end() && now > reconnect) {
                     log_warn("No answer from {}, connecting again", destination);
                     tor_peers.erase(it);
                     tor_buffers.erase(destination);
                     it = tor_peers.end();
                 }
-                if (it == tor_peers.end()) waiting->second = now;
+                if (it == tor_peers.end()) reconnect = now + TOR_SILENCE_LIMIT;
                 if (it != tor_peers.end()) {
                     auto& client = it->second;//tor_peers[destination];
                     try {
@@ -664,8 +666,10 @@ void Node::send_query(const std::string& destination, uint16_t port, const std::
                         if (bytes_sent < 0) {
                             throw std::runtime_error("Failed to send framed payload to Tor peer");
                         }
+                        // A background query must not close the socket while a block is due.
+                        if (image_deadline) reconnect = std::max(reconnect, *image_deadline);
                         log_info("SENT framed payload to {}:{}", destination, port);
-                        return;
+                        return client;
                     } catch (const std::exception& e) {
                         // Connection dead, remove it
                         log_warn("Dead Tor peer {}: {}", destination, e.what());
@@ -678,12 +682,13 @@ void Node::send_query(const std::string& destination, uint16_t port, const std::
             // Step 1: Create and connect
             // If not already connected to this .onion, connect now
             auto tm = socks5_client ? socks5_client->get_tor_manager() : nullptr;
-            auto client = std::make_unique<Socks5Client>("127.0.0.1", tm ? tm->get_socks_port() : 9050);
+            auto client = std::make_shared<Socks5Client>("127.0.0.1", tm ? tm->get_socks_port() : 9050);
             try {
                 client->connect(destination.c_str(), port);
             } catch (const std::exception& e) {
                 log_error("send_query: Failed to connect to Tor peer {}:{}: {}", destination, port, e.what());
-                return;
+                if (image_deadline) throw;
+                return {};
             }
 
             // Step 2: Send message while client is still valid
@@ -693,17 +698,20 @@ void Node::send_query(const std::string& destination, uint16_t port, const std::
                 throw std::runtime_error("Failed to send framed payload to Tor peer");
             }
 
-            // Step 3: Move it into tor_peers *after* we're done using it
+            // Step 3: Publish the connection only after sending the first frame.
             {
                 std::scoped_lock lock(tor_peers_mutex);
                 // If another thread connected to the same peer in the meantime, keep both: a reply may still arrive on either one
-                if (!tor_peers.try_emplace(destination, std::move(client)).second) {
-                    tor_peers["outgoing_" + std::to_string(++tor_connection_count)] = std::move(client);
+                if (!tor_peers.try_emplace(destination, client).second) {
+                    tor_peers["outgoing_" + std::to_string(++tor_connection_count)] = client;
+                } else if (image_deadline) {
+                    auto& reconnect = tor_unanswered[destination];
+                    reconnect = std::max(reconnect, *image_deadline);
                 }
             } // Mutex released here
 
             log_info("SENT framed payload to {}:{}", destination, port);
-            return;
+            return client;
         }
         /*case NetworkType::Reticulum: {
             if (!reticulum_client) throw std::runtime_error("Reticulum client is not initialized");
@@ -713,7 +721,7 @@ void Node::send_query(const std::string& destination, uint16_t port, const std::
         }*/
         default:
             log_warn("send_query: Unsupported network type: {}", static_cast<int>(network_type));
-            return;
+            return {};
     }
 }
 
@@ -1817,7 +1825,68 @@ std::future<std::vector<uint8_t>> Node::send_map_v2(const std::string& destinati
 
 //-----------------------------------------------------------------------------
 
-std::deque<Peer> Node::send_get_providers(const std::string& key) {
+#if defined(NEROSHOP_USE_PROTOBUF)
+std::optional<std::string> Node::send_get_image(const Peer& peer, const std::string& key, std::size_t offset,
+        std::chrono::steady_clock::time_point deadline, const std::function<bool()>& stopped) {
+    DhtMessage message;
+    auto* query = message.mutable_query();
+    query->set_version(NEROSHOP_DHT_VERSION);
+    query->set_query("get_image");
+    auto* args = query->mutable_args();
+    (*args)["id"] = get_id();
+    (*args)["key"] = key;
+    (*args)["offset"] = std::to_string(offset);
+
+    std::string tid;
+    std::future<std::vector<uint8_t>> reply;
+    {
+        std::scoped_lock lock(pending_mutex);
+        do {
+            tid = "image-" + generate_transaction_id();
+        } while (pending_requests.count(tid));
+        reply = pending_requests[tid].get_future();
+    }
+    bool ready = false;
+    try {
+        query->set_tid(tid);
+        std::vector<uint8_t> bytes(message.ByteSizeLong());
+        if (message.SerializeToArray(bytes.data(), bytes.size())) {
+            auto stream = send_query(peer.address, peer.port, bytes, deadline);
+            // Older peers return an error without a tid, so time out like a lost reply.
+            while (!ready && !(stopped && stopped()) && std::chrono::steady_clock::now() < deadline)
+                ready = reply.wait_for(std::chrono::milliseconds(50)) == std::future_status::ready;
+            if (!ready && std::chrono::steady_clock::now() >= deadline && !(stopped && stopped())) {
+                // A partial frame or unrelated reply clears tor_unanswered. Retire only
+                // the stream that missed this block, never a concurrent replacement.
+                std::scoped_lock lock(tor_peers_mutex);
+                auto it = tor_peers.find(peer.address);
+                if (it != tor_peers.end() && it->second == stream.lock()) {
+                    tor_peers.erase(it);
+                    tor_buffers.erase(peer.address);
+                    tor_unanswered.erase(peer.address);
+                }
+            }
+        }
+    } catch (const std::exception& e) {
+        log_warn("Image request failed: {}", e.what());
+    }
+    if (!ready) {
+        std::scoped_lock lock(pending_mutex);
+        pending_requests.erase(tid);
+        return std::nullopt;
+    }
+    auto data = reply.get();
+    DhtMessage response;
+    if (!response.ParseFromArray(data.data(), data.size()) || !response.has_response()) return std::string{};
+    const auto& fields = response.response().response().data();
+    const auto value = fields.find("value");
+    if (value == fields.end() || value->second.size() > images::chunk_size / 3 * 4) return std::string{};
+    return value->second;
+}
+#endif
+
+std::deque<Peer> Node::send_get_providers(const std::string& key, std::chrono::steady_clock::time_point image_deadline,
+        const std::function<bool()>& stopped) {
     std::deque<Peer> peers = {};
     std::set<std::pair<std::string, uint16_t>> unique_peers; // Set to store unique IP-port pairs
 
@@ -1847,6 +1916,10 @@ std::deque<Peer> Node::send_get_providers(const std::string& key) {
     for (auto const& node : closest_nodes) {
         if (node == nullptr) continue;
         if (node->get_status() != NodeStatus::Active) continue;
+        if (image_deadline != std::chrono::steady_clock::time_point::max()) {
+            if (!is_running() || (stopped && stopped()) || std::chrono::steady_clock::now() >= image_deadline) break;
+            if (!images::provider_address(node->get_address(), node->get_port())) continue;
+        }
         // Construct message with a unique tid
         std::string transaction_id = generate_transaction_id();
         query.set_tid(transaction_id);
@@ -1906,6 +1979,8 @@ std::deque<Peer> Node::send_get_providers(const std::string& key) {
             const auto& payload = resp_msg.response().response();
             // If using nodes
             for (const auto& n : payload.nodes()) {
+                if (image_deadline != std::chrono::steady_clock::time_point::max() &&
+                    !images::provider_address(n.address(), n.port())) continue;
                 std::string peer_addr = n.address();
                 uint16_t peer_port = static_cast<uint16_t>(n.port());
                 // Check if the IP-port pair is already added
@@ -3001,7 +3076,7 @@ void Node::run_tor() {
                 continue;
             } else {
                 auto tm = socks5_client ? socks5_client->get_tor_manager() : nullptr;
-                auto new_client = std::make_unique<Socks5Client>("127.0.0.1", tm ? tm->get_socks_port() : 9050);
+                auto new_client = std::make_shared<Socks5Client>("127.0.0.1", tm ? tm->get_socks_port() : 9050);
                 new_client->adopt_socket(client_fd); // <- you'll need to add this method
 
                 {
@@ -3108,9 +3183,8 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
         return;
     }
 
-    std::string raw(reinterpret_cast<const char*>(message.data()),
-                message.size());
-    log_info("RECEIVED from {}:{} ({} bytes):\n{}", sender_onion, sender_port, message.size(), raw);
+    // Replies can contain entire image chunks. Keep their contents out of the log.
+    log_info("RECEIVED from {}:{} ({} bytes)", sender_onion, sender_port, message.size());
 
     if (msg.has_query()) {
         const auto& query = msg.query();
@@ -3120,7 +3194,7 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
 
         // Send back the response on the same connection. Connecting back takes another onion circuit,
         // and fails while the sender's hidden service is not published yet
-        if (!send_tor_reply(connection, response)) {
+        if (!send_tor_reply(connection, response) && query.query() != "get_image") {
             send_query(sender_onion, sender_port, response);
         }
 
@@ -3131,7 +3205,8 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
     else if (msg.has_response()) {
         const auto& response = msg.response();
         #ifdef NEROSHOP_DEBUG
-        std::cout << "\033[32m" << response.DebugString() << "\033[0m\n";
+        if (response.tid().compare(0, 6, "image-") != 0)
+            std::cout << "\033[32m" << response.DebugString() << "\033[0m\n";
         #endif
 
         std::string tid = response.tid();

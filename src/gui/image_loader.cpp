@@ -14,10 +14,11 @@ using namespace neroshop::images;
 using neroshop::ValueLoader;
 
 namespace {
-bool validName(const QString& name)
+bool validName(const QString& name, bool avatar = false)
 {
     static const QRegularExpression pattern(R"(\A[0-9a-f]{64}\.(?i:jpe?g|png)\z)");
-    return pattern.match(name).hasMatch();
+    static const QRegularExpression legacy(R"(\A[0-9a-f]{64}\.(?i:bmp|gif|tiff?|svg)\z)");
+    return pattern.match(name).hasMatch() || (avatar && legacy.match(name).hasMatch());
 }
 
 QByteArray localBytes(const QString& root, const QString& relative)
@@ -35,17 +36,21 @@ QByteArray localBytes(const QString& root, const QString& relative)
     return bytes;
 }
 
-QImage decode(QByteArray data, const Manifest* expected = nullptr)
+QImage decode(QByteArray data, const Manifest* expected = nullptr, bool localAvatar = false)
 {
-    const std::string_view bytes(data.constData(), size_t(data.size()));
-    if (expected && !verify(*expected, bytes)) return {};
-    const auto format = inspect(bytes);
-    if (format == Format::Invalid) return {};
-
+    if (data.isEmpty() || data.size() > int(NEROSHOP_MAX_IMAGE_SIZE)) return {};
     QBuffer buffer(&data);
     if (!buffer.open(QIODevice::ReadOnly)) return {};
-    QImageReader reader(&buffer, format == Format::Png ? "png" : "jpeg");
-    reader.setAutoDetectImageFormat(false);
+    QImageReader reader(&buffer);
+    // Only avatars from the local account store retain the other formats in MainPage's picker.
+    if (!localAvatar) {
+        const std::string_view bytes(data.constData(), size_t(data.size()));
+        if (expected && !verify(*expected, bytes)) return {};
+        const auto format = inspect(bytes);
+        if (format == Format::Invalid) return {};
+        reader.setFormat(format == Format::Png ? "png" : "jpeg");
+        reader.setAutoDetectImageFormat(false);
+    }
     const QSize dimensions = reader.size();
     if (!valid_dimensions(dimensions.width(), dimensions.height())) return {};
     auto image = reader.read();
@@ -105,14 +110,14 @@ QImage ImageLoader::load(const QString& provider, const QString& id,
     if (cover) parts.removeLast();
     if (parts.size() != 2 && !(listing && parts.size() == 3)) return {};
     const auto key = parts[0].toStdString();
-    if (!valid_digest(key) || !validName(parts[1])) return {};
+    if (!valid_digest(key) || !validName(parts[1], !listing)) return {};
     Manifest manifest;
     const bool remote = parts.size() == 3;
     if (remote && !parse(parts[2].toStdString(), manifest)) return {};
 
     const auto dir = QString::fromLatin1(listing ? NEROSHOP_CATALOG_FOLDER_NAME
                                                 : NEROSHOP_AVATAR_FOLDER_NAME) + "/" + parts[0] + "/";
-    auto image = decode(localBytes(mDatastore, dir + parts[1]), remote ? &manifest : nullptr);
+    auto image = decode(localBytes(mDatastore, dir + parts[1]), remote ? &manifest : nullptr, !listing);
     if (image.isNull() && remote && mLoader && !stopping && !cancelled)
         image = fetch("image:" + key + ":" + encode(manifest), manifest, stopping, cancelled);
     if (image.isNull() && cover) return decode(localBytes(mDatastore, dir + "thumbnail.jpg"));

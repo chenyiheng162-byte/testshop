@@ -161,4 +161,26 @@ int main(int argc, char** argv)
     const QVariantList rows{QVariantMap{{"name", name}, {"id", 0}}};
     expect(open({{"key", key}, {"product_images", rows}}), {16, 12});
     CHECK(requests == downloads);
+
+    // Old avatars use local Qt plugins. A BMP must never be accepted as a listing photo.
+    const auto avatarDir = store.path() + "/users/" + key;
+    const auto bmpName = QString(64, 'd') + ".bmp";
+    CHECK(QDir().mkpath(avatarDir));
+    const auto writeImage = [&](const QString& folder, const QByteArray& data) {
+        QFile output(folder + "/" + bmpName);
+        CHECK(output.open(QIODevice::WriteOnly) && output.write(data) == data.size());
+    };
+    ImageLoader avatars(store.path(), false);
+    const std::atomic<bool> active{false};
+    const auto avatar = [&] { return avatars.load("avatar", key + "/" + bmpName, active, active); };
+    const auto bmp = encode({32, 24}, "BMP");
+    writeImage(avatarDir, bmp);
+    CHECK(avatar().size() == QSize(32, 24));
+    writeImage(dir, bmp);
+    CHECK(avatars.load("listing", key + "/" + bmpName, active, active).isNull());
+    writeImage(avatarDir, encode({1921, 1}, "BMP"));
+    CHECK(avatar().isNull());
+    writeImage(avatarDir, bmp + QByteArray(2097153, 'x'));
+    CHECK(avatar().isNull());
+    CHECK(requests == downloads);
 }

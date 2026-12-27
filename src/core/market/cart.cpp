@@ -7,6 +7,7 @@
 #include "../tools/uuid.hpp"
 #include "../protocol/rpc/protobuf.hpp"
 
+#include <algorithm>
 #include <limits>
 
 namespace neroshop {
@@ -169,8 +170,11 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
             return CartError::Missing;
         log_debug("Cart {} created", cart_id);
     }
+    this->id = cart_id; // remove() and empty() use this id even before the next login
     // Cart is full - exit function
-    if(is_full()) { 
+    const auto listing_index = get_listing_index(listing_key);
+    const bool existing = listing_index < contents.size();
+    if(!existing && is_full()) {
         neroshop::log_error("Cart is full"); 
         return CartError::Full;
     }
@@ -183,33 +187,12 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
     //-------------------------------
     if (listing_obj.contains("product") && listing_obj["product"].is_object())
         listing_names[listing_key] = item_name;
-    // find the index of the tuple containing the specified listing_key
-    std::size_t listing_index = get_listing_index(listing_key);
-    //-------------------------------
-    // Make sure user-specified quantity does not exceed amount in stock
-    int item_qty = database->get_integer_params("SELECT quantity FROM cart_item WHERE cart_id = $1 AND listing_key = $2", { cart_id, listing_key });
-    // If item quantity surpasses the amount in stock, set item quantity to the amount in stock
-    if((item_qty + quantity) > stock_available) {
-        neroshop::log_error("Only " + std::to_string(stock_available) + " " + item_name + "s left in stock");
-        int remainder = (stock_available - item_qty);
-        if(remainder == 0) return CartError::ItemQuantitySurpassed; // If zero then there's no more that you can add to the cart
-        quantity = item_qty + remainder; // Increase item quantity by whatever is left of the stock available
-        if(listing_index < contents.size()) { // A new item falls through to the insert below.
-            if (database->execute_params("UPDATE cart_item SET quantity = $1 WHERE cart_id = $2 AND listing_key = $3",
-                                         { std::to_string(quantity), cart_id, listing_key }) != SQLITE_OK) return CartError::Missing;
-            neroshop::log_info(std::string("Already in cart: ") + item_name + " +" + std::to_string(remainder) + " (" + std::to_string(quantity) + ")");
-            contents[listing_index].quantity = quantity; print_cart();
-            return CartError::Ok; // exit function since item_qty has surpassed the amount in stock
-        }
-    }
-    //-------------------------------
-    // If cart_qty added with the user-specified quantity exceeds max_quantity (cart does not have to be full)
-    // Adjust the quantity so it can fit into the cart
-    // Example: 100-10=90 (max_quantity-cart_qty=quantity)(you need at least a quantity of 90 to fit everything into the cart)
-    int cart_qty = database->get_integer_params("SELECT SUM(quantity) FROM cart_item WHERE cart_id = $1", { cart_id });
-    if((cart_qty + quantity) > max_quantity) quantity = max_quantity - cart_qty;////neroshop::log_error(std::string("\033[0;33m") + std::string("Cart is full (max_quantity (") + std::to_string(max_quantity) + ") has been reached)\033[0m"); }
-    // If item is already in the cart, just update the quantity and exit the function
-    if(in_cart(listing_key) && quantity > 0) {
+    const int cart_qty = database->get_integer_params("SELECT SUM(quantity) FROM cart_item WHERE cart_id = $1", { cart_id });
+    if(cart_qty >= get_max_quantity()) return CartError::Full;
+    const int item_qty = database->get_integer_params("SELECT quantity FROM cart_item WHERE cart_id = $1 AND listing_key = $2", { cart_id, listing_key });
+    if(item_qty >= stock_available) return CartError::ItemQuantitySurpassed;
+    quantity = std::min({quantity, stock_available - item_qty, get_max_quantity() - cart_qty});
+    if(existing) {
         int new_quantity = item_qty + quantity;
         if (database->execute_params("UPDATE cart_item SET quantity = $1 WHERE cart_id = $2 AND listing_key = $3",
                                      { std::to_string(new_quantity), cart_id, listing_key }) != SQLITE_OK) return CartError::Missing;

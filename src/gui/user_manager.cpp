@@ -1,4 +1,5 @@
 #include "user_manager.hpp"
+#include "image_loader.hpp"
 
 #include <QDateTime>
 
@@ -400,7 +401,6 @@ QVariantList neroshop::UserManager::getInventory(int sorting) const {
     // Get all table values row by row
     while(sqlite3_step(stmt) == SQLITE_ROW) {
         QVariantMap inventory_object; // Create an object for each row
-        QVariantList product_images;
         QStringList product_categories;
 
         for(int i = 0; i < sqlite3_column_count(stmt); i++) {
@@ -591,18 +591,7 @@ QVariantList neroshop::UserManager::getInventory(int sorting) const {
                 }
                 // product images
                 if (product_obj.contains("images") && product_obj["images"].is_array()) {
-                    const auto& images_array = product_obj["images"];
-                    for (const auto& image : images_array) {
-                        if (image.contains("name") && image.contains("id")) {
-                            const auto& image_name = image["name"].get<std::string>();
-                            const auto& image_id = image["id"].get<int>();
-                            QVariantMap image_map;
-                            image_map.insert("name", QString::fromStdString(image_name));
-                            image_map.insert("id", image_id);
-                            product_images.append(image_map);
-                        }
-                    }
-                    inventory_object.insert("product_images", product_images);
+                    inventory_object.insert("product_images", ImageLoader::productImages(product_obj["images"]));
                 }
                 if (product_obj.contains("thumbnail") && product_obj["thumbnail"].is_string()) {
                     inventory_object.insert("product_thumbnail", QString::fromStdString(product_obj["thumbnail"].get<std::string>()));

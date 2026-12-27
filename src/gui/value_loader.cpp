@@ -8,9 +8,6 @@
 #include <memory>
 
 namespace {
-constexpr int LOADER_THREADS = 6; // The first one never waits for other nodes
-constexpr int LOADER_TIMEOUT = 60000; // In milliseconds. The daemon needs this long if it has to ask many nodes that are offline
-constexpr size_t LOADER_MAX_VALUES = 5000;
 constexpr std::chrono::minutes LOADER_REFRESH_INTERVAL{5}; // Values from other nodes are requested again after this time
 }
 
@@ -18,8 +15,10 @@ namespace neroshop {
 
 //-----------------------------------------------------------------------------
 
-ValueLoader::ValueLoader(Callback callback, uint16_t port) : callback(std::move(callback)), port(port) {
-    for (int i = 0; i < LOADER_THREADS; ++i) {
+ValueLoader::ValueLoader(Callback callback, uint16_t port, int threadCount, size_t maxValues, int timeout)
+    : callback(std::move(callback)), port(port), maxValues(maxValues), timeout(timeout) {
+    // The first thread never waits for other nodes. At least one more is needed for network requests.
+    for (int i = 0; i < std::max(2, threadCount); ++i) {
         threads.emplace_back([this, i] { run(i == 0); });
     }
 }
@@ -54,7 +53,13 @@ std::string ValueLoader::load(const std::string& key) {
 void ValueLoader::cancel(const std::string& key) {
     std::scoped_lock lock(mutex);
     auto it = wanted.find(key);
-    if (it != wanted.end() && --it->second <= 0) wanted.erase(it); // run() skips it
+    if (it == wanted.end() || --it->second > 0) return;
+    wanted.erase(it);
+    auto active = image_clients.find(key);
+    if (active != image_clients.end() && active->second) {
+        active->second->shutdown();
+        active->second = nullptr;
+    }
 }
 
 //-----------------------------------------------------------------------------
@@ -86,6 +91,25 @@ void ValueLoader::run(bool is_first) {
         lock.lock();
         if (stopped) break;
 
+        auto active = image_clients.find(key);
+        if (active != image_clients.end()) {
+            const bool cancelled = !active->second;
+            image_clients.erase(active);
+            if (cancelled) {
+                // A new view may have asked for the same key while shutdown
+                // was waking this worker. It needs a fresh connection.
+                clients.erase(client.get());
+                client.reset();
+                if (wanted.count(key)) network_queue.push_back(key);
+                else pending.erase(key);
+                cv.notify_all();
+                continue;
+            }
+        }
+        if (sent && result == Result::NoReply) {
+            clients.erase(client.get());
+            client.reset(); // Don't use a late reply for the next request.
+        }
         connected = sent;
         if (!sent) { // The daemon is not running yet, so try again later
             local_queue.push_front(key);
@@ -103,8 +127,8 @@ void ValueLoader::run(bool is_first) {
             }
             value = it->second.text; // From another node, but still new
             result = Result::Found;
-        } else if (result == Result::Found) {
-            if (values.size() >= LOADER_MAX_VALUES) values.clear();
+        } else if (result == Result::Found && maxValues) {
+            if (values.size() >= maxValues) values.clear();
             values[key] = Value{ value, std::chrono::steady_clock::now(), local };
         } else if (result == Result::NotFound) {
             values.erase(key);
@@ -136,7 +160,15 @@ bool ValueLoader::request(std::unique_ptr<Client>& client, const std::string& ke
     if (local) {
         client->get_local(key, response);
     } else {
-        client->get(key, response, LOADER_TIMEOUT);
+        if (key.compare(0, 6, "image:") == 0) {
+            std::scoped_lock lock(mutex);
+            if (stopped || !wanted.count(key)) {
+                image_clients[key] = nullptr;
+                return true;
+            }
+            image_clients[key] = client.get();
+        }
+        client->get(key, response, timeout);
     }
 
     #if defined(NEROSHOP_USE_PROTOBUF)
@@ -155,11 +187,6 @@ bool ValueLoader::request(std::unique_ptr<Client>& client, const std::string& ke
     }
     #endif
 
-    if (response.empty()) { // A late answer must not end up at the next request, so use a new connection for that
-        std::scoped_lock lock(mutex);
-        clients.erase(client.get());
-        client.reset();
-    }
     return true;
 }
 

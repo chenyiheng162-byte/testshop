@@ -2,16 +2,13 @@
 
 #include "tor_manager.hpp"
 #include "../tools/logger.hpp"
-#include "socket_compat.hpp"
 
-#if !defined(_WIN32)
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <fcntl.h>      // fcntl, F_GETFL, F_SETFL, O_NONBLOCK
 #include <poll.h>       // poll, pollfd, POLLOUT
-#endif
 #include <errno.h>      // errno
 #include <cstring>
 #include <iostream>
@@ -184,6 +181,11 @@ uint16_t Socks5Client::reserve_available_port(uint16_t start_port) {
     for (uint16_t port = start_port; port <= start_port + 7; ++port) {
         int sockfd = ::socket(AF_INET, SOCK_STREAM, 0);
         if (sockfd < 0) continue;
+
+        // A restart must get the same port back, because the hidden service only forwards that one.
+        // Without this, connections left in TIME_WAIT by the previous run make bind() fail
+        int opt = 1;
+        ::setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
         
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
@@ -194,10 +196,10 @@ uint16_t Socks5Client::reserve_available_port(uint16_t start_port) {
             socklen_t addrlen = sizeof(addr);
             getsockname(sockfd, (sockaddr*)&addr, &addrlen);
             uint16_t assigned_port = ntohs(addr.sin_port);
-            close_socket(sockfd);
+            ::close(sockfd);
             return assigned_port;  // Found available port
         }
-        close_socket(sockfd);
+        ::close(sockfd);
     }
     
     return 0;  // No ports available
@@ -370,7 +372,7 @@ ssize_t Socks5Client::recv_all(void* buf, size_t len, int flags, int timeout_ms)
 //-----------------------------------------------------------------------------
 
 void Socks5Client::adopt_socket(int fd) {
-    if (sockfd_ != -1) close_socket(sockfd_);
+    if (sockfd_ != -1) ::close(sockfd_);
     sockfd_ = fd;
     connected_.store(fd != -1); // so that send() can be used to reply
 }
@@ -379,7 +381,7 @@ void Socks5Client::adopt_socket(int fd) {
 
 void Socks5Client::close() {
     if (sockfd_ != -1) { 
-        close_socket(sockfd_);
+        ::close(sockfd_);
         sockfd_ = -1;
         connected_.store(false);
     }

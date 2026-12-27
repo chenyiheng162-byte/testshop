@@ -1,7 +1,6 @@
 #include "node.hpp"
 
 //#include "../../network/reticulum.hpp"
-#include "../../network/socket_compat.hpp"
 #include "../../network/sam_client.hpp"
 #include "../../network/socks5_client.hpp"
 #include "../../network/tor_manager.hpp"
@@ -53,7 +52,7 @@ static std::string generate_transaction_id() {
     for (const auto& b : tid_bytes) {
         ss << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(b);
     }
-    return ss.str().substr(0, 4); // take the first 4 characters only
+    return ss.str(); // 4 characters are too few when there are many requests at once
 }
 
 //-----------------------------------------------------------------------------
@@ -223,16 +222,18 @@ std::string Node::generate_node_id(const std::string& address, int port) {
 
 //-----------------------------------------------------------------------------
 
-void Node::join() {
+bool Node::join() {
+    bool all_answered = true;
     log_info("{}Joining neroshop network ...{}", color_magenta, color_reset);
 
     std::vector<BootstrapNode> bootstrap_nodes = get_bootstrap_nodes(get_network_type());
 
     for (const auto& bootstrap_node : bootstrap_nodes) {
-        if (!running) return; // Do not delay the exit
+        if (!running) return true; // Do not delay the exit
         // Ping each known node to confirm that it is online - the main bootstrapping primitive. If a node replies, and if there is space in the routing table, it will be inserted.
         if (!ping(bootstrap_node.address, bootstrap_node.port)) {
             log_error("join: failed to ping bootstrap node {}", bootstrap_node.address);
+            all_answered = false;
             continue;
         }
 
@@ -240,6 +241,7 @@ void Node::join() {
         auto nodes = send_find_node(this->get_id(), bootstrap_node.address, bootstrap_node.port);
         if(nodes.empty()) {
             log_error("join: No nodes found from bootstrap node {}", bootstrap_node.address);
+            all_answered = false;
             continue;
         }
 
@@ -249,6 +251,7 @@ void Node::join() {
             std::string node_dest = node->get_address();
             uint16_t node_port = node->get_port();
             if(!ping(node_dest, node_port)) {
+                all_answered = false;
                 continue; // Skip the node and continue with the next iteration
             }
             // Process the response and update the routing table if necessary
@@ -258,6 +261,7 @@ void Node::join() {
 
     // Print the contents of the routing table
     ////routing_table->print_table();
+    return all_answered;
 }
 
 //-----------------------------------------------------------------------------
@@ -266,15 +270,22 @@ void Node::join_until_connected() {
     // The first attempt can fail because Tor or I2P is still starting up, the bootstrap node is offline,
     // or the peers it knows are not reachable yet
     auto delay = std::chrono::seconds(5);
+    int incomplete = 0;
     while (running) {
-        join();
-        if (get_peer_count() > 0) break;
-        log_warn("join: No peers yet, trying again in {} seconds", delay.count());
-        auto retry_at = std::chrono::steady_clock::now() + delay;
-        while (running && std::chrono::steady_clock::now() < retry_at) {
+        const bool all_answered = join();
+        // A peer that started at the same time is often not reachable yet. Without another attempt the two may
+        // never get to know each other. But some peers are gone for good, so be content after about 5 minutes
+        const bool joined = get_peer_count() > 0 && (all_answered || ++incomplete >= 7);
+        if (!joined) {
+            log_warn("join: {}, trying again in {} seconds", get_peer_count() > 0 ? "Not all peers answered" : "No peers yet", delay.count());
+        }
+        const auto retry_at = std::chrono::steady_clock::now() + delay;
+        // Once joined, only join again if all peers were lost, which happens after 15 minutes without a network
+        while (running && (joined ? get_peer_count() > 0 : std::chrono::steady_clock::now() < retry_at)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }
-        delay = std::min(delay * 2, std::chrono::seconds(300));
+        delay = joined ? std::chrono::seconds(5) : std::min(delay * 2, std::chrono::seconds(60));
+        if (joined) incomplete = 0;
     }
 }
 
@@ -609,6 +620,9 @@ void Node::rebuild_routing_table() {
 
 //-----------------------------------------------------------------------------
 
+// Three times the wait for one reply (NEROSHOP_DHT_RECV_TIMEOUT)
+static constexpr std::chrono::seconds TOR_SILENCE_LIMIT{15};
+
 void Node::send_query(const std::string& destination, uint16_t port, const std::vector<uint8_t>& payload) {
     auto network_type = get_network_type();
     switch (network_type) {
@@ -632,6 +646,17 @@ void Node::send_query(const std::string& destination, uint16_t port, const std::
             {
                 std::scoped_lock lock(tor_peers_mutex);
                 auto it = tor_peers.find(destination);
+                // Tor accepts what we write even if the circuit behind the connection is gone, and may take
+                // many minutes to close it. So a peer that stays silent gets a new connection
+                const auto now = std::chrono::steady_clock::now();
+                const auto waiting = tor_unanswered.try_emplace(destination, now).first;
+                if (it != tor_peers.end() && now - waiting->second > TOR_SILENCE_LIMIT) {
+                    log_warn("No answer from {}, connecting again", destination);
+                    tor_peers.erase(it);
+                    tor_buffers.erase(destination);
+                    it = tor_peers.end();
+                }
+                if (it == tor_peers.end()) waiting->second = now;
                 if (it != tor_peers.end()) {
                     auto& client = it->second;//tor_peers[destination];
                     try {
@@ -1226,6 +1251,7 @@ int Node::send_put(const std::string& key, const std::string& value) {
             add_provider(key, { node->get_address(), node_port });
         }
 
+        node->announce_retry.store(true); // It is online, so what it missed need not wait for the heartbeat
         sent_nodes.insert(node);
         nodes_sent_count++;
     }
@@ -1348,7 +1374,7 @@ std::string Node::send_get(const std::string& key) {
     #endif
 
     // First, check to see if we have the key before performing any other operations
-    if((data.count(key) > 0)) { return get(key); }
+    if(has_key(key)) { return get(key); }
 
     if(has_key_cached(key)) {
         return get_cached(key); // Validate is slow so don't validate our cached hash table (for now)
@@ -1675,110 +1701,118 @@ void Node::send_map(const std::string& destination, uint16_t port) {
 
 //-----------------------------------------------------------------------------
 
-void Node::send_map_v2(const std::string& destination, uint16_t port) {
+// Tells our peers about our data. Has its own thread, because the workers must stay free to handle the replies
+void Node::announce() {
     if(is_hardcoded()) return; // Hardcoded nodes cannot run this function
 
     db::Sqlite3 * database = neroshop::get_database();
     if(!database) throw std::runtime_error("database is not opened");
-    if(!database->table_exists("hash_table")) {
-        return; // Table does not exist, exit function
+    if(database->table_exists("hash_table")) {
+        std::scoped_lock lock(announce_mutex);
+        announce_log = database->get_rows("SELECT key FROM hash_table ORDER BY rowid;");
     }
-    // Lock only for raw handle usage
-    std::unordered_map<std::string, std::string> hash_table;
-    {
-        if (database->is_mutex_enabled()) std::lock_guard<std::mutex> db_lock(database->get_mutex());
-        // Prepare statement
-        std::string command = "SELECT key, value FROM hash_table;";
-        sqlite3_stmt * stmt = nullptr;
-        if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-            log_error("sqlite3_prepare_v2: {}", std::string(sqlite3_errmsg(database->get_handle())));
-            return;
-        }
-        // Check if there is any data returned by the statement
-        if(sqlite3_column_count(stmt) > 0) {
-            log_info("{}Sending MAP of hash table from cache ...{}", "\033[35;1m", color_reset);
-        }
-        // Get all table values row by row
-        while(sqlite3_step(stmt) == SQLITE_ROW) {
-            std::string key, value;
-            for(int i = 0; i < sqlite3_column_count(stmt); i++) {
-                if(i == 0) {
-                    key = (sqlite3_column_text(stmt, i) == nullptr) ? "" : reinterpret_cast<const char *>(sqlite3_column_text(stmt, i));
-                }
-                if(i == 1) {
-                    value = (sqlite3_column_text(stmt, i) == nullptr) ? "" : reinterpret_cast<const char *>(sqlite3_column_text(stmt, i));
-                }
 
-                if(key.empty() || value.empty()) { continue; }
-
-                hash_table[key] = value;
+    while (running) {
+        std::vector<std::shared_ptr<Node>> peers;
+        for (const auto& weak_node : routing_table->get_nodes()) {
+            if (auto node = weak_node.lock()) peers.push_back(node);
+        }
+        {
+            std::scoped_lock lock(announce_mutex);
+            for (const auto& node : announce_extra) {
+                if (!routing_table->has_node(node->get_id())) peers.push_back(node);
             }
         }
-        // Finalize statement
-        sqlite3_finalize(stmt);
-    } // Mutex released here
 
-    //-----------------------------------------------------------
-    // Transition from nlohmann-json to Protobuf
-    //-----------------------------------------------------------
+        // One key at a time per node, so that we do not flood it
+        struct Sent { std::shared_ptr<Node> node; std::string key, tid; std::future<std::vector<uint8_t>> reply; };
+        std::vector<Sent> sent;
+        for (auto& node : peers) {
+            if (!running) break;
+            if (node->announce_retry.exchange(false)) { // It answered a ping
+                node->announce_misses = 0;
+                node->announce_retries = node->unconfirmed.size();
+            }
+            if (node->announce_misses >= NEROSHOP_DHT_MAX_HEALTH_CHECKS) continue; // Seems offline, wait for the heartbeat
+
+            std::string key;
+            {
+                std::scoped_lock lock(announce_mutex);
+                if (node->announced < announce_log.size()) key = announce_log[node->announced++];
+            }
+            if (key.empty() && node->announce_retries > 0) {
+                node->announce_retries--;
+                key = node->unconfirmed.front();
+                node->unconfirmed.pop_front();
+            }
+            if (key.empty()) continue; // This node is up to date
+
+            std::string tid;
+            auto reply = send_map_v2(node->get_address(), node->get_port(), key, tid);
+            if (reply.valid()) sent.push_back({ node, key, tid, std::move(reply) });
+        }
+
+        // Wait for the replies
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(NEROSHOP_DHT_RECV_TIMEOUT);
+        for (auto& [node, key, tid, reply] : sent) {
+            if (reply.wait_until(deadline) == std::future_status::ready) {
+                try {
+                    reply.get();
+                    node->announce_misses = 0;
+                    continue;
+                } catch (const std::future_error& e) {} // Another query took over the tid, so it is not ours to erase
+            } else {
+                std::scoped_lock lock(pending_mutex);
+                pending_requests.erase(tid);
+            }
+            log_warn("announce: No reply from {}", node->get_address());
+            node->announce_misses++;
+            node->unconfirmed.push_back(key);
+        }
+
+        if (sent.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    }
+
+    log_info("[announce] Exiting thread");
+}
+
+//-----------------------------------------------------------------------------
+
+// Sets transaction_id. Returns an invalid future if the key has been removed since
+std::future<std::vector<uint8_t>> Node::send_map_v2(const std::string& destination, uint16_t port, const std::string& key, std::string& transaction_id) {
+    std::string value = get_cached(key);
+    if(value.empty()) return {};
+
+    std::future<std::vector<uint8_t>> future;
+    {
+        std::scoped_lock lock(pending_mutex);
+        do {
+            transaction_id = generate_transaction_id();
+        } while (pending_requests.count(transaction_id) > 0); // Only 2 bytes long, so it may be in use
+        future = pending_requests[transaction_id].get_future();
+    }
+
     #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::Query query;
-    query.set_query("map");
-    query.set_version(NEROSHOP_DHT_VERSION);
-    auto* args_map = query.mutable_args();
+    neroshop::DhtMessage msg;
+    auto* query = msg.mutable_query();
+    query->set_query("map");
+    query->set_version(NEROSHOP_DHT_VERSION);
+    query->set_tid(transaction_id); // Unique tid for each "map" request
+    auto* args_map = query->mutable_args();
     (*args_map)["id"] = get_id();
     (*args_map)["port"] = std::to_string(get_port());
-    #endif
+    (*args_map)["key"] = key;
+    (*args_map)["value"] = value;
+    std::vector<uint8_t> map_request(msg.ByteSizeLong());
+    msg.SerializeToArray(map_request.data(), map_request.size());
 
-    //-----------------------------------------------------------
-    // Transition from nlohmann-json to Protobuf
-    //-----------------------------------------------------------
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    for (const auto& [key, value] : hash_table) {
-        (*args_map)["key"] = key;
-        (*args_map)["value"] = value;
-        std::string transaction_id = generate_transaction_id();
-        query.set_tid(transaction_id); // Unique tid for each "map" request
-        // Wrap Query in top-level DhtMessage
-        neroshop::DhtMessage msg;
-        *msg.mutable_query() = query;
-        // Serialize to std::vector<uint8_t>
-        std::vector<uint8_t> map_request(msg.ByteSizeLong());
-        msg.SerializeToArray(map_request.data(), map_request.size());
-
-        // Setup promise/future
-        std::promise<std::vector<uint8_t>> promise;
-        std::future<std::vector<uint8_t>> future = promise.get_future();
-
-        {
-            std::scoped_lock lock(pending_mutex);
-            pending_requests[transaction_id] = std::move(promise);
-        }
-
-        try {
-            send_query(destination, port, map_request);
-        } catch (const std::exception& e) {
-            log_error("send_query: {}", e.what());
-            std::scoped_lock lock(pending_mutex);
-            pending_requests.erase(transaction_id);
-            continue;
-        }
-
-        if (future.wait_for(std::chrono::milliseconds(NEROSHOP_DHT_RECV_TIMEOUT)) != std::future_status::ready) {
-            log_warn("send_map_v2: Timeout occurred. No response received for transaction ID: {}", transaction_id);
-            std::scoped_lock lock(pending_mutex);
-            pending_requests.erase(transaction_id);
-            continue;
-        }
-
-        std::vector<uint8_t> map_response;
-        try {
-            map_response = future.get();
-        } catch (const std::exception& e) {
-            log_error("send_map_v2: Failed to parse future result for node: {}", destination);
-        }
+    try {
+        send_query(destination, port, map_request);
+    } catch (const std::exception& e) {
+        log_error("send_query: {}", e.what()); // No reply will arrive, the caller counts it as a miss
     }
     #endif
+    return future;
 }
 
 //-----------------------------------------------------------------------------
@@ -2222,6 +2256,10 @@ int Node::cache(const std::string& key, const std::string& value) {
     // If the key already exists, just update the value to the one we tried to insert (excluded.value): https://sqlite.org/lang_upsert.html#examples
     rescode = database->execute_params("INSERT INTO hash_table (key, value) VALUES (?1, ?2) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value;", { key, value });
+    {
+        std::scoped_lock lock(announce_mutex);
+        announce_log.push_back(key); // announce() tells our peers about it
+    }
     return (rescode == SQLITE_OK);
 }
 
@@ -2291,6 +2329,7 @@ void Node::heartbeat() {
 
                 if (pinged) {
                     node->check_counter.store(0);
+                    node->announce_retry.store(true);
                     total_successes += 1; // Count this success
                 } else {
                     node->check_counter.fetch_add(1);
@@ -2383,11 +2422,20 @@ void Node::on_ping(const std::vector<uint8_t>& buffer, const std::string& sender
         bool has_node = routing_table->has_node(sender_id);
         if (!has_node && !is_hardcoded(sender_addr, sender_port)) { // Exclude seed nodes from routing table
             auto node_that_pinged = std::make_unique<Node>(sender_addr, sender_port);
-            routing_table->add_node(std::move(node_that_pinged)); // Already has internal write_lock
+            bool added = routing_table->add_node(std::move(node_that_pinged)); // Already has internal write_lock
             persist_routing_table(sender_addr, sender_port);
 
-            // Announce your node as a data provider to the new node
-            send_map_v2(sender_addr, sender_port);
+            // Its bucket is full, but it still has to be told about our data
+            if (!added && !routing_table->has_node(sender_id)) {
+                std::scoped_lock lock(announce_mutex);
+                auto it = std::find_if(announce_extra.begin(), announce_extra.end(), [&](const auto& node) { return node->get_id() == sender_id; });
+                if (it != announce_extra.end()) {
+                    (*it)->announce_retry.store(true);
+                } else {
+                    announce_extra.push_back(std::make_shared<Node>(sender_addr, sender_port));
+                    if (announce_extra.size() > NEROSHOP_DHT_NODES_PER_BUCKET * 10) announce_extra.pop_front();
+                }
+            }
         }
     }
     #endif
@@ -2487,6 +2535,7 @@ void Node::run() {
 
     std::thread heartbeat_thread(&Node::heartbeat, this);
     std::thread refresh_thread(&Node::refresh, this);
+    std::thread announce_thread(&Node::announce, this);
 
     switch (Node::network_type_) {
         case NetworkType::I2P:
@@ -2504,6 +2553,7 @@ void Node::run() {
 
     heartbeat_thread.join();
     refresh_thread.join();
+    announce_thread.join();
 }
 
 //-----------------------------------------------------------------------------
@@ -2876,9 +2926,7 @@ void Node::run_tor() {
     log_info("[run] Listening for Tor TCP framed messages...");
 
     // Writing to a connection that the other side has closed must fail with EPIPE instead of killing the daemon
-    #if defined(SIGPIPE) // Windows has no SIGPIPE
     std::signal(SIGPIPE, SIG_IGN);
-    #endif
 
     unsigned int threads = std::thread::hardware_concurrency();
     ThreadPool pool(threads);
@@ -2902,7 +2950,7 @@ void Node::run_tor() {
     listen_addr.sin_addr.s_addr = inet_addr("127.0.0.1");//INADDR_ANY;
 
     if (::bind(listen_fd, (sockaddr*)&listen_addr, sizeof(listen_addr)) < 0) {
-        close_socket(listen_fd);
+        close(listen_fd);
         throw std::runtime_error(std::string("Failed to bind to port ") + std::to_string(get_port()));
     } else {
         log_info("Listening on 127.0.0.1:{} for incoming Tor connections...", get_port());
@@ -2910,7 +2958,7 @@ void Node::run_tor() {
 
     if (::listen(listen_fd, SOMAXCONN) < 0) {
         log_error("Failed to listen on 127.0.0.1:{}", static_cast<int>(get_port()));
-        close_socket(listen_fd);
+        close(listen_fd);
         return;
     }
 
@@ -2937,7 +2985,7 @@ void Node::run_tor() {
         timeval timeout = {0, 100000}; // 100ms
         int ready = select(maxfd + 1, &readfds, nullptr, nullptr, &timeout);
         if (ready < 0) {
-            if (errno == EINTR) continue; // Interrupted, retry
+            if (errno == EINTR || errno == EBADF) continue; // Interrupted, or a connection was just replaced
             log_error("select() failed: {}", strerror(errno));
             break;
         }
@@ -2993,6 +3041,7 @@ void Node::run_tor() {
                     continue;
                 }
 
+                tor_unanswered.erase(peer);
                 auto& buffer = tor_buffers[peer];
                 buffer.insert(buffer.end(), temp, temp + received_bytes);
 
@@ -3013,6 +3062,7 @@ void Node::run_tor() {
                     // Parse .onion address (56 bytes)
                     std::string sender_onion(reinterpret_cast<const char*>(data), 56);
                     std::string full_onion = sender_onion + ".onion";
+                    tor_unanswered.erase(full_onion); // Older versions answer on a connection of their own
                     // Parse port (2 bytes after .onion)
                     uint16_t sender_port = ntohs(*reinterpret_cast<const uint16_t*>(data + 56));
                     // Extract payload
@@ -3040,7 +3090,7 @@ void Node::run_tor() {
         } // Mutex released here
     }
 
-    close_socket(listen_fd);
+    close(listen_fd);
     log_info("[run] Done listening for Tor TCP framed messages.");
 }
 

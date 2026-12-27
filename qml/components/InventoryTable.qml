@@ -169,7 +169,7 @@ Item {
                     let listItem = listView.itemAtIndex(index)
                     if(listItem == null || listItem == undefined) continue; // skip invalid values
                     if(listItem.checked) {
-                        selectedItemsListingKeys[index] = listItem.listingKey
+                        selectedItemsListingKeys.push(listItem.listingKey)
                         console.log((listItem.children[1].children[2].text) + (" (" + listItem.listingKey + ")"), " selected")
                     }
                 }
@@ -206,6 +206,7 @@ Item {
                 
                 Item {////Row {
                     id: delegateRow
+                    enabled: !User.editingInventory
                     anchors.fill: parent
                     NeroshopComponents.CheckBox {
                         x: checkBoxColumn.x + (checkBoxColumn.width - this.width) / 2//checkBoxColumn.x
@@ -333,7 +334,6 @@ Item {
                                 User.setStockQuantity(modelData.key, quantityField.text);
                                 editIcon.activated = false
                                 console.log("quantityField.originalText",quantityField.originalText)
-                                console.log("Saved")
                             }
                             MouseArea { 
                                 anchors.fill: parent

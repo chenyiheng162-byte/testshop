@@ -9,6 +9,7 @@
 #include <QVariant>
 #endif
 #include <atomic>
+#include <optional>
 #include <memory> // std::unique_ptr
 
 #include "wallet_manager.hpp"
@@ -76,6 +77,8 @@ public:
     
     //Q_INVOKABLE void setID(const QString& id);
     //Q_INVOKABLE void setWallet(neroshop::WalletManager * wallet); // get the actual wallet from the controller then set it as the wallet
+    Q_PROPERTY(bool editingInventory READ isEditingInventory NOTIFY editingInventoryChanged)
+    bool isEditingInventory() const { return bool(inventoryEdit); }
     Q_INVOKABLE void setStockQuantity(const QString& listing_key, int quantity);
     
     Q_INVOKABLE void uploadAvatar(const QString& filename);
@@ -109,6 +112,8 @@ public:
 signals:
     void userChanged();
     void userLogged();
+    void editingInventoryChanged();
+    void inventoryEditFailed();
     void inventoryChanged(); // for inventory sorting
     void productsCountChanged();
     void cartQuantityChanged();
@@ -116,6 +121,16 @@ signals:
     void messageSubmitted(bool ok);
     void messagesCountChanged();
 private:
+    struct InventoryEdit {
+        QStringList keys;
+        std::optional<int> quantity;
+        std::atomic_bool cancelled{false};
+        bool failed = false;
+    };
+    std::shared_ptr<InventoryEdit> inventoryEdit;
+    void editInventory(QStringList keys, std::optional<int> quantity);
+    void nextInventoryEdit(bool ok = true);
+    void cancelInventoryEdit();
     std::unique_ptr<neroshop::User> _user;
     std::shared_ptr<std::atomic_bool> pendingMessage;
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;

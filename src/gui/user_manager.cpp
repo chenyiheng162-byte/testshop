@@ -6,6 +6,8 @@
 #include <QDateTime>
 #include <QPointer>
 #include "listings_model.hpp"
+#include "../core/market/inventory_edit.hpp"
+#include "../core/tools/timestamp.hpp"
 
 #include "../core/market/cart.hpp"
 #include "../core/market/category.hpp"
@@ -17,6 +19,7 @@
 
 neroshop::UserManager::UserManager(QObject *parent) : QObject(parent)
 {
+    connect(this, &UserManager::userChanged, this, &UserManager::cancelInventoryEdit);
     connect(this, &UserManager::userChanged, this, [this] {
         if (pendingMessage) *pendingMessage = false;
     });
@@ -24,6 +27,7 @@ neroshop::UserManager::UserManager(QObject *parent) : QObject(parent)
 
 neroshop::UserManager::~UserManager() {
     if (pendingMessage) *pendingMessage = false;
+    if (inventoryEdit) inventoryEdit->cancelled = true;
 #ifdef NEROSHOP_DEBUG
     std::cout << "user manager deleted\n";
 #endif
@@ -235,21 +239,11 @@ QString neroshop::UserManager::listProduct(
 }
 //----------------------------------------------------------------
 void neroshop::UserManager::delistProduct(const QString& listing_key) {
-    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
-    auto seller = dynamic_cast<neroshop::Seller *>(_user.get());
-    seller->delist_item(listing_key.toStdString());
-    emit productsCountChanged();
-    emit inventoryChanged();
+    delistProducts({listing_key});
 }
 //----------------------------------------------------------------
 void neroshop::UserManager::delistProducts(const QStringList& listing_keys) {
-    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
-    auto seller = dynamic_cast<neroshop::Seller *>(_user.get());
-    for(const auto& listing_key : listing_keys) {
-        seller->delist_item(listing_key.toStdString());//std::cout << listing_key.toStdString() << " has been delisted\n";// <- may be "undefined"
-    }
-    emit productsCountChanged(); // Only emit the signal once we're done delisting all the products
-    emit inventoryChanged();
+    editInventory(listing_keys, std::nullopt);
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
@@ -376,11 +370,85 @@ QVariantMap neroshop::UserManager::decryptMessage(const QString& content_encoded
 //----------------------------------------------------------------
 //----------------------------------------------------------------
 void neroshop::UserManager::setStockQuantity(const QString& listing_key, int quantity) {
-    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
-    auto seller = dynamic_cast<neroshop::Seller *>(_user.get());
-    seller->set_stock_quantity(listing_key.toStdString(), quantity);
-    emit productsCountChanged();
-    emit inventoryChanged();
+    if (quantity >= 0 && quantity <= 999999999) editInventory({listing_key}, quantity);
+}
+
+void neroshop::UserManager::cancelInventoryEdit() {
+    if (!inventoryEdit) return;
+    inventoryEdit->cancelled = true;
+    inventoryEdit.reset();
+    emit editingInventoryChanged();
+}
+
+void neroshop::UserManager::editInventory(QStringList keys, std::optional<int> quantity) {
+    keys.removeAll(QString());
+    keys.removeDuplicates();
+    if (inventoryEdit || keys.isEmpty()) return;
+    if (!_user || !_user->has_wallet()) {
+        emit inventoryEditFailed();
+        return;
+    }
+    const auto batch = std::make_shared<InventoryEdit>();
+    batch->keys = std::move(keys);
+    batch->quantity = quantity;
+    inventoryEdit = batch;
+    QPointer<UserManager> self(this);
+    emit editingInventoryChanged();
+    if (self && inventoryEdit == batch) nextInventoryEdit();
+}
+
+// One outstanding request per batch. Only the GUI thread touches the wallet.
+void neroshop::UserManager::nextInventoryEdit(bool ok) {
+    const auto batch = inventoryEdit;
+    batch->failed |= !ok;
+    if (batch->keys.isEmpty()) {
+        QPointer<UserManager> self(this);
+        emit productsCountChanged();
+        if (self && batch == inventoryEdit) emit inventoryChanged();
+        if (self && batch == inventoryEdit && batch->failed) emit inventoryEditFailed();
+        if (self && batch == inventoryEdit) cancelInventoryEdit();
+        return;
+    }
+    const auto key = batch->keys.takeFirst().toStdString();
+    const auto value = std::make_shared<std::string>();
+    ListingsLoader::instance()->submit([batch, key, value](Client* client) {
+        if (!client || batch->cancelled) return false;
+        std::vector<uint8_t> bytes;
+        client->get(key, bytes);
+        DhtMessage reply;
+        if (bytes.empty() || !reply.ParseFromArray(bytes.data(), static_cast<int>(bytes.size()))
+            || !reply.has_response()) return false;
+        const auto& data = reply.response().response().data();
+        auto it = data.find("value");
+        if (it == data.end()) return false;
+        *value = it->second;
+        return true;
+    }, this, [this, batch, key, value](bool found) {
+        if (batch != inventoryEdit) return;
+        try {
+            const auto quantity = batch->quantity;
+            if (found && _user && _user->has_wallet() &&
+                prepareInventoryEdit(*value, *_user->get_wallet(), quantity,
+                    quantity ? timestamp::get_current_utc_timestamp() : std::string{})) {
+                ListingsLoader::instance()->submit([batch, key, value, quantity](Client* client) {
+                    if (!client || batch->cancelled) return false;
+                    std::vector<uint8_t> bytes;
+                    // The daemon updates an existing listing via put on the same key.
+                    if (quantity) client->put(key, *value, bytes);
+                    else client->remove(key, bytes);
+                    DhtMessage reply;
+                    return !bytes.empty() && reply.ParseFromArray(bytes.data(), static_cast<int>(bytes.size()))
+                        && reply.has_response() && reply.response().has_response();
+                }, this, [this, batch](bool written) {
+                    if (batch == inventoryEdit) nextInventoryEdit(written);
+                });
+                return;
+            }
+        } catch (...) {
+            // Treat a wallet error like an unconfirmed edit and finish the batch.
+        }
+        if (batch == inventoryEdit) nextInventoryEdit(false);
+    });
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------    

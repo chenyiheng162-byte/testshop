@@ -171,6 +171,7 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
         database->execute_params("INSERT INTO cart (uuid, user_id) VALUES (?1, ?2)", { cart_id, user_id });
         log_debug("Cart {} created", cart_id);
     }
+    this->id = cart_id; // remove() and empty() use this id even before the next login
     // Cart is full - exit function
     if(is_full()) { 
         neroshop::log_error("Cart is full"); 

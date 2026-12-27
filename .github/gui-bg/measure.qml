@@ -34,10 +34,12 @@ Driver {
             const r = User.listProduct("Bench published", "Published while measuring", 1.0, [], "", 0, [], [], [],
                                        5, 0.5, "XMR", "New", "Worldwide", 5, [0], [0], [0], [], [], [])
             if (!driver.isNew) driver.events.listed = !!r
+            Bench.log("started publish=" + r)
         }, done: function() { return driver.events.listed === true }},
         {name: "send message", limit: 90000, start: function() {
             const r = User.sendMessage(made.seller.id, "bench reply", made.sellerPublic)
             if (!driver.isNew) driver.events.sent = true
+            Bench.log("started message=" + r)
         }, done: function() { return driver.events.sent === true }},
         {name: "change stock", limit: 90000, start: function() {
             User.setStockQuantity(made.own[0], 3)

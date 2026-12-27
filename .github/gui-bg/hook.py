@@ -52,3 +52,10 @@ s = s.replace(mark, r'''    Bench bench;
 ''' + mark)
 s += '\n#include "main.moc"\n'
 p.write_text(s)
+
+# log what the daemon answered to each write
+c = pathlib.Path(sys.argv[1]) / 'src/core/protocol/transport/client.cpp'; t = c.read_text()
+a = '        reply = response;\n        return;\n'
+assert t.count(a) == 1
+t = t.replace(a, '        if (method == "put" || method == "set")\n            std::fprintf(stderr, "BENCH ipc %s error_code=%d\\n", method.c_str(), resp_msg.has_error() ? resp_msg.error().code() : 0);\n' + a)
+c.write_text('#include <cstdio>\n' + t)

@@ -78,7 +78,7 @@ jobs:
           ! grep -E "is not a type|not installed|Cannot assign|Binding loop|Model.*(Error|error)|Segmentation|ReferenceError|TypeError" /tmp/gbg-out/start-new.log
       - name: pages and actions against a real daemon on loopback
         if: always()
-        timeout-minutes: 60
+        timeout-minutes: 80
         env: { REPS: "3", DELAYS: "0 100" }
         run: |
           sudo apt-get install -yq iproute2 > /dev/null

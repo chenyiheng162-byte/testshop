@@ -385,7 +385,8 @@ void neroshop::UserManager::nextInventoryEdit(bool ok) {
                 ListingsLoader::instance()->submit([batch, key, value, quantity](Client* client) {
                     if (!client || batch->cancelled) return false;
                     std::vector<uint8_t> bytes;
-                    if (quantity) client->set(key, *value, bytes);
+                    // The daemon updates an existing listing via put on the same key.
+                    if (quantity) client->put(key, *value, bytes);
                     else client->remove(key, bytes);
                     DhtMessage reply;
                     return !bytes.empty() && reply.ParseFromArray(bytes.data(), static_cast<int>(bytes.size()))

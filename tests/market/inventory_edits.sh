@@ -7,6 +7,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 python3 -I -S - "$build" <<'PY'
 import pathlib, sys
 source = pathlib.Path("src/gui/user_manager.cpp").read_text()
+if "void neroshop::UserManager::nextInventoryEdit" in source:
+    assert "client->put(key, *value, bytes)" in source, "stock changes must use a supported daemon method"
+    client = pathlib.Path("src/core/protocol/transport/client.cpp").read_text()
+    assert 'request("put"' in client.split("void Client::put(", 1)[1].split("\n}", 1)[0]
+    rpc = pathlib.Path("src/core/protocol/rpc/protobuf.cpp").read_text()
+    assert 'method == "put"' in rpc and "node.store(key, value)" in rpc
 methods = []
 for method in ("delistProduct", "delistProducts", "setStockQuantity", "editInventory", "nextInventoryEdit", "cancelInventoryEdit"):
     start = source.find("void neroshop::UserManager::" + method + "(")

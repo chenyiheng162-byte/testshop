@@ -38,7 +38,7 @@ struct Client {
         assert(worker);
         reply.assign(listings.at(key).begin(), listings.at(key).end());
     }
-    void set(const std::string& key, const std::string& data, std::vector<uint8_t>& reply) {
+    void put(const std::string& key, const std::string& data, std::vector<uint8_t>& reply) {
         assert(worker);
         const auto value = nlohmann::json::parse(data);
         assert(value["quantity"] == 0 && value["signature"] == "new" && value["last_updated"] == "now");

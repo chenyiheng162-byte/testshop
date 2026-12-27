@@ -1,10 +1,23 @@
-project('neroshop external', ['c', 'cpp'], default_options : ['default_library=static'])
+project('neroshop external', ['c', 'cpp'], default_options : ['default_library=static', 'cpp_std=c++17'])
 
 # Part of this meson build was generated using 'meson/tools/cmake2meson.py'
 
 monero_include_dirs = ['monero-cpp/external/monero-project/contrib/epee/include/', 'monero-cpp/external/monero-project/external/easylogging++/', 'monero-cpp/external/monero-project/src/', 'monero-cpp/external/monero-project/external/rapidjson/include/', 'monero-cpp/external/monero-project/external/']
 monero_cpp = 'monero-cpp'
-monero_cpp_srcs = ['monero-cpp/src/utils/gen_utils.cpp', 'monero-cpp/src/utils/monero_utils.cpp', 'monero-cpp/src/daemon/monero_daemon_model.cpp', 'monero-cpp/src/daemon/monero_daemon.cpp', 'monero-cpp/src/wallet/monero_wallet_model.cpp', 'monero-cpp/src/wallet/monero_wallet_keys.cpp', 'monero-cpp/src/wallet/monero_wallet_full.cpp']
+monero_cpp_srcs = [
+    'monero-cpp/src/common/monero_rpc_connection.cpp',
+    'monero-cpp/src/utils/gen_utils.cpp',
+    'monero-cpp/src/utils/monero_utils.cpp',
+    'monero-cpp/src/daemon/monero_daemon_model.cpp',
+    'monero-cpp/src/daemon/monero_daemon.cpp',
+    'monero-cpp/src/daemon/monero_daemon_rpc_model.cpp',
+    'monero-cpp/src/daemon/monero_daemon_rpc.cpp',
+    'monero-cpp/src/wallet/monero_wallet_model.cpp',
+    'monero-cpp/src/wallet/monero_wallet_keys.cpp',
+    'monero-cpp/src/wallet/monero_wallet_rpc_model.cpp',
+    'monero-cpp/src/wallet/monero_wallet_rpc.cpp',
+    'monero-cpp/src/wallet/monero_wallet_full.cpp',
+]
 monero_cpp_lib = static_library(monero_cpp, monero_cpp_srcs,
     include_directories: ['monero-cpp/src/', monero_include_dirs],
     cpp_args: '-DBOOST_DISABLE_PRAGMA_MESSAGE'
@@ -85,7 +98,3 @@ fmt_srcs = ['fmt/src/format.cc', 'fmt/src/os.cc']
 fmt_lib = static_library(fmt, fmt_srcs,
     include_directories: 'fmt/include/'
 )
-
-# meson setup --reconfigure ../build
-# cd ../build
-# meson compile

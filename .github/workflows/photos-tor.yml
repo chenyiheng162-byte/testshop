@@ -3,7 +3,7 @@ name: photos-tor
 # See tests/photos_tor/lab.py. A private seed node, throw-away accounts, no wallet ever connects to a Monero node.
 on:
   push:
-    branches: [test/photos-2-r3]
+    branches: [test/photos-2-r4]
 permissions:
   contents: read
 env:

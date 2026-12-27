@@ -25,6 +25,7 @@
 #include "../neroshop_config.hpp"
 #include "../core/version.hpp"
 #include "../core/protocol/p2p/serializer.hpp"
+#include "../core/protocol/p2p/dht_rescode.hpp"
 #include "daemon_manager.hpp"
 //#include "../core/market/cart.hpp"
 #include "../core/protocol/transport/client.hpp"
@@ -1344,6 +1345,9 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
         return { boolean_result, message_result };
     }
     //---------------------------------------------
+    Client* client = Client::get_main_client();
+    if (!client || !client->is_connected()) return { false, "Not connected to local daemon IPC server" };
+
     // Get wallet primary address and check its validity
     std::string primary_address = wallet_manager->getPrimaryAddress().toStdString();//neroshop::log_info("Primary address: \033[1;33m" + primary_address + "\033[1;37m\n");
     if(!wallet_manager->getWallet()->is_valid_address(primary_address)) {
@@ -1369,13 +1373,10 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     // Note: Multiple users can have the same display_name as long as the id is unique!
     // initialize user obj
     std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
-    user_manager->_user = std::move(seller);
-    if (user_manager->getUser() == nullptr) {
-        return {false, "user is NULL"};
-    }
-    user_manager->_user->set_name(display_name.toStdString());
-    user_manager->_user->set_public_key(public_key);
-    user_manager->_user->set_private_key(private_key);
+    if (!seller) return { false, "Could not initialize the account" };
+    seller->set_name(display_name.toStdString());
+    seller->set_public_key(public_key);
+    seller->set_private_key(private_key);
     if(!avatarMap.isEmpty()) {
         Image image;
         std::vector<std::string> pieces;
@@ -1404,41 +1405,45 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
         if(avatarMap.contains("width")) image.width = avatarMap.value("width").toInt();
         if(avatarMap.contains("height")) image.height = avatarMap.value("height").toInt();
     
-        user_manager->_user->avatar = std::make_unique<Image>(std::move(image));
+        seller->avatar = std::make_unique<Image>(std::move(image));
     }
     //---------------------------------------------
-    // Store login credentials in DHT
-    Client * client = Client::get_main_client();
-    // If client is not connect, return error
-    if (!client->is_connected()) return { false, "Not connected to local daemon IPC server" };
-    // Serialize user object
-    auto data = Serializer::serialize(*user_manager->_user);
-    std::string key = data.first;
-    std::string value = data.second;
-    
-    // Send put and receive response
-    std::vector<uint8_t> response;
-    client->put(key, value, response);
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return { false, "Failed to parse response" };
+    std::string key;
+    bool confirmed = false;
+    try {
+        const auto data = Serializer::serialize(*seller);
+        key = data.first;
+        if (key.empty() || data.second.empty()) return { false, "Could not prepare the account" };
+        std::vector<uint8_t> response;
+        client->put(key, data.second, response);
+        #if defined(NEROSHOP_USE_PROTOBUF)
+        neroshop::DhtMessage reply;
+        if (!response.empty() && reply.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
+            confirmed = reply.has_response();
+            // The daemon reports partial replication and local storage as errors.
+            if (reply.has_error()) {
+                const auto code = static_cast<DhtResultCode>(reply.error().code());
+                confirmed = code == DhtResultCode::StorePartial || code == DhtResultCode::StoreToSelf;
+            }
+        }
+        #endif
+    } catch (const std::exception&) {
+        confirmed = false;
+    }
+    if (!confirmed) {
+        return { false, "Registration could not be confirmed. Check whether you can sign in before trying again." };
     }
 
-    if (resp_msg.has_error()) {
-        log_trace("Received error (put): {}", resp_msg.error().DebugString());
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (put): {}", resp_msg.response().DebugString());
+    if (seller->get_cart()->get_id().empty()) {
+        QString cart_uuid = QUuid::createUuid().toString();
+        cart_uuid = cart_uuid.remove("{").remove("}");
+        if (database->execute_params("INSERT INTO cart (uuid, user_id) VALUES ($1, $2)",
+                                     { cart_uuid.toStdString(), seller->get_id() }) != SQLITE_OK) {
+            return { false, "Registration confirmed, but the local cart could not be saved. Sign in with your wallet." };
+        }
+        seller->get_cart()->set_id(cart_uuid.toStdString());
     }
-    #endif
-    //---------------------------------------------
-    // Create cart for user
-    QString cart_uuid = QUuid::createUuid().toString();
-    cart_uuid = cart_uuid.remove("{").remove("}"); // remove brackets
-    database->execute_params("INSERT INTO cart (uuid, user_id) VALUES ($1, $2)", { cart_uuid.toStdString(), user_manager->_user->get_id() });
-    // Set cart id
-    user_manager->_user->get_cart()->set_id(cart_uuid.toStdString());
-    //---------------------------------------------
+    user_manager->_user = std::move(seller);
     emit user_manager->userChanged();
     emit user_manager->userLogged();
     // Display registration message

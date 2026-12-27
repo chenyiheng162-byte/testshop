@@ -28,7 +28,7 @@ static auto counted_create(monero_wallet_config& config, std::nullptr_t) {
 }
 
 namespace neroshop {
-void log_error(const char*) {}
+template <typename... Args> void log_error(const Args&...) {}
 namespace before {
 struct Node { bool verify(const std::string&) const; };
 #include "before.inc"

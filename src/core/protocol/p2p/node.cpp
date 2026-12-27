@@ -2216,6 +2216,9 @@ bool Node::verify(const std::string& value) const try {
         return false;
     }
     return true;
+} catch (const std::exception& e) {
+    log_error("verify: {}", e.what());
+    return false;
 } catch (...) {
     return false;
 }

@@ -1,4 +1,5 @@
 #include "backend.hpp"
+#include "listings_model.hpp"
 
 #include <QClipboard>
 #include <QFile>
@@ -457,14 +458,43 @@ bool neroshop::Backend::saveProductImage(const QString& fileName, const QString&
     return false;
 }
 //----------------------------------------------------------------
+QString neroshop::Backend::prepareProductImages(const QStringList& files) {
+    const auto job = QUuid::createUuid().toString();
+    struct Result { QVariantList images; int error = 3; };
+    auto result = std::make_shared<Result>();
+    ListingsLoader::instance()->submit([files, result](Client *) {
+        if (files.isEmpty() || files.first().isEmpty()) return false;
+        for (int i = 0; i < files.size(); ++i) {
+            if (files[i].isEmpty()) continue; // Keep the slot number for variants.
+            if (QFileInfo(files[i]).size() > NEROSHOP_MAX_IMAGE_SIZE) {
+                result->error = 2;
+                return false;
+            }
+            const auto size = QImageReader(files[i]).size();
+            if (!size.isValid()) return false;
+            if (!isSupportedImageDimension(size.width(), size.height())) {
+                result->error = 1;
+                return false;
+            }
+            auto image = uploadImageToObject(files[i], i);
+            if (image.isEmpty() || image.value("width").toInt() <= 0 || image.value("height").toInt() <= 0 ||
+                !isSupportedImageDimension(image.value("width").toInt(), image.value("height").toInt()) ||
+                image.value("size").toLongLong() > NEROSHOP_MAX_IMAGE_SIZE) return false;
+            result->images.append(image);
+        }
+        return true;
+    }, this, [this, result, job](bool ok) {
+        emit productImagesPrepared(job, ok ? result->images : QVariantList{}, ok ? 0 : result->error);
+    }, false); // No daemon connection for reading and hashing local files.
+    return job;
+}
+//----------------------------------------------------------------
 QVariantMap neroshop::Backend::uploadImageToObject(const QString& fileName, int imageId) {
     QVariantMap image;
     
     // Determine piece length
-    QImage imageFile(fileName);
     QFileInfo fileInfo(fileName);
     qint64 size = fileInfo.size();
-    QSize dimensions = imageFile.size();
     
     size_t piece_size = 16384; // each file piece will be 16 KB
     const size_t MEGABYTE = (NEROSHOP_MAX_IMAGE_SIZE / 2);
@@ -494,7 +524,9 @@ QVariantMap neroshop::Backend::uploadImageToObject(const QString& fileName, int 
     }
     
     // Create the image VariantMap (object)
-    assert(file_size == size);
+    if (size < 0 || file_size != static_cast<size_t>(size)) return {}; // File changed during upload
+    const QSize dimensions = QImage::fromData(imageData).size();
+    if (dimensions.isEmpty()) return {};
     std::string image_file = fileName.toStdString(); // Full path with file name
     std::string image_name = image_file.substr(image_file.find_last_of("\\/") + 1);
     image_name = image_name.substr(0, image_name.find_last_of(".")); // Remove ext

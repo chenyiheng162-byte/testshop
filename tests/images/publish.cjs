@@ -48,7 +48,7 @@ function submitProduct(statuses, pending = -1, key = 'a'.repeat(64)) {
 }
 
 const assert = require('node:assert/strict')
-for (const statuses of [[0], [2], [3], [1,2], [1,3]]) {
+for (const statuses of [[0], [2], [3], [1,2], [1,3], [1,0,1]]) {
     const {calls, form} = submitProduct(statuses)
     assert.deepEqual(calls, ['notice'])
     assert.equal(form.productNameField.text, 'Blue shirt')
@@ -59,4 +59,4 @@ assert.deepEqual(submitProduct([1], -1, '').calls, ['publish','notice'])
 const ok = submitProduct([1,1,0])
 assert.deepEqual(ok.calls, ['publish','save prepared0,prepared1','close'])
 assert.ok(ok.images.every(image => !image.prepared))
-console.log('PASS 9 product image submit cases')
+console.log('PASS 10 product image submit cases')

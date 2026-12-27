@@ -1503,6 +1503,7 @@ Popup {
                                         id: productImageRepeater
                                         model: 6
                                         property int lastImageIndex: -1
+                                        property int preparing: 0
                                         delegate: Rectangle {//Item { 
                                             width: 210; height: 210
                                             color: "transparent"
@@ -1530,6 +1531,7 @@ Popup {
                                                         function onProductImageReady(token, photo) {
                                                             if (token !== photoPreview.request) return
                                                             photoPreview.request = ""
+                                                            productImageRepeater.preparing--
                                                             if (!photo.preview) {
                                                                 messageBox.text = qsTr("Choose a valid PNG or JPEG up to 2 MiB within 1600×1600, 1920×1280 or 1280×1920.")
                                                                 messageBox.open()
@@ -1550,7 +1552,7 @@ Popup {
                                                     width: 20; height: 20//32
                                                     text: qsTr(FontAwesome.xmark)
                                                     hoverEnabled: true
-                                                    visible: (parent.children[0].status === Image.Ready) && (index === productImageRepeater.lastImageIndex)
+                                                    visible: !productImageRepeater.preparing && photoPreview.prepared !== null && index === productImageRepeater.lastImageIndex
                             
                                                     contentItem: Text {
                                                         horizontalAlignment: Text.AlignHCenter
@@ -1613,7 +1615,10 @@ Popup {
                                                 fileMode: FileDialog.OpenFile
                                                 folder: (isWindows) ? StandardPaths.writableLocation(StandardPaths.DocumentsLocation) + "/neroshop" : StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/neroshop"
                                                 nameFilters: ["Image files (*.jpeg *.jpg *.png *.JPEG *.JPG *.PNG)"]
-                                                onAccepted: photoPreview.request = Backend.prepareProductImage(file, index)
+                                                onAccepted: {
+                                                    productImageRepeater.preparing++
+                                                    photoPreview.request = Backend.prepareProductImage(productImageFileDialog.file, index)
+                                                }
                                             }
                                         }         
                                     }                       
@@ -1801,7 +1806,7 @@ Popup {
                                     let productImage = productImageRepeater.itemAt(i).children[0].children[0]
                                     if (productImage.request || productImage.status === Image.Loading ||
                                             productImage.status === Image.Error ||
-                                            (productImage.prepared && productImage.status !== Image.Ready)) {
+                                            (productImage.prepared && (i !== productImages.length || productImage.status !== Image.Ready))) {
                                         messageBox.text = qsTr("Wait for each photo to load or choose another file.")
                                         messageBox.open()
                                         return
@@ -1865,8 +1870,8 @@ Popup {
                                 for(let i = 0; i < productImageRepeater.count; i++) {
                                     let productImage = productImageRepeater.itemAt(i).children[0].children[0]
                                     productImage.prepared = null
-                                    productImageRepeater.lastImageIndex = -1
                                 }
+                                productImageRepeater.lastImageIndex = -1
                                 // close productDialog
                                 productDialog.close()
                                 // reset scrollbar

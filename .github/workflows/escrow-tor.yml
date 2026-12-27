@@ -16,7 +16,7 @@ jobs:
   build:
     name: "build ${{ matrix.v }}"
     strategy:
-      matrix: { v: [main, fixed] }
+      matrix: { v: [plain, fixed] }
     if: ${{ !contains(github.event.head_commit.message, '[offline]') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 40
@@ -25,10 +25,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      # main = #10 on the new main (0db926b); fixed = this branch: and the fixes for opening neroshop again and for stuck Tor circuits
+      # plain = #10 (6b3058e) on main 9715135; fixed = the same with the two daemon fixes
       - name: sources
         run: |
-          case ${{ matrix.v }} in main) c=0db926b;; fixed) c=HEAD;; esac
+          case ${{ matrix.v }} in plain) c=22f91b2;; fixed) c=a90fb8f;; esac
           git rm -rq --cached src proto; rm -rf src proto; git checkout $c -- src proto; git diff --stat $c -- src proto; git diff --quiet $c -- src proto
           echo "${{ matrix.v }} = $(git rev-parse $c), src $(git rev-parse $c:src), proto $(git rev-parse $c:proto)" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: packages
@@ -70,21 +70,18 @@ jobs:
     timeout-minutes: 75
     strategy:
       fail-fast: false
-      max-parallel: 9 # leaves room for the other workflows of the account
+      max-parallel: 11 # leaves room for the other workflows of the account
       matrix:
         v: [fixed]
         r: [1, 2, 3]
-        s: [release_2of3, cut_buyer, freeze_seller]
+        s: [release_2of3, dispute_2of3, refund_2of2, cut_buyer, freeze_seller, restart_seller, node_down, reopen_seller]
         include:
-          - { v: fixed, s: dispute_2of3, r: 1 }
-          - { v: fixed, s: refund_2of2, r: 1 }
-          - { v: fixed, s: restart_seller, r: 1 }
-          - { v: fixed, s: restart_seller, r: 2 }
-          - { v: fixed, s: reopen_seller, r: 1 }
-          - { v: fixed, s: node_down, r: 1 }
           - { v: fixed, s: long_cut_buyer, r: 1 }
-          - { v: main, s: release_2of3, r: 1 }
-          - { v: main, s: cut_buyer, r: 1 }
+          - { v: plain, s: release_2of3, r: 1 }
+          - { v: plain, s: dispute_2of3, r: 1 }
+          - { v: plain, s: refund_2of2, r: 1 }
+          - { v: plain, s: cut_buyer, r: 1 }
+          - { v: plain, s: restart_seller, r: 1 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -99,22 +96,33 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "tor-${{ matrix.v }}-${{ matrix.s }}-r${{ matrix.r }}", path: /tmp/out }
-  circuits:
-    name: "stuck circuit ${{ matrix.v }}"
-    needs: build
+  pr:
+    name: "pr branch ${{ matrix.b }}"
+    strategy: { fail-fast: false, matrix: { b: [6b7aa19, 8a3251f] } }
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
-    strategy: { fail-fast: false, matrix: { v: [main, fixed] } }
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: "tor-lab-bin-${{ matrix.v }}" }
-      - run: sudo apt-get update -q && sudo apt-get install -yq $PKGS > /dev/null; sudo systemctl stop tor || true; tar xf lab.tar
-      - name: a stand-in for Tor whose first circuit is stuck
+        with: { fetch-depth: 0 }
+      - name: sources of the branch, without the escrow program
         run: |
-          code=0; LD_LIBRARY_PATH=lab lab/stuck_circuit_test || code=$?
-          if [ ${{ matrix.v }} = fixed ]; then test $code = 0; else echo "expected to fail without the fix: $code"; test $code = 1; fi
-      - name: which circuits the real Tor uses
+          git rm -rq --cached src proto; rm -rf src proto; git checkout ${{ matrix.b }} -- src proto
+          sed -i '/^# One person/,/^target_link_libraries(escrow_tor_party/d' tests/escrow_tor/CMakeLists.txt
+          sed -i 's# "${CORE}/market/order_seal.cpp")#)#' tests/escrow_tor/CMakeLists.txt
+      - run: sudo apt-get update -q && sudo apt-get install -yq $PKGS > /dev/null; sudo systemctl stop tor || true
+      - uses: actions/cache@v4
+        with: { path: prebuilt, key: "escrow-tor-prebuilt-51980752948" }
+      - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - name: build neroshopd and the connection programs
         run: |
-          code=0; LD_LIBRARY_PATH=lab timeout 900 python3 -u tests/escrow_tor/circuits.py lab/connect || code=$?
-          if [ ${{ matrix.v }} = fixed ]; then test $code = 0; else echo "expected to fail without the fix: $code"; test $code = 1; fi
+          tar xf prebuilt/bin.tar; mkdir -p external/monero-cpp/build build/pb; cp bin/libmonero-cpp.so external/monero-cpp/build/
+          protoc -Iproto --cpp_out=build/pb proto/message.proto
+          cmake -S tests/escrow_tor -B build/escrow_tor
+          cmake --build build/escrow_tor -j4 --target neroshopd stuck_circuit_test connect -- -k 2>&1 | grep -E 'error|Error|Built target'; test "${PIPESTATUS[0]}" = 0
+          LD_LIBRARY_PATH=external/monero-cpp/build build/escrow_tor/neroshopd --version
+      - name: stuck circuit, stand-in and real Tor
+        if: matrix.b == '8a3251f'
+        run: |
+          export LD_LIBRARY_PATH=external/monero-cpp/build
+          build/escrow_tor/stuck_circuit_test
+          timeout 900 python3 -u tests/escrow_tor/circuits.py build/escrow_tor/connect

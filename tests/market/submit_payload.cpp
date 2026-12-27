@@ -51,14 +51,15 @@ int main() {
             {PaymentOption::Escrow}, {DeliveryOption::Shipping}, {ShippingOption::Standard}, {}, {});
     }();
     listing.get_product()->add_image(Image{});
-    for (const auto* reply : {"error", "", "ok"}) {
+    for (const auto* reply : {"error", "", "ok", "partial", "self"}) {
         response = reply;
-        const bool ok = response == "ok";
+        // the record is stored even if fewer nodes than wanted took it
+        const bool ok = response == "ok" || response == "partial" || response == "self";
         assert((Seller::publish_listing(connection, listing) == "listing-key") == ok);
         assert(User::submit_message(connection, "buyer", "seller", "question", "key", "signed") == ok);
     }
     assert(!User::submit_message(connection, "buyer", "buyer", "question", "key", "signed"));
     assert(!User::submit_message(connection, "buyer", "seller", "question", "", "signed"));
     assert(!User::submit_message(connection, "buyer", "seller", "question", "key", ""));
-    assert(neroshop::puts == 6);
+    assert(neroshop::puts == 10);
 }

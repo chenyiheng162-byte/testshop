@@ -1,7 +1,7 @@
 #include "cointelegraph.hpp"
 
 #if defined(NEROSHOP_USE_QT)
-#include <QEventLoop>
+#include "../price_reply.hpp"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -75,12 +75,10 @@ std::optional<double> CoinTelegraphApi::price(neroshop::Currency from, neroshop:
     #if defined(NEROSHOP_USE_QT)
     const QString BASE_URL{QStringLiteral("https://ticker-api.cointelegraph.com/rates/?full=true")};
     QNetworkAccessManager manager;
-    QEventLoop loop;
-    QObject::connect(&manager, &QNetworkAccessManager::finished, &loop, &QEventLoop::quit);
 
     const QUrl url(BASE_URL);
     auto reply = manager.get(QNetworkRequest(url));
-    loop.exec();
+    if (!neroshop::waitForPrice(*reply)) return std::nullopt;
     QJsonParseError error;
     const auto json_doc = QJsonDocument::fromJson(reply->readAll(), &error);
     if (error.error != QJsonParseError::NoError) {

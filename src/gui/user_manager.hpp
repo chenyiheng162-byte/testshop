@@ -62,7 +62,9 @@ public:
     //Q_INVOKABLE void removeFromCart(const QString& listing_key, int quantity);
     Q_INVOKABLE void createOrder(const QString& shipping_address);
     Q_INVOKABLE void rateItem(const QString& product_id, int stars, const QString& comments);//, const QString& signature);
-    Q_INVOKABLE void rateSeller(const QString& seller_id, int score, const QString& comments);//, const QString& signature);
+    Q_PROPERTY(bool rating READ isRating NOTIFY ratingChanged)
+    bool isRating() const { return ratingPending; }
+    Q_INVOKABLE bool rateSeller(const QString& seller_id, int score, const QString& comments);//, const QString& signature);
     
     Q_INVOKABLE void addToFavorites(const QString& listing_key);
     Q_INVOKABLE void removeFromFavorites(const QString& listing_key);
@@ -104,11 +106,14 @@ signals:
     void userLogged();
     void inventoryChanged(); // for inventory sorting
     void productsCountChanged();
+    void ratingChanged();
+    void sellerRatingFinished(bool ok);
     void cartQuantityChanged();
     void messagesCountChanged();
 private:
     std::unique_ptr<neroshop::User> _user;
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;
+    bool ratingPending = false;
 };
 
 }

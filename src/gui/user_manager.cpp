@@ -8,6 +8,8 @@
 #include "../core/protocol/transport/client.hpp"
 #include "../core/tools/logger.hpp"
 #include "enum_wrapper.hpp"
+#include "listings_model.hpp"
+#include "../core/market/seller_rating.hpp"
 #include "../core/protocol/rpc/protobuf.hpp"
 
 neroshop::UserManager::UserManager(QObject *parent) : QObject(parent)
@@ -274,17 +276,43 @@ void neroshop::UserManager::rateItem(const QString& product_id, int stars, const
     _user->rate_item(product_id.toStdString(), stars, comments.toStdString(), signature);//signature.toStdString());
 }
 //----------------------------------------------------------------
-void neroshop::UserManager::rateSeller(const QString& seller_id, int score, const QString& comments)
-{
-    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
-    auto seller = dynamic_cast<neroshop::Seller *>(_user.get());
-
-    std::string signature = seller->get_wallet()->sign_message(comments.toStdString(), monero_message_signature_type::SIGN_WITH_SPEND_KEY);
-    std::cout << "Signed: \033[33m" << signature << "\033[0m" << std::endl;
-    
-    _user->rate_seller(seller_id.toStdString(), score, comments.toStdString(), signature);//signature.toStdString());
+bool neroshop::UserManager::rateSeller(const QString& seller_id, int score, const QString& comments) {
+    if (ratingPending || !_user || !_user->has_wallet() || comments.isEmpty() ||
+        seller_id.isEmpty() || seller_id.toStdString() == _user->get_id()) return false;
+    try {
+        const auto path = get_database()->get_file();
+        const auto text = comments.toStdString();
+        auto request = std::make_shared<SellerRatingRequest>(_user->get_id(), seller_id.toStdString(),
+            score, text, _user->get_wallet()->sign_message(text, monero_message_signature_type::SIGN_WITH_SPEND_KEY));
+        auto finish = [this](bool ok) {
+            ratingPending = false;
+            emit ratingChanged();
+            emit sellerRatingFinished(ok);
+        };
+        ListingsLoader::instance()->submit([request, path](Client *client) {
+            return client && request->fetch(*client, path);
+        }, this, [this, request, finish](bool found) {
+            try {
+                // Only the GUI thread may access the wallet, which could have changed during lookup.
+                if (found && _user && _user->has_wallet() && _user->get_id() == request->rating.rater_id &&
+                    request->prepare(*_user->get_wallet())) {
+                    ListingsLoader::instance()->submit([request](Client *client) {
+                        return client && request->send(*client);
+                    }, this, finish);
+                    return;
+                }
+            } catch (...) {
+                log_error("Could not prepare seller rating");
+            }
+            finish(false);
+        });
+        ratingPending = true;
+        emit ratingChanged();
+        return true;
+    } catch (...) {
+        return false;
+    }
 }
-//----------------------------------------------------------------
 //----------------------------------------------------------------
 void neroshop::UserManager::addToFavorites(const QString& listing_key) {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");

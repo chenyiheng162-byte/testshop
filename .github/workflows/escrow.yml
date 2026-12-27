@@ -5,7 +5,7 @@ name: escrow
 on:
   workflow_dispatch:
   push:
-    branches: [feature/escrow, 'ci/escrow*']
+    branches: [feature/escrow, 'ci/escrow*', ci/ten-ui]
 permissions:
   contents: read
 concurrency:

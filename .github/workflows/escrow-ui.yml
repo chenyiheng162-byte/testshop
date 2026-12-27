@@ -6,7 +6,6 @@ on:
   workflow_dispatch:
   push:
     branches: ['ci/escrow*', ci/ten-ui]
-    paths: ['qml/**', 'tests/escrow_ui/**', '.github/workflows/escrow-ui.yml']
 
 permissions:
   contents: read

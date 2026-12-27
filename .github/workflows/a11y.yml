@@ -26,6 +26,14 @@ jobs:
         with: { fetch-depth: 0 }
       - run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES > /dev/null
       - run: cp -r .github/a11y /tmp/a11y
+      # Ubuntu 22.04's at-spi2-registryd (2.44.0) aborts with "free(): invalid pointer" on the first key press; use a newer one
+      - name: newer AT-SPI registry
+        run: |
+          sudo apt-get install -yq meson ninja-build libdbus-1-dev libglib2.0-dev libxml2-dev libx11-dev libxtst-dev libxi-dev gobject-introspection libgirepository1.0-dev > /dev/null
+          mkdir /tmp/atspi && cd /tmp/atspi
+          curl -fsSLO https://download.gnome.org/sources/at-spi2-core/2.46/at-spi2-core-2.46.0.tar.xz && tar xf at-spi2-core-2.46.0.tar.xz && cd at-spi2-core-2.46.0
+          meson setup b --prefix=/opt/atspi --libdir=lib -Dc_link_args=-Wl,-rpath,/opt/atspi/lib > /dev/null && ninja -C b > /dev/null && sudo meson install -C b > /dev/null
+          r=$(find /opt/atspi -name at-spi2-registryd -type f); sudo ln -sf $r /usr/libexec/at-spi2-registryd; ls -l /usr/libexec/at-spi2-registryd; ldd $r | grep atspi
       - id: key
         run: echo "bins=a11y-bins-$(git rev-parse HEAD:src HEAD:qml HEAD:qml.qrc HEAD:CMakeLists.txt HEAD:.github/a11y/hook.py HEAD:.github/a11y/build.sh | sha1sum | cut -c1-16)" >> $GITHUB_OUTPUT
       - id: bins

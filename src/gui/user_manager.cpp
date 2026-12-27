@@ -1,6 +1,8 @@
 #include "user_manager.hpp"
 
 #include <QDateTime>
+#include <QPointer>
+#include "listings_model.hpp"
 
 #include "../core/market/cart.hpp"
 #include "../core/market/category.hpp"
@@ -12,11 +14,13 @@
 
 neroshop::UserManager::UserManager(QObject *parent) : QObject(parent)
 {
-    // Should user not be initialized until they are logged in or?
-    ////user = std::make_unique<neroshop::Seller>();
+    connect(this, &UserManager::userChanged, this, [this] {
+        if (pendingMessage) *pendingMessage = false;
+    });
 }
 
 neroshop::UserManager::~UserManager() {
+    if (pendingMessage) *pendingMessage = false;
 #ifdef NEROSHOP_DEBUG
     std::cout << "user manager deleted\n";
 #endif
@@ -317,8 +321,35 @@ int neroshop::UserManager::maxMessageBytes() const {
 }
 
 bool neroshop::UserManager::sendMessage(const QString& recipient_id, const QString& content,
-                                        const QString& public_key) {
-    return _user && _user->send_message(recipient_id.toStdString(), content.toStdString(), public_key.toStdString());
+                                        const QString& public_key) try {
+    if (!_user || !_user->has_wallet() || isSendingMessage()) return false;
+    const auto sender = _user->get_id();
+    const auto recipient = recipient_id.toStdString();
+    const auto text = content.toStdString();
+    if (sender.empty() || recipient.empty() || sender == recipient || public_key.isEmpty() ||
+        text.empty() || text.size() > User::max_message_bytes()) return false;
+
+    // Keep wallet access on its owning thread. Workers only see copies.
+    const auto signature = _user->get_wallet()->sign_message(text, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
+    if (signature.empty()) return false;
+    auto active = std::make_shared<std::atomic_bool>(true);
+    ListingsLoader::instance()->submit([sender, recipient, text, key = public_key.toStdString(),
+                                       signature, active](Client* client) {
+        return client && *active && User::submit_message(*client, sender, recipient, text, key, signature);
+    }, this, [this, active](bool ok) {
+        QPointer<UserManager> self(this);
+        emit messageSubmitted(ok && *active);
+        if (self) {
+            pendingMessage.reset();
+            emit sendingMessageChanged();
+        }
+    });
+    pendingMessage = active;
+    emit sendingMessageChanged();
+    return true;
+} catch (const std::exception&) {
+    log_error("Could not queue message");
+    return false;
 }
 //----------------------------------------------------------------
 QVariantMap neroshop::UserManager::decryptMessage(const QString& content_encoded, const QString& sender_encoded) {

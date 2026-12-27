@@ -16,6 +16,7 @@ enum class UserAccountType : unsigned int { Guest, Buyer, Seller };
 
 namespace neroshop {
 
+class Client;
 class Wallet;
 class Cart; // forward declaration
 
@@ -45,6 +46,8 @@ public:
     // private messages
     static int max_message_bytes();
     bool send_message(const std::string& recipient_id, const std::string& content, const std::string& recipient_public_key);
+    static bool submit_message(Client& client, const std::string& sender_id, const std::string& recipient_id,
+                               const std::string& content, const std::string& public_key, const std::string& signature);
     std::pair<std::string, std::string> decrypt_message(const std::string& content_encoded, const std::string& sender_encoded);
     // setters
     void set_public_key(const std::string& public_key);

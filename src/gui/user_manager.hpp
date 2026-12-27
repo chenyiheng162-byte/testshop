@@ -8,6 +8,7 @@
 #include <QString>
 #include <QVariant>
 #endif
+#include <atomic>
 #include <memory> // std::unique_ptr
 
 #include "wallet_manager.hpp"
@@ -77,6 +78,8 @@ public:
     
     Q_INVOKABLE void uploadAvatar(const QString& filename);
     
+    Q_PROPERTY(bool sendingMessage READ isSendingMessage NOTIFY sendingMessageChanged)
+    bool isSendingMessage() const { return pendingMessage != nullptr; }
     Q_INVOKABLE int messageByteCount(const QString& content) const;
     Q_INVOKABLE int maxMessageBytes() const;
     Q_INVOKABLE bool sendMessage(const QString& recipient_id, const QString& content, const QString& recipient_public_key);
@@ -107,9 +110,12 @@ signals:
     void inventoryChanged(); // for inventory sorting
     void productsCountChanged();
     void cartQuantityChanged();
+    void sendingMessageChanged();
+    void messageSubmitted(bool ok);
     void messagesCountChanged();
 private:
     std::unique_ptr<neroshop::User> _user;
+    std::shared_ptr<std::atomic_bool> pendingMessage;
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;
 };
 

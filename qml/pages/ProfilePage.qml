@@ -261,6 +261,22 @@ Page {
         // Message dialog
         Dialog {
             id: messageDialog
+            property bool pending: false
+            onClosed: pending = false
+            Connections {
+                target: User
+                function onMessageSubmitted(ok) {
+                    if (!messageDialog.pending) return
+                    messageDialog.pending = false
+                    if (!ok) {
+                        messageBox.text = qsTr("Could not confirm that your message was sent. Your draft is still here.")
+                        messageBox.open()
+                        return
+                    }
+                    messageTextArea.text = ""
+                    messageDialog.accept()
+                }
+            }
             anchors.centerIn: parent
             width: 700; height: 500
             visible: false
@@ -361,7 +377,7 @@ Page {
                         Layout.fillWidth: true
                         implicitHeight: 40
                         text: "Send"
-                        enabled: messageTextArea.text.length > 0
+                        enabled: !User.sendingMessage && messageTextArea.text.length > 0
                         background: Rectangle {
                             color: "#e0c0e0"//"#e0e0e0"
                             radius: 18
@@ -389,8 +405,7 @@ Page {
                                 messageBox.open()
                                 return
                             }
-                            messageTextArea.text = ""
-                            messageDialog.accept()
+                            messageDialog.pending = true
                         }
                     }
                 }
@@ -414,6 +429,7 @@ Page {
                     anchors.fill: parent
                     TextArea {
                         id: messageTextArea
+                        readOnly: messageDialog.pending
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         wrapMode: Text.Wrap

@@ -16,6 +16,7 @@ namespace neroshop {
 
 // forward declarations
 class Product;
+class Listing;
 class Image;
 
 class Seller : public User { 
@@ -49,6 +50,16 @@ public:
         const std::map<ShippingOption, double>& shipping_costs,
         const std::map<PaymentCoin, double>& custom_rates
 	) const; // adds an item to the inventory
+    Listing prepare_listing(const Product& product, unsigned int quantity, double price,
+                           const std::string& currency, const std::string& condition,
+                           const std::string& location, unsigned int quantity_per_order,
+                           const std::set<PaymentCoin>& payment_coins,
+                           const std::set<PaymentOption>& payment_options,
+                           const std::set<DeliveryOption>& delivery_options,
+                           const std::set<ShippingOption>& shipping_options,
+                           const std::map<ShippingOption, double>& shipping_costs,
+                           const std::map<PaymentCoin, double>& custom_rates) const;
+    static std::string publish_listing(Client& client, const Listing& listing, PendingWrite *write = nullptr);
 	////void list_item(const neroshop::Product& item, unsigned int stock_qty, double sales_price = 0.00, std::string currency = "usd", double discount = 0.00, unsigned int discounted_items = 1, unsigned int discount_times = 1, std::string discount_expiry = ""/*"0000-00-00 00:00:00"*/, std::string condition = "new");
 	void delist_item(const std::string& listing_key); // deletes an item from the inventory
 	// setters - item and inventory-related stuff

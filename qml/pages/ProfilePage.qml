@@ -52,9 +52,17 @@ Page {
             closePolicy: Popup.NoAutoClose | Popup.CloseOnEscape
             focus: true // The Popup will receive focus when it is shown
             
+            Connections {
+                target: User
+                function onUserChanged() {
+                    commentTextArea.text = ""
+                    rateButtonGroup.checkedButton = null
+                    rateDialog.close()
+                }
+            }
             onAccepted: {
                 console.log("Ok clicked")
-                if(commentTextArea.text.length > 0 && rateButtonGroup.checkedButton != null) {
+                if(!User.rating && commentTextArea.text.length > 0 && rateButtonGroup.checkedButton != null) {
                     User.rateSeller(userModel.monero_address, rateButtonGroup.checkedButton.buttonValue, commentTextArea.text)
                     commentTextArea.text = "" // clear message after sending it
                     rateButtonGroup.checkedButton = null
@@ -152,7 +160,9 @@ Page {
                     Button {
                         Layout.fillWidth: true
                         implicitHeight: 40
-                        text: "Rate"
+                        id: submitRatingButton
+                        text: User && User.ratingUnconfirmed ? qsTr("Check previous rating") : qsTr("Rate")
+                        enabled: !!User && !User.rating
                         background: Rectangle {
                             color: "#e0e0c0"//"#e0e0e0"
                             radius: 18
@@ -169,7 +179,8 @@ Page {
                             cursorShape: Qt.PointingHandCursor
                         }
                         onClicked: {
-                            rateDialog.accept()
+                            if (User.ratingUnconfirmed) User.checkRating()
+                            else rateDialog.accept()
                         }
                     }
                 }
@@ -284,16 +295,32 @@ Page {
             closePolicy: Popup.NoAutoClose | Popup.CloseOnEscape
             focus: true // The Popup will receive focus when it is shown
             
-            onAccepted: {
-                console.log("Ok clicked")
-                if(messageTextArea.text.length > 0) {
-                    User.sendMessage(userModel.monero_address, messageTextArea.text, userModel.public_key)
-                    messageTextArea.text = "" // clear message after sending it
+            property bool pending: false
+            Connections {
+                target: User
+                function onUserChanged() {
+                    messageDialog.pending = false
+                    messageTextArea.text = ""
+                    messageDialog.close()
+                }
+                function onMessageSubmitted(ok) {
+                    if (!messageDialog.pending) return
+                    messageDialog.pending = !ok && !!User.messageUnconfirmed
+                    if (!ok) {
+                        if (messageDialog.visible) {
+                            messageBox.text = User.messageUnconfirmed
+                                ? qsTr("Delivery wasn't confirmed. Check the previous message before sending another.")
+                                : qsTr("Delivery wasn't confirmed. Your draft is still here.")
+                            messageBox.open()
+                        }
+                        return
+                    }
+                    messageTextArea.text = ""
+                    if (messageDialog.visible) messageDialog.accept()
                 }
             }
             onRejected: {
-                console.log("Cancel clicked")
-                messageTextArea.text = ""
+                if (!messageDialog.pending) messageTextArea.text = ""
             }
             // header
             header: Rectangle {
@@ -383,7 +410,9 @@ Page {
                     Button {
                         Layout.fillWidth: true
                         implicitHeight: 40
-                        text: "Send"
+                        id: sendMessageButton
+                        text: User && User.messageUnconfirmed ? qsTr("Check previous message") : qsTr("Send")
+                        enabled: !!User && !User.sendingMessage
                         background: Rectangle {
                             color: "#e0c0e0"//"#e0e0e0"
                             radius: 18
@@ -400,7 +429,16 @@ Page {
                             cursorShape: Qt.PointingHandCursor
                         }
                         onClicked: {
-                            messageDialog.accept()
+                            if (User.messageUnconfirmed) {
+                                User.checkMessage()
+                                return
+                            }
+                            if (!messageTextArea.text.length) {
+                                messageDialog.accept()
+                                return
+                            }
+                            messageDialog.pending = User.sendMessage(userModel.monero_address,
+                                messageTextArea.text, userModel.public_key)
                         }
                     }
                 }
@@ -424,6 +462,7 @@ Page {
                     anchors.fill: parent
                     TextArea {
                         id: messageTextArea
+                        readOnly: messageDialog.pending
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         wrapMode: Text.Wrap

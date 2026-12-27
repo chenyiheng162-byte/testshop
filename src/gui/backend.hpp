@@ -83,8 +83,8 @@ public:
     static bool saveAvatarImage(const Image& image, const QString& userAccountKey);
         
     Q_INVOKABLE static QVariantMap uploadImageToObject(const QString& fileName, int imageId); // constructs image object rather than upload it
-    Q_INVOKABLE bool saveProductImage(const QString& fileName, const QString& listingKey);
-    Q_INVOKABLE bool saveProductThumbnail(const QString& fileName, const QString& listingKey);
+    static bool saveProductImage(const Image& image, const QString& listingKey);
+    static bool saveProductThumbnail(const Image& image, const QString& listingKey);
 
     Q_INVOKABLE int getProductStarCount(const QVariantList& product_ratings);
     Q_INVOKABLE int getProductStarCount(const QString& product_id); // getProductRatingsCount

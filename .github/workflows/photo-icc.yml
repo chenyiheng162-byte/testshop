@@ -11,7 +11,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - run: git submodule update --init --depth 1 external/fmt || git submodule update --init external/fmt
       - run: sudo apt-get update -q && sudo apt-get install -yq g++ qtbase5-dev libssl-dev nodejs > /dev/null
       - name: before and after
         run: |

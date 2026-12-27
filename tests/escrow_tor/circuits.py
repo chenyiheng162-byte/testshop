@@ -29,13 +29,16 @@ def retry(g):
     raise SystemExit('no connection')
 def fixed():
     p = sp.Popen([sys.argv[1], str(SOCKS), onion, str(PORT)], stdout=sp.PIPE, text=True)
-    if 'connected' not in [l for l in iter(p.stdout.readline, '') if l.startswith(('connected', 'failed'))][:1][0]: raise OSError('failed')
+    line = next(l for l in iter(p.stdout.readline, '') if l.startswith(('connected', 'failed')))   # it stays connected
+    if not line.startswith('connected'): raise OSError(line)
+    programs.append(p)
     return p
-result = {}
+programs = []; result = {}
 for name, g in (('before (no password)', plain), ('Socks5Client', fixed)):
     old = dict(circuits()); hold = []
     for _ in range(3): hold.append(retry(g)); time.sleep(1)
     new = {k: v for k, v in circuits() if k not in old}; result[name] = list(new.values()); print(name, '3 connections, circuits:', result[name], flush=True)
 tor.terminate()
+for p in programs: p.kill()
 a, b = result.values(); assert len(a) == 3 and len(set(a)) == 1, a; assert len(b) == 3 and len(set(b)) == 3, b
 print('PASS: without a password one circuit, with Socks5Client a new one each time')

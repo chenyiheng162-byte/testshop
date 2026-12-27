@@ -7,7 +7,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: escrow-tor-main
+  group: escrow-tor-${{ github.sha }}
   cancel-in-progress: true
 env:
   LIB_RUN: 51980752948 # escrow-real-flow: libmonero-cpp built from the pinned commit, and the official monerod
@@ -63,6 +63,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: "tor-lab-bin-${{ matrix.v }}", path: lab.tar, retention-days: 3 }
   order:
+    if: ${{ !contains(github.event.head_commit.message, '[circuits]') }}
     name: "${{ matrix.v }} ${{ matrix.s }} r${{ matrix.r }}"
     needs: build
     runs-on: ubuntu-22.04

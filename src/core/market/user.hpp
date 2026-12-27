@@ -17,6 +17,7 @@ enum class UserAccountType : unsigned int { Guest, Buyer, Seller };
 namespace neroshop {
 
 class Wallet;
+class PendingWrite;
 class Cart; // forward declaration
 
 class User { // base class of seller and buyer // sellers can buy and sell while buyers (including guests) can only buy but cannot sell
@@ -44,6 +45,9 @@ public:
     void delete_avatar();
     // private messages
     void send_message(const std::string& recipient_id, const std::string& content, const std::string& recipient_public_key);
+    static bool submit_message(Client& client, const std::string& sender_id, const std::string& recipient_id,
+                               const std::string& content, const std::string& public_key, const std::string& signature,
+                               PendingWrite *write = nullptr);
     std::pair<std::string, std::string> decrypt_message(const std::string& content_encoded, const std::string& sender_encoded);
     // setters
     void set_public_key(const std::string& public_key);

@@ -13,6 +13,7 @@
 #include "../protocol/rpc/protobuf.hpp"
 
 #include <cmath>
+#include <map>
 #include <unordered_set>
 
 #include <nlohmann/json.hpp>
@@ -57,15 +58,33 @@ static bool valid_checkout_listing(const nlohmann::json& listing, const std::str
 }
 ////////////////////
 ////////////////////
-// One seller can price listings in different currencies, so convert each line before adding it
-static bool add_in_xmr(double& subtotal, double amount, const std::string& currency) {
-    const double xmr = string_tools::upper(currency) == "XMR" ? amount : neroshop::Converter::convert_to_xmr(amount, currency);
-    if(!std::isfinite(xmr) || (xmr <= 0 && amount > 0)) { // no exchange rate, or unknown currency
-        neroshop::log_error("Order request failed: no exchange rate for " + currency);
-        return false;
+// Resolve each currency once per checkout, after deciding whether to split the order.
+using CheckoutAmounts = std::map<std::string, long double>;
+using CheckoutQuotes = std::map<std::string, double>;
+
+static bool subtotal_in_xmr(const CheckoutAmounts& amounts, CheckoutQuotes& quotes, double& subtotal) {
+    if (amounts.empty()) return false;
+    long double sum = 0;
+    for (const auto& [currency, amount] : amounts) {
+        auto [quote, inserted] = quotes.emplace(currency, 1.0);
+        if (inserted && currency != "XMR") {
+            if (!Converter::is_supported_currency(currency)) {
+                log_error("Order request failed: unsupported currency " + currency);
+                return false;
+            }
+            quote->second = Converter::get_price(Converter::get_currency_enum("XMR"),
+                                                 Converter::get_currency_enum(currency));
+            if (!std::isfinite(quote->second) || quote->second <= 0) {
+                log_error("Order request failed: no exchange rate for " + currency);
+                return false;
+            }
+        }
+        const auto xmr = amount / quote->second;
+        if (amount > 0 && static_cast<double>(xmr) == 0) return false;
+        sum += xmr;
     }
-    subtotal += xmr;
-    return true;
+    subtotal = static_cast<double>(sum);
+    return std::isfinite(subtotal);
 }
 ////////////////////
 static nlohmann::json get_listing_object(const std::string& listing_key) {
@@ -108,8 +127,10 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
         return;
     }
     std::vector<OrderItem> order_items;
+    CheckoutAmounts amounts;
     double subtotal = 0.00, discount = 0.00, shipping_cost = 0.00, total = 0.00;
     std::string currency = "USD"; // default
+    CheckoutQuotes quotes;
     std::unordered_map<std::string, nlohmann::json> listing_cache;
     //----------------------------------------------------------------------------
     for (const auto& [listing_key, listing_qty, seller_id] : cart.contents) {
@@ -125,7 +146,11 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
             double sales_price = listing_obj["price"].get<double>();
             
             // Calculate the subtotal (price of all items combined)
-            if(!add_in_xmr(subtotal, listing_qty * sales_price, currency)) return;
+            if (!std::isfinite(sales_price) || sales_price < 0) {
+                log_error("Order request failed: invalid price");
+                return;
+            }
+            amounts[string_tools::upper(currency)] += listing_qty * static_cast<long double>(sales_price);
             // Deal with the discount later ...
         
             // Check again to see if item is still in stock
@@ -148,7 +173,7 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
         }
     }
     //----------------------------------------------------------------------------
-    // Calculate total
+    if (!subtotal_in_xmr(amounts, quotes, subtotal)) return;
     // Convert price to Monero (XMR)
     currency = "XMR"; // the sums below are already in XMR
     double subtotal_monero = subtotal;
@@ -218,17 +243,25 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
         std::string product_name = listing_obj["product"]["name"].get<std::string>();
         std::cout << "\033[0;94m" + product_name << " (x" << listing_qty << ")\033[0m" << std::endl;
     }    
-    // Display order details
-    nlohmann::json json = nlohmann::json::parse(neroshop::load_json(), nullptr, false); // allow_exceptions set to false
-    std::string your_currency = (json.is_discarded()) ? "USD" : json["preferred_currency"].get<std::string>();
-    if(your_currency.empty() || !neroshop::Converter::is_supported_currency(your_currency)) your_currency = "USD"; // default //neroshop::Converter::from_xmr(neroshop::Converter::to_xmr(, currency), your_currency);
     neroshop::log_info("Sit tight as we notify the seller(s) about your order.");
-    auto from = Converter::get_currency_enum(currency);
-    auto to = Converter::get_currency_enum(your_currency);
-    std::cout << "Subtotal: " << std::fixed << std::setprecision(12) << subtotal_monero << " xmr" << std::fixed << std::setprecision(2) << " (" << neroshop::Converter::get_currency_sign(your_currency) << (neroshop::Converter::get_price(from, to) * subtotal) << " " << neroshop::string_tools::upper(your_currency) << ")" <<  std::endl; // (() ? : "")
-    if(discount > 0) std::cout << "Discount: -" << std::fixed << std::setprecision(12) << discount_monero << " xmr" << std::fixed << std::setprecision(2) << " (-" << neroshop::Converter::get_currency_sign(your_currency) << (neroshop::Converter::get_price(from, to) * discount) << " " << neroshop::string_tools::upper(your_currency) << ")" <<  std::endl;
-    std::cout << "Shipping: " << std::fixed << std::setprecision(12) << shipping_cost_monero << " xmr" << std::fixed << std::setprecision(2) << " (" << neroshop::Converter::get_currency_sign(your_currency) << (neroshop::Converter::get_price(from, to) * shipping_cost) << " " << neroshop::string_tools::upper(your_currency) << ")" <<  std::endl;
-    std::cout << "Order total: " << std::fixed << std::setprecision(12) << total_monero << " xmr" << std::fixed << std::setprecision(2) << " (" << neroshop::Converter::get_currency_sign(your_currency) << (neroshop::Converter::get_price(from, to) * total) << " " << neroshop::string_tools::upper(your_currency) << ")" <<  std::endl;
+    // Printing a receipt should never trigger another price lookup.
+    const auto settings = nlohmann::json::parse(neroshop::load_json(), nullptr, false);
+    const auto preferred = settings.find("preferred_currency");
+    const auto display = preferred != settings.end() && preferred->is_string()
+        ? string_tools::upper(preferred->get<std::string>()) : "USD";
+    const auto quote = quotes.find(display);
+    const auto print_amount = [&](const char* label, double xmr) {
+        std::cout << label << std::fixed << std::setprecision(12) << xmr << " xmr";
+        if (display != "XMR" && quote != quotes.end()) {
+            std::cout << " (" << Converter::get_currency_sign(display)
+                      << std::setprecision(2) << xmr * quote->second << " " << display << ")";
+        }
+        std::cout << '\n';
+    };
+    print_amount("Subtotal: ", subtotal_monero);
+    if (discount > 0) print_amount("Discount: -", discount_monero);
+    print_amount("Shipping: ", shipping_cost_monero);
+    print_amount("Order total: ", total_monero);
     //std::cout << "Estimated delivery date: " << delivery_date_est << std::endl;    
 
     // Empty cart after completing order
@@ -258,6 +291,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
     //----------------------------------------------------------------------------
     // Create a separate order for each seller and store them in a vector
     std::vector<Order> orders;
+    CheckoutQuotes quotes;
     std::unordered_map<std::string, nlohmann::json> listing_cache;
     //----------------------------------------------------------------------------
     for (const auto& [seller_id, items] : orders_by_seller) {
@@ -265,6 +299,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         // Create a separate order for each seller
         // Process each item in the seller's order_items vector
         std::vector<OrderItem> order_items;
+        CheckoutAmounts amounts;
         double subtotal = 0.00, discount = 0.00, shipping_cost = 0.00, total = 0.00;
         std::string currency = "USD"; // default
 
@@ -287,7 +322,11 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
             double sales_price = listing_obj["price"].get<double>();
             
             // Calculate the subtotal (price of all items combined)
-            if(!add_in_xmr(subtotal, listing_qty * sales_price, currency)) return;
+            if (!std::isfinite(sales_price) || sales_price < 0) {
+                log_error("Order request failed: invalid price");
+                return;
+            }
+            amounts[string_tools::upper(currency)] += listing_qty * static_cast<long double>(sales_price);
             // Deal with the discount later ...
         
             // Check again to see if item is still in stock
@@ -306,7 +345,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
             // Only the seller can reduce stock quantity of each purchased item
         }
         //----------------------------------------------------------------------------
-        // Calculate total
+        if (!subtotal_in_xmr(amounts, quotes, subtotal)) return;
         // Convert price to Monero (XMR)
         currency = "XMR"; // the sums below are already in XMR
         double subtotal_monero = subtotal;

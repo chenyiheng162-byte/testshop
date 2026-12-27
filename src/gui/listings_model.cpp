@@ -340,7 +340,7 @@ static QStringList findRatingKeys(const QString& listingUuid) {
     const QByteArray id = listingUuid.toUtf8();
     // Use a quoted phrase for UUIDs. Older indexes split them at the hyphens.
     const auto uuidChar = [](unsigned char c) { return c == '-' || std::isxdigit(c); };
-    if(id.size() == 36 && id.at(0) != '-' && std::all_of(id.cbegin(), id.cend(), uuidChar)) {
+    if(false && id.size() == 36 && id.at(0) != '-' && std::all_of(id.cbegin(), id.cend(), uuidChar)) {
         return selectKeys("SELECT DISTINCT key FROM mappings WHERE search_term MATCH ?2 "
                           "AND search_term = ?1 AND content = 'product_rating' ORDER BY rowid",
                           { id, '"' + id + '"' });

@@ -28,7 +28,7 @@ version replaces its file in `dist/`.
 
 The **Ubuntu packages** workflow builds one package per release in a matching
 container, uploads it, and then runs `packaging/linux/test-install.sh` on a second runner.
-That script installs the package in a plain `ubuntu:22.04` container with
+That script installs the package in a plain container of the same release with
 `--no-install-recommends`, starts `neroshopd` and the client, creates a
 throwaway wallet, registers, takes screenshots of each page under Xvfb and
 removes the package again. The programs run with `--network none`, so nothing

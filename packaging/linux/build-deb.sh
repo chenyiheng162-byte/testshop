@@ -23,7 +23,7 @@ if [[ $# == 0 ]]; then
     monero=external/monero-cpp/external/monero-project
     [[ -f $monero/CMakeLists.txt ]] || fail "Initialize external/monero-cpp recursively first"
 
-    # Use static Monero archives with Jammy's shared system dependencies.
+    # Use static Monero archives with the release's shared system dependencies.
     cmake -S "$monero" -B "$monero/build/release" -DCMAKE_BUILD_TYPE=Release \
         -DARCH=default -DBUILD_SHARED_LIBS=OFF -DSTATIC=OFF -DBUILD_TESTS=OFF \
         -DMANUAL_SUBMODULES=ON -DSTACK_TRACE=OFF

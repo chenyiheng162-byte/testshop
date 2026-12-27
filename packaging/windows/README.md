@@ -47,17 +47,19 @@ Use `--qmake` and `--makensis` for nonstandard tool locations. The installer
 is `dist/neroshop-windows-x86_64-setup.exe`. After installation, launch
 neroshop from the Start menu. The shortcut sets the working directory to
 `%LOCALAPPDATA%\Programs\neroshop` so that the daemon can find
-`tor/tor.exe`. Close the application and daemon before reinstalling or
-uninstalling. Removal uses an explicit file list and leaves user data alone.
+`tor/tor.exe`. The installer and uninstaller stop neroshop, neroshopd and tor
+when they run from that folder. Removal uses an explicit file list and leaves
+user data alone.
 
 ## GitHub Actions
 
 The **Windows installer** workflow builds neroshop and neroshopd with MSYS2,
 adds the Tor expert bundle (checked against its published SHA-256) and the
-license files of the MSYS2 packages, and builds the installer. A second
+license files of the MSYS2 packages and vendored sources, and builds the installer. A second
 Windows runner then runs `packaging/windows/test-install.ps1`: silent install,
 start from the install folder with outbound traffic of the installed programs
-blocked, screenshot, close, silent uninstall.
+blocked, register a throwaway account, install over the running daemon and
+silent uninstall.
 
 The hosted runners have no OpenGL 2.0. Qt Quick would only show a "Failed to
 create OpenGL context" box there, so the client switches to Qt's software

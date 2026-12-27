@@ -1,7 +1,7 @@
 #include "kraken.hpp"
 
 #if defined(NEROSHOP_USE_QT)
-#include <QEventLoop>
+#include "../price_reply.hpp"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -49,12 +49,10 @@ std::optional<double> KrakenApi::price(neroshop::Currency from, neroshop::Curren
 
     #if defined(NEROSHOP_USE_QT)
     QNetworkAccessManager manager;
-    QEventLoop loop;
-    QObject::connect(&manager, &QNetworkAccessManager::finished, &loop, &QEventLoop::quit);
 
     const QUrl url(QString::fromStdString(base_url).arg(QString::fromStdString(id_from), QString::fromStdString(id_to)));
     auto reply = manager.get(QNetworkRequest(url));
-    loop.exec();
+    if (!neroshop::waitForPrice(*reply)) return std::nullopt;
     QJsonParseError error;
     const auto json_doc = QJsonDocument::fromJson(reply->readAll(), &error);
     if (error.error != QJsonParseError::NoError) {

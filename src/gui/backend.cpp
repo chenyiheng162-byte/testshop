@@ -5,6 +5,7 @@
 #include <QPointer>
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -369,47 +370,19 @@ bool neroshop::Backend::hasSubCategory(int category_id) const {
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
-bool neroshop::Backend::saveAvatarImage(const QString& fileName, const QString& userAccountKey) {
-    std::string config_path = neroshop::get_default_config_path();
-    std::string data_folder = config_path + "/" + NEROSHOP_DATA_FOLDER_NAME;
-    std::string avatars_folder = data_folder + "/" + NEROSHOP_AVATAR_FOLDER_NAME;
-    //----------------------------------------
-    std::string image_file = fileName.toStdString(); // Full path with file name
-    std::string image_name = image_file.substr(image_file.find_last_of("\\/") + 1);// get filename from path (complete base name)
-    image_name = image_name.substr(0, image_name.find_last_of(".")); // remove ext
-    std::string image_name_hash = neroshop::crypto::sha3_256(image_name);
-    std::string image_ext = image_file.substr(image_file.find_last_of(".") + 1);
-    //----------------------------------------
-    // datastore/avatars/<account_key>
-    std::string key_folder = avatars_folder + "/" + userAccountKey.toStdString();
-    if (!neroshop_filesystem::is_directory(key_folder)) {
-        if (!neroshop_filesystem::make_directory(key_folder)) {
-            neroshop::log_error("Failed to create folder \"" + key_folder + "\" (ᵕ人ᵕ)!");
-            return false;
-        }
-        neroshop::log_info("\033[1;97;49mcreated path \"" + key_folder + "\"");
-    }
-    //----------------------------------------
-    // Generate the final destination path
-    std::string destinationPath = key_folder + "/" + (image_name_hash + "." + image_ext);
-    // Check if image already exists in cache so that we do not export the same image more than once
-    if(!neroshop_filesystem::is_file(destinationPath)) {
-        QImage sourceImage;
-        sourceImage.load(fileName);
-        QSize imageSize = sourceImage.size();
-        
-        if(isSupportedImageDimension(imageSize.width(), imageSize.height())) {
-            QFile sourceFile(fileName);
-            if(sourceFile.copy(QString::fromStdString(destinationPath))) {
-                neroshop::log_info("copied \"" + fileName.toStdString() + "\" to \"" + key_folder + "\"");
-                sourceFile.close();
-                return true;
-            }
-            sourceFile.close();
-        }
-    }
-    
-    return false;
+bool neroshop::Backend::saveAvatarImage(const Image& image, const QString& userAccountKey) {
+    // The source can change while the daemon processes registration. Cache
+    // exactly the bytes whose piece hashes went into the signed account.
+    const auto name = QString::fromStdString(image.name);
+    if (name.isEmpty() || QFileInfo(name).fileName() != name || image.data.empty()) return false;
+    const auto folder = get_default_database_path() + "/" + NEROSHOP_AVATAR_FOLDER_NAME + "/" + userAccountKey.toStdString();
+    if (!neroshop_filesystem::is_directory(folder) && !neroshop_filesystem::make_directory(folder)) return false;
+    const auto path = QString::fromStdString(folder) + "/" + name;
+    if (QFileInfo::exists(path)) return true;
+    QSaveFile file(path);
+    const auto bytes = static_cast<qint64>(image.data.size());
+    return file.open(QIODevice::WriteOnly) &&
+           file.write(reinterpret_cast<const char *>(image.data.data()), bytes) == bytes && file.commit();
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
@@ -554,7 +527,7 @@ QVariantMap neroshop::Backend::uploadImageToObject(const QString& fileName, int 
     }
     
     // Create the image VariantMap (object)
-    assert(file_size == size);
+    if (size < 0 || file_size != static_cast<size_t>(size)) return {}; // File changed during upload
     std::string image_file = fileName.toStdString(); // Full path with file name
     std::string image_name = image_file.substr(image_file.find_last_of("\\/") + 1);
     image_name = image_name.substr(0, image_name.find_last_of(".")); // Remove ext
@@ -1346,7 +1319,7 @@ bool neroshop::Backend::isWalletDaemonRunning() const {
 //----------------------------------------------------------------
 //----------------------------------------------------------------
 // TODO: replace function return type with enum
-QVariantList neroshop::Backend::validateDisplayName(const QString& display_name) const {
+QVariantList neroshop::Backend::validateDisplayName(const QString& display_name) {
     // username (will appear only in lower-case letters within the app)
     std::string username = display_name.toStdString();
     // Empty display names are acceptable
@@ -1387,121 +1360,94 @@ QVariantList neroshop::Backend::validateDisplayName(const QString& display_name)
 }
 //----------------------------------------------------------------
 // TODO: replace function return type with enum
-QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, const QString& display_name, UserManager * user_manager, const QVariantMap& avatarMap) {
-    // Make sure daemon is connected first
-    if(!DaemonManager::isDaemonServerBound()) {
-        return { false, "Please wait for the local daemon IPC server to connect first" };
+QVariantList neroshop::Backend::registerSeller(Account& result, Client *client, const QString& displayName, const QString& avatarPath) {
+    QVariantMap avatar;
+    if (!avatarPath.isEmpty()) {
+        avatar = uploadImageToObject(avatarPath, 0);
+        if (avatar.isEmpty()) return {false, "Could not read the selected avatar"};
+        if (!isSupportedImageDimension(avatar["width"].toInt(), avatar["height"].toInt()))
+            return {false, "Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600"};
+        if (!isSupportedImageSizeBytes(avatar["size"].toInt()))
+            return {false, "Image size must not exceed 2 MB"};
     }
-    //---------------------------------------------
-    db::Sqlite3 * database = neroshop::get_client_database();
-    if(!database) throw std::runtime_error("database is NULL");
-    //---------------------------------------------
-    // Validate display name
-    auto name_validation_result = validateDisplayName(display_name);
-    if(!name_validation_result[0].toBool()) {
-        bool boolean_result = name_validation_result[0].toBool();
-        QString message_result = name_validation_result[1].toString();
-        return { boolean_result, message_result };
-    }
-    //---------------------------------------------
-    Client* client = Client::get_main_client();
-    if (!client || !client->is_connected()) return { false, "Not connected to local daemon IPC server" };
+    if (!client) return {false, "Please wait for the local daemon IPC server to connect first"};
+    const auto validation = validateDisplayName(displayName);
+    if (!validation[0].toBool()) return validation;
 
-    // Get wallet primary address and check its validity
-    std::string primary_address = wallet_manager->getPrimaryAddress().toStdString();//neroshop::log_info("Primary address: \033[1;33m" + primary_address + "\033[1;37m\n");
-    if(!wallet_manager->getWallet()->is_valid_address(primary_address)) {
-        return { false, "Invalid monero address" };
-    }
-    //---------------------------------------------
-    const auto path = neroshop::get_default_keys_path() + "/" + primary_address;
+    const auto& wallet = result.wallet;
+    auto& seller = result.seller;
+    const auto address = wallet->get_primary_address();
+    if (!wallet->is_valid_address(address)) return {false, "Invalid monero address"};
+    if (!client->is_connected()) return {false, "Not connected to local daemon IPC server"};
+
+    const auto path = get_default_keys_path() + "/" + address;
     bool generationFailed = false;
-    const auto keys = neroshop::crypto::rsa_load_or_create_keys(path + ".pub", path + ".key", &generationFailed);
+    const auto keys = crypto::rsa_load_or_create_keys(path + ".pub", path + ".key", &generationFailed);
     if (generationFailed) return {false, "Failed to generate RSA key pair"};
-    if (keys.first.empty() || keys.second.empty()) {
-        return {false, "Could not load or save your local message keys. Check your key files before retrying."};
+    if (keys.first.empty() || keys.second.empty()) return {false, "Failed to save RSA key pair. Check your local message keys before retrying."};
+
+    db::Sqlite3 database(get_default_database_path() + "/" + NEROSHOP_USERDATA_FILENAME, SQLITE_OPEN_READWRITE);
+    seller.reset(Seller::on_login(*wallet, database, *client));
+    if (!seller) return {false, "Could not initialize the account"};
+    seller->set_name(displayName.toStdString());
+    seller->set_public_key(keys.first);
+    seller->set_private_key(keys.second);
+    if (!avatar.isEmpty()) {
+        auto image = std::make_unique<Image>();
+        image->name = avatar["name"].toString().toStdString();
+        image->size = avatar["size"].toUInt();
+        image->source = avatarPath.toStdString();
+        for (const auto& piece : avatar["pieces"].toStringList()) image->pieces.push_back(piece.toStdString());
+        image->piece_size = avatar["piece_size"].toUInt();
+        const auto bytes = avatar["data"].toByteArray();
+        image->data.assign(bytes.begin(), bytes.end());
+        image->width = avatar["width"].toUInt();
+        image->height = avatar["height"].toUInt();
+        seller->avatar = std::move(image);
     }
-    const auto& public_key = keys.first;
-    const auto& private_key = keys.second;
-    //---------------------------------------------
-    // Note: Multiple users can have the same display_name as long as the id is unique!
-    // initialize user obj
-    std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
-    if (!seller) return { false, "Could not initialize the account" };
-    seller->set_name(display_name.toStdString());
-    seller->set_public_key(public_key);
-    seller->set_private_key(private_key);
-    if(!avatarMap.isEmpty()) {
-        Image image;
-        std::vector<std::string> pieces;
-        std::vector<unsigned char> data;
-        
-        if(avatarMap.contains("name")) image.name = avatarMap.value("name").toString().toStdString();
-        if(avatarMap.contains("size")) image.size = avatarMap.value("size").toInt();
-        if(avatarMap.contains("id")) image.id = avatarMap.value("id").toInt();
-        if(avatarMap.contains("source")) image.source = avatarMap.value("source").toString().toStdString();
-        if(avatarMap.contains("pieces") && avatarMap.value("pieces").canConvert<QStringList>()) {
-            QStringList piecesList = avatarMap.value("pieces").toStringList();
-            for(const QString& pieceHashStr : piecesList) {
-                pieces.push_back(pieceHashStr.toStdString());
-            }
-            image.pieces = pieces;
-        }
-        if(avatarMap.contains("piece_size")) image.piece_size = avatarMap.value("piece_size").toInt();
-        if(avatarMap.contains("data") && avatarMap.value("data").canConvert<QByteArray>()) {
-            QByteArray imageData = avatarMap.value("data").toByteArray();
-            data.reserve(imageData.size());  // Reserve space to avoid reallocations
-            for (int i = 0; i < imageData.size(); ++i) {
-                data.push_back(static_cast<unsigned char>(imageData.at(i)));
-            }
-            image.data = data;
-        }
-        if(avatarMap.contains("width")) image.width = avatarMap.value("width").toInt();
-        if(avatarMap.contains("height")) image.height = avatarMap.value("height").toInt();
-    
-        seller->avatar = std::make_unique<Image>(std::move(image));
-    }
-    //---------------------------------------------
-    std::string key;
+    const auto record = Serializer::serialize(*seller);
+    if (record.first.empty() || record.second.empty()) return {false, "Could not prepare the account"};
+    std::vector<uint8_t> response;
+    client->put(record.first, record.second, response);
+    #if defined(NEROSHOP_USE_PROTOBUF)
+    DhtMessage reply;
     bool confirmed = false;
-    try {
-        const auto data = Serializer::serialize(*seller);
-        key = data.first;
-        if (key.empty() || data.second.empty()) return { false, "Could not prepare the account" };
-        std::vector<uint8_t> response;
-        client->put(key, data.second, response);
-        #if defined(NEROSHOP_USE_PROTOBUF)
-        neroshop::DhtMessage reply;
-        if (!response.empty() && reply.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-            confirmed = reply.has_response();
-            // The daemon reports partial replication and local storage as errors.
-            if (reply.has_error()) {
-                const auto code = static_cast<DhtResultCode>(reply.error().code());
-                confirmed = code == DhtResultCode::StorePartial || code == DhtResultCode::StoreToSelf;
-            }
+    if (!response.empty() && reply.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
+        confirmed = reply.has_response();
+        if (reply.has_error()) {
+            const auto code = static_cast<DhtResultCode>(reply.error().code());
+            confirmed = code == DhtResultCode::StorePartial || code == DhtResultCode::StoreToSelf;
         }
-        #endif
-    } catch (const std::exception&) {
-        confirmed = false;
     }
-    if (!confirmed) {
-        return { false, "Registration could not be confirmed. Check whether you can sign in before trying again." };
-    }
+    #else
+    const bool confirmed = false;
+    #endif
+    if (!confirmed) return {false, "Registration could not be confirmed. Check whether you can sign in before trying again."};
 
     if (seller->get_cart()->get_id().empty()) {
-        QString cart_uuid = QUuid::createUuid().toString();
-        cart_uuid = cart_uuid.remove("{").remove("}");
-        if (database->execute_params("INSERT INTO cart (uuid, user_id) VALUES ($1, $2)",
-                                     { cart_uuid.toStdString(), seller->get_id() }) != SQLITE_OK) {
-            return { false, "Registration confirmed, but the local cart could not be saved. Sign in with your wallet." };
-        }
-        seller->get_cart()->set_id(cart_uuid.toStdString());
+        const auto uuid = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+        if (database.execute_params("INSERT INTO cart (uuid, user_id) VALUES ($1, $2)", {uuid, address}) != SQLITE_OK)
+            return {false, "Registration confirmed, but the local cart could not be saved. Sign in with your wallet."};
+        seller->get_cart()->set_id(uuid);
     }
-    user_manager->_user = std::move(seller);
-    emit user_manager->userChanged();
-    emit user_manager->userLogged();
-    // Display registration message
-    neroshop::log_debug(((!display_name.isEmpty()) ? "Welcome to neroshop, " : "Welcome to neroshop") + display_name.toStdString());
-    return { true, QString::fromStdString(key) };
+    const auto key = QString::fromStdString(record.first);
+    if (const auto *image = seller->get_avatar()) saveAvatarImage(*image, key);
+    log_debug((displayName.isEmpty() ? "Welcome to neroshop" : "Welcome to neroshop, ") + displayName.toStdString());
+    return {true, key};
+}
+
+void neroshop::Backend::registerUser(WalletManager *wallet, const QString& displayName, UserManager *user,
+                                     const QString& avatarPath, QObject *owner) {
+    auto reply = std::make_shared<QVariantList>();
+    runAccountAction(Action::Register, wallet, user, owner,
+        [displayName, avatarPath, reply](Account& result, Client *client) {
+            *reply = registerSeller(result, client, displayName, avatarPath);
+            return reply->value(0).toBool();
+        }, [this, reply](QObject *page, bool) {
+            if (reply->isEmpty())
+                *reply = {false, "Registration could not be confirmed. Check whether you can sign in before trying again."};
+            emit registrationFinished(page, *reply);
+        });
 }
 //----------------------------------------------------------------
 int neroshop::Backend::loginWithWalletFile(WalletManager* wallet_manager, const QString& path, const QString& password, UserManager * user_manager) { 

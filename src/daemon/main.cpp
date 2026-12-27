@@ -158,17 +158,8 @@ void ipc_server(Node& node) {
         if (connections > 0) last_connected = std::chrono::steady_clock::now();
         // The client app was closed (or has crashed). It may only be replacing a connection, so wait a little
         if (had_client && std::chrono::steady_clock::now() - last_connected > std::chrono::seconds(2)) {
-            // Republish data before exiting. That can take minutes, and an app that is opened again
-            // in the meantime uses this daemon instead of starting another one, so then keep running
-            const auto is_app_back = [&server]() {
-                struct pollfd pfd = { server.get_socket(), POLLIN, 0 };
-                return ::poll(&pfd, 1, 0) > 0;
-            };
-            node.republish_once(is_app_back);
-            if (is_app_back()) {
-                had_client = false;
-                continue;
-            }
+            // Republish data before exiting
+            node.republish_once();
             // Send signal to stop both DHT and IPC servers
             raise(SIGINT);
             break;

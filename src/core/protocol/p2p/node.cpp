@@ -2015,22 +2015,13 @@ void Node::refresh() {
 
 //-----------------------------------------------------------------------------
 
-void Node::republish_once(const std::function<bool()>& is_cancelled) {
+void Node::republish_once() {
     int total_responses = 0;
     int successful_puts = 0;
     int partial_puts = 0;
     int failed_puts = 0;
-    std::unordered_map<std::string, std::string> snapshot; // Peers can store and expire keys while we wait for replies
-    {
-        std::shared_lock<std::shared_mutex> read_lock(data_mutex);
-        snapshot = data;
-    }
-    int total_data = snapshot.size();
-    for (const auto& [key, value] : snapshot) {
-        if (is_cancelled && is_cancelled()) {
-            log_info("Republishing was interrupted");
-            return;
-        }
+    int total_data = data.size();
+    for (const auto& [key, value] : data) {
         int put_responses = send_put(key, value); // returns number of nodes that responded to PUT
 
         if(put_responses >= NEROSHOP_DHT_REPLICATION_FACTOR) {  // A successful PUT query is one that has been responded to by the right number of nodes
@@ -2043,7 +2034,7 @@ void Node::republish_once(const std::function<bool()>& is_cancelled) {
         total_responses += put_responses; // total number of replies received across all puts
     }
 
-    if(total_data > 0) {
+    if(!data.empty()) {
         log_info("{}Republished {} keys: {} succeeded (>={} reps), {} partial (<{}), {} failed (0 responses), {} total responses{}",
             "\033[93m", total_data, successful_puts, NEROSHOP_DHT_REPLICATION_FACTOR,
             partial_puts, NEROSHOP_DHT_REPLICATION_FACTOR, failed_puts, total_responses, color_reset);

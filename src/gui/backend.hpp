@@ -11,6 +11,7 @@
 #include "wallet_manager.hpp"
 #include "user_manager.hpp"
 
+#include <functional>
 #include <iostream>
 
 namespace neroshop {
@@ -28,8 +29,8 @@ public:
     QString imageToBase64(const QImage& image); // un-tested
     QImage base64ToImage(const QString& base64Data); // un-tested
     
-    Q_INVOKABLE bool isSupportedImageDimension(int width, int height);
-    Q_INVOKABLE bool isSupportedImageSizeBytes(int sizeBytes);
+    Q_INVOKABLE static bool isSupportedImageDimension(int width, int height);
+    Q_INVOKABLE static bool isSupportedImageSizeBytes(int sizeBytes);
     
     Q_INVOKABLE double weightToKg(double amount, const QString& unit_name) const;
     Q_INVOKABLE double lgToKg(double amount) const;
@@ -56,19 +57,28 @@ public:
     Q_INVOKABLE int getCategoryProductCount(int category_id) const; // returns number of products that fall under a specific category
     Q_INVOKABLE bool hasSubCategory(int category_id) const;
     
-    Q_INVOKABLE bool isWalletDaemonRunning() const;
+    Q_INVOKABLE static bool isWalletDaemonRunning();
+    static QVariantList validateDisplayName(const QString& display_name);
 
-    QVariantList validateDisplayName(const QString& display_name) const; // Validates display name based on regex requirements
-    
-    Q_INVOKABLE QVariantList registerUser(WalletManager* wallet_manager, const QString& display_name, UserManager * user_manager, const QVariantMap& avatarMap);
-    Q_INVOKABLE int loginWithWalletFile(WalletManager* wallet_manager, const QString& path, const QString& password, UserManager * user_manager);
-    Q_INVOKABLE int loginWithMnemonic(WalletManager* wallet_manager, const QString& mnemonic, unsigned int restore_height, UserManager * user_manager);
+    Q_PROPERTY(bool accountBusy READ accountBusy NOTIFY accountBusyChanged)
+    bool accountBusy() const { return accountPending; }
+    Q_INVOKABLE void generateWallet(WalletManager *wallet, const QString& password,
+                                    const QString& confirmation, const QString& path, UserManager *user, QObject *owner);
+    Q_INVOKABLE void registerUser(WalletManager *wallet, const QString& displayName,
+                                  UserManager *user, const QString& avatarPath, QObject *owner);
+    Q_INVOKABLE void loginWithWalletFile(WalletManager *wallet, const QString& path,
+                                         const QString& password, UserManager *user, QObject *owner);
+    Q_INVOKABLE void loginWithMnemonic(WalletManager *wallet, const QString& mnemonic,
+                                       unsigned int restoreHeight, UserManager *user, QObject *owner);
+    Q_INVOKABLE void startWalletSync(WalletManager *wallet, bool local, const QString& nodeAddress,
+                                     const QString& daemonPath, bool externalBind, bool restricted,
+                                     const QString& dataDir, QObject *owner, bool automatic);
     Q_INVOKABLE int loginWithKeys(WalletManager* wallet_manager, UserManager * user_manager);
     Q_INVOKABLE int loginWithHW(WalletManager* wallet_manager, UserManager * user_manager);
 
-    Q_INVOKABLE bool saveAvatarImage(const QString& fileName, const QString& userAccountKey);
+    static bool saveAvatarImage(const Image& image, const QString& userAccountKey);
         
-    Q_INVOKABLE QVariantMap uploadImageToObject(const QString& fileName, int imageId); // constructs image object rather than upload it
+    Q_INVOKABLE static QVariantMap uploadImageToObject(const QString& fileName, int imageId); // constructs image object rather than upload it
     Q_INVOKABLE bool saveProductImage(const QString& fileName, const QString& listingKey);
     Q_INVOKABLE bool saveProductThumbnail(const QString& fileName, const QString& listingKey);
 
@@ -104,13 +114,29 @@ public:
     Q_INVOKABLE QString getPaymentCoinAsString(int paymentCoin);
     Q_INVOKABLE QString getShippingOptionAsString(int shippingOption);
     
-    Q_INVOKABLE QVariantMap getNetworkStatus() const;
+    Q_INVOKABLE void requestNetworkStatus();
+    Q_SIGNAL void networkStatusReady(const QVariantMap& status);
     Q_INVOKABLE void clearHashTable();
 
+private:
+    bool statusPending = false;
+
 signals:
+    void accountBusyChanged();
+    void fileLoginFinished(QObject *owner, int loginError, int messageCount);
+    void seedLoginFinished(QObject *owner, int loginError);
+    void generationFinished(QObject *owner, int walletError, const QString& path, const QStringList& seedWords);
+    void registrationFinished(QObject *owner, const QVariantList& registerResult);
+    void walletSyncStarted(QObject *owner, bool missingPath, bool connected, const QString& nodeAddress);
+
     //void categoryProductCountChanged();//(int category_id);
     //void searchResultsChanged();
 private:
+    bool accountPending = false;
+    enum class Action { Generate, Register, File, Seed };
+    struct Account;
+    void runAccountAction(Action action, WalletManager *wallet, UserManager *user, QObject *owner,
+                          std::function<void(Account&, Client *)> work);
 };
 }
 #endif

@@ -260,6 +260,7 @@ if get_option('NEROSHOP_BUILD_GUI')
         'src/gui/messages_model.hpp',
         'src/gui/proxy_manager.hpp',
         'src/gui/settings_manager.hpp',
+        'src/gui/orders_model.hpp',
         'src/gui/user_manager.hpp',
         'src/gui/wallet_manager.hpp',
     )

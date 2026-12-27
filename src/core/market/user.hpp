@@ -16,6 +16,8 @@ enum class UserAccountType : unsigned int { Guest, Buyer, Seller };
 
 namespace neroshop {
 
+class Client;
+namespace db { class Sqlite3; }
 class Wallet;
 class Cart; // forward declaration
 
@@ -105,7 +107,7 @@ protected: // can only be accessed by classes that inherit from class User (even
     // loading into memory so we don't always have to fetch from the database within the same session
     void load_cart();
     void load_orders(); // on login, load all orders this user has made so far (this function is called only once per login)
-    void load_favorites(); // on login, load favorites (this function is called only once per login)
+    void load_favorites(db::Sqlite3 * database); // on login, load favorites (this function is called only once per login)
 	// Make wallet a non-owning raw pointer or maybe use std::weak_ptr if shared ownership is needed
 	neroshop::Wallet* wallet;
 private:

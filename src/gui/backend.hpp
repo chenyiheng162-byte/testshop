@@ -14,7 +14,7 @@
 #include <iostream>
 
 namespace neroshop {
-namespace db { class Sqlite3; }
+class Client;
 class Backend : public QObject { // This class was created for storing utility functions and backend implementations // Maybe I should rename this to BackendTools?
     Q_OBJECT
 public:
@@ -70,8 +70,12 @@ public:
     QVariantList validateDisplayName(const QString& display_name) const; // Validates display name based on regex requirements
     
     Q_INVOKABLE QVariantList registerUser(WalletManager* wallet_manager, const QString& display_name, UserManager * user_manager, const QVariantMap& avatarMap);
-    Q_INVOKABLE int loginWithWalletFile(WalletManager* wallet_manager, const QString& path, const QString& password, UserManager * user_manager);
-    Q_INVOKABLE int loginWithMnemonic(WalletManager* wallet_manager, const QString& mnemonic, unsigned int restore_height, UserManager * user_manager);
+    Q_INVOKABLE void loginWithWalletFile(WalletManager *wallet, const QString& path,
+                                         const QString& password, UserManager *user, QObject *owner);
+    Q_INVOKABLE void loginWithMnemonic(WalletManager *wallet, const QString& mnemonic,
+                                       unsigned int restoreHeight, UserManager *user, QObject *owner);
+    Q_SIGNAL void fileLoginFinished(QObject *owner, int loginError, int messageCount);
+    Q_SIGNAL void seedLoginFinished(QObject *owner, int loginError);
     Q_INVOKABLE int loginWithKeys(WalletManager* wallet_manager, UserManager * user_manager);
     Q_INVOKABLE int loginWithHW(WalletManager* wallet_manager, UserManager * user_manager);
 
@@ -130,9 +134,15 @@ signals:
     //void categoryProductCountChanged();//(int category_id);
     //void searchResultsChanged();
 private:
-    int finishLogin(WalletManager* wallet_manager, UserManager* user_manager, db::Sqlite3* database);
     bool statusPending = false;
     bool accountPending = false;
+    enum class Action { Generate, Login, Register };
+    struct Account;
+    void runAccountAction(Action action, WalletManager *wallet, UserManager *user, QObject *owner,
+                          std::function<bool(Account&, Client *)> work,
+                          std::function<void(QObject *, bool)> finished);
+    void beginLogin(WalletManager *wallet, UserManager *user, QObject *owner, bool file,
+                    std::function<int(Wallet&)> open);
 };
 }
 #endif

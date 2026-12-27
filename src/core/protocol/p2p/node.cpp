@@ -622,6 +622,9 @@ void Node::rebuild_routing_table() {
 
 //-----------------------------------------------------------------------------
 
+// Far more than any record needs
+static constexpr uint32_t TOR_MAX_MESSAGE_SIZE = 1024 * 1024;
+
 // Three times the wait for one reply (NEROSHOP_DHT_RECV_TIMEOUT)
 static constexpr std::chrono::seconds TOR_SILENCE_LIMIT{15};
 
@@ -3058,6 +3061,11 @@ void Node::run_tor() {
                 // Process all complete messages
                 while (buffer.size() >= 4) {
                     uint32_t total_len = ntohl(*reinterpret_cast<uint32_t*>(buffer.data()));
+                    if (total_len > TOR_MAX_MESSAGE_SIZE) { // Do not buffer it, and 4 + total_len may wrap around
+                        log_warn("Message from peer {} is too long, closing the connection", peer);
+                        peers_to_remove.push_back(peer);
+                        break;
+                    }
                     if (buffer.size() < 4 + total_len) break; // Wait for full message
 
                     const uint8_t* data = buffer.data() + 4;

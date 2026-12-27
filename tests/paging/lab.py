@@ -244,14 +244,16 @@ class Person:
 
 # ---------------------------------------------------------------- catalog pages
 TOTAL = 61
+ONLY = {'00', '14'}
 KEY_TAB, KEY_BACKTAB, KEY_RETURN, KEY_ENTER, KEY_SPACE = 0x01000001, 0x01000002, 0x01000004, 0x01000005, 0x20
 CAT_A, CAT_B = 1, 2  # items 1..30 are in category 1, items 31..61 in category 2
 
 def check(name, f, shop):
     """one point of the list; a failure is recorded with a picture, the window is restarted and the next one still runs"""
+    if ONLY and name[:2] not in ONLY: return
     say('=== ', name)
     try:
-        if not name.startswith('00'): # every point begins on a new catalog page, page 1 of the grid
+        if name[:2] not in ('00', '14'): # every point begins on a new catalog page, page 1 of the grid
             fresh(shop, 'paging', TOTAL); by_name(shop); show(shop, 'Grid'); expect(shop, 1, 3, TOTAL)
         R[name] = f(); R['passed'].append(name); say('PASSED', name, R[name])
     except Exception as e:
@@ -334,6 +336,17 @@ def expect(s, p, n, t, items=None, sec=30):
     return got['title']
 
 # --- doing things
+def nsfw_switch(s):
+    s.click(id='settingsButton'); time.sleep(1)
+    for tab in [f['text'] for f in s.find(type='TabButton')]:
+        s.ask('click', type='TabButton', text=tab); time.sleep(0.6)
+        if s.find(id='hideNsfwProductsSwitch'): break
+    for _ in range(60): # the list of the dialog scrolls, not the page behind it
+        found = s.find(id='hideNsfwProductsSwitch')
+        if found and found[0]['whole'] and found[0]['y'] < 700: break
+        s.ask('wheel', x=600, y=500, delta=-120, id='hideNsfwProductsSwitch'); time.sleep(0.3)
+    time.sleep(0.8); s.shot('10-settings-switch'); s.click(id='hideNsfwProductsSwitch'); on = s.find(id='hideNsfwProductsSwitch')[0]['checked']
+    s.click(id='closeButton'); time.sleep(2); return on
 def top_left(s):
     """which of the thumbnails is the first one on the screen"""
     found = s.wait(id='productImage')
@@ -466,17 +479,7 @@ def paging():
     check('09 another sorting starts on page 1', c_sort, s)
 
     def c_filter():
-        def switch():
-            s.click(id='settingsButton'); time.sleep(1)
-            for tab in [f['text'] for f in s.find(type='TabButton')]:
-                s.ask('click', type='TabButton', text=tab); time.sleep(0.6)
-                if s.find(id='hideNsfwProductsSwitch'): break
-            for _ in range(60): # the list of the dialog scrolls, not the page behind it
-                found = s.find(id='hideNsfwProductsSwitch')
-                if found and found[0]['whole'] and found[0]['y'] < 700: break
-                s.ask('wheel', x=600, y=500, delta=-120, id='hideNsfwProductsSwitch'); time.sleep(0.3)
-            time.sleep(0.8); s.shot('10-settings-switch'); s.click(id='hideNsfwProductsSwitch'); on = s.find(id='hideNsfwProductsSwitch')[0]['checked']
-            s.click(id='closeButton'); time.sleep(2); return on
+        def switch(): return nsfw_switch(s)
         fresh(s, 'paging', TOTAL); by_name(s); out = {}
         goto(s, 3); expect(s, 3, 3, TOTAL); need(switch() is True, 'switch not on'); out['hide NSFW on, from page 3'] = expect(s, 1, 3, 56, span(1, 24)); s.shot('10-nsfw-hidden')
         goto(s, 2); expect(s, 2, 3, 56); need(switch() is False, 'switch not off'); out['hide NSFW off, from page 2'] = expect(s, 1, 3, TOTAL, span(1, 24)); s.shot('10-nsfw-shown')
@@ -529,6 +532,26 @@ def paging():
         finally: s.ask('resize', w=1200, h=1000); time.sleep(1)
         show(s, 'Grid'); return True
     check('13 smallest window', c_small, s)
+    check('14 warnings', lambda: warnings_of(s), s)
+
+def warnings_of(s):
+    """which step makes the listing delegates log a TypeError; the same steps on main and on this branch"""
+    s.restart_window(); out, seen = [], [0]
+    def step(label, f):
+        f(); time.sleep(3)
+        lines = (OUT / 'shop-gui.log').read_text(errors='replace').splitlines()
+        new = [l for l in lines[seen[0]:] if 'TypeError' in l]; seen[0] = len(lines)
+        out.append(f'{label}: {len(new)}' + (' ' + str(sorted({l.split('qml/')[-1].split(' TypeError')[0] for l in new})) if new else '')); say('WARNINGS', out[-1])
+    step('login', lambda: None)
+    step('search paging', lambda: s.search('paging', TOTAL)); step('sort by name', lambda: by_name(s))
+    step('NSFW on, grid', lambda: nsfw_switch(s)); step('NSFW off, grid', lambda: nsfw_switch(s))
+    step('list view', lambda: show(s, 'List')); step('NSFW on, list', lambda: nsfw_switch(s)); step('NSFW off, list', lambda: nsfw_switch(s))
+    step('grid view', lambda: show(s, 'Grid'))
+    step('search wspill', lambda: s.search('wspill', 25)); step('search paging again', lambda: s.search('paging', TOTAL))
+    step('sort price high', lambda: s.pick('sortBox', 'Price - High to Low'))
+    step('NSFW on, older pages behind', lambda: nsfw_switch(s)); step('NSFW off, older pages behind', lambda: nsfw_switch(s))
+    step('sort by name, older pages behind', lambda: by_name(s))
+    s.shot('14-warnings-end'); return out
 
 def main_title():
     """main 8e5dbf14, same data: only the heading"""
@@ -538,6 +561,7 @@ def main_title():
         got = [t for t in s.texts() if '(Results:' in t][0]; s.shot('00-main-heading')
         need(re.search(r'Page nan of undefined', got, re.I), f'main shows {got!r}'); return got
     check('00 heading on main', c_main, s)
+    check('00 warnings on main', lambda: warnings_of(s), s)
 
 try:
     {'paging': paging, 'main': main_title}[MODE]()

@@ -10,6 +10,7 @@
 #include "../wallet/wallet.hpp"
 #include "../protocol/transport/client.hpp"
 #include "../protocol/transport/get_value.hpp"
+#include "../database/write_status.hpp"
 #include "../protocol/p2p/serializer.hpp"
 #include "../protocol/p2p/signed_text.hpp"
 #include "../tools/base64.hpp"
@@ -99,7 +100,9 @@ std::string Seller::list_item(
     
     // Send put request to neighboring nodes (and your node too JIC)
     std::vector<uint8_t> response;
+    db::WriteStatus saved;
     client->put(key, value, response);
+    if (saved.code != SQLITE_OK) return "";
     #if defined(NEROSHOP_USE_PROTOBUF)
     neroshop::DhtMessage resp_msg;
     if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {

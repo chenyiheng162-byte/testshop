@@ -28,6 +28,10 @@
 #include "../core/tools/filesystem.hpp"
 #include "../core/tools/logger.hpp"
 #include "../core/version.hpp"
+#include "../core/database/write_status.hpp"
+#if defined(NEROSHOP_USE_QT_WIDGETS)
+#include <QMessageBox>
+#endif
 #include "../core/settings.hpp"
 
 using namespace neroshop;
@@ -104,7 +108,16 @@ int main(int argc, char *argv[])
         }
     }
     // start database
-    Backend::initializeDatabase();
+    try {
+        Backend::initializeDatabase();
+    } catch (const std::exception& error) {
+        const QString message = QObject::tr("Could not open the local database. %1").arg(QString::fromUtf8(error.what()));
+        qCritical() << message;
+#if defined(NEROSHOP_USE_QT_WIDGETS)
+        QMessageBox::critical(nullptr, "neroshop", message);
+#endif
+        return 1;
+    }
     // import paths
     engine.addImportPath(":/assets/fonts"); // import FontAwesome 1.0
     // platform macros
@@ -203,6 +216,15 @@ int main(int argc, char *argv[])
     // Create NotificationManager with toastObject pointer
     NotificationManager::instance(toastObject);
     // Usage: NotificationManager::instance()->showToast("Message");
+
+    // Only writes on the GUI thread report here. Leave the IPC lock first.
+    db::WriteStatus::notify = [](int code) {
+        const QString message = code == SQLITE_FULL
+            ? QObject::tr("The disk is full. Changes couldn't be saved locally.")
+            : QObject::tr("Changes couldn't be saved locally. Check disk space and permissions.");
+        QMetaObject::invokeMethod(NotificationManager::instance(), "showToast",
+                                  Qt::QueuedConnection, Q_ARG(QString, message));
+    };
     
     return app.exec(); // starts 'event loop'
     #endif

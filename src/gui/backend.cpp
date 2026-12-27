@@ -36,6 +36,7 @@
 #include "../core/crypto/sha3.hpp"
 #include "../core/crypto/sha256.hpp" // sha256
 #include "../core/database/database.hpp"
+#include "../core/database/write_status.hpp"
 #include "../core/tools/script.hpp"
 #include "../core/settings.hpp"
 #include "settings_manager.hpp" // neroshop::Script::get_table_string
@@ -196,11 +197,15 @@ QString neroshop::Backend::getDurationFromNow(const QString& timestamp) const {
 //----------------------------------------------------------------
 void neroshop::Backend::initializeDatabase() {
     db::Sqlite3 * database = neroshop::get_client_database();
-    database->execute("BEGIN;");
+    db::WriteStatus writes;
+    auto run = [&](const char* sql) {
+        if (writes.code == SQLITE_OK) database->execute(sql);
+    };
+    run("BEGIN;");
     
     // favorites (wishlists)
     if(!database->table_exists("favorites")) {
-        database->execute("CREATE TABLE favorites("
+        run("CREATE TABLE favorites("
         "user_id TEXT, "
         "listing_key TEXT, "
         "UNIQUE(user_id, listing_key)"
@@ -209,21 +214,25 @@ void neroshop::Backend::initializeDatabase() {
     
     // cart
     if(!database->table_exists("cart")) {
-        database->execute("CREATE TABLE cart(uuid TEXT NOT NULL PRIMARY KEY, "
+        run("CREATE TABLE cart(uuid TEXT NOT NULL PRIMARY KEY, "
         "user_id TEXT"
         ");");
         // cart_items
-        database->execute("CREATE TABLE cart_item(id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "
+        run("CREATE TABLE cart_item(id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "
         "cart_id TEXT REFERENCES cart(uuid) ON DELETE CASCADE"
         ");");
-        database->execute("ALTER TABLE cart_item ADD COLUMN listing_key TEXT;");
-        database->execute("ALTER TABLE cart_item ADD COLUMN quantity INTEGER;");
-        database->execute("ALTER TABLE cart_item ADD COLUMN seller_id TEXT;"); // for a multi-vendor cart, specifying the seller_id is important!//database->execute("ALTER TABLE cart_item ADD COLUMN item_weight REAL;");
-        database->execute("CREATE UNIQUE INDEX index_cart_item ON cart_item (cart_id, listing_key);"); // cart_id and listing_key duo MUST be unique for each row
+        run("ALTER TABLE cart_item ADD COLUMN listing_key TEXT;");
+        run("ALTER TABLE cart_item ADD COLUMN quantity INTEGER;");
+        run("ALTER TABLE cart_item ADD COLUMN seller_id TEXT;");
+        run("CREATE UNIQUE INDEX index_cart_item ON cart_item (cart_id, listing_key);"); // cart_id and listing_key duo MUST be unique for each row
     }
     
     //-------------------------
-    database->execute("COMMIT;");
+    run("COMMIT;");
+    if (writes.code != SQLITE_OK) {
+        if (!sqlite3_get_autocommit(database->get_handle())) database->execute("ROLLBACK;");
+        throw std::runtime_error(sqlite3_errstr(writes.code));
+    }
 }
 //----------------------------------------------------------------
 std::string neroshop::Backend::getDatabaseHash() {
@@ -999,7 +1008,12 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     
     // Send put and receive response
     std::vector<uint8_t> response;
+    db::WriteStatus saved;
     client->put(key, value, response);
+    if (saved.code != SQLITE_OK) {
+        user_manager->_user.reset();
+        return { false, "Couldn't save your account locally. Check your disk space." };
+    }
     #if defined(NEROSHOP_USE_PROTOBUF)
     neroshop::DhtMessage resp_msg;
     if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
@@ -1016,7 +1030,11 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     // Create cart for user
     QString cart_uuid = QUuid::createUuid().toString();
     cart_uuid = cart_uuid.remove("{").remove("}"); // remove brackets
-    database->execute_params("INSERT INTO cart (uuid, user_id) VALUES ($1, $2)", { cart_uuid.toStdString(), user_manager->_user->get_id() });
+    if (database->execute_params("INSERT INTO cart (uuid, user_id) VALUES ($1, $2)",
+                                 { cart_uuid.toStdString(), user_manager->_user->get_id() }) != SQLITE_OK) {
+        user_manager->_user.reset();
+        return { false, "Couldn't save the cart. Check your disk space and sign in again." };
+    }
     // Set cart id
     user_manager->_user->get_cart()->set_id(cart_uuid.toStdString());
     //---------------------------------------------

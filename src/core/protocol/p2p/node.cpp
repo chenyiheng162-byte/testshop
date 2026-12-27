@@ -2177,21 +2177,20 @@ void Node::expire(const std::string& key, const std::string& value) {
 
 int Node::cache(const std::string& key, const std::string& value) {
     db::Sqlite3 * database = neroshop::get_database();
-    int rescode = SQLITE_OK;
-
     // A UNIQUE INDEX is automatically created for "key" in the database: https://sqlite.org/lang_createtable.html#unique_constraints
-    database->execute("CREATE TABLE IF NOT EXISTS hash_table("
-        "key TEXT, value TEXT, UNIQUE(key));");
+    if (database->execute("CREATE TABLE IF NOT EXISTS hash_table("
+        "key TEXT, value TEXT, UNIQUE(key));") != SQLITE_OK) return false;
 
     // To prevent SQLite from throwing a UNIQUE constraint failed error
     // If the key already exists, just update the value to the one we tried to insert (excluded.value): https://sqlite.org/lang_upsert.html#examples
-    rescode = database->execute_params("INSERT INTO hash_table (key, value) VALUES (?1, ?2) "
+    const int rescode = database->execute_params("INSERT INTO hash_table (key, value) VALUES (?1, ?2) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value;", { key, value });
+    if (rescode != SQLITE_OK) return false;
     {
         std::scoped_lock lock(announce_mutex);
         announce_log.push_back(key); // announce() tells our peers about it
     }
-    return (rescode == SQLITE_OK);
+    return true;
 }
 
 //-----------------------------------------------------------------------------

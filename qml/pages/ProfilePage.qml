@@ -55,7 +55,7 @@ Page {
             onAccepted: {
                 console.log("Ok clicked")
                 if(commentTextArea.text.length > 0 && rateButtonGroup.checkedButton != null) {
-                    User.rateSeller(userModel.monero_address, rateButtonGroup.checkedButton.buttonValue, commentTextArea.text)
+                    if (!User.rateSeller(userModel.monero_address, rateButtonGroup.checkedButton.buttonValue, commentTextArea.text)) return
                     commentTextArea.text = "" // clear message after sending it
                     rateButtonGroup.checkedButton = null
                 }
@@ -293,7 +293,7 @@ Page {
             onAccepted: {
                 console.log("Ok clicked")
                 if(messageTextArea.text.length > 0) {
-                    User.sendMessage(userModel.monero_address, messageTextArea.text, userModel.public_key)
+                    if (!User.sendMessage(userModel.monero_address, messageTextArea.text, userModel.public_key)) return
                     messageTextArea.text = "" // clear message after sending it
                 }
             }

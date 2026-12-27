@@ -8,6 +8,7 @@
 #include "../core/protocol/transport/client.hpp"
 #include "../core/protocol/transport/get_value.hpp"
 #include "../core/tools/logger.hpp"
+#include "../core/database/write_status.hpp"
 #include "enum_wrapper.hpp"
 #include "../core/protocol/rpc/protobuf.hpp"
 
@@ -279,10 +280,12 @@ void neroshop::UserManager::rateItem(const QString& product_id, int stars, const
     _user->rate_item(product_id.toStdString(), stars, comments.toStdString());
 }
 //----------------------------------------------------------------
-void neroshop::UserManager::rateSeller(const QString& seller_id, int score, const QString& comments)
+bool neroshop::UserManager::rateSeller(const QString& seller_id, int score, const QString& comments)
 {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
+    db::WriteStatus saved;
     _user->rate_seller(seller_id.toStdString(), score, comments.toStdString());
+    return saved.code == SQLITE_OK;
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
@@ -308,10 +311,12 @@ void neroshop::UserManager::uploadAvatar(const QString& filename) {
     _user->upload_avatar(filename.toStdString());
 }
 //----------------------------------------------------------------
-void neroshop::UserManager::sendMessage(const QString& recipient_id, const QString& content, 
+bool neroshop::UserManager::sendMessage(const QString& recipient_id, const QString& content,
     const QString& public_key) {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
+    db::WriteStatus saved;
     _user->send_message(recipient_id.toStdString(), content.toStdString(), public_key.toStdString());
+    return saved.code == SQLITE_OK;
 }
 //----------------------------------------------------------------
 QVariantMap neroshop::UserManager::decryptMessage(const QString& content_encoded, const QString& sender_encoded) {

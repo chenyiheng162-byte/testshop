@@ -6,6 +6,7 @@
 #include "../p2p/node.hpp"
 #include "../p2p/routing_table.hpp" // neroshop_config.hpp included here
 #include "../../database/database.hpp"
+#include "../../database/write_status.hpp"
 #include "../../network/tor_manager.hpp"
 
 #if defined(_WIN32)
@@ -109,6 +110,7 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
     (*data_map)["id"] = node.get_id();
     
     //---------------------------------------------------------------
+    db::WriteStatus writes;
     // Handle methods
     if (method == "ping") {
         // Reply "version" and "id", and "tid" set above...
@@ -260,6 +262,8 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
                             code = static_cast<int>(DhtResultCode::Success);
                         }
                         node.map(key, value);
+                    } else {
+                        code = static_cast<int>(DhtResultCode::StoreFailed);
                     }
                 }
 
@@ -336,6 +340,13 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
         error->set_message("Unknown method");
     }
 
+    // A peer may have received the record even though our local write failed.
+    if (writes.code != SQLITE_OK && (method == "put" || method == "set" || method == "map" || method == "remove")) {
+        code = static_cast<int>(method == "remove" ? DhtResultCode::RemoveFailed : DhtResultCode::StoreFailed);
+        auto* error = response_msg.mutable_error();
+        error->set_message(get_dht_result_code_as_string(static_cast<DhtResultCode>(code)));
+        if (ipc_mode) error->set_data(writes.code == SQLITE_FULL ? "sqlite:full" : "sqlite:write");
+    }
     if (code != static_cast<int>(DhtResultCode::Success)) {
         auto* error = response_msg.mutable_error();
         error->set_code(code);

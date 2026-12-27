@@ -1,4 +1,5 @@
 #include "sqlite3.hpp"
+#include "../write_status.hpp"
 
 #include "../../tools/logger.hpp"
 #include "../../tools/string.hpp"
@@ -21,7 +22,7 @@ Sqlite3::Sqlite3() : handle(nullptr), opened(false), enable_mutex(false) {}
 Sqlite3::Sqlite3(const std::string& filename, int flags) : Sqlite3()
 {
 	if(!open(filename, flags)) {
-		throw std::runtime_error(std::string("sqlite3_open: ") + std::string(sqlite3_errmsg(handle)));
+        throw std::runtime_error("sqlite3_open: " + get_error().second);
     }
 }
 
@@ -64,19 +65,25 @@ bool Sqlite3::open(const std::string& filename, int flags)
     
     // SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE is the behavior that is always used for sqlite3_open() and sqlite3_open16(): https://sqlite.org/c3ref/open.html
 	////log_flags(flags);
-	if(sqlite3_open_v2(filename.c_str(), &handle, flags, nullptr) != SQLITE_OK) {
-		close();
-		return false;
-	}
+    const int result = sqlite3_open_v2(filename.c_str(), &handle, flags, nullptr);
+    if (result != SQLITE_OK) {
+        errors.emplace_back(result, handle ? sqlite3_errmsg(handle) : sqlite3_errstr(result));
+        close();
+        return false;
+    }
 
-    // Enable Foreign keys
-	execute("PRAGMA foreign_keys = ON;"); // requires version 3.6.19 (2009-10-14)	
-	// Enable Write-Ahead Log. This will prevent the database from being locked by allowing multiple readers and one concurrent writer
-	execute("PRAGMA journal_mode = WAL;"); // requires version 3.7.0 (2010-07-21)	
-	// Set busy timeout to 5000 ms (5 seconds) to avoid "database is locked" errors by waiting for locks (default: 0)
+    WriteStatus setup;
+    execute("PRAGMA foreign_keys = ON;");
     execute("PRAGMA busy_timeout = 5000;");
-    // Set synchronous to NORMAL for better performance with WAL
-    execute("PRAGMA synchronous = NORMAL;");
+    // READWRITE can also fall back to a read-only handle.
+    if (sqlite3_db_readonly(handle, "main") == 0) {
+        execute("PRAGMA journal_mode = WAL;");
+        execute("PRAGMA synchronous = NORMAL;");
+    }
+    if (setup.code != SQLITE_OK) {
+        close();
+        return false;
+    }
     // Test to see if SQLite is thread-safe
     assert(sqlite3_threadsafe() != 0);
     
@@ -107,9 +114,11 @@ int Sqlite3::execute(const std::string& command) {
 	char * error_message = 0;
 	int result = sqlite3_exec(handle, command.c_str(), Sqlite3::callback, 0, &error_message);
 	if (result != SQLITE_OK) {
-		neroshop::log_error("sqlite3_exec: " + std::string(error_message));
-		errors.push_back(std::make_pair(result, std::string(error_message)));
-		sqlite3_free(error_message);
+        const std::string message = error_message ? error_message : sqlite3_errstr(result);
+        sqlite3_free(error_message);
+        neroshop::log_error("sqlite3_exec: " + message);
+        errors.emplace_back(result, message);
+        WriteStatus::failed(result);
 		return result;
 	}
 	return result;
@@ -128,6 +137,7 @@ int Sqlite3::execute_params(const std::string& command, const std::vector<std::s
         neroshop::log_error("sqlite3_prepare_v2: " + error_msg);
         errors.push_back(std::make_pair(result, error_msg));
         // Since we don't prepare a statement here, there is no need to finalise it
+        WriteStatus::failed(result);
         return result;
     }
     // Bind user-defined parameter arguments
@@ -139,6 +149,7 @@ int Sqlite3::execute_params(const std::string& command, const std::vector<std::s
             neroshop::log_error("sqlite3_bind_*: " + error_msg);
             errors.push_back(std::make_pair(result, error_msg));
             sqlite3_finalize(statement);
+            WriteStatus::failed(result);
             return result;
         }
     }
@@ -149,17 +160,18 @@ int Sqlite3::execute_params(const std::string& command, const std::vector<std::s
         neroshop::log_error("sqlite3_step: " + error_msg);
         errors.push_back(std::make_pair(result, error_msg));
         sqlite3_finalize(statement);
+        WriteStatus::failed(result);
         return result;
     }    
     // Finalize (destroy) the prepared statement
     result = sqlite3_finalize(statement);
     if(result != SQLITE_OK) {
-        const std::string error_msg = std::string(sqlite3_errmsg(handle));
+        const std::string error_msg = sqlite3_errstr(result);
         neroshop::log_error("sqlite3_finalize: " + error_msg);
-        errors.push_back(std::make_pair(result, error_msg));
-        sqlite3_finalize(statement);
+        errors.emplace_back(result, error_msg);
+        WriteStatus::failed(result);
         return result;
-    }        
+    }
     // Return the result
     return result;
 }

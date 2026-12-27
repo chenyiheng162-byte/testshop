@@ -1,6 +1,7 @@
 #include "client.hpp"
 
 #include "../../tools/logger.hpp"
+#include "../../database/write_status.hpp"
 #include "../../version.hpp" // NEROSHOP_DHT_VERSION
 #include "../rpc/protobuf.hpp"
 
@@ -288,6 +289,11 @@ void Client::request(const std::string& method, const std::vector<std::pair<std:
         // at a time, an error read here can only be the answer to this request
         if (resp_msg.has_response() && !resp_msg.response().tid().empty() && resp_msg.response().tid() != query.tid()) continue;
         reply = response;
+        if (resp_msg.has_error()) {
+            const auto& detail = resp_msg.error().data();
+            if (detail == "sqlite:full") db::WriteStatus::failed(SQLITE_FULL);
+            if (detail == "sqlite:write") db::WriteStatus::failed(SQLITE_ERROR);
+        }
         return;
     }
     #endif

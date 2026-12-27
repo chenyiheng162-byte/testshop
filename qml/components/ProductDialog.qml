@@ -1859,6 +1859,7 @@ Popup {
                                     shippingCostsItem.getShippingCosts(),
                                     customRatesItem.getCustomRates()
                                 )                       
+                                if (!listing_key) return
                                 // Save product thumbnail
                                 Backend.saveProductThumbnail(productImages[0].source, listing_key)
                                 // Save product image(s) to datastore folder

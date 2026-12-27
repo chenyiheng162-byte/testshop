@@ -109,9 +109,9 @@ Page {
             showMessage(qsTr("Sign in to save favorites."))
             return
         }
-        favorited = !favorited
-        if (favorited) User.addToFavorites(listingKey)
-        else User.removeFromFavorites(listingKey)
+        if (favorited) User.removeFromFavorites(listingKey)
+        else User.addToFavorites(listingKey)
+        updateFavorite()
     }
 
     Flickable {

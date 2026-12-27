@@ -10,6 +10,7 @@
 #include "../protocol/p2p/signed_text.hpp"
 #include "../protocol/transport/client.hpp"
 #include "../protocol/transport/get_value.hpp"
+#include "../database/write_status.hpp"
 #include "../crypto/rsa.hpp"
 #include "../crypto/sha3.hpp"
 #include "../tools/base64.hpp"
@@ -408,7 +409,9 @@ void User::renew_account(const std::string& user_key) {
     // The old signature did not cover the public key, so take ours and not the one in the record
     value_obj["public_key"] = public_key;
     value_obj["last_updated"] = neroshop::timestamp::get_current_utc_timestamp();
+    db::WriteStatus saved;
     client->set(user_key, Serializer::sign(value_obj.dump(), *wallet).second, response);
+    if (saved.code != SQLITE_OK) return;
     neroshop::log_info("Your account has been signed again");
 }
 ////////////////////

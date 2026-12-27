@@ -87,7 +87,7 @@ function cartErrorMessage(err, itemName, stock, backend, enums) {
     }
     if (err === enums.SellerAddOwnItem) return qsTr("You cannot add your own listing to your cart.")
     if (err === enums.ItemQuantityNotSpecified) return qsTr("Quantity must be greater than zero.")
-    if (err === enums.Missing) return qsTr("Cart is missing from database. Sign in again to reload.")
+    if (err === enums.Missing) return qsTr("Could not save the cart. Check disk space and permissions.")
     if (err === enums.StockUnknown) return qsTr("Couldn't check the stock. Try again in a moment.")
     return qsTr("Could not update your cart. Sign in again to reload saved quantities.")
 }

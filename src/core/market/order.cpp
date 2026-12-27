@@ -5,6 +5,7 @@
 #include "../settings.hpp" // neroshop::lua_state
 ////#include "../database/database.hpp"
 #include "../tools/logger.hpp"
+#include "../protocol/transport/put_result.hpp"
 #include "../tools/string.hpp"
 #include "../tools/uuid.hpp" // neroshop::uuid::generate()
 #include "../protocol/p2p/serializer.hpp"
@@ -179,18 +180,7 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     Client * client = Client::get_main_client();
     std::vector<uint8_t> response;
     client->put(key, value, response);
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return;
-    }
-
-    if (resp_msg.has_error()) {
-        log_trace("Received error (put): {}", resp_msg.error().DebugString());
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (put): {}", resp_msg.response().DebugString());
-    }
-    #endif
+    if (!write_confirmed(response)) return;
     //----------------------------------------------------------------------------
     // Print order message
     neroshop::log_info("Thank you for using neroshop.");
@@ -339,18 +329,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         // Send put request to neighboring nodes (and your node too JIC)
         std::vector<uint8_t> response;
         client->put(key, value, response);
-        #if defined(NEROSHOP_USE_PROTOBUF)
-        neroshop::DhtMessage resp_msg;
-        if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-            return;
-        }
-
-        if (resp_msg.has_error()) {
-            log_trace("Received error (put): {}", resp_msg.error().DebugString());
-        } else if(resp_msg.has_response()) {
-            log_trace("Received response (put): {}", resp_msg.response().DebugString());
-        }
-        #endif
+        if (!write_confirmed(response)) return;
         //----------------------------------------------------------------------------
         // Print order message
         neroshop::log_info("Thank you for using neroshop.");

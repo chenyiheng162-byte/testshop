@@ -19,6 +19,18 @@ env:
   SHOW: >-
     xvfb openbox imagemagick x11-utils libgl1-mesa-dri fonts-dejavu-core procps util-linux iproute2 openssl ca-certificates python3-protobuf
 jobs:
+  unit:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - timeout-minutes: 8
+        run: sudo apt-get update -q && sudo apt-get install -yq qtbase5-dev qtdeclarative5-dev > /dev/null
+      - name: the provider before the third commit must fail
+        run: "! python3 tests/pp/rate_unit.py c0f5eabaed6f870305530d9d93b67ecd74180398"
+      - name: and after it must pass
+        run: python3 tests/pp/rate_unit.py 8b99295ab949c948405dc218622bf48732fbaff6
   monero:
     runs-on: ubuntu-22.04
     timeout-minutes: 40
@@ -49,7 +61,7 @@ jobs:
       matrix:
         include:
           - { side: main, ref: 1b6cbe1fc888bd08f42ac196d650db86f6e8ba29 }
-          - { side: branch, ref: c0f5eabaed6f870305530d9d93b67ecd74180398 }
+          - { side: branch, ref: 8b99295ab949c948405dc218622bf48732fbaff6 }
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     steps:
@@ -98,11 +110,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [main, branch]
+        include:
+          - { side: main, app: main }
+          - { side: branch, app: branch }
+          - { side: outage, app: branch }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: "app-${{ matrix.side }}" }
+        with: { name: "app-${{ matrix.app }}" }
       - timeout-minutes: 8
         run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES $QT $SHOW > /dev/null
       - name: driver and the stand-in for Tor

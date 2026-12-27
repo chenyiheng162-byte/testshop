@@ -298,7 +298,39 @@ def run():
     buyer.pick('sortBox', 'Price - High to Low'); wait_order([x, z, thirty, five], 'high to low, no quote')
     rates(True); wait_order([thirty, x, five, z], 'high to low, quote arrived')
 
-try: run()
+def outage():
+    seed, seller, buyer = setup('seller', 'buyer')
+    rates(True); seller.sell('Item five', '5', currency='USD')
+    def page():
+        t = lambda i: next((f['text'] for f in buyer.find(id=i)), None)
+        return [t('priceMonero'), t('priceFiat'), bool(buyer.find(id='moneroSymbol'))]
+    def header(): return bool(buyer.find(id='priceDisplayText'))
+    GOOD, BARE = ['0.025000000000', '$5.00 USD', True], [None, '$5.00 USD', False]
+    def state(name, want):
+        result(name, [page(), header()], [want, want == GOOD]); buyer.shot(name.replace(', ', '-').replace(' ', '_'))
+    buyer.restart_window(); buyer.open_product('five'); until(lambda: page() == GOOD, 60, 'first quote'); time.sleep(5)
+    state('source up', GOOD)
+    rates(False); down = time.time(); say('price source down')
+    for at in (30, 120, 270):
+        time.sleep(max(0, down + at - time.time())); state(f'source down for {at} s', GOOD)
+    try: until(lambda: page() == BARE and not header(), 120, 'expiry', 2)
+    except RuntimeError as e: say(e)
+    gone = round(time.time() - down); say('RESULT', MODE, 'price hidden after', gone, 's without the source')
+    result('expired between 285 and 320 s', 285 <= gone <= 320, True); state('expired', BARE)
+    rates(True)
+    try: until(lambda: page() == GOOD and header(), 60, 'recovery')
+    except RuntimeError as e: say(e)
+    state('source back', GOOD)
+    for n, source in enumerate(('Haveno', 'Automatic')):
+        rates(False); time.sleep(8); state(f'source down before switch to {source}', GOOD)
+        buyer.ev(f'Settings.setString("price_source", "{source}")', id='backButton'); time.sleep(1)
+        state(f'switched to {source}, cleared', BARE); time.sleep(10); state(f'switched to {source}, 10 s later', BARE)
+        rates(True)
+        try: until(lambda: page() == GOOD and header(), 60, 'recovery')
+        except RuntimeError as e: say(e)
+        state(f'{source}, source back', GOOD)
+
+try: outage() if MODE == 'outage' else run()
 except Exception as e:
     traceback.print_exc(); R['failed'].append(['crash', str(e)[:900]]); say('RESULT', MODE, 'CRASH', str(e)[:300])
     for d in (11, 12):

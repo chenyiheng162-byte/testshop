@@ -15,6 +15,7 @@ Item {
     property string columnBorderColor: (NeroshopComponents.Style.darkTheme) ? "#404040" : "#4d4d4d"
     property string columnColor: listView.cellColor//"transparent"//(NeroshopComponents.Style.darkTheme) ? (NeroshopComponents.Style.themeName == "PurpleDust" ? "#0e0e11" : "#101010") : "#f0f0f0"////"transparent"//"#6c6c6f"
     property alias list: listView
+    signal removalRequested(string listingKey)
     function removeSelectedItems() { listView.removeSelectedItems() }
     function getSelectionCount() { const selection_count = listView.getSelectedItems().length; return selection_count }
     //width: childrenRect.width; height: childrenRect.height
@@ -355,7 +356,7 @@ Item {
                             hoverEnabled: true
                             onEntered: parent.hovered = true
                             onExited: parent.hovered = false
-                            onClicked: User.delistProduct(modelData.key)
+                            onClicked: table.removalRequested(modelData.key)
                             cursorShape: Qt.PointingHandCursor
                         }
                     }

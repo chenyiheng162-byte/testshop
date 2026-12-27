@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <optional>
 
 namespace neroshop {
 
@@ -75,7 +76,7 @@ public:
     bool loading() const { return bool(decoder); }
     bool failed() const { return hasFailure; }
 
-    void reload(std::function<QStringList()> keys, Decode decode, Verify verify = {}) {
+    void reload(std::function<std::optional<QStringList>()> keys, Decode decode, Verify verify = {}) {
         cancel();
         beginResetModel();
         rows.clear();
@@ -83,12 +84,15 @@ public:
         if (keys && decode && verify) {
             decoder = std::move(decode);
             verifier = std::move(verify);
-            run<QStringList>(std::move(keys), [this](const QStringList& keys) {
-                QSet<QString> seen;
-                for (const auto& key : keys) {
-                    if (!loader || key.isEmpty() || seen.contains(key)) continue;
-                    seen.insert(key);
-                    requests.insert(loader->loadFresh(key), key);
+            run<std::optional<QStringList>>(std::move(keys), [this](const std::optional<QStringList>& keys) {
+                hasFailure = !keys || !loader;
+                if (!hasFailure) {
+                    QSet<QString> seen;
+                    for (const auto& key : *keys) {
+                        if (key.isEmpty() || seen.contains(key)) continue;
+                        seen.insert(key);
+                        requests.insert(loader->loadFresh(key), key);
+                    }
                 }
                 advance();
             });

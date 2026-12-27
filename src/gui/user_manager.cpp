@@ -758,10 +758,12 @@ QObject* UserManager::getMessages(QObject* page, bool active) {
         }
         const auto userId = _user->get_id();
         const auto file = get_default_database_path() + "/" + NEROSHOP_DATABASE_FILENAME;
-        inboxModel->reload([userId, file] {
+        inboxModel->reload([userId, file]() -> std::optional<QStringList> {
             auto db = inbox::open(file);
+            const auto values = inbox::keys(db.get(), userId);
+            if (!values) return {};
             QStringList keys;
-            for (const auto& value : inbox::keys(db.get(), userId)) keys.append(QString::fromStdString(value));
+            for (const auto& value : *values) keys.append(QString::fromStdString(value));
             return keys;
         }, [userId, key, file](const MessagesModel::Batch& batch) {
             return decodeMessages(batch, userId, *key, file);

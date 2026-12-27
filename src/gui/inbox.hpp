@@ -22,7 +22,7 @@ inline Database open(const std::string& file) {
     return result;
 }
 
-inline std::vector<std::string> select(sqlite3* db, const char* sql, const std::string& id) {
+inline std::optional<std::vector<std::string>> select(sqlite3* db, const char* sql, const std::string& id) {
     if (!db || id.empty()) return {};
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) return {};
@@ -38,7 +38,7 @@ inline std::vector<std::string> select(sqlite3* db, const char* sql, const std::
     return values;
 }
 
-inline std::vector<std::string> keys(sqlite3* db, const std::string& userId) {
+inline std::optional<std::vector<std::string>> keys(sqlite3* db, const std::string& userId) {
     return select(db, "SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'message'", userId);
 }
 
@@ -46,7 +46,7 @@ inline std::string displayName(sqlite3* db, const std::string& senderId) {
     auto names = select(db, "SELECT search_term FROM mappings WHERE content = 'user' AND LENGTH(search_term) <= 30 "
                            "AND key = (SELECT key FROM mappings WHERE search_term = ?1 AND content = 'user' LIMIT 1) LIMIT 1",
                         senderId);
-    return names.empty() ? std::string() : names.front();
+    return names && !names->empty() ? names->front() : std::string();
 }
 
 struct Message {

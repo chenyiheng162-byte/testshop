@@ -107,6 +107,18 @@ private slots:
         QVERIFY(row.contains("verified") && !row.value("verified").toBool());
     }
 
+    void failedLookupIsNotAnEmptyInbox() {
+        MessagesModel model;
+        model.reload([] { return std::optional<QStringList>{}; }, decode, verify);
+        QTRY_VERIFY(!model.loading());
+        QVERIFY(model.failed());
+        QVERIFY(loader->requests.isEmpty());
+        model.reload([] { return QStringList{}; }, decode, verify);
+        QTRY_VERIFY(!model.loading());
+        QVERIFY(!model.failed());
+        QCOMPARE(model.rowCount(), 0);
+    }
+
     void timeoutAndReturnToHiddenPage() {
         QObject page;
         MessagesModel model;

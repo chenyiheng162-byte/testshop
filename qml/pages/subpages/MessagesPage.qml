@@ -35,7 +35,8 @@ Page {
                     width: 280
                     height: parent.height
                     spacing: 3
-                    model: User.getMessages(messagesPage, messagesPage.visible)
+                    model: User.getMessages(messagesPage, messagesPage.visible && User.logged)
+                    onCountChanged: if (count > 0 && currentIndex < 0) currentIndex = 0
                     delegate: Rectangle {
                         readonly property var conversation: model.messages
                         width: senderList.width

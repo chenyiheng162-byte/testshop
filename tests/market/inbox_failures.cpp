@@ -10,7 +10,8 @@ int main() {
     assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
     const std::string sender(95, 'a');
     // A missing table must not stop a subsequent reload.
-    assert(inbox::keys(db, "buyer").empty());
+    assert(!inbox::keys(nullptr, "buyer"));
+    assert(!inbox::keys(db, "buyer"));
     assert(inbox::displayName(db, sender).empty());
     assert(sqlite3_exec(db, R"SQL(
         CREATE TABLE mappings(search_term TEXT, key TEXT, content TEXT);
@@ -26,7 +27,8 @@ int main() {
     const auto address = "INSERT INTO mappings VALUES('" + sender + "','profile','user')";
     assert(sqlite3_exec(db, address.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
     assert((inbox::keys(db, "buyer") == std::vector<std::string>{"one"}));
-    assert(inbox::keys(db, "missing").empty());
+    const auto empty = inbox::keys(db, "missing");
+    assert(empty && empty->empty());
     assert(inbox::displayName(db, sender) == "seller");
     assert(inbox::displayName(db, "missing").empty());
 

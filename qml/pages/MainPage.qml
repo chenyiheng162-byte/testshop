@@ -206,6 +206,7 @@ Page {
     ///////////////////////////
     StackLayout { // Perfect for a stack of items where only one item is visible at a time//ColumnLayout { // From top to bottom
         id: mainPageStack // auth_menu inside home menu
+        enabled: !Backend.accountBusy
         anchors.fill: parent // will fill entire Window area
         currentIndex: 0//buttonsBar.currentIndex//currentIndex: 1
 

@@ -9,7 +9,8 @@
 #include <QStringList>
 #include <QVariant>
 #endif
-#include <memory> // std::unique_ptr
+#include <functional>
+#include <memory>
 
 #include "../core/wallet/wallet.hpp"
 
@@ -96,7 +97,10 @@ signals:
     void balanceChanged();
     void transfersChanged();
 private:
-    std::unique_ptr<neroshop::Wallet> _wallet;
+    friend class Backend;
+    std::shared_ptr<neroshop::Wallet> _wallet;
+    bool accountAction = false;
+    bool canChangeWallet() const { return !accountAction; }
 
 public:
     WalletManager(QObject *parent = nullptr);

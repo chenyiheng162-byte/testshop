@@ -17,6 +17,10 @@ namespace neroshop {
 class Backend : public QObject { // This class was created for storing utility functions and backend implementations // Maybe I should rename this to BackendTools?
     Q_OBJECT
 public:
+    Q_PROPERTY(bool accountBusy READ accountBusy NOTIFY accountBusyChanged)
+    bool accountBusy() const { return accountPending; }
+    Q_SIGNAL void accountBusyChanged();
+
     Backend(QObject *parent = nullptr);
     ~Backend();
 
@@ -120,6 +124,7 @@ signals:
     //void categoryProductCountChanged();//(int category_id);
     //void searchResultsChanged();
 private:
+    bool accountPending = false;
 };
 }
 #endif

@@ -1134,7 +1134,7 @@ Item {
                         Layout.preferredWidth: parent.width////contentItem.contentWidth + 30
                         Layout.preferredHeight: contentItem.contentHeight + 30
                         text: qsTr("Connect")
-                        enabled: Wallet.opened
+                        enabled: Wallet.opened && User.logged && !Backend.accountBusy
                         background: Rectangle {
                             color: !remoteNodeConnectButton.enabled ? NeroshopComponents.Style.disabledColor : NeroshopComponents.Style.moneroOrangeColor
                             radius: 3//6
@@ -1457,7 +1457,7 @@ Item {
                         Layout.preferredWidth: 250////contentItem.contentWidth + 30
                         Layout.preferredHeight: contentItem.contentHeight + 30
                         text: qsTr("Connect")
-                        enabled: Wallet.opened
+                        enabled: Wallet.opened && User.logged && !Backend.accountBusy
                         background: Rectangle {
                             color: !localNodeConnectButton.enabled ? NeroshopComponents.Style.disabledColor : NeroshopComponents.Style.moneroOrangeColor
                             radius: 3

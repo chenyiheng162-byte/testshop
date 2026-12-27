@@ -1,6 +1,8 @@
 #include "backend.hpp"
+#include "listings_model.hpp"
 
 #include <QClipboard>
+#include <QPointer>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>

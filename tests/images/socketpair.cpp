@@ -19,6 +19,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -43,20 +44,32 @@ string chunk(const string& type, const string& data) {
     return word(data.size()) + body + word(crc32(0, reinterpret_cast<const Bytef*>(body.data()), body.size()));
 }
 
-// A legal PNG right at the limit. A text chunk pads it without increasing the pixel count.
-string png(size_t bytes) {
-    const string header = word(1024) + word(680) + string("\x08\x02\0\0\0", 5);
-    string pixels(680 * (1024 * 3 + 1), '\0');
+// Splitting a compressed stream into more IDAT chunks adds twelve bytes per
+// chunk. Adjust the row count so we can hit 2 MiB exactly without metadata.
+string png() {
+    constexpr size_t width = 1250, stride = width * 3 + 1;
+    string pixels(stride * 559, '\0');
     for (size_t i = 0; i < pixels.size(); ++i)
-        if (i % 3073) pixels[i] = static_cast<char>(i + i / 3073);
-    uLongf size = compressBound(pixels.size());
-    string data(size, '\0');
-    CHECK(compress2(reinterpret_cast<Bytef*>(data.data()), &size,
-                    reinterpret_cast<const Bytef*>(pixels.data()), pixels.size(), Z_NO_COMPRESSION) == Z_OK);
-    auto image = "\211PNG\r\n\032\n" + chunk("IHDR", header) + chunk("IDAT", data.substr(0, size));
-    CHECK(bytes >= image.size() + 32);
-    image += chunk("tEXt", string("Comment\0", 8) + string(bytes - image.size() - 32, 'x'));
-    return image + chunk("IEND", "");
+        if (i % stride) pixels[i] = static_cast<char>(i + i / stride);
+    for (int height = 559; height >= 548; --height) {
+        const auto header = word(width) + word(height) + string("\x08\x02\0\0\0", 5);
+        pixels.resize(stride * height);
+        uLongf size = compressBound(pixels.size());
+        string data(size, '\0');
+        CHECK(compress2(reinterpret_cast<Bytef*>(data.data()), &size,
+                        reinterpret_cast<const Bytef*>(pixels.data()), pixels.size(), Z_NO_COMPRESSION) == Z_OK);
+        auto image = "\211PNG\r\n\032\n" + chunk("IHDR", header);
+        const auto end = chunk("IEND", "");
+        const size_t used = image.size() + size + end.size();
+        if (used + 12 > limit || (limit - used) % 12) continue;
+        const size_t chunks = (limit - used) / 12;
+        for (size_t i = 0; i < chunks; ++i) {
+            const auto start = i * size / chunks;
+            image += chunk("IDAT", data.substr(start, (i + 1) * size / chunks - start));
+        }
+        return image + end;
+    }
+    throw std::runtime_error("could not construct a 2 MiB PNG");
 }
 
 bool send_all(int fd, const string& bytes) {
@@ -93,7 +106,7 @@ string read_frame(int fd) {
 struct Listing {
     const string id = crypto::sha3_256("listing");
     const string name = crypto::sha3_256("photo") + ".png";
-    const string bytes = png(limit);
+    const string bytes = png();
     string key, record;
     fs::path root;
 
@@ -125,6 +138,9 @@ struct Listing {
 enum class Fault { none, corrupt, disconnect, offline, legacy };
 
 using Args = std::map<string, string>;
+using namespace std::chrono;
+using Time = steady_clock::time_point;
+using Cancelled = const std::function<bool()>&;
 struct Endpoint {
     string listing, record;
     NetworkType get_network_type() const { return NetworkType::Tor; }
@@ -135,10 +151,10 @@ struct Endpoint {
         if (key != listing) return {};
         return {{string(56, 'b') + ".onion", 50881}};
     }
-    std::deque<Peer> send_get_providers(const string& key, std::chrono::steady_clock::time_point) const {
+    std::deque<Peer> send_get_providers(const string& key, Time, Cancelled) const {
         return get_providers(key); // A failed provider should not be tried again this round.
     }
-    std::function<string(const Peer&, const string&, size_t)> send_get_image;
+    std::function<std::optional<string>(const Peer&, const string&, size_t, Time, Cancelled)> send_get_image;
 };
 
 class Pair {
@@ -186,7 +202,7 @@ public:
     }
     string fetch(const string& key) {
         const auto start = attempts;
-        buyer.send_get_image = [this, start](const Peer&, const string& requested, size_t offset) -> string {
+        buyer.send_get_image = [this, start](const Peer&, const string& requested, size_t offset, Time, Cancelled) -> string {
             ++attempts;
             CHECK(attempts - start <= count); // Bail out even if a regression keeps retrying.
             const string payload = requested + '\n' + std::to_string(offset);
@@ -203,6 +219,8 @@ int main(int argc, char** argv) try {
     const Listing photo;
     const string expected = neroshop::base64_encode(photo.bytes);
     CHECK(neroshop::base64_decode(expected) == photo.bytes);
+    CHECK(photo.bytes.size() == limit);
+    CHECK(images::without_metadata(photo.bytes) == photo.bytes);
     int runs = 0;
     auto run = [&](const char* name, auto test) {
         if (argc == 1 || argv[1] == string(name)) {
@@ -243,6 +261,71 @@ int main(int argc, char** argv) try {
         Pair peers(photo, Fault::legacy);
         CHECK(peers.fetch(photo.key).empty());
         CHECK(peers.requests == 1 && peers.attempts == 1);
+    });
+    // Fake the wire clock without a two-minute sleep. No loopback framing,
+    // request latency or Tor overhead is charged here, only base64 data.
+    run("slow", [&] {
+        Time now{};
+        images::DownloadPool pool{[&] { return now; }};
+        Endpoint buyer{photo.id, ""};
+        size_t transferred = 0, calls = 0;
+        buyer.send_get_image = [&](const Peer&, const string&, size_t offset, Time deadline, Cancelled) {
+            CHECK(offset == block * calls++);
+            CHECK(deadline == now + seconds(20));
+            auto answer = base64_encode(photo.bytes.substr(offset, block));
+            transferred += answer.size();
+            now = Time{} + microseconds((transferred * 1000000LL + 20479) / 20480);
+            return answer;
+        };
+        CHECK(images::dispatch(buyer, "get", Args{{"key", photo.key}}, true, {}, {}, nullptr, pool) == expected);
+        CHECK(calls == 22 && transferred == 2796204);
+        CHECK(now == Time{} + microseconds(136533399));
+    });
+    run("deadline", [&] {
+        Time now{};
+        images::DownloadPool pool{[&] { return now; }};
+        Endpoint buyer{photo.id, ""};
+        const Args query{{"key", photo.key}};
+        size_t calls = 0;
+        bool offline = false;
+        buyer.send_get_image = [&](const Peer&, const string&, size_t offset, Time deadline, Cancelled) {
+            CHECK(deadline == now + seconds(20));
+            ++calls;
+            if (calls == count) now = deadline; // even a complete final block can arrive too late
+            return base64_encode(photo.bytes.substr(offset, block));
+        };
+        CHECK(images::dispatch(buyer, "get", query, true, {}, {}, &offline, pool).empty());
+        CHECK(calls == count && offline);
+
+        now += seconds(10);
+        const Time limit = now + seconds(180);
+        calls = 0;
+        buyer.send_get_image = [&](const Peer&, const string&, size_t offset, Time deadline, Cancelled) {
+            CHECK(deadline == std::min(now + seconds(20), limit));
+            ++calls;
+            now += seconds(11); // every block on time, whole image too slow
+            return base64_encode(photo.bytes.substr(offset, block));
+        };
+        CHECK(images::dispatch(buyer, "get", query, true, {}, {}, &offline, pool).empty());
+        CHECK(calls == 17 && offline);
+    });
+    run("cancel", [&] {
+        Endpoint buyer{photo.id, ""};
+        size_t calls = 0;
+        bool cancelled = false, offline = true;
+        buyer.send_get_image = [&](const Peer&, const string&, size_t offset, Time, Cancelled check) {
+            CHECK(!check());
+            if (++calls == 2) cancelled = true;
+            return base64_encode(photo.bytes.substr(offset, block));
+        };
+        const Args query{{"key", photo.key}};
+        const auto stop = [&] { return cancelled; };
+        CHECK(images::dispatch(buyer, "get", query, true, {}, stop, &offline).empty());
+        CHECK(calls == 2 && !offline);
+        CHECK(images::dispatch(buyer, "get", query, true, {}, stop, &offline).empty());
+        CHECK(calls == 2 && !offline);
+        cancelled = false;
+        CHECK(images::dispatch(buyer, "get", query, true, {}, stop, &offline) == expected);
     });
     CHECK(runs);
     std::cout << runs << " socketpair cases passed\n";

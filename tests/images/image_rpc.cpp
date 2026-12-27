@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <stdexcept>
 
 #define CHECK(expr) do { if (!(expr)) throw std::runtime_error(#expr); } while (false)
@@ -11,6 +12,9 @@
 using namespace neroshop;
 using Args = std::map<std::string, std::string>;
 namespace fs = std::filesystem;
+using namespace std::chrono;
+using Time = steady_clock::time_point;
+using Cancelled = const std::function<bool()>&;
 
 static std::string onion(char c) { return std::string(56, c) + ".onion"; }
 
@@ -22,6 +26,9 @@ struct Endpoint {
     std::deque<Peer> known, discovered;
     int lookups = 0, attempts = 0;
     Endpoint* seller = nullptr;
+    Time now{};
+    images::DownloadPool pool{[this] { return now; }};
+    bool offline = false;
     NetworkType get_network_type() const { return network; }
     std::string get_address() const { return onion('a'); }
     std::string get_cached(const std::string& key) const {
@@ -32,21 +39,23 @@ struct Endpoint {
         CHECK(key == listing);
         return known;
     }
-    const auto& send_get_providers(const std::string& key, std::chrono::steady_clock::time_point deadline) {
-        CHECK(key == listing && deadline > std::chrono::steady_clock::now());
-        CHECK(deadline <= std::chrono::steady_clock::now() + std::chrono::seconds(15));
+    const auto& send_get_providers(const std::string& key, Time deadline, Cancelled cancelled) {
+        CHECK(key == listing && deadline > now && !cancelled());
+        CHECK(deadline <= now + seconds(15));
         ++lookups;
         return discovered;
     }
     bool is_running() const { return true; }
-    std::string send_get_image(const Peer& peer, const std::string& key, std::size_t offset) {
+    std::optional<std::string> send_get_image(const Peer& peer, const std::string& key, std::size_t offset,
+                                               Time deadline, Cancelled cancelled) {
+        CHECK(deadline > now && deadline <= now + seconds(20) && !cancelled());
         ++attempts;
         CHECK(peer.address == onion('b') || peer.address == onion('c'));
         if (peer.address == onion('b') || !seller) return {};
         return seller->run("get_image", false, {{"key", key}, {"offset", std::to_string(offset)}});
     }
     std::string run(const std::string& method, bool ipc, const Args& args) {
-        return images::dispatch(*this, method, args, ipc, root);
+        return images::dispatch(*this, method, args, ipc, root, {}, &offline, pool);
     }
 };
 
@@ -96,12 +105,38 @@ int main(int argc, char** argv) try {
 
     CHECK(client.run("get", true, request).empty()); // seller offline
     CHECK(client.lookups == 1 && client.attempts == 2);
+    CHECK(client.offline);
     client.seller = &seller;
+    client.now += seconds(9);
+    CHECK(client.run("get", true, request).empty());
+    CHECK(client.offline && client.attempts == 2); // offline providers in backoff
+    client.now += seconds(1);
     CHECK(client.run("get", true, request) == encoded);
-    CHECK(client.lookups == 2 && client.attempts == 4);
+    CHECK(!client.offline && client.attempts == 4);
     client.known.push_front({onion('c'), 50881});
     CHECK(client.run("get", true, request) == encoded);
-    CHECK(client.lookups == 2 && client.attempts == 5); // known provider wins
+    CHECK(client.attempts == 5); // known provider wins
+    {
+        images::DownloadPool::Slot busy(client.pool, onion('c'));
+        CHECK(busy);
+        client.known = {{onion('c'), 1234}}; // same onion on a different port
+        CHECK(client.run("get", true, request).empty());
+        CHECK(client.attempts == 5 && !client.offline);
+    }
+    {
+        images::DownloadPool::Slot one(client.pool), two(client.pool), three(client.pool);
+        CHECK(one && two && three);
+        CHECK(client.run("get", true, request) == encoded);
+        CHECK(client.attempts == 6);
+        images::DownloadPool::Slot four(client.pool);
+        CHECK(four);
+        CHECK(client.run("get", true, request).empty());
+        CHECK(client.attempts == 6 && !client.offline);
+    }
+    seller.cached.clear();
+    CHECK(client.run("get", true, request).empty());
+    CHECK(!client.offline); // the peer answered but does not have this image
+    CHECK(client.attempts == 7); // peer b is still cooling down
     fs::remove_all(root);
     std::cout << "Image RPC routing passed\n";
 } catch (const std::exception& e) {

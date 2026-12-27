@@ -1278,14 +1278,16 @@ int Node::send_put(const std::string& key, const std::string& value) {
         }
 
         if (replacement_nodes.size() < remaining_nodes) {
-            // Handle the case where there are not enough replacement nodes available
+            // Not enough to reach the replication factor, but the ones we have should still get a copy
             std::cerr << "Not enough replacement nodes available.\n";
-        } else {
-            // Select the required number of replacement nodes
-            replacement_nodes.resize(remaining_nodes);
+        }
+        if (!replacement_nodes.empty()) {
+            // A node that does not answer costs a timeout, so try no more than the replication factor
+            replacement_nodes.resize(std::min<size_t>(replacement_nodes.size(), NEROSHOP_DHT_REPLICATION_FACTOR));
 
             // Send put messages to the replacement nodes
             for (const auto& replacement_node : replacement_nodes) {
+                if (nodes_sent_count >= NEROSHOP_DHT_REPLICATION_FACTOR) break;
                 std::string transaction_id = generate_transaction_id();
                 query.set_tid(transaction_id); // Unique tid for each "put" request
                 // Wrap Query in top-level DhtMessage

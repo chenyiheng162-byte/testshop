@@ -193,7 +193,11 @@ class Person:
         s.type('0.5', id='productPriceField')
         s.type('For testing: ' + name, id='productDescriptionEdit')
         for i in range(len(pictures)):
-            s.reveal(id='chooseFileButton') # the row; the later slots are to the right of the first
+            f = s.reveal(id='chooseFileButton') # the row; the later slots are to the right of the first
+            for _ in range(10): # well inside the dialog, a button at its edge does not get the click
+                f = s.find(id='chooseFileButton')[0]
+                if f['y'] < f['window_h'] - 220: break
+                s.ask('wheel', x=185, y=400, delta=-120, id='chooseFileButton'); time.sleep(0.6)
             need(s.ask('click', id='chooseFileButton', nth=i).get('ok'), f'choose file {i}'); time.sleep(1)
             r = s.ask('file', value=f'/home/root/pics/p{i}.png'); need(r.get('ok'), f'file dialog: {r}'); time.sleep(1.5)
             until(lambda: s.find(id='chooseFileButton')[i]['enabled'], 60, 'photo not prepared', 0.5)

@@ -24,8 +24,8 @@ for (const logged of [false, true]) {
     User.logged = logged
     for (const id of ['', 'alice', 'bob']) {
         User.id = id
-        context.sellerId = evaluate('sellerId')
-        assert.equal(context.sellerId, logged ? id : '')
+        // active must not depend on sellerId, which shares queryChanged with active.
+        assert.equal(evaluate('sellerId'), logged ? id : '')
         for (const visible of [false, true]) {
             context.table.pageVisible = visible
             assert.equal(evaluate('active'), visible && logged && id !== '')

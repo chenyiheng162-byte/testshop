@@ -185,7 +185,7 @@ Item {
             model: ListingsModel {
                 id: inventoryModel
                 sellerId: User.logged ? User.getId() : ""
-                active: table.pageVisible && sellerId.length > 0
+                active: table.pageVisible && User.logged && User.getId().length > 0
                 inStockOnly: !showOutOfStockProductsBox.checked
                 hideIllicit: false // Catalog filters must not hide the seller's own stock.
             }

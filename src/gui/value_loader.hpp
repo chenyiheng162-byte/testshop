@@ -4,6 +4,9 @@
 #define VALUE_LOADER_HPP_NEROSHOP
 
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -29,7 +32,8 @@ public:
     };
     using Callback = std::function<void(const std::string& key, const std::string& value, Result result)>;
 
-    explicit ValueLoader(Callback callback, uint16_t port); // callback is called in the background threads
+    // The callback runs in a worker. Pass zero maxValues when the caller caches results itself.
+    explicit ValueLoader(Callback callback, uint16_t port, int threadCount = 6, size_t maxValues = 5000);
     ~ValueLoader(); // Does not wait for unanswered requests
 
     // Returns the last known value or an empty string. The callback follows in both cases
@@ -48,6 +52,7 @@ private:
 
     Callback callback;
     uint16_t port;
+    size_t maxValues;
     std::mutex mutex; // Guards everything below
     std::condition_variable cv;
     std::deque<std::string> local_queue; // To be looked up in our own node

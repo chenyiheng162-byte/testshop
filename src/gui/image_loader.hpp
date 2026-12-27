@@ -1,20 +1,37 @@
-#ifndef IMAGE_LOADER_H
-#define IMAGE_LOADER_H
+#pragma once
 
+#include "value_loader.hpp"
+#include "../core/market/image_validation.hpp"
+
+#include <QCache>
 #include <QImage>
-#include <QObject>
+#include <QVariantList>
+#include <nlohmann/json_fwd.hpp>
+#include <atomic>
+#include <map>
 
-class ImageLoader : public QObject
-{
-    Q_OBJECT
+class ImageLoader {
 public:
-    explicit ImageLoader(QObject *parent = nullptr);
-    static ImageLoader *instance();
+    ImageLoader(const QString& datastore, bool listing);
+    static QVariantList productImages(const nlohmann::json& images);
+    QImage load(const QString& provider, const QString& id,
+                const std::atomic<bool>& stopping, const std::atomic<bool>& cancelled);
 
-    QImage load(const QString &id) const;
-    
-    QString getProductImagePath(const QString& listing_key, const QString& image_name/*or image id/index? index wont need a parameter*/) const;
-    QString getAvatarImagePath(const QString& user_key, const QString& image_name) const;
+private:
+    struct Request {
+        neroshop::images::Manifest manifest;
+        int users = 0;
+        bool done = false;
+        QImage image;
+    };
+    QImage fetch(const std::string& key, const neroshop::images::Manifest& manifest,
+                 const std::atomic<bool>& stopping, const std::atomic<bool>& cancelled);
+    void received(const std::string& key, const std::string& value, neroshop::ValueLoader::Result result);
+
+    const QString mDatastore;
+    std::mutex mMutex;
+    std::condition_variable mReady;
+    std::map<std::string, Request> mPending;
+    QCache<QString, QImage> mCache{24 * 1024 * 1024};
+    std::unique_ptr<neroshop::ValueLoader> mLoader; // Stop callbacks before destroying their state.
 };
-
-#endif // IMAGELOADER_H

@@ -209,28 +209,17 @@ Item {
                         width: productImageColumn.width; height: parent.height
                         color: "transparent"
                         //border.color: "royalblue"
-                        Image {
+                        NeroshopComponents.ListingImage {
                             id: productImage
                             anchors.verticalCenter: parent.verticalCenter
                             width: parent.width; height: parent.height - 10
-                            fillMode: Image.PreserveAspectFit
-                            mipmap: true
-                            asynchronous: true
-                            onStatusChanged: {
-                                if (productImage.status === Image.Error) {
-                                    // Handle the error by displaying a fallback or placeholder image
-                                    source = "image://listing?id=%1&image_id=%2".arg(modelData.key).arg("thumbnail.jpg")
-                                }
-                            }
-                            // Wait for a short delay before attempting to load the actual image (which is created after its source is loaded :X)
+                            // listProduct emits inventoryChanged before QML saves its local copies.
+                            listing: imageTimer.running ? null : modelData
                             Timer {
                                 id: imageTimer
                                 interval: 200
                                 running: true
                                 repeat: false
-                                onTriggered: {
-                                    productImage.source = "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)
-                                }
                             }
                         }
                     }     

@@ -4,7 +4,7 @@ import QtQuick.Layouts 1.12
 
 import FontAwesome 1.0
 
-import neroshop.Enums 1.0
+import neroshop.ListingsModel 1.0
 
 import "." as NeroshopComponents
 
@@ -15,6 +15,11 @@ Item {
     property string columnBorderColor: (NeroshopComponents.Style.darkTheme) ? "#404040" : "#4d4d4d"
     property string columnColor: listView.cellColor//"transparent"//(NeroshopComponents.Style.darkTheme) ? (NeroshopComponents.Style.themeName == "PurpleDust" ? "#0e0e11" : "#101010") : "#f0f0f0"////"transparent"//"#6c6c6f"
     property alias list: listView
+    property bool pageVisible: true
+    Connections {
+        target: User
+        function onInventoryChanged() { inventoryModel.refresh() }
+    }
     function removeSelectedItems() { listView.removeSelectedItems() }
     function getSelectionCount() { const selection_count = listView.getSelectedItems().length; return selection_count }
     //width: childrenRect.width; height: childrenRect.height
@@ -177,7 +182,13 @@ Item {
                 // This is due to the model changing every time we emit the signal
                 // Hence the creation of User.delistProducts (notice the s) which solves the issue
             }
-            model: showOutOfStockProductsBox.checked ? User.inventory : User.getInventory(Enum.Sorting.SortByAvailability)
+            model: ListingsModel {
+                id: inventoryModel
+                sellerId: User.logged ? User.getId() : ""
+                active: table.pageVisible && User.logged && User.getId().length > 0
+                inStockOnly: !showOutOfStockProductsBox.checked
+                hideIllicit: false // Catalog filters must not hide the seller's own stock.
+            }
             delegate: Rectangle {
                 width: listView.width
                 height: listView.cellHeight

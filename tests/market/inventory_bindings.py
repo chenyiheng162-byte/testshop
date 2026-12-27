@@ -33,6 +33,8 @@ with TemporaryDirectory() as tmp:
     root.setData(b"""
         import QtQuick 2.12
         Item {
+            property int removals
+            function delistProducts(keys) { ++removals }
             property bool logged: true
             property bool checked: true
             property string seller: "alice"
@@ -77,5 +79,7 @@ with TemporaryDirectory() as tmp:
     user.setProperty("logged", False)
     user.userLogged.emit()
     assert table.property("productsCount") == 0
+    table.removeSelectedItems()  # A confirmation may outlive its selection
+    assert user.property("removals") == 0
     sip.delete(table)
     sip.delete(engine)

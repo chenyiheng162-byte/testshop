@@ -192,6 +192,7 @@ Item {
             }
             function removeSelectedItems() {
                 const selectedItemsListingKeys = getSelectedItemsListingKeys()
+                if (!table.pageVisible || !User.logged || !selectedItemsListingKeys.length) return
                 User.delistProducts(selectedItemsListingKeys)
                 // User.delistProduct fails to delete all selected items and only deletes one of the selected item (at the top of list)
                 // This is due to the model changing every time we emit the signal

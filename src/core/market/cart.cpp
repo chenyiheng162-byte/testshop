@@ -171,9 +171,11 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
     // Create a cart if cart does not exist in database
     if (cart_id.empty()) {
         cart_id = uuid::generate(); // make a new UUID for this user's cart
-        database->execute_params("INSERT INTO cart (uuid, user_id) VALUES (?1, ?2)", { cart_id, user_id });
+        if(database->execute_params("INSERT INTO cart (uuid, user_id) VALUES (?1, ?2)", { cart_id, user_id }) != SQLITE_OK)
+            return CartError::Missing;
         log_debug("Cart {} created", cart_id);
     }
+    this->id = cart_id; // remove() and empty() use this id even before the next login
     // Cart is full - exit function
     // The row limit only applies to new listings.
     const int remaining = get_max_quantity() - get_quantity();
@@ -191,6 +193,14 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
     //-------------------------------
     // find the index of the tuple containing the specified listing_key
     std::size_t listing_index = get_listing_index(listing_key);
+    const auto update_saved = [&](int value) {
+        if (listing_index >= contents.size()) return false;
+        const auto& item = contents[listing_index];
+        const int rc = database->execute_params(
+            "UPDATE cart_item SET quantity = ?1 WHERE cart_id = ?2 AND listing_key = ?3 AND quantity = ?4",
+            {std::to_string(value), cart_id, listing_key, std::to_string(item.quantity)});
+        return rc == SQLITE_OK && sqlite3_changes(database->get_handle()) == 1;
+    };
     //-------------------------------
     // Make sure user-specified quantity does not exceed amount in stock
     int item_qty = database->get_integer_params("SELECT quantity FROM cart_item WHERE cart_id = $1 AND listing_key = $2", { cart_id, listing_key });
@@ -218,16 +228,16 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
     // If item is already in the cart, just update the quantity and exit the function
     if(in_cart(listing_key) && quantity > 0) {
         int new_quantity = item_qty + quantity;
-        database->execute_params("UPDATE cart_item SET quantity = $1 WHERE cart_id = $2 AND listing_key = $3", { std::to_string(new_quantity), cart_id, listing_key });
+        if (!update_saved(new_quantity)) return CartError::Missing;
         neroshop::log_info(std::string("Already in cart: ") + item_name + " +" + std::to_string(quantity) + " (" + std::to_string(new_quantity) + ")");
         contents[listing_index].quantity = new_quantity; print_cart(); 
         return CartError::Ok;
     }
     // Add item to cart (cart_item)
-    database->execute_params("INSERT INTO cart_item (cart_id, listing_key, quantity, seller_id) "
-                             "VALUES ($1, $2, $3, $4)", 
-    { cart_id, listing_key, std::to_string(quantity), seller_id });
-    id = cart_id;
+    const int rc = database->execute_params(
+        "INSERT INTO cart_item (cart_id, listing_key, quantity, seller_id) VALUES (?1, ?2, ?3, ?4)",
+        {cart_id, listing_key, std::to_string(quantity), seller_id});
+    if (rc != SQLITE_OK || sqlite3_changes(database->get_handle()) != 1) return CartError::Missing;
     owner_id = user_id;
     if (item_name != listing_key) listing_names[listing_key] = item_name;
     contents.emplace_back(CartItem{listing_key, static_cast<unsigned int>(quantity), seller_id}); // Save in memory as well

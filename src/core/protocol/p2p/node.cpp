@@ -2505,6 +2505,12 @@ void Node::on_map(const std::vector<uint8_t>& buffer, const std::string& sender_
     }
     std::string key = key_it->second;
 
+    // Only a hash can name stored data, so don't keep anything else a peer sends
+    if (key.length() != 64 || key.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) {
+        log_warn("on_map: invalid key");
+        return;
+    }
+
     // Validate node id
     std::string calculated_node_id = generate_node_id(sender_addr);
     if (sender_id == calculated_node_id) {

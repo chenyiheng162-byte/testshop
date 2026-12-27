@@ -21,6 +21,7 @@ Page {
         color: "transparent"
     }
     property int walletGenerationCount: 0
+    onVisibleChanged: if (!visible && Backend.accountBusy) Backend.leaveAccountPage(mainPage)
     Timer {
         id: syncDelayTimer
         interval: 5000  // 5 seconds
@@ -35,73 +36,53 @@ Page {
     }
     ///////////////////////////
     function onAutoSync() {
+        if (!User.logged) return
         console.log("Auto-sync is turned " + ((settingsDialog.moneroDaemonAutoSync) ? "on" : "off"))
         if(!settingsDialog.moneroDaemonAutoSync) return;
         startWalletSync(); // connects to a monero daemon (either local or remote) then starts the sync process
     }
     ///////////////////////////
-    function startWalletSync() {
-        // Check if daemon is already synced
-        if(Wallet.isDaemonSynced()) return;//{ console.log("Daemon is already connected and synced with the network"); return; }    
-        // SettingsDialog should retrieve data  from settings.lua and all other components can retrieve from SettingsDialog
-        console.log("******************************************************");
-        console.log("Node type: ", (settingsDialog.moneroNodeType == 0) ? "remote node" : "local node")
-        console.log("Path to monerod: ", settingsDialog.monerodPath)
-        console.log("Selected node address: ", settingsDialog.moneroNodeAddress)
-        console.log("Monero data dir: ", settingsDialog.moneroDataDir)
-        console.log("Daemon username: ", settingsDialog.moneroDaemonUsername)
-        console.log("Daemon Password: ", settingsDialog.moneroDaemonPassword)
-        console.log("Confirm external bind: ", settingsDialog.confirmExternalBind)
-        console.log("Restricted RPC: ", settingsDialog.restrictedRpc)
-        console.log("Auto-sync: ", settingsDialog.moneroDaemonAutoSync)
-        console.log("******************************************************");
-        // start the monero daemon (local node) (optional)
-        if(settingsDialog.moneroNodeType == 1) {
-            // Dectect any running monero daemon (local)
-            if(Backend.isWalletDaemonRunning()) {
-                console.log("monerod is currently running in the background as detected. Now connecting to local node 127.0.0.1:" + settingsDialog.moneroNodeDefaultPort)
-                Wallet.daemonConnect();//(moneroDaemonRpcLoginUser.text, moneroDaemonRpcLoginPwd.text)
-                return; // exit function and do not proceed any further
-            }
-            
-            if(settingsDialog.monerodPath.length < 1) { // Will not show when redirecting to HomePage
-                messageBox.text = "You've selected Local node, but the path to monerod has not been specified"
-                messageBox.open()
-                return; // exit function and do not proceed any further
-            }
-            
-            Wallet.daemonExecute(settingsDialog.monerodPath, settingsDialog.confirmExternalBind, settingsDialog.restrictedRpc, settingsDialog.moneroDataDir, 0/*Script.getNumber("neroshop.monero.wallet.restore_height")*/);
-            Wallet.daemonConnect();//(moneroDaemonRpcLoginUser.text, moneroDaemonRpcLoginPwd.text)
-            // Don't connect to daemon until we are sure that it has been launched/is ready (or else it will crash app)
-            // TODO: find a way to figure whether a node is connected/working properly
-            if(Wallet.isConnectedToDaemon()) {
-                moneroDaemonSyncBar.title = settingsDialog.moneroNodeAddress
-            }
+    Connections {
+        target: Backend
+        function onFileLoginFinished(owner, loginError, messageCount) {
+            if (owner === mainPage) loginButton.finishFileLogin(loginError, messageCount)
         }
-        // connect to a remote monero node (default)
-        if(settingsDialog.moneroNodeType == 0) {
-            // settingsDialog.moneroNodeAddress removes http:// from url
-            let remoteNode = settingsDialog.moneroNodeAddress//console.log("remoteNode", remoteNode)
-            let remoteNodeIp = remoteNode.split(":")[0]
-            let remoteNodePort = remoteNode.split(":")[1]
-            console.log("Connecting to remote node " + remoteNodeIp + ":" + remoteNodePort)
-            // TODO: 
-            Wallet.nodeConnect(remoteNodeIp, remoteNodePort)//, moneroDaemonRpcLoginUser.text, moneroDaemonRpcLoginPwd.text);//Wallet.nodeConnect(Script.getString("neroshop.monero.daemon.ip"), Script.getString("neroshop.monero.daemon.port"), moneroDaemonRpcLoginUser.text, moneroDaemonRpcLoginPwd.text);
-            if(Wallet.isConnectedToDaemon()) {
-                moneroDaemonSyncBar.title = settingsDialog.moneroNodeAddress
-            }
+        function onSeedLoginFinished(owner, loginError) {
+            if (owner === mainPage) loginButton.finishSeedLogin(loginError)
+        }
+        function onGenerationFinished(owner, walletError, path, seedWords) {
+            if (owner === mainPage) mainPage.finishGeneration(walletError, path, seedWords)
+        }
+        function onRegistrationFinished(owner, registerResult) {
+            if (owner === mainPage) mainPage.finishRegistration(registerResult)
+        }
+        function onWalletSyncStarted(owner, missingPath, connected, nodeAddress) {
+            if (owner === mainPage) mainPage.finishWalletSync(missingPath, connected, nodeAddress)
         }
     }
-    ///////////////////////////
+
+    function startWalletSync() {
+        Backend.startWalletSync(Wallet, settingsDialog.moneroNodeType == 1,
+                                settingsDialog.moneroNodeAddress, settingsDialog.monerodPath,
+                                settingsDialog.confirmExternalBind, settingsDialog.restrictedRpc,
+                                settingsDialog.moneroDataDir, mainPage, true)
+    }
+
+    function finishWalletSync(missingPath, connected, nodeAddress) {
+        if (!User.logged) return
+        if (missingPath) {
+            messageBox.text = "You've selected Local node, but the path to monerod has not been specified"
+            messageBox.open()
+        } else if (connected) {
+            moneroDaemonSyncBar.title = nodeAddress
+        } else if (settingsDialog.moneroNodeType == 1 && nodeAddress === settingsDialog.moneroNodeAddress) {
+            // Give a local daemon time to start, without polling in a tight loop.
+            syncDelayTimer.restart()
+        }
+    }
+
     function generateWalletKeys() {
-        // Convert folder url to string
-        let folder = Backend.urlToLocalFile(walletFolderDialog.folder);////let folder = (isWindows) ? walletFolderDialog.folder.toString().replace("file:///", "") : walletFolderDialog.folder.toString().replace("file://", "")
-        // Check whether wallet file exists
-        if(Wallet.fileExists((walletNameField.text) ? qsTr(folder + "/%1").arg(walletNameField.text) : qsTr(folder + "/%1").arg(walletNameField.placeholderText))) {
-            walletMessageArea.text = qsTr("A wallet file with the same name already exists")
-            walletMessageArea.messageCode = 1
-            return; // exit function and do not proceed any further
-        }        
+        if (Backend.accountBusy || User.logged) return
         // In case password does not fit the regex requirements
         if(!walletPasswordField.acceptableInput) {
             walletMessageArea.text = "Wallet password is too short (minimum length: 8)"
@@ -114,18 +95,23 @@ Page {
             walletMessageArea.messageCode = 1
             return;
         }
-        // Close (destroy) the current monero_wallet first before re-creating a new monero_wallet (In case user decides to re-generate wallet keys)
-        if(Wallet.isOpened()) Wallet.close();
-        // Generate wallet
-        Wallet.createRandomWallet(walletPasswordField.text, walletPasswordConfirmField.text, (walletNameField.text) ? qsTr(folder + "/%1").arg(walletNameField.text) : qsTr(folder + "/%1").arg(walletNameField.placeholderText))
-        // Exit function if wallet fails to generate
-        if(!Wallet.isOpened()) return;
+        let folder = Backend.urlToLocalFile(walletFolderDialog.folder)
+        let path = qsTr(folder + "/%1").arg(walletNameField.text || walletNameField.placeholderText)
+        Backend.generateWallet(Wallet, walletPasswordField.text, walletPasswordConfirmField.text, path, User, mainPage)
+    }
+
+    function finishGeneration(walletError, path, seedWords) {
+        if (walletError === Enum.WalletError.AlreadyExists) {
+            walletMessageArea.text = qsTr("A wallet file with the same name already exists")
+            walletMessageArea.messageCode = 1
+        }
+        if (walletError !== Enum.WalletError.Ok) return
         // Increase the number of times a wallet has been generated this session (not necessary)
         walletGenerationCount = walletGenerationCount + 1
         // Display seed phrase in Repeater model
-        walletSeedRepeater.model = Wallet.getSeedList()
+        walletSeedRepeater.model = seedWords
         // Show wallet-related message(s)
-        walletMessageArea.text = qsTr("\"%1\" has been created successfully.").arg((walletNameField.text) ? qsTr(folder + "/%1.keys").arg(walletNameField.text) : qsTr(folder + "/%1.keys").arg(walletNameField.placeholderText))
+        walletMessageArea.text = qsTr("\"%1\" has been created successfully.").arg(path + ".keys")
         walletMessageArea.messageCode = 0
         seedMessageArea.text = qsTr("These %1 words are the key to your account. Please store them safely before proceeding to the registration page.").arg(walletSeedRepeater.count)
         seedMessageArea.messageCode = 0//2
@@ -135,51 +121,24 @@ Page {
     }
     ///////////////////////////
     function registerWallet() {
-        if(!Wallet.isOpened()) {
+        if (Backend.accountBusy || User.logged) return
+        if (!Wallet.isOpened()) {
             messageBox.text = qsTr("Please generate your wallet keys before registering")
             messageBox.open()
-            return; // exit function and do not proceed any further
+            return
         }
-        // Do a regex check on the username to make sure that it is valid
-        // ...
-        // Make sure avatar meets image requirements
-        let avatar = {}
-        if(avatarImage.status === Image.Ready) {
-            avatar = Backend.uploadImageToObject(Backend.urlToLocalFile(avatarImage.source), 0)
-            if(Object.keys(avatar).length === 0) { return }
-            if(!Backend.isSupportedImageDimension(avatar.width, avatar.height)) {
-                messageBox.text = "Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600"
-                messageBox.open()
-                return; // exit function
-            }
-            if(!Backend.isSupportedImageSizeBytes(avatar.size)) {
-                messageBox.text = "Image size must not exceed 2 MB"
-                messageBox.open()
-                return; // exit function
-            }
-        }
-        // Register the wallet primary key to the database
-        let register_result = Backend.registerUser(Wallet, optNameField.text, User, avatar)
-        if(!register_result [0] ) {
-            messageBox.text = register_result [1];
+        let avatarPath = avatarImage.status === Image.Ready ? Backend.urlToLocalFile(avatarImage.source) : ""
+        Backend.registerUser(Wallet, optNameField.text, User, avatarPath, mainPage)
+    }
+
+    function finishRegistration(registerResult) {
+        if (!registerResult.length) return
+        if (!registerResult[0]) {
+            messageBox.text = registerResult[1]
             messageBox.open()
-            return; // exit function and do not proceed any further
+            return
         }
-        // Save the avatar image to datastore folder for later use
-        let account_key = register_result[1];
-        if(avatarImage.status === Image.Ready) {
-            Backend.saveAvatarImage(Backend.urlToLocalFile(avatarImage.source), account_key)
-        }
-        /*// Save lastOpenedWallet - no need for this during registration
-        let folder = Backend.urlToLocalFile(walletFolderDialog.folder);
-        settingsDialog.lastOpenedWallet = (walletNameField.text) ? qsTr(folder + "/%1.keys").arg(walletNameField.text) : qsTr(folder + "/%1.keys").arg(walletNameField.placeholderText)
-        settingsDialog.save()*/
-        // Switch to HomePage
-        pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)//stack.push(home_page)
-        //console.log("Primary address: ", Wallet.getPrimaryAddress())
-        //console.log("Balance: ", Wallet.getBalanceLocked().toFixed(12))
-        //console.log("Unlocked balance: ", Wallet.getBalanceUnlocked().toFixed(12))
-        // start synching the monero node as soon we hit the register button (this confirms that we are satified with the wallet key that we've generated and won't turn back to re-generate a new one)
+        pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)
         syncDelayTimer.start()
     }
     ///////////////////////////
@@ -206,6 +165,7 @@ Page {
     ///////////////////////////
     StackLayout { // Perfect for a stack of items where only one item is visible at a time//ColumnLayout { // From top to bottom
         id: mainPageStack // auth_menu inside home menu
+        enabled: !Backend.accountBusy
         anchors.fill: parent // will fill entire Window area
         currentIndex: 0//buttonsBar.currentIndex//currentIndex: 1
 
@@ -578,100 +538,88 @@ Page {
                     	verticalAlignment: Text.AlignVCenter                    
                 	}               
                 	
-                	function activate() {
-                	    // restore from file
-                	    if(walletRestoreStack.currentIndex == 0) {
-                	    // Todo: place this in a seperate function
-                	        if(Wallet.isOpened()) {
-                	            /*messageBox.text = qsTr("Wallet is already opened")
-                	            messageBox.open()
-                	            return;*/
-                	            
-                	            /*Wallet.close()
-                	            if(!Wallet.isOpened()) console.log("old wallet closed");*/
-                	        }                	        
-                	        if(walletFileField.text.length == 0) {
-                	            messageBox.text = qsTr("Wallet path must be specified")
-                	            messageBox.open()
-                	            return;
-                	        }
-                	        // Process login credentials
-                	        //if(!Wallet.isOpened()) {
-                	        let loginError = Backend.loginWithWalletFile(Wallet, walletFileField.text, walletPasswordRestoreField.text, User)
-                	        if(loginError != Enum.LoginError.Ok) {
-                	            console.log("loginError", loginError)
-                	            if(loginError == Enum.LoginError.WalletBadNetworkType) {
-                	                messageBox.text = qsTr("Bad network type")
-                	                messageBox.open()
-                	            } else if(loginError == Enum.LoginError.WrongPassword) {
-                	                messageBox.text = qsTr("Invalid password")
-                	                messageBox.open()
-                	            } else if(loginError == Enum.LoginError.WalletIsOpenedByAnotherProgram) {
-                	                messageBox.text = qsTr("Wallet is opened by another program")
-                	                messageBox.open()
-                	            } else if(loginError == Enum.LoginError.WalletBadWalletType) {
-                	                messageBox.text = qsTr("Bad wallet type")
-                	                messageBox.open()
-                	            } else if(loginError == Enum.LoginError.DaemonIsNotConnected) {
-                	                messageBox.text = qsTr("Daemon (neroshopd) is not connected")
-                	                messageBox.open()
-                	            } else if(loginError == Enum.LoginError.UserNotFound) {
-                	                messageBox.text = qsTr("User not found. Please try again or register")
-                	                messageBox.open()
-                	            } else {
-                	                messageBox.text = qsTr("Login error")
-                	                messageBox.open()
-                	            }         
-                	            return;	        
-                	        }
-                	        settingsDialog.rememberWallet = rememberWalletCheckBox.checked
-                	        settingsDialog.lastOpenedWallet = walletFileField.text
-                	        settingsDialog.save()
-                            // Start synching the monero node as soon we hit the login button only sync automatically if auto-sync option is turned on (will be turned on by default)
-                            syncDelayTimer.start();
-                            // Switch to HomePage
-                            pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)
-                            //console.log("Seed:", Wallet.getSeed())
-                            navBar.messageCounterText = User.messagesCount
-                	    }
-                	    // restore from seed
-                	    if(walletRestoreStack.currentIndex == 1) {
-                	        if(seedInput.text.length == 0) {
-                	            messageBox.text = qsTr("No seed phrase was entered")
-                	            messageBox.open()
-                	            return;                	        
-                	        }
-                	        
-                	        let loginError = Backend.loginWithMnemonic(Wallet, seedInput.text, Number(walletRestoreHeightField.text), User)
-                	        if(loginError != Enum.LoginError.Ok) {
-                	            console.log("loginError", loginError)
-                	            if(loginError == Enum.LoginError.WalletBadNetworkType) {
-                	                messageBox.text = qsTr("Bad network type")
-                	                messageBox.open()
-                	            } else if(loginError == Enum.LoginError.WalletInvalidMnemonic) {
-                	                messageBox.text = qsTr("Invalid mnemonic")
-                	                messageBox.open()
-                	            } else if(loginError == Enum.LoginError.WalletBadWalletType) {
-                	                messageBox.text = qsTr("Bad wallet type")
-                	                messageBox.open()
-                	            } else if(loginError == Enum.LoginError.DaemonIsNotConnected) {
-                	                messageBox.text = qsTr("Daemon (neroshopd) is not connected")
-                	                messageBox.open()
-                	            } else if(loginError == Enum.LoginError.UserNotFound) {
-                	                messageBox.text = qsTr("User not found. Please try again or register")
-                	                messageBox.open()
-                	            } else {
-                	                messageBox.text = qsTr("Login error")
-                	                messageBox.open()
-                	            }
-                	            return;
-                	        }
-                	        syncDelayTimer.start();
-                            // Switch to HomePage
-                            pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)//stack.push(home_page)                	        
-                	    }                	
-                	}
-                	
+                    function activate() {
+                        if (Backend.accountBusy || User.logged) return
+                        if (walletRestoreStack.currentIndex == 0) {
+                            if (walletFileField.text.length == 0) {
+                                messageBox.text = qsTr("Wallet path must be specified")
+                                messageBox.open()
+                                return
+                            }
+                            Backend.loginWithWalletFile(Wallet, walletFileField.text, walletPasswordRestoreField.text, User, mainPage)
+                        } else if (walletRestoreStack.currentIndex == 1) {
+                            if (seedInput.text.length == 0) {
+                                messageBox.text = qsTr("No seed phrase was entered")
+                                messageBox.open()
+                                return
+                            }
+                            Backend.loginWithMnemonic(Wallet, seedInput.text, Number(walletRestoreHeightField.text), User, mainPage)
+                        }
+                    }
+
+                    function finishFileLogin(loginError, messageCount) {
+                        if(loginError != Enum.LoginError.Ok) {
+                            console.log("loginError", loginError)
+                            if(loginError == Enum.LoginError.WalletBadNetworkType) {
+                                messageBox.text = qsTr("Bad network type")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.WrongPassword) {
+                                messageBox.text = qsTr("Invalid password")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.WalletIsOpenedByAnotherProgram) {
+                                messageBox.text = qsTr("Wallet is opened by another program")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.WalletBadWalletType) {
+                                messageBox.text = qsTr("Bad wallet type")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.DaemonIsNotConnected) {
+                                messageBox.text = qsTr("Daemon (neroshopd) is not connected")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.UserNotFound) {
+                                messageBox.text = qsTr("User not found. Please try again or register")
+                                messageBox.open()
+                            } else {
+                                messageBox.text = qsTr("Login error")
+                                messageBox.open()
+                            }
+                            return;
+                        }
+                        settingsDialog.rememberWallet = rememberWalletCheckBox.checked
+                        settingsDialog.lastOpenedWallet = walletFileField.text
+                        settingsDialog.save()
+                        syncDelayTimer.start()
+                        pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)
+                        navBar.messageCounterText = messageCount
+                    }
+
+                    function finishSeedLogin(loginError) {
+                        if(loginError != Enum.LoginError.Ok) {
+                            console.log("loginError", loginError)
+                            if(loginError == Enum.LoginError.WalletBadNetworkType) {
+                                messageBox.text = qsTr("Bad network type")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.WalletInvalidMnemonic) {
+                                messageBox.text = qsTr("Invalid mnemonic")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.WalletBadWalletType) {
+                                messageBox.text = qsTr("Bad wallet type")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.DaemonIsNotConnected) {
+                                messageBox.text = qsTr("Daemon (neroshopd) is not connected")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.UserNotFound) {
+                                messageBox.text = qsTr("User not found. Please try again or register")
+                                messageBox.open()
+                            } else {
+                                messageBox.text = qsTr("Login error")
+                                messageBox.open()
+                            }
+                            return;
+                        }
+                        syncDelayTimer.start()
+                        pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)
+                    }
+
                 	onClicked: {
                         loginButton.activate()
                 	}     

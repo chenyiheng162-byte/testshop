@@ -192,7 +192,11 @@ def play(node, bank, who):
     """the lab clicks what the person would click next"""
     b, s, a = (Node.all[p] for p in PEOPLE)
     terms = dict(seller=who['seller']['id'], amount=AMOUNT, arbiter=who['arbiter']['id'], fee_address=who['arbiter']['payout'], two_of_three=THREE)
-    T['order'] = time.time(); r = b.app.ask('order', order=ORDER, seller=terms['seller'], amount=AMOUNT, two_of_three=THREE)
+    T['order'] = time.time(); refused = R['order_refused'] = []
+    while True:   # "Try again in a minute": the buyer orders again every 20 s, for 10 minutes. The time counts from the first attempt
+        r = b.app.ask('order', order=ORDER, seller=terms['seller'], amount=AMOUNT, two_of_three=THREE)
+        if 'could not be read just now' not in str(r.get('error')) or time.time() > T['order'] + 600: break
+        refused.append(round(time.time() - T['order'], 1)); say('order refused:', r['error']); time.sleep(20)
     need(not r.get('error') and r.get('amount') == AMOUNT, f'order: {r}'); say('order record published:', r)
     R['order_put'] = [r['ok'], r['tries']]
     paid = trouble = False; limit = time.time() + 3600 + OUTAGE

@@ -14,8 +14,7 @@ env:
   PKGS: build-essential cmake pkg-config ccache python3 libssl-dev libsqlite3-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libnorm-dev libhidapi-dev libusb-1.0-0-dev libudev-dev libprotobuf-dev protobuf-compiler nettle-dev libevent-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev
 jobs:
   build:
-    # all: the final escrow branch (40d42f0) merged with the open pull requests 370, 371, 375 and 377, plus one fix:
-    # all signatures are checked with one wallet
+    # all: the escrow branch at 6b3058e (current main with 370, 371, 375 and 377, and the later escrow fixes), as it is
     strategy:
       fail-fast: false
       matrix: { v: [all] }

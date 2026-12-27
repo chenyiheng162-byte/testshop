@@ -256,6 +256,7 @@ if get_option('NEROSHOP_BUILD_GUI')
         'src/gui/enum_wrapper.hpp',
         'src/gui/image_loader.hpp',
         'src/gui/listings_model.hpp',
+        'src/gui/messages_model.hpp',
         'src/gui/proxy_manager.hpp',
         'src/gui/settings_manager.hpp',
         'src/gui/user_manager.hpp',

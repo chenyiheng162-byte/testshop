@@ -35,20 +35,9 @@ Page {
                     width: 280
                     height: parent.height
                     spacing: 3
-                    property var messages_model: User.getMessages()
-                    model: ListModel {
-                        Component.onCompleted: {
-                            var uniqueSenderIds = [];
-                            for (var i = 0; i < senderList.messages_model.length; i++) {
-                                var senderId = senderList.messages_model[i].sender_id;
-                                if (uniqueSenderIds.indexOf(senderId) === -1) {
-                                    uniqueSenderIds.push(senderId);
-                                    append({ sender_id: senderId });
-                                }
-                            }
-                        }
-                    }//50
+                    model: User.getMessages(messagesPage, messagesPage.visible)
                     delegate: Rectangle {
+                        readonly property var conversation: model.messages
                         width: senderList.width
                         height: 60//40
                         color: "transparent"
@@ -74,7 +63,7 @@ Page {
                                     border.color: parent.parent.parent.ListView.isCurrentItem ? "#7d6b9a" : "transparent"
                                     radius: 5
                                     Image {
-                                        source: "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(modelData)
+                                        source: "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(model.senderId)
                                         anchors.centerIn: parent
                                         width: (parent.width - 8) - (senderAvatarRect.border.width * 2); height: width
                                         fillMode: Image.PreserveAspectFit
@@ -85,11 +74,10 @@ Page {
                                 Text {
                                     id: senderNameIdText
                                     Layout.preferredWidth: parent.parent.parent.width - (parent.anchors.leftMargin + senderAvatarRect.width + parent.spacing + parent.anchors.rightMargin)
-                                    text: Backend.getDisplayNameByUserId(modelData)//"Item " + (index + 1)
+                                    text: model.displayName
                                     elide: Text.ElideRight
                                     color: parent.parent.parent.ListView.isCurrentItem ? "#7d6b9a" : ((NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000")
                                     font.bold: parent.parent.parent.ListView.isCurrentItem ? true : false
-                                    property string senderId: modelData
                                 }
                             }
                         }
@@ -129,7 +117,9 @@ Page {
                 Text {
                     visible: (senderList.count < 1)
                     anchors.centerIn: parent
-                    text: "No messages found"
+                    text: senderList.model && senderList.model.loading ? qsTr("Loading messages…")
+                        : senderList.model && senderList.model.failed ? qsTr("Could not load messages. Reopen this page to try again.")
+                        : qsTr("No messages found")
                     color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                 }
             
@@ -142,7 +132,7 @@ Page {
                     anchors.topMargin: 20; anchors.bottomMargin: anchors.topMargin
                     anchors.leftMargin: 20; anchors.rightMargin: anchors.leftMargin
                     spacing: 5
-                    model: senderList.currentItem ? User.getMessages(senderList.currentItem.children[1].children[0].children[1].senderId, senderList.messages_model) : null
+                    model: senderList.currentItem ? senderList.currentItem.conversation : null
                     delegate: Rectangle {
                         width: ListView.view.width
                         height: 250 // Adjust the height as needed
@@ -159,7 +149,7 @@ Page {
                                     id: senderNameText
                                     visible: (text !== modelData.sender_id)
                                     wrapMode: Text.WordWrap
-                                    text: Backend.getDisplayNameByUserId(modelData.sender_id)
+                                    text: modelData.display_name
                                     color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                                 }
                                 Text {

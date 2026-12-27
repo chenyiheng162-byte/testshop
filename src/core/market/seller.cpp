@@ -10,6 +10,7 @@
 #include "../wallet/wallet.hpp"
 #include "../protocol/transport/client.hpp"
 #include "../protocol/p2p/serializer.hpp"
+#include "../protocol/p2p/dht_rescode.hpp"
 #include "../tools/base64.hpp"
 #include "../crypto/rsa.hpp"
 #include "../tools/timestamp.hpp"
@@ -66,7 +67,7 @@ std::string Seller::list_item(
     const std::set<ShippingOption>& shipping_options, 
     const std::map<ShippingOption, double>& shipping_costs,
     const std::map<PaymentCoin, double>& custom_rates
-) const
+) const try
 {
     // Transition from Sqlite to DHT:
     Client * client = Client::get_main_client();
@@ -114,13 +115,19 @@ std::string Seller::list_item(
 
     if (resp_msg.has_error()) {
         log_trace("Received error (put): {}", resp_msg.error().DebugString());
-    } else if(resp_msg.has_response()) {
+        // A partial or local store may already have created the listing.
+        const auto code = static_cast<DhtResultCode>(resp_msg.error().code());
+        if (code == DhtResultCode::StorePartial || code == DhtResultCode::StoreToSelf) return key;
+    } else if (resp_msg.has_response() && resp_msg.response().has_response()) {
+        // A version mismatch can return just the version, without the put payload.
         log_trace("Received response (put): {}", resp_msg.response().DebugString());
+        return key;
     }
     #endif
-    
-    // Return listing key
-    return key;
+    return {};
+} catch (const std::exception& error) {
+    log_error("Listing submission failed: {}", error.what());
+    return {};
 }
 ////////////////////
 void Seller::delist_item(const std::string& listing_key) {

@@ -316,10 +316,15 @@ void Server::init_socket(const std::string& address, uint16_t port) {
 The setsockopt() function is used to set the socket option, and the SO_REUSEADDR and SO_REUSEPORT options are used to enable the reuse of local addresses and ports. The one variable is set to 1 to enable the options, and its address and size are passed to the setsockopt() function as arguments.*/
 	// set socket options : SO_REUSEADDR (TCP:restart a closed/killed process on the same address so you can reuse address over and over again)
 	// TO prevent the "Address already in use" error and allow reuse of local addresses and ports
-	#ifdef NEROSHOP_DEBUG
 	int opt = 1; // enable
-    if(setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR | SO_REUSEPORT, &opt, sizeof(opt)) < 0) {
+    // A restart must not wait about a minute for the closed connections of the last run (TIME_WAIT).
+    // For TCP only: on a UDP socket this would let a second process share the port
+    if(socket_type == SocketType::Socket_TCP && setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) < 0) {
         throw std::runtime_error("Failed to set socket option SO_REUSEADDR.");
+    }
+	#ifdef NEROSHOP_DEBUG
+    if(setsockopt(sockfd, SOL_SOCKET, SO_REUSEPORT, &opt, sizeof(opt)) < 0) {
+        throw std::runtime_error("Failed to set socket option SO_REUSEPORT.");
     }
     #endif
     

@@ -4,6 +4,7 @@
 #define WALLET_MANAGER_HPP_NEROSHOP
 
 #if defined(NEROSHOP_USE_QT)
+#include <QFutureWatcher>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -20,6 +21,7 @@ class WalletManager : public QObject, public monero_wallet_listener
     Q_OBJECT 
     // properties (for use in QML)
     Q_PROPERTY(neroshop::Wallet* wallet READ getWallet NOTIFY walletChanged);
+    Q_PROPERTY(bool connectingLocal READ connectingLocal NOTIFY connectingLocalChanged)
     Q_PROPERTY(bool opened READ isOpened NOTIFY isOpenedChanged);
     Q_PROPERTY(double balanceLocked READ getBalanceLocked NOTIFY balanceChanged);
     Q_PROPERTY(double balanceUnlocked READ getBalanceUnlocked NOTIFY balanceChanged);
@@ -73,6 +75,7 @@ public:
     //Q_INVOKABLE <type> <function_name>() const {}
     
     Q_INVOKABLE void nodeConnect(const QString& ip, const QString& port, const QString& username = "", const QString& password = "");
+    bool connectingLocal() const { return localProbe != nullptr; }
     Q_INVOKABLE void daemonConnect(const QString& username = "", const QString& password = "");
     Q_INVOKABLE void daemonExecute(const QString& daemon_dir, bool confirm_external_bind, bool restricted_rpc, QString data_dir, unsigned int restore_height);
 
@@ -95,7 +98,12 @@ signals:
     void isOpenedChanged();
     void balanceChanged();
     void transfersChanged();
+    void connectingLocalChanged();
+    void localConnectionFinished(bool connected);
 private:
+    void cancelLocalProbe();
+    enum class LocalResult { Failed, Connected, AlreadySynced };
+    QFutureWatcher<LocalResult>* localProbe = nullptr;
     std::unique_ptr<neroshop::Wallet> _wallet;
 
 public:

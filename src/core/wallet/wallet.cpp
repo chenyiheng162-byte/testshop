@@ -794,42 +794,17 @@ bool Wallet::daemon_connect_local(const std::string& username, const std::string
     const std::string port = WalletNetworkPortMap[wallet_network_type][0];
 	const std::string daemon_uri = "http://127.0.0.1:" + port;
 	monero_wallet_obj->set_daemon_connection(std::make_shared<monero::monero_rpc_connection>(daemon_uri, username, password)); // connect to the daemon
-    std::cout << "\033[1;90;49m" << "waiting for daemon" << "\033[0m" << std::endl;
-    
-    bool connected = false; bool synced = false;
-    while(!connected) {
-        if(monero_wallet_obj.get()->is_connected_to_daemon()) {          
-            connected = true;
-            // once connected to daemon, listen to sync progress (use this only on a detached daemon)
-            std::cout << "\033[1;90;49m" << "sync in progress .." << "\033[0m" << std::endl;
-            // it is not safe to connect to a daemon that has not fully synced, so listen to the sync progress before attempting to do anything else
-            // wallet height is 938308 (2021-10-07) - will store all txs/balances but takes longer to sync //std::cout << "syncing from wallet height: " << monero_wallet_obj->get_height() << std::endl;
-            // daemon height is 1070393 (most recent) - will only store the most recent txs/balances and syncs almost instantly //std::cout << "syncing from daemon height: " << monero_wallet_obj->get_daemon_height() << std::endl;
-            // if height is wallet's height then it will sync from the time of the wallet's creation date to the current date which takes longer to sync
-            // if height is daemon height, it will sync instantly but balances will not be updated and you will not be able to generate unique addresses
-            // if height is zero, then it will sync from 80% but will still take long to sync
-            std::packaged_task<void(void)> sync_job([this]() {
-                // monero_wallet_obj->get_daemon_height() is the height that the wallet's daemon is currently synced to
-                monero_wallet_obj->sync(monero_wallet_obj->get_restore_height()/*monero_wallet_obj->get_daemon_height()*/, *this);////monero_wallet_obj->sync(0, *this);// 0 = start_height	is the start height to sync from (ignored if less than last processed block) //(sync_listener);//monero_sync_result sync_result = monero_wallet_obj->sync(sync_listener); // synchronize the wallet with the daemon as a one-time synchronous process//if(sync_result.m_received_money) {neroshop::print(std::string("blocks fetched: ") + std::to_string(sync_result.m_num_blocks_fetched));neroshop::print("you have received money");}
-            // continue syncing in order to receive tx notifications
-            std::cout << "\033[1;90;49m" << "starting background sync" << "\033[0m" << std::endl;
-            monero_wallet_obj->start_syncing(5000); // begin syncing the wallet constantly in the background (every 5 seconds)
-            
-            // check if wallet's daemon is synced with the network
-            if(monero_wallet_obj.get()->is_daemon_synced()) {
-                //synced = true;
-                std::cout << "\033[1;90;49m" << "daemon is now fully synced with the network" << "\033[0m" << std::endl;
-                // add new listener when done syncing
-                monero_wallet_obj->add_listener(*this); // add wallet_listener 
-            }   
-            });
-            
-            std::future<void> job_value = sync_job.get_future();
-            std::thread worker(std::move(sync_job)); // move the task (function) to a separate thread
-            worker.detach();//worker.join();
-        }
-    }
-    return synced;
+    return monero_wallet_obj->is_connected_to_daemon();
+}
+//-------------------------------------------------------
+void Wallet::start_local_sync() {
+    std::packaged_task<void()> sync_job([this]() {
+        monero_wallet_obj->sync(monero_wallet_obj->get_restore_height(), *this);
+        monero_wallet_obj->start_syncing(5000);
+        if(monero_wallet_obj->is_daemon_synced()) monero_wallet_obj->add_listener(*this);
+    });
+    std::thread worker(std::move(sync_job));
+    worker.detach();
 }
 //-------------------------------------------------------
 void Wallet::daemon_connect_remote(const std::string& ip, const std::string& port, const std::string& username, const std::string& password, const monero_wallet_listener* listener) {

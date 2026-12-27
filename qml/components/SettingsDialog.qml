@@ -1185,7 +1185,7 @@ Item {
                         Layout.preferredWidth: parent.width////contentItem.contentWidth + 30
                         Layout.preferredHeight: contentItem.contentHeight + 30
                         text: qsTr("Connect")
-                        enabled: Wallet.opened
+                        enabled: Wallet.opened && !Wallet.connectingLocal
                         background: Rectangle {
                             color: !remoteNodeConnectButton.enabled ? NeroshopComponents.Style.disabledColor : NeroshopComponents.Style.moneroOrangeColor
                             radius: 3//6
@@ -1519,7 +1519,7 @@ Item {
                         Layout.preferredWidth: 250////contentItem.contentWidth + 30
                         Layout.preferredHeight: contentItem.contentHeight + 30
                         text: qsTr("Connect")
-                        enabled: Wallet.opened
+                        enabled: Wallet.opened && !Wallet.connectingLocal
                         background: Rectangle {
                             color: !localNodeConnectButton.enabled ? NeroshopComponents.Style.disabledColor : NeroshopComponents.Style.moneroOrangeColor
                             radius: 3
@@ -1534,11 +1534,17 @@ Item {
                             //localNodeConnectButton.disabled = (!Backend.isWalletDaemonRunning() || !Wallet.isOpened()) // doesn't work :(
                             if(!localNodeConnectButton.enabled) return; // button is disabled, exit function
                             if(!Wallet.opened) {messageBox.text="Wallet must be opened first before connecting to a node";messageBox.open();return;} // make sure wallet is opened beforehand
-                            if(Wallet.isDaemonSynced()) return; // local node is already synced so there's no need to connect to it again
-                            ////if(!Backend.isWalletDaemonRunning()) {messageBox.text="monerod must be launched first before connecting to it";messageBox.open();return;}
-                            Wallet.daemonConnect()//(moneroDaemonRpcLoginUser.text, moneroDaemonRpcLoginPwd.text)     
-                            if(Wallet.isConnectedToDaemon()) {
-                                moneroDaemonSyncBar.title = settingsDialog.moneroNodeAddress
+                            Wallet.daemonConnect(settingsDialog.moneroDaemonUsername, settingsDialog.moneroDaemonPassword)
+                        }
+                        Connections {
+                            target: Wallet
+                            onLocalConnectionFinished: {
+                                if (connected) {
+                                    moneroDaemonSyncBar.title = "127.0.0.1:" + Wallet.getNetworkPort()
+                                } else {
+                                    messageBox.text = qsTr("Could not connect to the local node. Check that monerod is running and try again.")
+                                    messageBox.open()
+                                }
                             }
                         }
                         MouseArea {

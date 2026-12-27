@@ -198,6 +198,8 @@ public:
     // friends
     friend class Seller; // seller can access wallet private members
     friend class WalletManager;
+private:
+    void start_local_sync();
 protected:
     WalletType wallet_type; // can switch between different wallets
     static WalletNetworkType network_type;

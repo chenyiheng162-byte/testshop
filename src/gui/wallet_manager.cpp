@@ -1,4 +1,5 @@
 #include "wallet_manager.hpp"
+#include <QtConcurrent>
 
 #include "notification_manager.hpp"
 #include "../core/tools/string.hpp"
@@ -9,6 +10,7 @@ neroshop::WalletManager::WalletManager(QObject *parent) : QObject(parent)
 }
 
 neroshop::WalletManager::~WalletManager() {
+    cancelLocalProbe();
     #ifdef NEROSHOP_DEBUG
     std::cout << "wallet manager deleted\n";
     #endif
@@ -20,6 +22,7 @@ neroshop::Wallet * neroshop::WalletManager::getWallet() const {
 
 // TODO: replace function return type with enum
 int neroshop::WalletManager::createRandomWallet(const QString& password, const QString& confirm_pwd, const QString& path) {
+    cancelLocalProbe();
     if (!_wallet)
         throw std::runtime_error("neroshop::Wallet is not initialized");
     auto error = _wallet->create_random(password.toStdString(),
@@ -31,6 +34,7 @@ int neroshop::WalletManager::createRandomWallet(const QString& password, const Q
 }
 
 int neroshop::WalletManager::restoreFromSeed(const QString& seed, unsigned int restore_height) {
+    cancelLocalProbe();
     if (!_wallet)
         throw std::runtime_error("neroshop::Wallet is not initialized");
     auto error = _wallet->restore_from_seed(seed.toStdString(), restore_height);
@@ -40,6 +44,7 @@ int neroshop::WalletManager::restoreFromSeed(const QString& seed, unsigned int r
 }
 
 int neroshop::WalletManager::restoreFromKeys(const QString& primary_address, const QString& private_view_key, const QString& private_spend_key) {
+    cancelLocalProbe();
     if (!_wallet)
         throw std::runtime_error("neroshop::Wallet is not initialized");
     auto error = _wallet->restore_from_keys(primary_address.toStdString(),
@@ -51,6 +56,7 @@ int neroshop::WalletManager::restoreFromKeys(const QString& primary_address, con
 }
 
 int neroshop::WalletManager::open(const QString& path, const QString& password) {
+    cancelLocalProbe();
     if (!_wallet)
         throw std::runtime_error("neroshop::Wallet is not initialized");
     auto error = _wallet->open(path.toStdString(), password.toStdString());
@@ -60,6 +66,7 @@ int neroshop::WalletManager::open(const QString& path, const QString& password) 
 }
 
 void neroshop::WalletManager::close(bool save) {
+    cancelLocalProbe();
     if (!_wallet)
         throw std::runtime_error("neroshop::Wallet is not initialized");
     _wallet->close(save);
@@ -341,6 +348,7 @@ QVariantList neroshop::WalletManager::getTransfers() const {
 
 
 void neroshop::WalletManager::nodeConnect(const QString& ip, const QString& port, const QString& username, const QString& password) {
+    if (connectingLocal()) return;
     if (!_wallet) throw std::runtime_error("neroshop::Wallet is not initialized");
     _wallet->daemon_connect_remote(ip.toStdString(),
                                    port.toStdString(),
@@ -349,9 +357,38 @@ void neroshop::WalletManager::nodeConnect(const QString& ip, const QString& port
                                    this);//_wallet.get());
 }
 
+void neroshop::WalletManager::cancelLocalProbe() {
+    if (!localProbe) return;
+    // The probe borrows the current wallet. Discard its queued completion
+    // before closing or replacing that wallet.
+    localProbe->waitForFinished();
+    delete localProbe;
+    localProbe = nullptr;
+    emit connectingLocalChanged();
+}
+
 void neroshop::WalletManager::daemonConnect(const QString& username, const QString& password) {
-    if (!_wallet) throw std::runtime_error("neroshop::Wallet is not initialized");
-    _wallet->daemon_connect_local(username.toStdString(), password.toStdString());
+    if (connectingLocal() || !isOpened()) return;
+    auto* probe = new QFutureWatcher<LocalResult>(this);
+    localProbe = probe;
+    connect(probe, &QFutureWatcher<LocalResult>::finished, this, [this, probe] {
+        const auto result = probe->result();
+        probe->deleteLater();
+        localProbe = nullptr;
+        if (result == LocalResult::Connected) _wallet->start_local_sync();
+        emit connectingLocalChanged();
+        if (result != LocalResult::AlreadySynced) emit localConnectionFinished(result == LocalResult::Connected);
+    });
+    probe->setFuture(QtConcurrent::run([wallet = _wallet.get(), user = username.toStdString(),
+                                       pass = password.toStdString()] {
+        try {
+            if (wallet->is_daemon_synced()) return LocalResult::AlreadySynced;
+            return wallet->daemon_connect_local(user, pass) ? LocalResult::Connected : LocalResult::Failed;
+        } catch (const std::exception&) {
+            return LocalResult::Failed;
+        }
+    }));
+    emit connectingLocalChanged();
 }
 
 void neroshop::WalletManager::daemonExecute(const QString& daemon_dir, bool confirm_external_bind, bool restricted_rpc, QString data_dir, unsigned int restore_height) {//const {
@@ -404,6 +441,7 @@ void neroshop::WalletManager::setNetworkTypeByString(const QString& network_type
 
 
 bool neroshop::WalletManager::isConnectedToDaemon() const {
+    if (connectingLocal()) return false;
     if (!_wallet)
         throw std::runtime_error("neroshop::Wallet is not initialized");
     return _wallet->is_connected_to_daemon();
@@ -416,6 +454,7 @@ bool neroshop::WalletManager::isSynced() const {
 }
 
 bool neroshop::WalletManager::isDaemonSynced() const {
+    if (connectingLocal()) return false;
     if (!_wallet)
         throw std::runtime_error("neroshop::Wallet is not initialized");
     return _wallet->is_daemon_synced();

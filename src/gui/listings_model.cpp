@@ -254,6 +254,18 @@ void ListingsLoader::cancel(const QString& key) {
 
 //-----------------------------------------------------------------------------
 
+void ListingsLoader::readOnce(const std::string& key, QObject *context,
+                              std::function<void(const std::string&)> finished) {
+    loader.loadFresh(key, [this, owner = QPointer<QObject>(context), finished = std::move(finished)]
+                      (uint64_t, const std::string&, const std::string& value, ValueLoader::Result) {
+        QMetaObject::invokeMethod(this, [owner, finished, value] {
+            if (owner) finished(value);
+        }, Qt::QueuedConnection);
+    });
+}
+
+//-----------------------------------------------------------------------------
+
 void ListingsLoader::submit(std::function<bool(Client *)> job, QObject * context,
                             std::function<void(bool)> finished, bool connect) {
     // The loader outlives its workers. Always post to it, and check the

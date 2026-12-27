@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cassert>
 #include <condition_variable>
+#include <set>
 
 namespace fake {
 inline std::atomic<bool> online{true};
@@ -12,7 +13,13 @@ inline std::atomic<int> connections{0};
 inline std::atomic<int> live{0};
 inline std::mutex mutex;
 inline std::condition_variable changed;
-inline std::atomic<neroshop::Client*> stopped{nullptr};
+inline std::set<neroshop::Client*> stopped;
+inline int networkReads = 0;
+
+inline void waitForShutdown(neroshop::Client* client) {
+    std::unique_lock<std::mutex> lock(mutex);
+    assert(changed.wait_for(lock, std::chrono::seconds(15), [&] { return stopped.count(client); }));
+}
 }
 
 namespace neroshop {
@@ -27,10 +34,17 @@ bool Client::connect(uint16_t, std::string address) {
 
 void Client::shutdown() {
     std::lock_guard<std::mutex> lock(fake::mutex);
-    fake::stopped = this;
+    fake::stopped.insert(this);
     fake::changed.notify_all();
 }
 
 void Client::get_local(const std::string&, std::vector<uint8_t>&) {}
-void Client::get(const std::string&, std::vector<uint8_t>&, int) {}
+void Client::get(const std::string&, std::vector<uint8_t>&, int) {
+    {
+        std::lock_guard<std::mutex> lock(fake::mutex);
+        ++fake::networkReads;
+        fake::changed.notify_all();
+    }
+    fake::waitForShutdown(this);
+}
 }

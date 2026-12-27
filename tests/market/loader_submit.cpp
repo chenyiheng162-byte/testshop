@@ -32,21 +32,44 @@ int main() {
         }
     }
 
-    // A job may block waiting for a receipt. Destroying its loader should interrupt
-    // that job's connection and join the worker, without relying on an IPC timeout.
-    fake::stopped = nullptr;
-    std::promise<void> started;
-    bool finished = false;
+    // Five catalog reads and two writes all wait for shutdown.
+    // None should have to finish before a local login can start.
+    fake::stopped.clear();
+    std::promise<void> writing[2], login;
+    std::atomic<int> finished{0};
     {
         ValueLoader loader({}, 12345);
-        loader.submit([&](Client* client) {
-            assert(client && std::this_thread::get_id() != caller);
+        for (int i = 0; i < 5; ++i) loader.load(std::to_string(i));
+        {
             std::unique_lock<std::mutex> lock(fake::mutex);
-            started.set_value();
-            assert(fake::changed.wait_for(lock, 5s, [&] { return fake::stopped == client; }));
-            finished = true;
-        });
-        assert(started.get_future().wait_for(5s) == std::future_status::ready);
+            assert(fake::changed.wait_for(lock, 5s, [] { return fake::networkReads == 5; }));
+        }
+        for (int i = 0; i < 2; ++i) {
+            loader.submit([&, i](Client* client) {
+                assert(client && std::this_thread::get_id() != caller);
+                writing[i].set_value();
+                fake::waitForShutdown(client);
+                ++finished;
+            });
+        }
+        for (auto& write : writing) {
+            assert(write.get_future().wait_for(2s) == std::future_status::ready);
+        }
+        loader.submit([&](Client*) { login.set_value(); }, false);
+        assert(login.get_future().wait_for(2s) == std::future_status::ready);
     }
-    assert(finished && fake::live == 0);
+    assert(finished == 2 && fake::live == 0);
+
+    // Pending stock reads share the network limit. Shutdown cancels both
+    // the blocked requests and the ones that haven't started.
+    fake::stopped.clear();
+    fake::networkReads = 0;
+    {
+        ValueLoader loader({}, 12345);
+        for (int i = 0; i < 10; ++i)
+            loader.loadFresh(std::to_string(i), [](const auto&...) { assert(false); });
+        std::unique_lock<std::mutex> lock(fake::mutex);
+        assert(fake::changed.wait_for(lock, 5s, [] { return fake::networkReads == 5; }));
+    }
+    assert(fake::networkReads == 5 && fake::live == 0);
 }

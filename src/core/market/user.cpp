@@ -340,9 +340,7 @@ void User::load_favorites(db::Sqlite3 * database) {
             std::string listing_key = (sqlite3_column_text(stmt, i) == nullptr) ? "NULL" : reinterpret_cast<const char *>(sqlite3_column_text(stmt, i));
             if(listing_key == "NULL") continue; // Skip invalid columns            
             favorites.push_back(listing_key); // store favorited listings for later use
-            if(std::find(favorites.begin(), favorites.end(), listing_key) != favorites.end()) {
-                neroshop::log_debug("Favorited item (" + listing_key + ") has been loaded");
-            }
+            neroshop::log_debug("Favorited item ({}) has been loaded", listing_key);
         }
     }
     

@@ -148,6 +148,7 @@ private:
     void finishSubmit(Submit kind, quint64 session);
     void editInventory(QStringList keys, std::optional<int> quantity);
     void editNextInventoryItem(QStringList keys, std::optional<int> quantity, quint64 session);
+    void refreshCartStock();
     std::unique_ptr<neroshop::User> _user;
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;
     MessagesModel* inboxModel = nullptr;

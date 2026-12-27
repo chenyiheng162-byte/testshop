@@ -67,3 +67,12 @@ const home = 'qrc:/qml/pages/HomePage.qml'
     f.deliver('Registration', {registerResult: [true, 'profile']})
     assert.deepEqual(f.effects, [home, 'sync'])
 }
+
+// A previously selected avatar can become unreadable before the job starts.
+const backend = fs.readFileSync('src/gui/backend.cpp', 'utf8')
+const guard = backend.match(/if \((avatar\.isEmpty\(\)[^\n]*)\)\s*return \{false, "Could not read the selected avatar"/)
+assert.ok(guard)
+for (const [width, height, reject] of [[32, 32, false], [0, 0, true], [32, -1, true]]) {
+    const avatar = {isEmpty: () => false, width: {toInt: () => width}, height: {toInt: () => height}}
+    assert.equal(vm.runInNewContext(guard[1], {avatar}), reject)
+}

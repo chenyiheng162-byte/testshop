@@ -1364,7 +1364,8 @@ QVariantList neroshop::Backend::registerSeller(Account& result, Client *client, 
     QVariantMap avatar;
     if (!avatarPath.isEmpty()) {
         avatar = uploadImageToObject(avatarPath, 0);
-        if (avatar.isEmpty()) return {false, "Could not read the selected avatar"};
+        if (avatar.isEmpty() || avatar["width"].toInt() <= 0 || avatar["height"].toInt() <= 0)
+            return {false, "Could not read the selected avatar"};
         if (!isSupportedImageDimension(avatar["width"].toInt(), avatar["height"].toInt()))
             return {false, "Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600"};
         if (!isSupportedImageSizeBytes(avatar["size"].toInt()))

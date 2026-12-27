@@ -241,8 +241,11 @@ class Person:
         found = [f for f in s.find(id='productNameText') if f['text'] in names]
         return [f['text'] for f in sorted(found, key=lambda f: (round(f['y']), f['x']))]
 
+# Second run: only the two checks that did not pass in the first one, and what they need
+ONLY = {'forms': {'19 lost reply', 'setup sort listings', '14 missing quote'}}
 def check(name, f, people=()):
     """one change; a failure is recorded with a picture, the windows are restarted and the next one still runs"""
+    if MODE in ONLY and name not in ONLY[MODE]: return
     say('=== ', name)
     try: R[name] = f(); R['passed'].append(name); say('PASSED', name, R[name])
     except Exception as e:
@@ -307,12 +310,16 @@ def forms():
     check('17 precision', c17, both)
     def c19():
         seller.new_item(); seller.fill('Lost thing', '0.3')
-        seller.signal_daemon(signal.SIGSTOP); began = time.time()
+        # the node takes the request, but waits 5 s for each of its two peers: longer than the window waits for the answer
+        need('Lost thing' not in seller.listings(), 'setup')
+        for p in (seed, buyer): p.signal_daemon(signal.SIGSTOP)
+        began = time.time()
         try:
             seller.publish(); seller.dismiss('Could not confirm the listing. Check your inventory before trying again.'); waited = round(time.time() - began, 1)
             seller.shot('19-no-reply'); seller.ok_box(); need(seller.field('productNameField') == 'Lost thing' and float(seller.field('productPriceField')) == 0.3, 'the draft is gone'); seller.shot('19-draft-kept')
-        finally: seller.signal_daemon(signal.SIGCONT)
-        until(lambda: 'Lost thing' in seller.listings(), 60, 'the queued request was not stored'); seller.restart_window()
+        finally:
+            for p in (seed, buyer): p.signal_daemon(signal.SIGCONT)
+        until(lambda: 'Lost thing' in seller.listings(), 60, 'the request was not stored'); seller.restart_window()
         seller.click(id='shopButton'); seller.click(text='Inventory', type='Button'); until(lambda: seller.has('Lost thing'), 30, 'not in the inventory'); seller.shot('19-inventory-after')
         return {'message after s': waited, 'item stored although unconfirmed': True}
     check('19 lost reply', c19, both)
@@ -335,6 +342,7 @@ def forms():
         out = {}
         for mode in (0, 1, 2):
             out[f'no quote, display {mode}'] = shows(mode, False); buyer.shot(f'14-no-quote-display{mode}')
+        buyer.ev('settingsDialog.catalogPriceBox.currentIndex = 0', id='catalogPage'); time.sleep(1.5)
         rates(True); until(lambda: .025 in labels()['xmr'] and 20 in labels()['fiat'], 90, 'the quote does not come back')
         for mode in (0, 1, 2):
             out[f'quote back, display {mode}'] = shows(mode, True); buyer.shot(f'14-quote-back-display{mode}')

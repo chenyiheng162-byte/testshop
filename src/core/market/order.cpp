@@ -15,6 +15,7 @@
 #include <unordered_set>
 
 #include <nlohmann/json.hpp>
+#include <limits>
 
 namespace neroshop {
 ////////////////////
@@ -37,6 +38,23 @@ Order::~Order() {
 #endif    
 }
 ////////////////////
+// A saved cart can predate changes to the seller's stock or per-order limit.
+// Check the current record before reading its fields or publishing any order.
+static bool valid_checkout_listing(const nlohmann::json& listing, const std::string& seller, unsigned int requested) {
+    if (seller.empty() || !requested || requested > std::numeric_limits<int>::max()) return false;
+    if (!listing.contains("metadata") || listing["metadata"] != "listing" ||
+        !listing.contains("seller_id") || listing["seller_id"] != seller ||
+        !listing.contains("product") || !listing["product"].contains("name") || !listing["product"]["name"].is_string() ||
+        !listing.contains("currency") || !listing["currency"].is_string() || listing["currency"] == "" ||
+        !listing.contains("price") || !listing["price"].is_number() || listing["price"] < 0 ||
+        !listing.contains("quantity") || !listing["quantity"].is_number_integer() ||
+        listing["quantity"] < 0 || listing["quantity"] > std::numeric_limits<int>::max()) return false;
+
+    const auto limit = listing.find("quantity_per_order");
+    return limit == listing.end() || (limit->is_number_integer() &&
+        (*limit == 0 || (*limit > 0 && *limit >= requested)));
+}
+////////////////////
 ////////////////////
 static nlohmann::json get_listing_object(const std::string& listing_key) {
     neroshop::Client * client = neroshop::Client::get_main_client();
@@ -44,39 +62,16 @@ static nlohmann::json get_listing_object(const std::string& listing_key) {
     // Get the value of the corresponding key from the DHT
     std::vector<uint8_t> response;
     client->get(listing_key, response);
-    // Skip empty and invalid responses
-    if(response.empty()) return nlohmann::json();
     #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return nlohmann::json(); // Parsing error, return empty object
-    }
-    if (resp_msg.has_error()) {
-        log_trace("Received error (get): {}", resp_msg.error().DebugString());
-        // Remove obsolete key from local storage
-        std::vector<uint8_t> response2;
-        client->remove(listing_key, response2);
-        neroshop::DhtMessage resp_msg2;
-        if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-            if(resp_msg2.has_response()) log_info("Removed key {}", listing_key);//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-        }
-        return nlohmann::json(); // Key is lost or missing from DHT, return empty object
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (get): {}", resp_msg.response().DebugString());
-    }
-    
-    const auto& payload = resp_msg.response().response();
-    const auto& data_map = payload.data();
-    if (data_map.find("value") != data_map.end()) {
-        std::string value = data_map.at("value");
+    neroshop::DhtMessage reply;
+    // A failed read can be temporary. Leave the mapping intact for a retry.
+    if (response.empty() || !reply.ParseFromArray(response.data(), static_cast<int>(response.size()))
+        || !reply.has_response()) return {};
+    const auto& data = reply.response().response().data();
+    const auto value = data.find("value");
+    if (value != data.end()) return nlohmann::json::parse(value->second, nullptr, false);
     #endif
-        nlohmann::json value_obj = nlohmann::json::parse(value);
-        assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
-        std::string metadata = value_obj["metadata"].get<std::string>();
-        if (metadata != "listing") { std::cerr << "Invalid metadata. \"listing\" expected, got \"" << metadata << "\" instead\n"; return nlohmann::json(); }
-        return value_obj;
-    }
-    return nlohmann::json(); // Return an empty JSON object if "value" is not found or not a string
+    return {};
 }
 ////////////////////
 void Order::create_order(const neroshop::Cart& cart, const std::string& shipping_address) {
@@ -94,10 +89,7 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     //----------------------------------------------------------------------------
     for (const auto& [listing_key, listing_qty, seller_id] : cart.contents) {
         nlohmann::json listing_obj = get_listing_object(listing_key);
-        if(listing_obj.contains("metadata")) {
-            if(!listing_obj.contains("metadata")) { std::cout << "No metadata found"; return; }
-            std::string metadata = listing_obj["metadata"].get<std::string>();
-            if(metadata != "listing") { neroshop::log_error("Invalid metadata\n"); return; }
+        if (valid_checkout_listing(listing_obj, seller_id, listing_qty)) {
             listing_cache.insert({listing_key, listing_obj});
             std::string product_name = listing_obj["product"]["name"].get<std::string>();
         
@@ -151,6 +143,9 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
             // Add each product to order_item of the same order_id
             order_items.emplace_back(OrderItem{listing_key, static_cast<unsigned int>(listing_qty), seller_id});
             // Only the seller can reduce stock quantity of each purchased item
+        } else {
+            neroshop::log_error("Order request failed: a listing could not be loaded");
+            return;
         }
     }
     //----------------------------------------------------------------------------
@@ -277,9 +272,10 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
             ////std::cout << "\tItem: " << listing_key << " Quantity: " << listing_qty << std::endl;
             // Look up listing_obj and perform calculations for each item in the seller's vector
             nlohmann::json listing_obj = get_listing_object(listing_key);
-            if(!listing_obj.contains("metadata")) { std::cout << "No metadata found"; return; }
-            std::string metadata = listing_obj["metadata"].get<std::string>();
-            if(metadata != "listing") { neroshop::log_error("Invalid metadata\n"); return; }
+            if (!valid_checkout_listing(listing_obj, seller_id, listing_qty)) {
+                neroshop::log_error("Order request failed: a listing could not be loaded");
+                return;
+            }
             listing_cache.insert({listing_key, listing_obj});
             // Get product name
             std::string product_name = listing_obj["product"]["name"].get<std::string>();

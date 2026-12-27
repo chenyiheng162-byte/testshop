@@ -1,0 +1,87 @@
+name: nf-lookup2
+# fork only: 80 real daemons on loopback, main against net/lookup
+on:
+  push:
+    branches: [nf/lookup2]
+permissions:
+  contents: read
+concurrency: { group: nf-lookup2, cancel-in-progress: true }
+env:
+  PACKAGES: >-
+    build-essential cmake git libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev
+    libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev
+    libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev
+    libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev
+    libboost-serialization-dev libboost-system-dev libboost-thread-dev libnorm-dev python3 ccache bison flex
+    qtbase5-dev qtbase5-dev-tools qtdeclarative5-dev qttools5-dev-tools libsqlite3-dev xvfb xdotool sqlite3 imagemagick iproute2 tor
+    qml-module-qtqml qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2
+    qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtgraphicaleffects
+jobs:
+  daemons:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: restart417, args: "--seed 417 --restart 300", rep: "1" }
+          - { name: seed418, args: "--seed 418", rep: "" }
+          - { name: mixed, args: "--seed 417 --mixed", rep: "" }
+          - { name: probe, args: "--probe", rep: "1" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES > /dev/null
+      - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      # Runners have different CPUs and parts of the tree build for the host CPU, so caches are kept per CPU
+      - id: cpu
+        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | sha1sum | cut -c1-12)" >> $GITHUB_OUTPUT
+      - id: mc
+        uses: actions/cache/restore@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: "nflookup-monero-v1-${{ steps.cpu.outputs.id }}" }
+      - name: monero (only when not cached)
+        if: steps.mc.outputs.cache-hit != 'true'
+        run: |
+          mkdir /tmp/dl; cd /tmp/dl
+          curl -fsSLO https://github.com/libexpat/libexpat/releases/download/R_2_4_8/expat-2.4.8.tar.bz2 && tar xf expat-2.4.8.tar.bz2
+          curl -fsSLO https://www.nlnetlabs.nl/downloads/unbound/unbound-1.22.0.tar.gz && tar xf unbound-1.22.0.tar.gz
+          (cd expat-2.4.8 && ./configure --enable-static --disable-shared >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          (cd unbound-1.22.0 && ./configure --with-libexpat=/usr --with-ssl=/usr --enable-static-exe >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          sudo ldconfig
+          cd $GITHUB_WORKSPACE/external/monero-cpp/external/monero-project
+          make release-static -j4 > /tmp/monero.log 2>&1 || { grep -n 'error\|Error' /tmp/monero.log | head -40; tail -40 /tmp/monero.log; exit 1; }
+      - if: steps.mc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: "nflookup-monero-v1-${{ steps.cpu.outputs.id }}" }
+      - uses: actions/cache/restore@v4
+        with: { path: ~/.cache/ccache, key: "cc-nflookup-${{ matrix.name }}-${{ steps.cpu.outputs.id }}-${{ github.run_id }}", restore-keys: "cc-nflookup-${{ matrix.name }}-${{ steps.cpu.outputs.id }}-" }
+      - name: external libraries
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          cd external; (cmake . -DCMAKE_BUILD_TYPE=Release && (make -j4 || make)) > /tmp/external.log 2>&1 || { tail -30 /tmp/external.log; exit 1; }
+      - name: lab self-tests
+        run: cd .github && python3 -B lab/selftest.py && python3 -B lab/test_relay.py && python3 -B lab/test_followup.py
+      - name: build both daemons
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          JOBS=4 bash .github/lab/build.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/lab-build" $(cat .github/lab/rev) ${{ matrix.rep && '$(cat .github/lab/rev2)' || '' }}
+      - name: unit test
+        if: matrix.name == 'mixed'
+        run: |
+          export PATH=/usr/lib/ccache:$PATH; git worktree add -f --detach /tmp/ut $(cat .github/lab/rev2); rm -rf /tmp/ut/external; ln -s $GITHUB_WORKSPACE/external /tmp/ut/external
+          mkdir -p /tmp/ut/build; for l in libmonero-cpp.a libsqlite3.a libfmt.a; do ln -s $GITHUB_WORKSPACE/build/$l /tmp/ut/build/$l; done
+          cd /tmp/ut/build && cmake .. -DCMAKE_BUILD_TYPE=Release -DNEROSHOP_BUILD_TESTS=ON > /dev/null && make -j4 lookup_test order_republish_test 2>&1 | tail -5 && ctest --output-on-failure -R '^(lookup|order_republish)_test$'
+      - if: always()
+        uses: actions/cache/save@v4
+        with: { path: ~/.cache/ccache, key: "cc-nflookup-${{ matrix.name }}-${{ steps.cpu.outputs.id }}-${{ github.run_id }}" }
+      - name: run the daemons
+        if: always()
+        timeout-minutes: 90
+        run: |
+          ulimit -Hn; ulimit -Hu; free -m | head -2
+          bash .github/lab/run.sh "$RUNNER_TEMP/lab-build" "$RUNNER_TEMP/lab-results" --nodes 80 --keys 300 ${{ matrix.args }}
+      - if: always()
+        run: cd "$RUNNER_TEMP/lab-results" && (cat summary.json; tail -n 3 */node-001/daemon.log; tar -czf /tmp/results.tgz --exclude='*.sqlite3*' .)
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "daemons-${{ matrix.name }}", path: /tmp/results.tgz }

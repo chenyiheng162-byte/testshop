@@ -32,6 +32,21 @@ int main(int argc, char **argv) {
     assert(neroshop::photos::prepare(path, 0).isEmpty());
     assert(original.save(path, "JPEG"));
     assert(!neroshop::photos::prepare(path, 0).isEmpty());
+    // EXIF orientation 6 (turn a quarter clockwise): the stored pixels are turned, the tag is gone
+    QImage wide(64, 32, QImage::Format_RGB32);
+    wide.fill(Qt::red);
+    assert(wide.save(path, "JPEG"));
+    QFile file(path);
+    assert(file.open(QIODevice::ReadOnly));
+    QByteArray jpeg = file.readAll();
+    file.close();
+    const auto exif = QByteArray::fromHex("ffe100224578696600004d4d002a00000008"
+                                          "0001011200030000000100060000" "00000000");
+    jpeg.insert(2, exif);
+    assert(neroshop::photos::write(path, jpeg));
+    const auto turned = neroshop::photos::prepare(path, 0);
+    assert(turned["width"].toInt() == 32 && turned["height"].toInt() == 64);
+    assert(!turned["original"].toByteArray().contains("Exif"));
     assert(QFile::resize(path, 2097153));
     assert(neroshop::photos::prepare(path, 0).isEmpty());
 }

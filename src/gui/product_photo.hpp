@@ -18,11 +18,27 @@ inline QVariantMap prepare(const QString& path, int id) {
     if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly) || file.size() > limit) return {};
     auto bytes = file.read(limit + 1);
     if (bytes.isEmpty() || bytes.size() > limit || file.error() != QFile::NoError) return {};
-    const auto data = images::without_metadata(bytes.toStdString());
-    bytes = QByteArray::fromStdString(data);
+    auto data = images::without_metadata(bytes.toStdString());
     const auto format = images::inspect(data);
     if (format == images::Format::Invalid) return {};
     const bool png = format == images::Format::Png;
+    // A phone often saves a photo sideways, with a tag that says how to turn it. The tag is gone
+    // with the rest of the metadata, so turn the pixels themselves. The size was checked above.
+    if (!png) {
+        QBuffer tagged(&bytes);
+        if (!tagged.open(QIODevice::ReadOnly)) return {};
+        QImageReader turn(&tagged, "jpeg");
+        turn.setAutoDetectImageFormat(false);
+        if (turn.transformation() != QImageIOHandler::TransformationNone) {
+            turn.setAutoTransform(true);
+            const QImage turned = turn.read();
+            QBuffer saved;
+            if (turned.isNull() || !saved.open(QIODevice::WriteOnly) || !turned.save(&saved, "JPEG", 92)) return {};
+            data = images::without_metadata(saved.data().toStdString());
+            if (data.size() > limit || images::inspect(data) != format) return {};
+        }
+    }
+    bytes = QByteArray::fromStdString(data);
     QBuffer input(&bytes);
     if (!input.open(QIODevice::ReadOnly)) return {};
     QImageReader reader(&input, png ? "png" : "jpeg");

@@ -4,6 +4,8 @@
 #include <sqlite3.h>
 
 #include <memory>
+#include <mutex>
+#include <stdexcept>
 #include <optional>
 #include <string>
 #include <vector>
@@ -52,6 +54,24 @@ inline std::string displayName(sqlite3* db, const std::string& senderId) {
 struct Message {
     std::string content, sender, timestamp;
     bool verified;
+};
+
+// Creating a wallet to check signatures takes about a second, so every batch
+// and page shares the first one. A failed creation is tried again next time.
+template<class Wallet>
+class Verifier {
+public:
+    template<class Make, class Check>
+    bool check(Make make, Check check) {
+        std::scoped_lock lock(mutex);
+        if (!wallet) wallet = make();
+        if (!wallet) throw std::runtime_error("Cannot verify messages");
+        return check(*wallet);
+    }
+
+private:
+    std::mutex mutex;
+    std::unique_ptr<Wallet> wallet;
 };
 
 // A failed read says nothing about whether the mapping is obsolete. Leave

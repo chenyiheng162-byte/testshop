@@ -722,7 +722,8 @@ namespace {
 // wallet with no keys from the active wallet and no daemon connection.
 QVariantList decodeMessages(const MessagesModel::Batch& batch, const std::string& userId,
                             const std::string& privateKey, monero::monero_network_type network,
-                            const std::string& file) {
+                            const std::string& file,
+                            inbox::Verifier<monero::monero_wallet_full>& verifier) {
     auto db = inbox::open(file);
     User reader;
     reader.set_private_key(privateKey);
@@ -730,17 +731,17 @@ QVariantList decodeMessages(const MessagesModel::Batch& batch, const std::string
         return reader.decrypt_message(content, sender);
     };
 
-    std::unique_ptr<monero::monero_wallet_full> verifier;
+    auto create = [network] {
+        monero::monero_wallet_config config;
+        config.m_path = "";
+        config.m_password = "";
+        config.m_network_type = network;
+        return std::unique_ptr<monero::monero_wallet_full>(monero::monero_wallet_full::create_wallet(config, nullptr));
+    };
     auto verify = [&](const std::string& content, const std::string& sender, const std::string& signature) {
-        if (!verifier) {
-            monero::monero_wallet_config config;
-            config.m_path = "";
-            config.m_password = "";
-            config.m_network_type = network;
-            verifier.reset(monero::monero_wallet_full::create_wallet(config, nullptr));
-            if (!verifier) throw std::runtime_error("Cannot verify messages");
-        }
-        return verifier->verify_message(content, sender, signature).m_is_good;
+        return verifier.check(create, [&](monero::monero_wallet_full& wallet) {
+            return wallet.verify_message(content, sender, signature).m_is_good;
+        });
     };
 
     QVariantList messages;
@@ -758,7 +759,6 @@ QVariantList decodeMessages(const MessagesModel::Batch& batch, const std::string
             {"verified", message->verified}
         });
     }
-    if (verifier) verifier->close(false);
     return messages;
 }
 
@@ -780,11 +780,12 @@ QObject* UserManager::getMessages(QObject* page) {
             QStringList keys;
             for (const auto& value : inbox::keys(db.get(), userId)) keys.append(QString::fromStdString(value));
             return keys;
-        }, [userId, key, network, file](const MessagesModel::Batch& batch) {
-            return decodeMessages(batch, userId, *key, network, file);
+        }, [userId, key, network, file, verifier = messageVerifier](const MessagesModel::Batch& batch) {
+            return decodeMessages(batch, userId, *key, network, file, *verifier);
         });
     };
     if (!inboxModel) {
+        messageVerifier = std::make_shared<inbox::Verifier<monero::monero_wallet_full>>();
         inboxModel = new MessagesModel(this);
         connect(this, &UserManager::userChanged, inboxModel, refresh);
     }

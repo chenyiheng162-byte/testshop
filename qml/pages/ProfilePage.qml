@@ -535,7 +535,7 @@ Page {
 
                         Image {
                             id: profilePicture
-                            source: !userModel.hasOwnProperty("avatar") ? "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(userModel.monero_address) : "image://avatar?id=%1&image_id=%2".arg(userModel.key).arg(userModel.avatar.name)
+                            source: !userModel.hasOwnProperty("avatar") ? "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(userModel.monero_address) : "image://avatar/" + encodeURIComponent(userModel.key) + "/" + encodeURIComponent(userModel.avatar.name)
                             anchors.centerIn: parent
                             width: parent.width - (profilePictureRect.border.width * 2); height: width
                             fillMode: Image.PreserveAspectFit
@@ -1090,13 +1090,10 @@ Page {
                             color: "#ffffff"
                             radius: parent.radius
                              
-                            Image {
+                            NeroshopComponents.ListingImage {
                                 id: productImage
-                                source: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)//"file:///" + modelData.product_image_file//"qrc:/assets/images/image_gallery.png"
+                                listing: modelData
                                 anchors.fill: parent
-                                fillMode: Image.PreserveAspectFit
-                                mipmap: true
-                                asynchronous: true                    
                             }
                             
                             MouseArea {

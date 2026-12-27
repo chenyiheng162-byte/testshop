@@ -61,21 +61,12 @@ GridView {
             color: "#ffffff"//"transparent"//(NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
             radius: parent.radius
                              
-            Image {
+            NeroshopComponents.ListingImage {
                 id: productImage
-                source: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)//"file:///" + modelData.product_image_file//"qrc:/assets/images/image_gallery.png"
+                listing: modelData
                 anchors.centerIn: parent
                 width: 192; height: width
-                fillMode: Image.PreserveAspectFit//Image.Stretch
-                mipmap: true
-                asynchronous: true
-                onStatusChanged: {
-                    if (productImage.status === Image.Error) {
-                        // Handle the error by displaying a fallback or placeholder image
-                        source = "image://listing?id=%1&image_id=%2".arg(modelData.key).arg("thumbnail.jpg")
-                    }
-                }
-                    
+
                 MouseArea {
                     Accessible.role: Accessible.Button
                     Accessible.name: modelData.product_name

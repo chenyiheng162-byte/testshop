@@ -43,21 +43,12 @@ ListView {
             color: "#ffffff"//"transparent"
             radius: parent.radius
                              
-            Image {
+            NeroshopComponents.ListingImage {
                 id: productImage
-                source: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)//"file:///" + modelData.product_image_file//"qrc:/assets/images/image_gallery.png"
+                listing: modelData
                 anchors.centerIn: parent
-                width: 192; height: 192
-                fillMode: Image.PreserveAspectFit
-                mipmap: true
-                asynchronous: true
-                onStatusChanged: {
-                    if (productImage.status === Image.Error) {
-                        // Handle the error by displaying a fallback or placeholder image
-                        source = "image://listing?id=%1&image_id=%2".arg(modelData.key).arg("thumbnail.jpg")
-                    }
-                }
-                    
+                width: 192; height: width
+
                 MouseArea {
                     Accessible.role: Accessible.Button
                     Accessible.name: modelData.product_name

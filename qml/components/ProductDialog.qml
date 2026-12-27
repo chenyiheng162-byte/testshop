@@ -1797,9 +1797,20 @@ Popup {
                                 let productImages = []
                                 for(let i = 0; i < productImageRepeater.count; i++) {
                                     let productImage = productImageRepeater.itemAt(i).children[0].children[0]
+                                    if (productImage.status === Image.Loading || productImage.status === Image.Error) {
+                                        messageBox.text = productImage.status === Image.Loading
+                                            ? qsTr("Wait for all selected images to finish loading.")
+                                            : qsTr("Replace the image that failed to load.")
+                                        messageBox.open()
+                                        return
+                                    }
                                     if(productImage.status == Image.Ready) { // If image loaded
                                         let image = Backend.uploadImageToObject(Backend.urlToLocalFile(productImage.source), i)
-                                        if(Object.keys(image).length === 0) { return }
+                                        if (Object.keys(image).length === 0) {
+                                            messageBox.text = qsTr("Could not read the selected image. Choose it again.")
+                                            messageBox.open()
+                                            return
+                                        }
                                         if(!Backend.isSupportedImageDimension(image.width, image.height)) {
                                             messageBox.text = "Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600"
                                             messageBox.open()

@@ -3,7 +3,7 @@ name: escrow-click
 # See tests/escrow_click/README.md. Throw-away wallets only.
 on:
   push:
-    branches: [nf/escrow-click]
+    branches: [nf/escrow-click, test/ten-click]
 permissions:
   contents: read
 env:

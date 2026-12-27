@@ -1,11 +1,13 @@
 #include "core/protocol/rpc/image_rpc.hpp"
 #include "core/tools/base64.hpp"
 #include "core/crypto/sha3.hpp"
+#include <atomic>
 #include <fstream>
 #include <iostream>
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <thread>
 
 #define CHECK(expr) do { if (!(expr)) throw std::runtime_error(#expr); } while (false)
 
@@ -120,23 +122,31 @@ int main(int argc, char** argv) try {
         images::DownloadPool::Slot busy(client.pool, onion('c'));
         CHECK(busy);
         client.known = {{onion('c'), 1234}}; // same onion on a different port
-        CHECK(client.run("get", true, request).empty());
-        CHECK(client.attempts == 5 && !client.offline);
+        std::atomic<bool> released{false};
+        std::thread waiter([&] {
+            CHECK(client.run("get", true, request) == encoded);
+            CHECK(released.load()); // it waited for its turn
+        });
+        std::this_thread::sleep_for(milliseconds(200));
+        released = true;
+        busy.release();
+        waiter.join();
+        CHECK(client.attempts == 6 && !client.offline);
     }
     {
-        images::DownloadPool::Slot one(client.pool), two(client.pool), three(client.pool);
-        CHECK(one && two && three);
+        std::deque<images::DownloadPool::Slot> held; // eight photos at once, no more
+        for (int i = 0; i < 7; ++i) held.emplace_back(client.pool);
         CHECK(client.run("get", true, request) == encoded);
-        CHECK(client.attempts == 6);
-        images::DownloadPool::Slot four(client.pool);
-        CHECK(four);
+        CHECK(client.attempts == 7);
+        held.emplace_back(client.pool);
+        CHECK(held.back());
         CHECK(client.run("get", true, request).empty());
-        CHECK(client.attempts == 6 && !client.offline);
+        CHECK(client.attempts == 7 && !client.offline);
     }
     seller.cached.clear();
     CHECK(client.run("get", true, request).empty());
     CHECK(!client.offline); // the peer answered but does not have this image
-    CHECK(client.attempts == 7); // peer b is still cooling down
+    CHECK(client.attempts == 8); // peer b is still cooling down
     fs::remove_all(root);
     std::cout << "Image RPC routing passed\n";
 } catch (const std::exception& e) {

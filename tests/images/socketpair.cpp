@@ -291,7 +291,7 @@ int main(int argc, char** argv) try {
         buyer.send_get_image = [&](const Peer&, const string&, size_t offset, Time deadline, Cancelled) {
             CHECK(deadline == now + seconds(20));
             ++calls;
-            if (calls == count) now = deadline; // even a complete final block can arrive too late
+            if (calls == count) now = Time{} + seconds(180); // even a complete final block can arrive too late
             return base64_encode(photo.bytes.substr(offset, block));
         };
         CHECK(images::dispatch(buyer, "get", query, true, {}, {}, &offline, pool).empty());

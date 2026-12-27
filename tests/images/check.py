@@ -16,8 +16,8 @@ source = (root / "src" / header).read_text()
 cases = [
     ("first-block-only", "std::string bytes;\n    bytes.reserve(r.manifest.size);",
      "return get(0);\n    std::string bytes;", ["large", "offline"]),
-    ("skip-buyer-check", "return verify(r.manifest, bytes) ? base64_encode(bytes) : std::string{};",
-     "return base64_encode(bytes);", ["corrupt"]),
+    ("skip-piece-check", "if (crypto::sha3_256(bytes.substr(checked, length)) != r.manifest.pieces[index]) return {};",
+     "", ["corrupt"]),
     ("retry-missing", "if (reply.size() != (n + 2) / 3 * 4) return {};",
      "if (reply.size() != (n + 2) / 3 * 4) continue;", ["disconnect", "legacy", "offline"]),
     ("reuse-assembly", "std::string bytes;\n    bytes.reserve(r.manifest.size);",

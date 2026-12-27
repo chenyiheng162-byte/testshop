@@ -55,7 +55,7 @@ ImageProvider::ImageProvider(const QString& name, const QString& datastore)
     : mName(name), mLoader(datastore, name == "listing")
 {
     // Bound outstanding transfers without blocking Qt Quick's shared image thread.
-    mPool.setMaxThreadCount(2);
+    mPool.setMaxThreadCount(4);
 }
 
 ImageProvider::~ImageProvider()

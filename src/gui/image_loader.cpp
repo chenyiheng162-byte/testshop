@@ -94,10 +94,10 @@ ImageLoader::ImageLoader(const QString& datastore, bool listing)
     : mDatastore(datastore.isEmpty() ? QString::fromStdString(neroshop::get_default_database_path())
                                      : datastore)
 {
-    // One local worker and two network workers. Never put image bodies in the listing cache.
+    // One local worker and four network workers. The daemon may spend 180 s on a photo. Never put image bodies in the listing cache.
     if (listing) mLoader = std::make_unique<ValueLoader>(
         [this](const auto& key, const auto& value, auto result) { received(key, value, result); },
-        NEROSHOP_IPC_DEFAULT_PORT, 3, 0);
+        NEROSHOP_IPC_DEFAULT_PORT, 5, 0, 200000);
 }
 
 QImage ImageLoader::load(const QString& provider, const QString& id,
@@ -124,7 +124,7 @@ QImage ImageLoader::load(const QString& provider, const QString& id,
     return image;
 }
 
-// Only the two provider workers wait here. A cancelled delegate releases its interest even
+// Only the provider workers wait here. A cancelled delegate releases its interest even
 // while the daemon is disconnected, when ValueLoader normally keeps retrying indefinitely.
 QImage ImageLoader::fetch(const std::string& key, const Manifest& manifest,
                           const std::atomic<bool>& stopping, const std::atomic<bool>& cancelled)
@@ -137,7 +137,7 @@ QImage ImageLoader::fetch(const std::string& key, const Manifest& manifest,
         request.manifest = manifest;
         mLoader->load(key);
     }
-    const auto deadline = steady_clock::now() + seconds(65);
+    const auto deadline = steady_clock::now() + seconds(205);
     while (!request.done && !stopping && !cancelled && steady_clock::now() < deadline)
         mReady.wait_for(lock, milliseconds(50));
 

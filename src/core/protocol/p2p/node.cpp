@@ -1819,7 +1819,10 @@ std::future<std::vector<uint8_t>> Node::send_map_v2(const std::string& destinati
 //-----------------------------------------------------------------------------
 
 #if defined(NEROSHOP_USE_PROTOBUF)
-std::string Node::send_get_image(const Peer& peer, const std::string& key, std::size_t offset) {
+std::optional<std::string> Node::send_get_image(const Peer& peer, const std::string& key, std::size_t offset,
+        std::chrono::steady_clock::time_point deadline, const std::function<bool()>& stopped) {
+    // The time for this block starts once the query is out: opening the circuit is not part of it
+    const auto budget = deadline - std::chrono::steady_clock::now();
     DhtMessage message;
     auto* query = message.mutable_query();
     query->set_version(NEROSHOP_DHT_VERSION);
@@ -1845,7 +1848,9 @@ std::string Node::send_get_image(const Peer& peer, const std::string& key, std::
         if (message.SerializeToArray(bytes.data(), bytes.size())) {
             send_query(peer.address, peer.port, bytes);
             // Older peers return an error without a tid, so time out like a lost reply.
-            ready = reply.wait_for(std::chrono::milliseconds(NEROSHOP_DHT_RECV_TIMEOUT)) == std::future_status::ready;
+            const auto until = std::chrono::steady_clock::now() + budget;
+            while (!ready && !(stopped && stopped()) && std::chrono::steady_clock::now() < until)
+                ready = reply.wait_for(std::chrono::milliseconds(50)) == std::future_status::ready;
         }
     } catch (const std::exception& e) {
         log_warn("Image request failed: {}", e.what());
@@ -1853,19 +1858,20 @@ std::string Node::send_get_image(const Peer& peer, const std::string& key, std::
     if (!ready) {
         std::scoped_lock lock(pending_mutex);
         pending_requests.erase(tid);
-        return {};
+        return std::nullopt;
     }
     auto data = reply.get();
     DhtMessage response;
-    if (!response.ParseFromArray(data.data(), data.size()) || !response.has_response()) return {};
+    if (!response.ParseFromArray(data.data(), data.size()) || !response.has_response()) return std::string{};
     const auto& fields = response.response().response().data();
     const auto value = fields.find("value");
-    if (value == fields.end() || value->second.size() > images::chunk_size / 3 * 4) return {};
+    if (value == fields.end() || value->second.size() > images::chunk_size / 3 * 4) return std::string{};
     return value->second;
 }
 #endif
 
-std::deque<Peer> Node::send_get_providers(const std::string& key, std::chrono::steady_clock::time_point image_deadline) {
+std::deque<Peer> Node::send_get_providers(const std::string& key, std::chrono::steady_clock::time_point image_deadline,
+        const std::function<bool()>& stopped) {
     std::deque<Peer> peers = {};
     std::set<std::pair<std::string, uint16_t>> unique_peers; // Set to store unique IP-port pairs
 
@@ -1896,7 +1902,7 @@ std::deque<Peer> Node::send_get_providers(const std::string& key, std::chrono::s
         if (node == nullptr) continue;
         if (node->get_status() != NodeStatus::Active) continue;
         if (image_deadline != std::chrono::steady_clock::time_point::max()) {
-            if (!is_running() || std::chrono::steady_clock::now() >= image_deadline) break;
+            if (!is_running() || (stopped && stopped()) || std::chrono::steady_clock::now() >= image_deadline) break;
             if (!images::provider_address(node->get_address(), node->get_port())) continue;
         }
         // Construct message with a unique tid

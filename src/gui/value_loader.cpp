@@ -8,7 +8,6 @@
 #include <memory>
 
 namespace {
-constexpr int LOADER_TIMEOUT = 60000; // In milliseconds. The daemon needs this long if it has to ask many nodes that are offline
 constexpr std::chrono::minutes LOADER_REFRESH_INTERVAL{5}; // Values from other nodes are requested again after this time
 }
 
@@ -16,8 +15,8 @@ namespace neroshop {
 
 //-----------------------------------------------------------------------------
 
-ValueLoader::ValueLoader(Callback callback, uint16_t port, int threadCount, size_t maxValues)
-    : callback(std::move(callback)), port(port), maxValues(maxValues) {
+ValueLoader::ValueLoader(Callback callback, uint16_t port, int threadCount, size_t maxValues, int timeout)
+    : callback(std::move(callback)), port(port), maxValues(maxValues), timeout(timeout) {
     // The first thread never waits for other nodes. At least one more is needed for network requests.
     for (int i = 0; i < std::max(2, threadCount); ++i) {
         threads.emplace_back([this, i] { run(i == 0); });
@@ -136,7 +135,7 @@ bool ValueLoader::request(std::unique_ptr<Client>& client, const std::string& ke
     if (local) {
         client->get_local(key, response);
     } else {
-        client->get(key, response, LOADER_TIMEOUT);
+        client->get(key, response, timeout);
     }
 
     #if defined(NEROSHOP_USE_PROTOBUF)

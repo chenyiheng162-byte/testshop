@@ -14,6 +14,21 @@ Image {
     }
 
     source: imageSource(listing, imageIndex)
+
+    // A first request often fails while Tor is still opening the circuit, so ask again by itself
+    property int retries: 0
+    onListingChanged: retries = 0
+    onStatusChanged: if (status === Image.Error && retries < 3) retry.restart()
+    Timer {
+        id: retry
+        interval: [12000, 30000, 60000][Math.min(view.retries, 2)]
+        onTriggered: {
+            if (view.status !== Image.Error) return
+            view.retries++
+            view.source = ""
+            view.source = Qt.binding(function() { return view.imageSource(view.listing, view.imageIndex) })
+        }
+    }
     asynchronous: true
     cache: false // Let a later visit retry a miss. The provider caches verified images.
     fillMode: Image.PreserveAspectFit

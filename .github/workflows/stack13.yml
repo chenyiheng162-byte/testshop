@@ -1,0 +1,116 @@
+name: stack13
+# Fork only, test branch. Builds the whole program with the thirteen changes and clicks real neroshop windows.
+# See tests/stack13/lab.py. A private seed node, throw-away accounts, no public network.
+on:
+  push:
+    branches: [test/stack13]
+permissions:
+  contents: read
+env:
+  PACKAGES: >-
+    build-essential cmake git libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev
+    libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev
+    libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev
+    libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev
+    libboost-serialization-dev libboost-system-dev libboost-thread-dev python3 ccache bison flex
+  QT: >-
+    qtbase5-dev qtdeclarative5-dev qttools5-dev-tools qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls
+    qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts
+    qml-module-qtquick-window2 qml-module-qtquick-templates2 qml-module-qtgraphicaleffects
+  SHOW: >-
+    xvfb openbox imagemagick x11-utils libgl1-mesa-dri fonts-dejavu-core procps util-linux iproute2 openssl ca-certificates python3-protobuf
+jobs:
+  monero:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - id: key
+        run: echo "sha=$(git rev-parse HEAD:external/monero-cpp)" >> $GITHUB_OUTPUT
+      - uses: actions/cache/restore@v4
+        id: libs
+        with: { path: external/monero-cpp/external/monero-project/build, key: "monero-2204-${{ steps.key.outputs.sha }}" }
+      - if: steps.libs.outputs.cache-hit != 'true'
+        timeout-minutes: 8
+        run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES > /dev/null
+      - if: steps.libs.outputs.cache-hit != 'true'
+        run: |
+          cd external/monero-cpp/external/monero-project
+          cmake -S . -B build/release -DSTATIC=ON -DARCH=x86-64 -DBUILD_64=ON -DCMAKE_BUILD_TYPE=Release -DUSE_DEVICE_TREZOR=OFF
+          timeout 30m cmake --build build/release -j4 --target wallet cryptonote_protocol
+      - if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: "monero-2204-${{ steps.key.outputs.sha }}" }
+  build:
+    needs: monero
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - id: app
+        run: echo "key=stack13-app-$( (git ls-tree -r HEAD | grep -vP '\t(tests/|\.github/|README)') | sha256sum | cut -c1-32)" >> $GITHUB_OUTPUT
+      - uses: actions/cache/restore@v4
+        id: have
+        with: { path: app, key: "${{ steps.app.outputs.key }}" }
+      - if: steps.have.outputs.cache-hit != 'true'
+        timeout-minutes: 8
+        run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES $QT > /dev/null
+      - if: steps.have.outputs.cache-hit != 'true'
+        run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - if: steps.have.outputs.cache-hit != 'true'
+        id: key
+        run: echo "sha=$(git rev-parse HEAD:external/monero-cpp)" >> $GITHUB_OUTPUT
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: external/monero-cpp/external/monero-project/build
+          key: "monero-2204-${{ steps.key.outputs.sha }}"
+          fail-on-cache-miss: true
+      - if: steps.have.outputs.cache-hit != 'true'
+        name: neroshopd and neroshop
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          (cd external && cmake . -DCMAKE_BUILD_TYPE=Release && (make -j4 || make)) > ext.log 2>&1 || { tail -40 ext.log; exit 1; }
+          mkdir -p build && (cd build && cmake .. -DCMAKE_BUILD_TYPE=Release > cmake.log && { make -j4 neroshopd neroshop > make.log 2>&1 || make neroshopd neroshop > make.log 2>&1 || { grep -n error make.log | head -30; tail -30 make.log; exit 1; }; })
+          git diff --stat; test -z "$(git status --porcelain --untracked-files=no --ignore-submodules)"
+          mkdir -p app/pb && protoc -Iproto --python_out=app/pb proto/message.proto
+          for b in neroshopd neroshop; do cp "$(find build -name $b -type f -perm -u+x | head -1)" app/; done
+          for l in $(ldd app/neroshopd app/neroshop | awk '/=> \/home/{print $3}' | sort -u); do cp $l app/; done
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: app, key: "${{ steps.app.outputs.key }}" }
+      - run: tar cf app.tar app
+      - uses: actions/upload-artifact@v4
+        with: { name: app, path: app.tar, retention-days: 3 }
+  click:
+    needs: build
+    name: "${{ matrix.mode }}"
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [forms, chat, orders]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: app }
+      - timeout-minutes: 8
+        run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES $QT $SHOW > /dev/null
+      - name: driver and the stand-in for Tor
+        run: |
+          sudo mkdir -p /opt/stack && sudo chown $USER /opt/stack && tar xf app.tar -C /opt/stack
+          g++ -std=c++17 -O1 -shared -fPIC -DQT_GUI_LIB -DQT_WIDGETS_LIB tests/stack13/driver.cpp -o /opt/stack/app/driver.so $(pkg-config --cflags --libs Qt5Quick Qt5Qml Qt5Widgets Qt5Network Qt5Test) -ldl
+          ! command -v tor && sudo install -m 755 tests/stack13/faketor /usr/bin/tor
+          LD_LIBRARY_PATH=/opt/stack/app ldd /opt/stack/app/neroshop /opt/stack/app/neroshopd | grep 'not found' && exit 1 || true
+      - name: ${{ matrix.mode }}
+        timeout-minutes: 28
+        run: sudo -E timeout -k 30 27m python3 -u tests/stack13/lab.py ${{ matrix.mode }} /opt/stack/app out 2>&1 | tee lab.out; exit ${PIPESTATUS[0]}
+      - if: always()
+        run: |
+          sudo chown -R $USER out; cp lab.out out/
+          grep -h 'RESULT' lab.out >> "$GITHUB_STEP_SUMMARY" || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.mode }}", path: out, retention-days: 30 }

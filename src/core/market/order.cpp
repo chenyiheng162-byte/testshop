@@ -12,6 +12,7 @@
 #include "../tools/timestamp.hpp"
 #include "../protocol/rpc/protobuf.hpp"
 
+#include <cmath>
 #include <unordered_set>
 
 #include <nlohmann/json.hpp>
@@ -37,6 +38,17 @@ Order::~Order() {
 #endif    
 }
 ////////////////////
+////////////////////
+// One seller can price listings in different currencies, so convert each line before adding it
+static bool add_in_xmr(double& subtotal, double amount, const std::string& currency) {
+    const double xmr = string_tools::upper(currency) == "XMR" ? amount : neroshop::Converter::convert_to_xmr(amount, currency);
+    if(!std::isfinite(xmr) || (xmr <= 0 && amount > 0)) { // no exchange rate, or unknown currency
+        neroshop::log_error("Order request failed: no exchange rate for " + currency);
+        return false;
+    }
+    subtotal += xmr;
+    return true;
+}
 ////////////////////
 static nlohmann::json get_listing_object(const std::string& listing_key) {
     neroshop::Client * client = neroshop::Client::get_main_client();
@@ -134,7 +146,7 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
             double sales_price = listing_obj["price"].get<double>();
             
             // Calculate the subtotal (price of all items combined)
-            subtotal += listing_qty * sales_price;
+            if(!add_in_xmr(subtotal, listing_qty * sales_price, currency)) return;
             // Deal with the discount later ...
         
             // Check again to see if item is still in stock
@@ -156,11 +168,12 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     //----------------------------------------------------------------------------
     // Calculate total
     // Convert price to Monero (XMR)
-    double subtotal_monero = neroshop::Converter::convert_to_xmr(subtotal, currency);
-    double discount_monero = neroshop::Converter::convert_to_xmr(discount, currency);
-    double shipping_cost_monero = neroshop::Converter::convert_to_xmr(shipping_cost, currency);
+    currency = "XMR"; // the sums below are already in XMR
+    double subtotal_monero = subtotal;
+    double discount_monero = discount;
+    double shipping_cost_monero = shipping_cost;
     total = (subtotal - discount) + shipping_cost;
-    double total_monero = neroshop::Converter::convert_to_xmr(total, currency);
+    double total_monero = total;
     // Convert monero to piconero (for storing in DHT)
     double piconero = 0.000000000001;
     uint64_t subtotal_piconero = subtotal_monero / piconero;
@@ -291,7 +304,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
             double sales_price = listing_obj["price"].get<double>();
             
             // Calculate the subtotal (price of all items combined)
-            subtotal += listing_qty * sales_price;
+            if(!add_in_xmr(subtotal, listing_qty * sales_price, currency)) return;
             // Deal with the discount later ...
         
             // Check again to see if item is still in stock
@@ -312,11 +325,12 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         //----------------------------------------------------------------------------
         // Calculate total
         // Convert price to Monero (XMR)
-        double subtotal_monero = neroshop::Converter::convert_to_xmr(subtotal, currency);
-        double discount_monero = neroshop::Converter::convert_to_xmr(discount, currency);
-        double shipping_cost_monero = neroshop::Converter::convert_to_xmr(shipping_cost, currency);
+        currency = "XMR"; // the sums below are already in XMR
+        double subtotal_monero = subtotal;
+        double discount_monero = discount;
+        double shipping_cost_monero = shipping_cost;
         total = (subtotal - discount) + shipping_cost;
-        double total_monero = neroshop::Converter::convert_to_xmr(total, currency);
+        double total_monero = total;
         // Convert monero to piconero (for storing in DHT)
         double piconero = 0.000000000001;
         uint64_t subtotal_piconero = subtotal_monero / piconero;

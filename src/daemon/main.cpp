@@ -19,7 +19,7 @@
 #include "../core/version.hpp"
 #include "../core/tools/filesystem.hpp"
 
-#include <cxxopts.hpp>
+#include "arguments.hpp"
 
 using namespace neroshop;
 
@@ -220,77 +220,11 @@ int main(int argc, char** argv)
 {
     std::signal(SIGINT, signal_handler); // Handles Ctrl+C
 
-    std::string daemon { "neroshopd" };
-    std::string daemon_version { daemon + " v" + std::string(NEROSHOP_DAEMON_VERSION) };
-    cxxopts::Options options(daemon, std::string(daemon_version));
+    DaemonArguments args;
+    if (auto code = parse_daemon_arguments(argc, argv, args, std::cout, std::cerr)) return *code;
+    const auto& [network_type, socks_port, result] = args;
+    const std::string ip_address = result.count("public") ? NEROSHOP_ANY_ADDRESS : NEROSHOP_LOOPBACK_ADDRESS;
 
-    options.add_options()
-        ("h,help", "Print usage")
-        ("v,version", "Show version")
-        ("rpc,enable-rpc", "Enables the RPC daemon server")
-        ////("conf,config", "Set path to configuration file", cxxopts::value<std::string>()->default_value("/some_path"))
-        ("public,public-node", "Make this node publicly accessible")
-        ("network,network-type", "Set anonymous overlay network [i2p | tor | reticulum]", cxxopts::value<std::string>())
-        ("socks-port", "Set SocksPort in torrc file", cxxopts::value<unsigned int>())
-        ("tor,enable-tor", "Starts Tor so the client can proxy clearnet traffic regardless of network type")
-    ;
-    
-    options.parse_positional({"seed-node"}); // allows for multiple args
-    
-    auto result = options.parse(argc, argv);
-    
-    if(result.count("help")) {
-        std::cout << options.help() << std::endl;
-        exit(0);
-    }
-    
-    if(result.count("version")) {
-        std::cout << daemon << " version " << std::string(NEROSHOP_DAEMON_VERSION) << std::endl;
-        exit(0);
-    }       
-
-    if(result.count("config")) {
-        std::string config_path = result["config"].as<std::string>();
-        if(!config_path.empty()) {}
-    }
-    
-    std::string ip_address = NEROSHOP_LOOPBACK_ADDRESS;
-    if(result.count("public")) {
-        ip_address = NEROSHOP_ANY_ADDRESS;
-    }
-    
-    neroshop::NetworkType network_type = neroshop::NetworkType::Tor; // default
-    if(result.count("network")) {
-        // If anonymous overlay network is invalid, throw error
-        std::string network = result["network"].as<std::string>();
-        std::string network_lower = string_tools::lower(network);
-        if(network_lower != "i2p" && network_lower != "tor" && network_lower != "reticulum") {
-             throw std::invalid_argument("invalid overlay network");
-        }
-        
-        // Set the network_type based on the command line args
-        if(network_lower == "i2p") {
-            network_type = neroshop::NetworkType::I2P;
-        } else if(network_lower == "tor") {
-            network_type = neroshop::NetworkType::Tor;
-        } else if(network_lower == "reticulum") {
-            network_type = neroshop::NetworkType::Reticulum;
-        }
-        
-        std::cout << "\033[1;90mSelected overlay network: " << network_lower << "\033[0m\n";
-    }
-    
-    uint16_t socks_port = 9052;//9050; // <- 9050 may likely be already in use by another tor process
-    if(result.count("socks-port")) {
-        if(network_type != neroshop::NetworkType::Tor) {
-            std::cerr << "Error: --socks-port option is only valid with --network tor\n";
-            std::cout << "Usage: " << argv[0] << " --network tor --socks-port 9052\n";
-            exit(0);
-        }
-        
-        socks_port = result["socks-port"].as<unsigned int>();
-    }
-    
     //-------------------------------------------------------
     // create "datastore" folder within "~/.config/neroshop/" path (to prevent sqlite3_open: out of memory error)
     std::string data_dir = neroshop::get_default_database_path();

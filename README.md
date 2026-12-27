@@ -223,13 +223,7 @@ java -jar i2pinstall_<version>.jar
 ```
 
 ### Using Reticulum
-1. First, start `neroshopd` with Reticulum as the network type. Then, in a separate terminal, start `neroshop`:
-```bash
-./neroshopd --network=reticulum
-```
-```bash
-./neroshop
-```
+Reticulum is not supported yet. Use Tor or I2P.
 
 
 ## Contributing

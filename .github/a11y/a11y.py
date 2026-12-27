@@ -106,7 +106,8 @@ def activate(code, stops):
         for k in ('space', 'Return', 'action'):
             open_page(code)
             nodes = tree()
-            at = next((i for i, m in enumerate(nodes) if ident(m) == ident(n)), None)
+            at = next((i for i, m in enumerate(nodes) if ident(m) == ident(n)),
+                      next((i for i, m in enumerate(nodes) if m['name'] == n['name'] and m['role'] == n['role']), None))
             if at is None:
                 results.append(dict(role=n['role'], name=n['name'], key=k, result='not found again'))
                 continue
@@ -115,7 +116,7 @@ def activate(code, stops):
                 time.sleep(0.3)
             before_nodes = tree()
             at, now = focused(before_nodes)
-            if ident(now) != ident(n):
+            if not now or (now['role'], now['name']) != (n['role'], n['name']):
                 results.append(dict(role=n['role'], name=n['name'], key=k, result='could not focus it, got %r' % (ident(now),)))
                 continue
             before = cmd('state()')
@@ -138,6 +139,9 @@ def activate(code, stops):
     return results
 
 def page(name, code, activation=True, tabs=True):
+    only = os.environ.get('PAGES', '').split()
+    if only and not name.startswith(tuple(only)):
+        return
     print('== page', name, time.strftime('%T'), flush=True)
     try:
         open_page(code)

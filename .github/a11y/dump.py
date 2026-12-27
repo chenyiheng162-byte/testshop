@@ -30,7 +30,12 @@ def walk(node, depth, out):
         box = None
     names = [n for n, s in (('focusable', pyatspi.STATE_FOCUSABLE), ('focused', pyatspi.STATE_FOCUSED),
              ('checked', pyatspi.STATE_CHECKED), ('enabled', pyatspi.STATE_ENABLED), ('editable', pyatspi.STATE_EDITABLE)) if states.contains(s)]
-    out.append((node, dict(depth=depth, role=node.getRoleName(), name=node.name, desc=node.description,
+    try:
+        t = node.queryText()
+        content = t.getText(0, t.characterCount)[:200]
+    except NotImplementedError:
+        content = None
+    out.append((node, dict(text=content, depth=depth, role=node.getRoleName(), name=node.name, desc=node.description,
                            states=names, actions=actions, box=box)))
     for i in range(min(node.childCount, 500)):
         child = node.getChildAtIndex(i)

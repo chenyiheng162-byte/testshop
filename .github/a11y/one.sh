@@ -2,6 +2,7 @@
 # Own network and process namespace: daemon, test data, then the GUI under Xvfb with a session bus.
 set -u
 BINS=$1; O=$2; kind=$3; T=$(dirname "$(readlink -f "$0")")
+export PAGES="$(cat $T/pages 2>/dev/null)"
 export QT_QUICK_BACKEND=software NS_KIND=base NS_WORK=/tmp/work-$kind LANG=C.UTF-8 LC_ALL=C.UTF-8
 rm -rf "$HOME/.config/neroshop" "$NS_WORK"; mkdir -p "$NS_WORK" "$O/$kind"
 $BINS/monerod --regtest --offline --fixed-difficulty 1 --no-igd --non-interactive --data-dir /tmp/monerod-$kind --p2p-bind-port 18080 --rpc-bind-ip 127.0.0.1 --rpc-bind-port 18081 > $O/$kind/monerod.log 2>&1 &

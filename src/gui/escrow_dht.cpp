@@ -100,8 +100,11 @@ std::string DhtEscrowTransport::key_for(const std::string& value) { return neros
 bool DhtEscrowTransport::publish(const std::string& value) {
     Client * client = connected(writer);
     if(!client) return false;
+    const std::string key = key_for(value);
+    // One peer that is gone takes the daemon longer than we wait, so the answer to the last attempt may be here by now
+    if(put_result(client->take_late_put(key)) == PutResult::Sent) return true;
     std::vector<uint8_t> response;
-    client->put(key_for(value), value, response, 5000); // not a minute: this thread has other work
+    client->put(key, value, response, 5000); // not a minute: this thread has other work
     return put_result(response) == PutResult::Sent;
 }
 
@@ -124,7 +127,11 @@ std::vector<EscrowOrderInfo> DhtEscrowTransport::lookup_order(const std::string&
 
 std::string DhtEscrowTransport::lookup_public_key(const std::string& user_id) {
     std::vector<std::string> records;
-    for(const auto& key : mapped_keys(user_id, "user")) records.push_back(ask(key)); // these do change
+    for(const auto& key : mapped_keys(user_id, "user")) {
+        std::string record = ask(key); // these do change, so what came late is only used if there is no new answer
+        if(record.empty() && reader) record = reader->take_late_value(key);
+        records.push_back(std::move(record));
+    }
     return order_seal::agreed_public_key(records, user_id, verify_order);
 }
 

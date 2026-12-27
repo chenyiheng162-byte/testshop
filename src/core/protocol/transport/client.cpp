@@ -86,6 +86,7 @@ bool Client::connect(uint16_t port, std::string address) {
         inbox.clear();
         awaiting_reply = false;
         late_values.clear();
+        late_puts.clear();
         connection_lost = false;
         return true;  // Return true immediately after a successful connection
     }
@@ -256,6 +257,10 @@ void Client::request(const std::string& method, const std::vector<std::pair<std:
         if (receive(response, busy_timeout_ms) < 0) return;
         awaiting_reply = false;
         if (last_method == "get") keep_late_value(last_args.front().second, response);
+        if (last_method == "put") {
+            if (late_puts.size() >= 100) late_puts.clear();
+            late_puts[last_args.front().second] = response;
+        }
     }
 
     if (!is_repeated) {
@@ -327,6 +332,17 @@ std::string Client::take_late_value(const std::string& key) {
     const std::string value = std::move(it->second);
     late_values.erase(it);
     return value;
+}
+
+//-----------------------------------------------------------------------------
+
+std::vector<uint8_t> Client::take_late_put(const std::string& key) {
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto it = late_puts.find(key);
+    if (it == late_puts.end()) return {};
+    const std::vector<uint8_t> reply = std::move(it->second);
+    late_puts.erase(it);
+    return reply;
 }
 
 //-----------------------------------------------------------------------------

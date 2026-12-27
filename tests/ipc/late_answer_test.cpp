@@ -106,6 +106,21 @@ int main() {
         CHECK(put_result(reply) == PutResult::Sent && daemon.puts == 4);
         CHECK(client.take_late_value("slow").empty()); // only of get()
     }
+    { // several puts in turn, all slower than the timeout: each is confirmed in the next round, not sent forever
+        Daemon daemon({ { "a", 500 }, { "b", 500 }, { "c", 500 } });
+        Client client;
+        CHECK(client.connect(daemon.port, "127.0.0.1"));
+        const auto publish = [&](const std::string& key) {
+            if(put_result(client.take_late_put(key)) == PutResult::Sent) return true;
+            client.put(key, "text", reply, 400);
+            return put_result(reply) == PutResult::Sent;
+        };
+        for(const char * key : { "a", "b", "c" }) CHECK(!publish(key));
+        for(const char * key : { "a", "b", "c" }) CHECK(publish(key));
+        CHECK(daemon.puts == 3);
+        CHECK(client.take_late_put("a").empty()); // once
+        CHECK(client.take_late_value("a").empty()); // not a value that somebody asked for
+    }
     { // a slow put on one connection does not hold up a get on another
         Daemon daemon({ { "slow", 1500 } });
         Client writer, reader;

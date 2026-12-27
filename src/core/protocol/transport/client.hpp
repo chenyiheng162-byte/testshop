@@ -79,6 +79,7 @@ public:
 	void put(const std::string& key, const std::string& value, std::vector<uint8_t>& response, int timeout_ms); // the same again after a timeout goes on waiting for the first answer
 	void get(const std::string& key, std::vector<uint8_t>& response);
 	std::string take_late_value(const std::string& key); // an answer to get() that came after the timeout, once. Only for values that never change
+	std::vector<uint8_t> take_late_put(const std::string& key); // the reply to a put() that came after the timeout, once. Only if the key is the hash of the value
 	void get(const std::string& key, std::vector<uint8_t>& response, int timeout_ms); // for background threads, which can wait until the whole network has been asked
 	void get_local(const std::string& key, std::vector<uint8_t>& response); // only what our own node has, so the answer is immediate
 	void set(const std::string& key, const std::string& value, std::vector<uint8_t>& response);
@@ -106,6 +107,7 @@ private:
 	std::string last_method; // of the request that awaiting_reply is about
 	std::vector<std::pair<std::string, std::string>> last_args;
 	std::map<std::string, std::string> late_values; // key -> value
+	std::map<std::string, std::vector<uint8_t>> late_puts; // key -> reply
 	bool connection_lost = false;
 	void keep_late_value(const std::string& key, const std::vector<uint8_t>& response);
 	// Sends a query and waits for the answer to that query; reply is left empty otherwise

@@ -132,10 +132,14 @@ static std::string get_seller_public_key(const std::string& seller_id, const ord
         client->get(key, response);
         #if defined(NEROSHOP_USE_PROTOBUF)
         neroshop::DhtMessage resp_msg;
-        if (response.empty() || !resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) || resp_msg.has_error()) continue;
-        const auto& data_map = resp_msg.response().response().data();
-        const auto it = data_map.find("value");
-        if (it != data_map.end()) records.push_back(it->second);
+        std::string record;
+        if (!response.empty() && resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) && !resp_msg.has_error()) {
+            const auto& data_map = resp_msg.response().response().data();
+            const auto it = data_map.find("value");
+            if (it != data_map.end()) record = it->second;
+        }
+        if (record.empty()) record = client->take_late_value(key); // from the last attempt, if that was too slow
+        if (!record.empty()) records.push_back(record);
         #endif
     }
     return order_seal::agreed_public_key(records, seller_id, verifier);

@@ -49,6 +49,7 @@
 #include "currency_rate_provider.hpp"
 #include "../core/protocol/rpc/protobuf.hpp"
 
+#include "listings_model.hpp"
 #include <future>
 #include <thread>
 
@@ -1692,10 +1693,8 @@ QString neroshop::Backend::getShippingOptionAsString(int shippingOption) {
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
-QVariantMap neroshop::Backend::getNetworkStatus() const {
-    if(!DaemonManager::isDaemonServerBound()) { return {}; }
-    
-    Client * client = Client::get_main_client();
+namespace neroshop {
+static QVariantMap readNetworkStatus(Client * client) {
     std::vector<uint8_t> response;
     client->get("status", response);
     
@@ -1788,6 +1787,7 @@ QVariantMap neroshop::Backend::getNetworkStatus() const {
     
     return network_status;
 }
+} // namespace neroshop
 //----------------------------------------------------------------
 void neroshop::Backend::clearHashTable() {
     if(!DaemonManager::isDaemonServerBound()) { return; }
@@ -1808,6 +1808,20 @@ void neroshop::Backend::clearHashTable() {
         //log_trace("Received response (clear): {}", resp_msg.response().DebugString());
     }
     #endif
+}
+
+void neroshop::Backend::requestNetworkStatus() {
+    if (statusPending) return;
+    statusPending = true;
+    auto status = std::make_shared<QVariantMap>();
+    ListingsLoader::instance()->submit([status](Client * client) {
+        if (!client) return false;
+        *status = readNetworkStatus(client);
+        return true;
+    }, this, [this, status](bool success) {
+        statusPending = false;
+        emit networkStatusReady(success ? *status : QVariantMap{});
+    });
 }
 //----------------------------------------------------------------
 

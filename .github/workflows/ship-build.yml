@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [nf/message-draft, nf/daemon-reopen, nf/price-sort, nf/product-ratings, nf/cart-page, ci/ship8-all]
+        ref: [nf/search-index, nf/seller-page]
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     steps:

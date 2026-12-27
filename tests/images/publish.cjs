@@ -55,6 +55,10 @@ for (const statuses of [[0], [2], [3], [1,2], [1,3], [1,0,1]]) {
 }
 assert.deepEqual(submitProduct([1,0], 1).calls, ['notice'])
 assert.deepEqual(submitProduct([1], 0).calls, ['notice'])
+// the first photo is still being read: ask to wait, do not claim there is no photo
+const early = submitProduct([0], 0)
+assert.deepEqual(early.calls, ['notice'])
+assert.match(early.form.messageBox.text, /Wait for each photo/)
 assert.deepEqual(submitProduct([1], -1, '').calls, ['publish','notice'])
 const ok = submitProduct([1,1,0])
 assert.deepEqual(ok.calls, ['publish','save prepared0,prepared1','close'])

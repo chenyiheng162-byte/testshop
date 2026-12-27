@@ -1751,7 +1751,7 @@ Popup {
                                 //---------------------------------------
                                 // Product must have a minimum of 1 image
                                 let productThumbnail = productImageRepeater.itemAt(0).children[0].children[0]
-                                if(productThumbnail.status == Image.Null) {
+                                if(productThumbnail.status == Image.Null && !productThumbnail.request) {
                                     messageBox.text = "Item must have at least 1 image"
                                     messageBox.open()
                                     return; // exit function

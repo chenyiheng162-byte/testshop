@@ -305,8 +305,48 @@ QStringList ListingsModel::findKeys() const {
 
 //-----------------------------------------------------------------------------
 
-QStringList ListingsModel::findRatingKeys(const QString& listingUuid) {
+static QStringList findRatingKeys(const QString& listingUuid) {
     return selectKeys("SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'product_rating'", { listingUuid.toUtf8() });
+}
+
+//-----------------------------------------------------------------------------
+
+ProductRatings::ProductRatings(QObject * parent) : QObject(parent) {
+    connect(this, &ProductRatings::listingUuidChanged, this, &ProductRatings::reload);
+    connect(ListingsLoader::instance(), &ListingsLoader::loaded, this, &ProductRatings::onLoaded);
+}
+
+ProductRatings::~ProductRatings() {
+    cancel();
+}
+
+void ProductRatings::cancel() {
+    for(const auto& key : keys) ListingsLoader::instance()->cancel(key);
+    keys.clear();
+}
+
+void ProductRatings::reload() {
+    cancel();
+    entries.clear();
+    if(!listingUuid.isEmpty()) {
+        for(const auto& key : findRatingKeys(listingUuid)) {
+            keys.insert(key);
+            update(key, ListingsLoader::instance()->load(key));
+        }
+    }
+    emit ratingsChanged();
+}
+
+bool ProductRatings::update(const QString& key, const QByteArray& value) {
+    QVariantMap rating;
+    if(value.isEmpty() || !parseRating(key, value, rating) || entries.value(key) == rating) return false;
+    entries.insert(key, rating);
+    return true;
+}
+
+void ProductRatings::onLoaded(const QString& key, const QByteArray& value, bool lost) {
+    if(!keys.contains(key)) return;
+    if(lost ? entries.remove(key) : update(key, value)) emit ratingsChanged();
 }
 
 //-----------------------------------------------------------------------------

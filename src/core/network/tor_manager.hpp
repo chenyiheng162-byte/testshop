@@ -8,6 +8,7 @@
 #include <iostream>
 #include <string>
 #include <atomic>
+#include <thread>
 
 #include <subprocess.h>
 
@@ -37,7 +38,7 @@ public:
     explicit TorManager(uint16_t socks_port = 9050);
     ~TorManager();
     
-    void start_tor();
+    void start_tor(const std::atomic<bool>* stopping = nullptr);
     void stop_tor();
     void add_hidden_service(const std::string& hidden_service_dir, uint16_t hidden_service_port);
     
@@ -52,7 +53,7 @@ public:
     bool is_tor_external() const;
 private:
     void create_torrc(const std::string& torrc_path, const std::string& hidden_service_dir, uint16_t hidden_service_port);
-    void read_hostname();
+    void read_hostname(const std::atomic<bool>* stopping);
     bool is_socks_port_same_as_torrc(uint16_t socks_port);
     bool is_external_tor_running() const; // Checks if external tor is running in background
     std::atomic<int> bootstrap_progress{0};  // 0-100%
@@ -66,6 +67,7 @@ private:
     std::string torrc_path;
     bool is_running = false;
     bool external_tor = false;
+    std::thread progress_thread;
     struct subprocess_s tor_proc;  // Store process handle
 };
 

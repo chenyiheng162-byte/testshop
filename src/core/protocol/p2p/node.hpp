@@ -12,6 +12,7 @@
 #include <future>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 
 namespace neroshop {
 
@@ -139,6 +140,7 @@ public:
     static bool is_value_publishable(const std::string& value);
     
     bool is_running() const;
+    void stop_threads();
     // Friends
     friend class RoutingTable;
 private:
@@ -214,9 +216,6 @@ private:
     void handle_lxmf_message(const std::string& source_hash, const std::string& title, const std::string& content);
     std::chrono::steady_clock::time_point start_time;
     // For all background threads
-    void stop_threads();
-    static void signal_handler(int signum);
-    static Node* instance;
     std::atomic<bool> running;
     std::mutex cv_mutex;
     std::condition_variable cv;

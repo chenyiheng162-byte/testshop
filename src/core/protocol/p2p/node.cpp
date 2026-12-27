@@ -248,6 +248,7 @@ bool Node::join() {
 
         // Then add nodes to the routing table
         for (auto& node : nodes) {
+            if (!running) return true;
             // Ping the received nodes first
             std::string node_dest = node->get_address();
             uint16_t node_port = node->get_port();
@@ -606,7 +607,9 @@ void Node::rebuild_routing_table() {
 
     // Now safe to call public API methods like execute_params()
     for (const auto& [address, port] : addresses_and_ports) {
+        if (!running) break;
         if (!ping(address, port)) {
+            if (!running) break;
             log_error("rebuild_routing_table: failed to ping node {}:{}", address, port);
             database->execute_params("DELETE FROM routing_table WHERE address = ?1 AND port = ?2;", { address, std::to_string(port) });
             continue;
@@ -1161,6 +1164,7 @@ std::vector<std::unique_ptr<Node>> Node::send_find_node(const std::string& targe
 //-----------------------------------------------------------------------------
 
 int Node::send_put(const std::string& key, const std::string& value) {
+    if (!running) return 0; // Shutdown can interrupt a batch of saved records.
     if(!is_value_publishable(value)) { return 0; } // Prevent listings from being published
 
     //-----------------------------------------------------------
@@ -1930,10 +1934,10 @@ std::deque<Peer> Node::send_get_providers(const std::string& key) {
 void Node::refresh() {
     while(running) {
         std::unique_lock<std::mutex> lock(cv_mutex);
-        cv.wait_for(lock, NEROSHOP_DHT_BUCKET_REFRESH_INTERVAL);
+        cv.wait_for(lock, NEROSHOP_DHT_BUCKET_REFRESH_INTERVAL, [this] { return !running; });
         if (!running) break; // Exit if not running during wait
         //------------------------------------------------------------
-        for (int i = 0; i < 256; ++i) {
+        for (int i = 0; running && i < 256; ++i) {
             std::chrono::steady_clock::time_point last_changed;
             {
                 // Take a snapshot of the bucket's last_changed value
@@ -1966,6 +1970,7 @@ void Node::refresh() {
                 std::vector<std::shared_ptr<Node>> closest_nodes = find_node(random_id, NEROSHOP_DHT_MAX_CLOSEST_NODES); // Note: routing_table->find_closest_nodes() which holds a shared_lock is called here
 
                 for(const auto& neighbor : closest_nodes) {
+                    if (!running) break;
                     log_debug("refresh: Sending FIND_NODE request to {} (bucket: {})", neighbor->get_address(), i);
                     auto nodes = send_find_node(random_id, neighbor->get_address(), neighbor->get_port());
                     if(nodes.empty()) {
@@ -1975,6 +1980,7 @@ void Node::refresh() {
 
                     // Then add received nodes to the routing table
                     for (auto& node : nodes) {
+                        if (!running) break;
                         // Ping the received nodes first
                         std::string node_addr = node->get_address();
                         uint16_t node_port = node->get_port();
@@ -2025,7 +2031,7 @@ void Node::republish_once() {
 void Node::republish() {
     while(running) {
         std::unique_lock<std::mutex> lock(cv_mutex);
-        cv.wait_for(lock, NEROSHOP_DHT_DATA_REPUBLISH_INTERVAL);
+        cv.wait_for(lock, NEROSHOP_DHT_DATA_REPUBLISH_INTERVAL, [this] { return !running; });
         if (!running) break; // Exit if not running during wait
         //------------------------------------------------------------
         if(!data.empty()) { log_info("Performing periodic data propagation"); }
@@ -2270,7 +2276,7 @@ int Node::cache(const std::string& key, const std::string& value) {
 void Node::purge() {
     while (running) {
         std::unique_lock<std::mutex> lock(cv_mutex);
-        cv.wait_for(lock, NEROSHOP_DHT_DATA_REMOVAL_INTERVAL);
+        cv.wait_for(lock, NEROSHOP_DHT_DATA_REMOVAL_INTERVAL, [this] { return !running; });
         if (!running) break; // Exit if not running during wait
         //------------------------------------------------------------
         if(!data.empty()) { log_info("Performing periodic data removal"); }
@@ -2287,7 +2293,8 @@ void Node::purge() {
 
 void Node::stop_threads() {
     running = false;
-
+    // Synchronize with the last predicate check before each worker sleeps.
+    std::lock_guard<std::mutex> lock(cv_mutex);
     cv.notify_all(); // Wake all sleeping threads like heartbeat(), refresh(), etc.
 }
 
@@ -2297,7 +2304,7 @@ void Node::heartbeat() {
     // This code will run concurrently with the listen/receive loop
     while (running) {
         std::unique_lock<std::mutex> lock(cv_mutex);
-        cv.wait_for(lock, NEROSHOP_DHT_NODE_HEARTBEAT_INTERVAL);
+        cv.wait_for(lock, NEROSHOP_DHT_NODE_HEARTBEAT_INTERVAL, [this] { return !running; });
         if (!running) break; // Exit if not running during wait
         //------------------------------------------------------------
         int total_failures = 0;
@@ -2305,7 +2312,7 @@ void Node::heartbeat() {
 
         auto start = std::chrono::high_resolution_clock::now();
 
-        for (int i = 0; i < 256; ++i) {
+        for (int i = 0; running && i < 256; ++i) {
             std::vector<std::weak_ptr<Node>> snapshot;
 
             { // scope for shared lock to take a snapshot (needed due to remove_node()'s internal unique_lock and this shared_lock causing a deadlock or silent failure in removing a node)
@@ -2319,6 +2326,7 @@ void Node::heartbeat() {
 
             // Process snapshot after releasing the lock
             for (auto& weak_node : snapshot) {
+                if (!running) break;
                 auto node = weak_node.lock(); // ref count +1 here // Lock so we can interact with the node (increases ref count by 1 but will decrease it at end of loop iteration or block)
 
                 if (!node) continue; // skip null pointers
@@ -2516,25 +2524,7 @@ void Node::on_map(const std::vector<uint8_t>& buffer, const std::string& sender_
 
 //-----------------------------------------------------------------------------
 
-Node* Node::instance = nullptr;
-
-std::atomic<bool> already_shutting_down;
-
-void Node::signal_handler(int signum) {
-    if (already_shutting_down.exchange(true)) return; // Prevent multiple triggers
-
-    std::cout << "\n";
-    if (Node::instance) {
-        Node::instance->stop_threads(); // Safe call into instance
-    }
-}
-
-//-----------------------------------------------------------------------------
-
 void Node::run() {
-    Node::instance = this; // Save this pointer for signal handling
-    std::signal(SIGINT, Node::signal_handler); // Register signal handler - Handles Ctrl+C
-
     std::thread heartbeat_thread(&Node::heartbeat, this);
     std::thread refresh_thread(&Node::refresh, this);
     std::thread announce_thread(&Node::announce, this);
@@ -2553,6 +2543,7 @@ void Node::run() {
             throw std::runtime_error("Unsupported network type");
     }
 
+    stop_threads();
     heartbeat_thread.join();
     refresh_thread.join();
     announce_thread.join();

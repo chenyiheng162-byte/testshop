@@ -96,7 +96,7 @@ void TorManager::create_torrc(const std::string& torrc_path, const std::string& 
 
 //-----------------------------------------------------------------------------
 
-void TorManager::start_tor() {
+void TorManager::start_tor(const std::atomic<bool>* stopping) {
     // If external tor is running, don't start tor again
     if(is_external_tor_running()) {
         std::cout << "[TorManager]: External Tor detected on port " << socks_port << "\n";
@@ -169,7 +169,7 @@ void TorManager::start_tor() {
     
     // Track the bootstrap progress so we can store it
     // Read stdout in background thread
-    std::thread progress_thread([this]() {
+    progress_thread = std::thread([this]() {
         FILE* stdout_pipe = subprocess_stdout(&tor_proc);
         if (!stdout_pipe) return;
         char buffer[2048];
@@ -186,10 +186,9 @@ void TorManager::start_tor() {
             }
         }
     });
-    progress_thread.detach();
     
     // Now we need to check if the hidden service folder is created and retrieve the onion address from the 'hostname' file
-    read_hostname(); // Still blocks for onion
+    read_hostname(stopping); // Still blocks for onion
 }
 
 //-----------------------------------------------------------------------------
@@ -204,6 +203,7 @@ void TorManager::stop_tor() {
     int exit_code;
     subprocess_join(&tor_proc, &exit_code);
     
+    if (progress_thread.joinable()) progress_thread.join();
     subprocess_destroy(&tor_proc);
     is_running = false;
     onion_address.clear();
@@ -246,14 +246,14 @@ void TorManager::add_hidden_service(const std::string& hidden_service_dir, uint1
 
 //-----------------------------------------------------------------------------
 
-void TorManager::read_hostname() {
+void TorManager::read_hostname(const std::atomic<bool>* stopping) {
     // Poll hostname file every 500ms, timeout after 60s
     auto hostname_path = hs_dir / "hostname";
     auto start = std::chrono::steady_clock::now();
     
     while (std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::steady_clock::now() - start).count() < 60) {
-        
+        if (stopping && *stopping) return;
         if (std::filesystem::exists(hostname_path) && 
             std::filesystem::is_regular_file(hostname_path)) {
             

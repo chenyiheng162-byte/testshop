@@ -3,7 +3,7 @@
 #include <future>
 #include <thread>
 #include <shared_mutex>
-#include <csignal> // std::signal, SIGINT
+#include "shutdown.hpp"
 // neroshop
 #include "../core/crypto/sha3.hpp"
 #include "../core/protocol/p2p/node.hpp"
@@ -26,15 +26,6 @@ using namespace neroshop;
 //-----------------------------------------------------------------------------
 
 std::mutex server_mutex;
-std::condition_variable server_cv;
-
-std::atomic<bool> running(true);
-
-void signal_handler(int signum) {
-    std::cout << "\nSIGINT caught. Exiting...\n";
-    running = false;
-    server_cv.notify_all(); // Notify any threads waiting
-}
 
 //-----------------------------------------------------------------------------
 
@@ -54,19 +45,20 @@ std::string extract_json_payload(const std::string& request) {
 //-----------------------------------------------------------------------------
 
 void rpc_server(const std::string& address) {
-    Server server(address, NEROSHOP_RPC_DEFAULT_PORT);
-    server.set_nonblocking(true);
-    server.listen();
+    // A request may still own the server when the listener stops.
+    auto server = std::make_shared<Server>(address, NEROSHOP_RPC_DEFAULT_PORT);
+    server->set_nonblocking(true);
+    server->listen();
     
-    while (running) {
+    while (daemon_shutdown::wait_for_input(server->get_socket())) {
         // Accept incoming connections and handle clients concurrently
-        if(server.accept()) {            
-            std::thread request_thread([&]() {
+        if(server->accept()) {
+            std::thread request_thread([server]() {
                 // Lock the server mutex
                 std::lock_guard<std::mutex> lock(server_mutex);
 
                 // Read json-rpc request object from client
-                std::string request_object = server.read();
+                std::string request_object = server->read();
 
                 // Extract JSON payload from request
                 const std::string json_payload = extract_json_payload(request_object);
@@ -98,21 +90,14 @@ void rpc_server(const std::string& address) {
                 http_response << response_object;
 
                 // Send HTTP response to client
-                server.write(http_response.str());
+                server->write(http_response.str());
             });
 
             request_thread.detach();
         }
-        
-        if (!running) {
-            // Stop accepting new connections and exit the loop
-            break;
-        }        
     }
-    // Close the server socket before exiting
     neroshop::log_info("[rpc_server] Closing RPC server");
-    server.shutdown();
-    server.close();
+    server->shutdown();
 }
 
 //-----------------------------------------------------------------------------
@@ -218,7 +203,7 @@ void dht_server(Node& node) {
 
 int main(int argc, char** argv)
 {
-    std::signal(SIGINT, signal_handler); // Handles Ctrl+C
+    daemon_shutdown::install();
 
     DaemonArguments args;
     if (auto code = parse_daemon_arguments(argc, argv, args, std::cout, std::cerr)) return *code;
@@ -243,16 +228,22 @@ int main(int argc, char** argv)
     // Note: Tor can be started regardless of the daemon's network type so that the GUI can always connect to Tor at port 9052. The GUI will also wait for tor to be ready before using it to proxy the clearnet
     auto tor_manager = std::make_shared<neroshop::TorManager>(socks_port);
     if((network_type == neroshop::NetworkType::Tor) || result.count("tor")) {
-        tor_manager->start_tor();
+        try {
+            tor_manager->start_tor(&daemon_shutdown::requested);
+        } catch (const std::exception& e) {
+            std::cerr << e.what() << "\n";
+            return 1;
+        }
 
         auto start = std::chrono::steady_clock::now();
-        while (!tor_manager->is_tor_ready() &&
+        while (!daemon_shutdown::requested && !tor_manager->is_tor_ready() &&
                std::chrono::steady_clock::now() - start < std::chrono::seconds(15)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
             printf("Tor bootstrap progress: %d%%\n", tor_manager->get_bootstrap_progress());
         }
     }
     //-------------------------------------------------------
+    if (daemon_shutdown::requested) return 0;
     neroshop::Node node(network_type, tor_manager);
     
     std::thread ipc_thread([&node]() { ipc_server(node); }); // For IPC communication between the local GUI client and the local daemon server
@@ -264,12 +255,19 @@ int main(int argc, char** argv)
         rpc_thread = std::thread(rpc_server, std::cref(ip_address));  // Initialize the thread object 
     }
     
+    while (!daemon_shutdown::requested && node.is_running()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    daemon_shutdown::requested = true;
+    node.stop_threads();
+
     // Wait for all threads to finish
     if (rpc_thread.joinable()) {
         rpc_thread.join();
     }
     ipc_thread.join();
     dht_thread.join();
+    tor_manager->stop_tor(); // Only stops a process we started ourselves.
     
     return 0;
 }

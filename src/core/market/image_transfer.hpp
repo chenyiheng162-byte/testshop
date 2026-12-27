@@ -178,6 +178,7 @@ inline std::string receive(const Request& r, const std::function<std::string(std
     if (!valid_digest(r.listing) || !valid(r.manifest)) return {};
     std::string bytes;
     bytes.reserve(r.manifest.size);
+    std::size_t checked = 0;
     while (bytes.size() < r.manifest.size) {
         const auto n = std::min(chunk_size, r.manifest.size - bytes.size());
         const auto reply = get(bytes.size());
@@ -189,8 +190,19 @@ inline std::string receive(const Request& r, const std::function<std::string(std
         chunk.resize(n);
         if (base64_encode(chunk) != reply) return {}; // Includes padding and unused bits
         bytes += chunk;
+
+        // Wire blocks need not align with the listing's pieces. Check each piece
+        // in position as soon as it is complete, including a short final piece.
+        while (checked < bytes.size()) {
+            const auto length = std::min(r.manifest.piece_size, r.manifest.size - checked);
+            if (bytes.size() - checked < length) break;
+            const auto index = checked / r.manifest.piece_size;
+            if (crypto::sha3_256(bytes.substr(checked, length)) != r.manifest.pieces[index]) return {};
+            checked += length;
+        }
     }
-    return verify(r.manifest, bytes) ? base64_encode(bytes) : std::string{};
+    if (checked != r.manifest.size || inspect(bytes) == Format::Invalid) return {};
+    return base64_encode(bytes);
 }
 
 } // namespace neroshop::images

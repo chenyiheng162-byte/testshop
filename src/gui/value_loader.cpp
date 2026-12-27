@@ -9,6 +9,7 @@
 
 namespace {
 constexpr int LOADER_THREADS = 6; // The first one never waits for other nodes
+constexpr int IPC_JOB_THREADS = 2;
 constexpr int LOADER_TIMEOUT = 60000; // In milliseconds. The daemon needs this long if it has to ask many nodes that are offline
 constexpr size_t LOADER_MAX_VALUES = 5000;
 constexpr std::chrono::minutes LOADER_REFRESH_INTERVAL{5}; // Values from other nodes are requested again after this time
@@ -22,6 +23,11 @@ ValueLoader::ValueLoader(Callback callback, uint16_t port) : callback(std::move(
     for (int i = 0; i < LOADER_THREADS; ++i) {
         threads.emplace_back([this, i] { run(i == 0); });
     }
+    // Keep local work (including login) independent of both reads and pending writes.
+    threads.emplace_back([this] { runJobs(false); });
+    for (int i = 0; i < IPC_JOB_THREADS; ++i) {
+        threads.emplace_back([this] { runJobs(true); });
+    }
 }
 
 //-----------------------------------------------------------------------------
@@ -33,6 +39,8 @@ ValueLoader::~ValueLoader() {
         for (auto * client : clients) client->shutdown(); // Ends their requests
     }
     cv.notify_all();
+    localJobs.ready.notify_all();
+    ipcJobs.ready.notify_all();
     for (auto& thread : threads) thread.join();
 }
 
@@ -61,8 +69,24 @@ void ValueLoader::cancel(const std::string& key) {
 
 void ValueLoader::submit(Job job, bool connect) {
     std::scoped_lock lock(mutex);
-    jobs.emplace_back(std::move(job), connect);
-    cv.notify_all();
+    auto& jobs = connect ? ipcJobs : localJobs;
+    jobs.pending.push_back(std::move(job));
+    jobs.ready.notify_one();
+}
+
+//-----------------------------------------------------------------------------
+
+void ValueLoader::runJobs(bool connect) {
+    auto& jobs = connect ? ipcJobs : localJobs;
+    while (true) {
+        std::unique_lock<std::mutex> lock(mutex);
+        jobs.ready.wait(lock, [&] { return stopped || !jobs.pending.empty(); });
+        if (stopped) return;
+        auto job = std::move(jobs.pending.front());
+        jobs.pending.pop_front();
+        lock.unlock();
+        runJob(std::move(job), connect);
+    }
 }
 
 //-----------------------------------------------------------------------------
@@ -110,21 +134,11 @@ void ValueLoader::run(bool is_first) {
 
     std::unique_lock<std::mutex> lock(mutex);
     while (true) {
-        // Keep the first thread available for local reads. One-shot work must
-        // also run when the daemon isn't available and reads are being retried.
         cv.wait(lock, [&] {
-            return stopped || (!is_first && !jobs.empty()) ||
-                ((is_first || connected) && (!local_queue.empty() || (!is_first && !network_queue.empty())));
+            return stopped || (is_first ? !local_queue.empty()
+                : connected && (!local_queue.empty() || !network_queue.empty()));
         });
         if (stopped) break;
-        if (!is_first && !jobs.empty()) {
-            auto job = std::move(jobs.front());
-            jobs.pop_front();
-            lock.unlock();
-            runJob(std::move(job.first), job.second);
-            lock.lock();
-            continue;
-        }
 
         const bool local = !local_queue.empty();
         auto& queue = local ? local_queue : network_queue;

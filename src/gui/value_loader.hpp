@@ -44,6 +44,12 @@ public:
     void submit(Job job, bool connect = true);
 
 private:
+    struct JobQueue {
+        std::condition_variable ready;
+        std::deque<Job> pending;
+    };
+
+    void runJobs(bool connect);
     void runJob(Job job, bool connect);
 
     struct Value {
@@ -65,7 +71,7 @@ private:
     std::unordered_map<std::string, int> wanted; // Number of load() calls without a cancel()
     std::unordered_map<std::string, Value> values;
     std::set<Client *> clients;
-    std::deque<std::pair<Job, bool>> jobs;
+    JobQueue localJobs, ipcJobs;
     bool connected = false;
     bool stopped = false;
     std::vector<std::thread> threads; // Last member, since they use the others

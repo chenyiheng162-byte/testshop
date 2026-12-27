@@ -113,13 +113,15 @@ public:
     Q_INVOKABLE QString getPaymentCoinAsString(int paymentCoin);
     Q_INVOKABLE QString getShippingOptionAsString(int shippingOption);
     
-    Q_INVOKABLE QVariantMap getNetworkStatus() const;
+    Q_INVOKABLE void requestNetworkStatus();
+    Q_SIGNAL void networkStatusReady(const QVariantMap& status);
     Q_INVOKABLE void clearHashTable();
 
 signals:
     //void categoryProductCountChanged();//(int category_id);
     //void searchResultsChanged();
 private:
+    bool statusPending = false;
 };
 }
 #endif

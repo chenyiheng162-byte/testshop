@@ -111,12 +111,14 @@ void Cart::load(const std::string& user_id) {
     } // Mutex released here
     //----------------------------------
     // Update item quantities based on stock available
-    for (auto& cart_item : contents) {
+    for (std::size_t i = 0; i < contents.size(); ) {
+        auto& cart_item = contents[i];
         std::string listing_key = cart_item.key;
         int quantity = cart_item.quantity;
         std::string item_name = listing_key;
         // Get listing object from DHT and use it to check the stock available.
         nlohmann::json listing_obj = get_listing_object(listing_key);
+        if(!listing_obj.contains("quantity")) { ++i; continue; } // lookup failed: keep the saved item
         if (listing_obj.contains("product") && listing_obj["product"].is_object()) {
             nlohmann::json product_obj = listing_obj["product"];
             item_name = product_obj["name"].get<std::string>();
@@ -130,7 +132,7 @@ void Cart::load(const std::string& user_id) {
             database->execute_params("DELETE FROM cart_item WHERE cart_id = $1 AND listing_key = $2", { this->id, listing_key });
             neroshop::log_info(item_name + " (x" + std::to_string(quantity) + ") removed from cart");
             // Remove the item from std::map
-            contents.erase(std::remove_if(contents.begin(), contents.end(), [&](const CartItem& item){ return item.key == listing_key; }), contents.end());
+            contents.erase(contents.begin() + i);
             continue; // skip this item since it is no longer in stock, and so we do not store it in the cart            
         }
         // Adjust item quantity to match the stock available
@@ -140,6 +142,7 @@ void Cart::load(const std::string& user_id) {
         // Update item quantity in memory
         cart_item.quantity = quantity;
         neroshop::log_info("loaded cart item (id: " + listing_key + ", qty: " + std::to_string(quantity) + ")");
+        ++i;
     }
     //print_cart();
 }

@@ -107,6 +107,7 @@ signals:
     void cartQuantityChanged();
     void messagesCountChanged();
 private:
+    void refreshCartStock();
     std::unique_ptr<neroshop::User> _user;
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;
 };

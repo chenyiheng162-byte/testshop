@@ -95,7 +95,6 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     for (const auto& [listing_key, listing_qty, seller_id] : cart.contents) {
         nlohmann::json listing_obj = get_listing_object(listing_key);
         if(listing_obj.contains("metadata")) {
-            if(!listing_obj.contains("metadata")) { std::cout << "No metadata found"; return; }
             std::string metadata = listing_obj["metadata"].get<std::string>();
             if(metadata != "listing") { neroshop::log_error("Invalid metadata\n"); return; }
             listing_cache.insert({listing_key, listing_obj});
@@ -151,6 +150,9 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
             // Add each product to order_item of the same order_id
             order_items.emplace_back(OrderItem{listing_key, static_cast<unsigned int>(listing_qty), seller_id});
             // Only the seller can reduce stock quantity of each purchased item
+        } else {
+            neroshop::log_error("Could not check stock for " + listing_key);
+            return;
         }
     }
     //----------------------------------------------------------------------------

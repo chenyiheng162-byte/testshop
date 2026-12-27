@@ -21,8 +21,8 @@ Cart::~Cart() {
 }
 ////////////////////
 ////////////////////
-static nlohmann::json get_listing_object(const std::string& listing_key, Client * client = nullptr) {
-    if (!client) client = Client::get_main_client();
+static nlohmann::json get_listing_object(const std::string& listing_key) {
+    auto *client = Client::get_main_client();
     
     // Get the value of the corresponding key from the DHT
     std::vector<uint8_t> response;
@@ -48,13 +48,14 @@ static nlohmann::json get_listing_object(const std::string& listing_key, Client 
 
 ////////////////////
 ////////////////////
-void Cart::load(const std::string& user_id, db::Sqlite3 * database, Client * client) {
+void Cart::load(const std::string& user_id, db::Sqlite3 * database) {
     if (!database) database = neroshop::get_client_database();
     if(!database) throw std::runtime_error("database is NULL");
     // Set the cart's id
     this->id = database->get_text_params("SELECT uuid FROM cart WHERE user_id = $1", { user_id });
     // Set the cart's owner id
     this->owner_id = user_id;
+    invalidate_stock_checks();
     contents.clear();
     // Lock only for raw handle usage
     {
@@ -93,31 +94,51 @@ void Cart::load(const std::string& user_id, db::Sqlite3 * database, Client * cli
         // Finalize statement
         sqlite3_finalize(stmt);
     } // Mutex released here
-    //----------------------------------
-    // A failed lookup says nothing about stock. Keep the saved quantity until
-    // a listing explicitly confirms a reduction, including zero stock.
-    for (auto it = contents.begin(); it != contents.end();) {
-        const auto listing = get_listing_object(it->key, client);
-        const auto stock = listing.find("quantity");
-        if (stock == listing.end() || !stock->is_number_integer() || *stock < 0) {
-            ++it;
-            continue;
-        }
-        const auto available = stock->get<uint64_t>();
-        if (available == 0) {
-            if (database->execute_params("DELETE FROM cart_item WHERE cart_id = $1 AND listing_key = $2",
-                                         {id, it->key}) == SQLITE_OK) {
-                it = contents.erase(it);
-                continue;
-            }
-        } else if (available < it->quantity) {
-            if (database->execute_params("UPDATE cart_item SET quantity = $1 WHERE cart_id = $2 AND listing_key = $3",
-                                         {std::to_string(available), id, it->key}) == SQLITE_OK) {
-                it->quantity = static_cast<unsigned int>(available);
-            }
-        }
-        ++it;
+}
+
+std::vector<Cart::StockCheck> Cart::stock_checks() {
+    invalidate_stock_checks();
+    std::vector<StockCheck> checks;
+    for (const auto& item : contents) {
+        auto check = std::make_shared<const CartItem>(item);
+        pending_stock.emplace(item.key, check);
+        checks.push_back(check);
     }
+    return checks;
+}
+
+bool Cart::apply_stock(const StockCheck& check, const std::string& listing) {
+    if (!check) return false;
+    const auto pending = pending_stock.find(check->key);
+    if (pending == pending_stock.end() || pending->second != check) return false;
+    pending_stock.erase(pending);
+
+    // A missing or invalid reply says nothing about stock. Only lower a quantity.
+    const auto value = nlohmann::json::parse(listing, nullptr, false);
+    if (!value.contains("metadata") || value["metadata"] != "listing" ||
+        (value.contains("seller_id") && value["seller_id"] != check->seller_id)) return false;
+    const auto stock = value.find("quantity");
+    if (stock == value.end() || !stock->is_number_unsigned()) return false;
+    const auto available = stock->get<uint64_t>();
+    if (available >= check->quantity) return false;
+
+    const auto index = get_listing_index(check->key);
+    if (index == contents.size() || contents[index].seller_id != check->seller_id ||
+        contents[index].quantity != check->quantity) return false;
+
+    // A checkout may already have removed the row before its GUI callback.
+    auto *database = neroshop::get_client_database();
+    if (!database) return false;
+    std::string sql = available ? "UPDATE cart_item SET quantity = ?5" : "DELETE FROM cart_item";
+    sql += " WHERE cart_id = ?1 AND listing_key = ?2 AND seller_id = ?3 AND quantity = ?4";
+    std::vector<std::string> args{id, check->key, check->seller_id, std::to_string(check->quantity)};
+    if (available) args.push_back(std::to_string(available));
+    if (database->execute_params(sql, args) != SQLITE_OK || sqlite3_changes(database->get_handle()) != 1)
+        return false;
+
+    if (available) contents[index].quantity = static_cast<unsigned int>(available);
+    else contents.erase(contents.begin() + index);
+    return true;
 }
 ////////////////////
 neroshop::CartError Cart::add(const std::string& user_id, const std::string& listing_key, int quantity) {
@@ -163,6 +184,7 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
     //-------------------------------
     // find the index of the tuple containing the specified listing_key
     std::size_t listing_index = get_listing_index(listing_key);
+    pending_stock.erase(listing_key);
     //-------------------------------
     // Make sure user-specified quantity does not exceed amount in stock
     int item_qty = database->get_integer_params("SELECT quantity FROM cart_item WHERE cart_id = $1 AND listing_key = $2", { cart_id, listing_key });
@@ -212,6 +234,7 @@ void Cart::empty() {
     neroshop::db::Sqlite3 * database = neroshop::get_client_database();
     if(!database) throw std::runtime_error("database is NULL");
     database->execute_params("DELETE FROM cart_item WHERE cart_id = $1;", { this->id });
+    invalidate_stock_checks();
     contents.clear();
 }
 ////////////////////
@@ -240,6 +263,7 @@ void Cart::set_owner_id(const std::string& owner_id) {
 }
 
 void Cart::set_contents(const std::vector<CartItem>& contents) {
+    invalidate_stock_checks();
     this->contents = contents;
 }
 ////////////////////

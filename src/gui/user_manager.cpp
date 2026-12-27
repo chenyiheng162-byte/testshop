@@ -1,4 +1,5 @@
 #include "user_manager.hpp"
+#include "listings_model.hpp"
 
 #include <QDateTime>
 
@@ -246,6 +247,15 @@ void neroshop::UserManager::delistProducts(const QStringList& listing_keys) {
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
+void neroshop::UserManager::refreshCartStock() {
+    if (!_user) return;
+    for (const auto& check : _user->get_cart()->stock_checks()) {
+        ListingsLoader::instance()->readOnce(check->key, this, [this, check](const std::string& listing) {
+            if (_user && _user->get_cart()->apply_stock(check, listing)) emit cartQuantityChanged();
+        });
+    }
+}
+//----------------------------------------------------------------
 int neroshop::UserManager::addToCart(const QString& listing_key, int quantity) {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
     int error = _user->add_to_cart(listing_key.toStdString(), quantity);
@@ -258,6 +268,7 @@ int neroshop::UserManager::addToCart(const QString& listing_key, int quantity) {
 //----------------------------------------------------------------
 Q_INVOKABLE void neroshop::UserManager::createOrder(const QString& shipping_address) {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
+    _user->get_cart()->invalidate_stock_checks();
     _user->create_order(shipping_address.toStdString());
     emit cartQuantityChanged();
 }

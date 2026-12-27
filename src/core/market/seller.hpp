@@ -83,7 +83,7 @@ public:
 	bool has_stock(const std::string& product_id) const; // returns true if this seller has an item in stock
 	bool has_stock(const neroshop::Product& item) const;
 	// callbacks
-	static neroshop::User * on_login(const neroshop::Wallet& wallet, db::Sqlite3& database, Client& client);
+	static neroshop::User * on_login(const neroshop::Wallet& wallet, db::Sqlite3& database);
 	void on_order_received(std::string& subaddress);
 	// listening to orders
 	void update_customer_orders(); // called multiple times	// listens to and update customer orders

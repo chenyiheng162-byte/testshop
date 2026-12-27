@@ -37,6 +37,8 @@ public:
     // Returns the last known value or an empty string. The callback follows in both cases
     std::string load(const std::string& key);
     void cancel(const std::string& key); // Undoes one load(). Requests that were already sent are not interrupted
+    // One request per callback, without sharing cached or in-flight results.
+    void loadFresh(const std::string& key, Callback done);
 
     // Run once, without the read cache or retries. The connection is private to
     // this call. A null client means connection failed or was not requested.
@@ -67,6 +69,7 @@ private:
     std::condition_variable cv;
     std::deque<std::string> local_queue; // To be looked up in our own node
     std::deque<std::string> network_queue; // Not found there
+    std::deque<std::pair<std::string, Callback>> fresh;
     std::set<std::string> pending; // Queued or being requested
     std::unordered_map<std::string, int> wanted; // Number of load() calls without a cancel()
     std::unordered_map<std::string, Value> values;

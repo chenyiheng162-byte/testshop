@@ -34,6 +34,17 @@ class AccountDispatch(unittest.TestCase):
                            r'isConnectedToDaemon|isDaemonSynced))\(', code)
         self.assertEqual(calls, [])
 
+    def test_only_registration_needs_an_ipc_connection(self):
+        jobs = account[account.index('Backend::runAccountAction('):account.index('Backend::generateWallet(')]
+        self.assertIn('}, registration);', jobs)
+        login = account[account.index('Backend::loginWithWalletFile('):account.index('Backend::startWalletSync(')]
+        self.assertNotIn('DaemonIsNotConnected', login)
+
+    def test_image_dimensions_come_from_the_hashed_bytes(self):
+        upload = backend[backend.index('Backend::uploadImageToObject('):backend.index('Backend::getProductStarCount(')]
+        self.assertIn('QImage::fromData(imageData)', upload)
+        self.assertNotIn('QImage imageFile(fileName)', upload)
+
     def test_registration_uses_the_uploaded_bytes_after_the_reply(self):
         save = backend[backend.index('Backend::saveAvatarImage('):backend.index('Backend::saveProductThumbnail(')]
         self.assertIn('saveUploadedImage(image, userAccountKey, NEROSHOP_AVATAR_FOLDER_NAME)', save)

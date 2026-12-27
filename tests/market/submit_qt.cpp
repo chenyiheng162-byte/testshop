@@ -48,6 +48,31 @@ private slots:
         QTRY_COMPARE(replies, 1);
     }
 
+    void offlineReadsAreIndependentAndReturnToTheGui() {
+        fake::online = false;
+        auto *gui = QThread::currentThread();
+        auto *loader = ListingsLoader::instance();
+        QObject context;
+        int replies = 0;
+        for (int i = 0; i < 2; ++i) {
+            loader->readOnce("same", &context, [&](const std::string& value) {
+                QCOMPARE(QThread::currentThread(), gui);
+                QVERIFY(value.empty());
+                ++replies;
+            });
+        }
+        auto marker = std::make_shared<int>(0);
+        {
+            QObject expired;
+            loader->readOnce("same", &expired, [marker](const std::string&) { ++*marker; });
+        }
+        QCOMPARE(replies, 0);
+        QTRY_COMPARE(replies, 2);
+        QTRY_COMPARE(marker.use_count(), 1L);
+        QCOMPARE(*marker, 0);
+        fake::online = true;
+    }
+
     void pageClosesWhileWorkerRuns() {
         auto owner = std::make_unique<QObject>();
         auto started = std::make_shared<QSemaphore>();

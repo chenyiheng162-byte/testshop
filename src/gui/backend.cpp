@@ -440,10 +440,8 @@ QVariantMap neroshop::Backend::uploadImageToObject(const QString& fileName, int 
     QVariantMap image;
     
     // Determine piece length
-    QImage imageFile(fileName);
     QFileInfo fileInfo(fileName);
     qint64 size = fileInfo.size();
-    QSize dimensions = imageFile.size();
     
     size_t piece_size = 16384; // each file piece will be 16 KB
     const size_t MEGABYTE = (NEROSHOP_MAX_IMAGE_SIZE / 2);
@@ -474,6 +472,9 @@ QVariantMap neroshop::Backend::uploadImageToObject(const QString& fileName, int 
     
     // Create the image VariantMap (object)
     if (size < 0 || file_size != static_cast<size_t>(size)) return {}; // File changed during upload
+    // Check the bytes we hashed without opening the source file again.
+    const QSize dimensions = QImage::fromData(imageData).size();
+    if (dimensions.isEmpty()) return {};
     std::string image_file = fileName.toStdString(); // Full path with file name
     std::string image_name = image_file.substr(image_file.find_last_of("\\/") + 1);
     image_name = image_name.substr(0, image_name.find_last_of(".")); // Remove ext
@@ -1320,7 +1321,7 @@ struct Backend::Account {
     PendingWrite publication;
     std::weak_ptr<Wallet> originalWallet;
 
-    void login(Client& client, int walletError) {
+    void login(int walletError, bool countMessages) {
         if (walletError != 0) {
             error = walletError; // LoginError uses the WalletError values
             return;
@@ -1340,7 +1341,7 @@ struct Backend::Account {
         if (!privateFile || !(privateKey << privateFile.rdbuf()) || privateFile.bad()) return;
 
         db::Sqlite3 database(directory + NEROSHOP_USERDATA_FILENAME, SQLITE_OPEN_READWRITE);
-        seller.reset(Seller::on_login(*wallet, database, client));
+        seller.reset(Seller::on_login(*wallet, database));
         if (!seller) {
             error = static_cast<int>(EnumWrapper::LoginError::UserIsNullPointer);
             return;
@@ -1352,11 +1353,11 @@ struct Backend::Account {
             publicKey << publicFile.rdbuf();
             seller->set_public_key(publicKey.str());
         }
-        messageCount = mappings.get_integer_params(
-            "SELECT COUNT(DISTINCT key) FROM mappings WHERE search_term = ?1 AND content = 'message'", {address});
-        const auto name = mappings.get_text_params(
-            "SELECT search_term FROM mappings WHERE key = ?1 AND LENGTH(search_term) <= 30 AND content = 'user'", {key});
-        log_debug("Welcome back, user " + (name.empty() ? address : name + " (id: " + address + ")"));
+        if (countMessages) {
+            messageCount = mappings.get_integer_params(
+                "SELECT COUNT(DISTINCT key) FROM mappings WHERE search_term = ?1 AND content = 'message'", {address});
+        }
+        log_debug("Welcome back, user {}", address);
         error = 0;
     }
 
@@ -1376,19 +1377,18 @@ struct Backend::Account {
         const auto validation = validateDisplayName(displayName);
         if (!validation[0].toBool()) return validation;
 
-        const auto address = wallet->get_primary_address();
-        if (!wallet->is_valid_address(address)) return {false, "Invalid monero address"};
         if (!client->is_connected()) return {false, "Not connected to local daemon IPC server"};
 
+        db::Sqlite3 database(get_default_database_path() + "/" + NEROSHOP_USERDATA_FILENAME, SQLITE_OPEN_READWRITE);
+        seller.reset(Seller::on_login(*wallet, database));
+        if (!seller) return {false, "Invalid monero address"};
+        const auto address = seller->get_id();
         const auto path = get_default_keys_path() + "/" + address;
         bool generationFailed = false;
         const auto keys = crypto::rsa_load_or_create_keys(path + ".pub", path + ".key", &generationFailed);
         if (generationFailed) return {false, "Failed to generate RSA key pair"};
         if (keys.first.empty() || keys.second.empty()) return {false, "Failed to save RSA key pair"};
 
-        db::Sqlite3 database(get_default_database_path() + "/" + NEROSHOP_USERDATA_FILENAME, SQLITE_OPEN_READWRITE);
-        seller.reset(Seller::on_login(*wallet, database, *client));
-        if (!seller) return {false, "Could not prepare the account"};
         seller->set_name(displayName.toStdString());
         seller->set_public_key(keys.first);
         seller->set_private_key(keys.second);
@@ -1504,6 +1504,7 @@ void Backend::runAccountAction(Action action, WalletManager *wallet, UserManager
                 break;
             }
         }
+        if (current && success && !generate && users) users->refreshCartStock();
         if (manager) manager->accountAction = false;
         if (backend) {
             backend->accountPage.clear();
@@ -1511,7 +1512,7 @@ void Backend::runAccountAction(Action action, WalletManager *wallet, UserManager
             backend->accountPending = false;
             emit backend->accountBusyChanged();
         }
-    }, action != Action::Generate);
+    }, registration); // Only publishing an account needs a daemon connection.
     emit accountBusyChanged();
 }
 
@@ -1533,17 +1534,15 @@ void Backend::registerUser(WalletManager *wallet, const QString& displayName, Us
 
 void Backend::loginWithWalletFile(WalletManager *wallet, const QString& path, const QString& password,
                                   UserManager *user, QObject *owner) {
-    runAccountAction(Action::File, wallet, user, owner, [path, password](Account& result, Client *client) {
-        if (!client) result.error = static_cast<int>(EnumWrapper::LoginError::DaemonIsNotConnected);
-        else result.login(*client, result.wallet->open(path.toStdString(), password.toStdString()));
+    runAccountAction(Action::File, wallet, user, owner, [path, password](Account& result, Client *) {
+        result.login(result.wallet->open(path.toStdString(), password.toStdString()), /*countMessages=*/true);
     });
 }
 
 void Backend::loginWithMnemonic(WalletManager *wallet, const QString& mnemonic, unsigned int restoreHeight,
                                 UserManager *user, QObject *owner) {
-    runAccountAction(Action::Seed, wallet, user, owner, [mnemonic, restoreHeight](Account& result, Client *client) {
-        if (!client) result.error = static_cast<int>(EnumWrapper::LoginError::DaemonIsNotConnected);
-        else result.login(*client, result.wallet->restore_from_seed(mnemonic.toStdString(), restoreHeight));
+    runAccountAction(Action::Seed, wallet, user, owner, [mnemonic, restoreHeight](Account& result, Client *) {
+        result.login(result.wallet->restore_from_seed(mnemonic.toStdString(), restoreHeight), /*countMessages=*/false);
     });
 }
 

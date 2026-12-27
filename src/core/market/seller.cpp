@@ -739,21 +739,19 @@ bool Seller::has_stock(const neroshop::Product& item) const {
 ////////////////////
 // callbacks
 ////////////////////
-neroshop::User * Seller::on_login(const Wallet& wallet, db::Sqlite3& database, Client& client) {
+neroshop::User * Seller::on_login(const Wallet& wallet, db::Sqlite3& database) {
     const auto address = wallet.get_primary_address();
     if (!wallet.is_valid_address(address)) {
         neroshop::log_error("Invalid monero address");
         return nullptr;
     }
-    // Both connections belong to the login worker. Do not queue behind or
-    // hold up the GUI's database or daemon connection while checking stock.
     auto user = std::make_unique<Seller>();
     user->set_logged(true);
     user->set_id(address);
     user->set_wallet(&wallet);
     user->set_account_type(UserAccountType::Seller);
     user->load_favorites(&database);
-    user->get_cart()->load(address, &database, &client);
+    user->get_cart()->load(address, &database);
     return user.release();
 }
 ////////////////////

@@ -67,6 +67,14 @@ void ValueLoader::cancel(const std::string& key) {
 
 //-----------------------------------------------------------------------------
 
+void ValueLoader::loadFresh(const std::string& key, Callback done) {
+    std::scoped_lock lock(mutex);
+    fresh.emplace_back(key, std::move(done));
+    cv.notify_all();
+}
+
+//-----------------------------------------------------------------------------
+
 void ValueLoader::submit(Job job, bool connect) {
     std::scoped_lock lock(mutex);
     auto& jobs = connect ? ipcJobs : localJobs;
@@ -135,18 +143,29 @@ void ValueLoader::run(bool is_first) {
     std::unique_lock<std::mutex> lock(mutex);
     while (true) {
         cv.wait(lock, [&] {
-            return stopped || (is_first ? !local_queue.empty()
-                : connected && (!local_queue.empty() || !network_queue.empty()));
+            return stopped || (!is_first && !fresh.empty()) ||
+                ((is_first || connected) && (!local_queue.empty() || (!is_first && !network_queue.empty())));
         });
         if (stopped) break;
 
-        const bool local = !local_queue.empty();
-        auto& queue = local ? local_queue : network_queue;
-        const std::string key = queue.front();
-        queue.pop_front();
-        if (wanted.count(key) == 0) { // Cancelled
-            pending.erase(key);
-            continue;
+        // Use only the five network readers. A normal get already checks the
+        // local node first, and a failed stock check doesn't need a retry.
+        std::string key;
+        Callback done;
+        const bool once = !is_first && !fresh.empty();
+        const bool local = !once && !local_queue.empty();
+        if (once) {
+            key = std::move(fresh.front().first);
+            done = std::move(fresh.front().second);
+            fresh.pop_front();
+        } else {
+            auto& queue = local ? local_queue : network_queue;
+            key = std::move(queue.front());
+            queue.pop_front();
+            if (wanted.count(key) == 0) { // Cancelled
+                pending.erase(key);
+                continue;
+            }
         }
 
         std::string value;
@@ -156,10 +175,17 @@ void ValueLoader::run(bool is_first) {
         lock.lock();
         if (stopped) break;
 
+        if (once) {
+            lock.unlock();
+            done(key, value, result);
+            lock.lock();
+            continue;
+        }
+
         connected = sent;
         if (!sent) { // The daemon is not running yet, so try again later
             local_queue.push_front(key);
-            cv.wait_for(lock, std::chrono::seconds(1), [&] { return stopped; });
+            cv.wait_for(lock, std::chrono::seconds(1), [&] { return stopped || (!is_first && !fresh.empty()); });
             continue;
         }
         cv.notify_all();

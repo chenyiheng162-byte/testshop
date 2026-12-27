@@ -13,7 +13,6 @@
 
 namespace neroshop {
 
-class Client;
 namespace db { class Sqlite3; }
 
 enum class CartError {
@@ -38,6 +37,12 @@ public:
     ~Cart();
     CartError add(const std::string& user_id, const std::string& listing_key, int quantity = 1);
     void remove(const std::string& user_id, const std::string& listing_key, int quantity = 1);
+
+    // One immutable snapshot per row. An edit or checkout retires its old checks.
+    using StockCheck = std::shared_ptr<const CartItem>;
+    std::vector<StockCheck> stock_checks();
+    bool apply_stock(const StockCheck& check, const std::string& listing);
+    void invalidate_stock_checks() { pending_stock.clear(); }
 
     void empty(); // remove all items from cart
     void change_quantity(const std::string& user_id, const std::string& listing_key, int quantity);
@@ -86,9 +91,10 @@ private:
     std::string id;
     std::string owner_id;
     std::vector<CartItem> contents;
+    std::map<std::string, StockCheck> pending_stock;
     static unsigned int max_items; // cart can only hold up to 10 unique items
     static unsigned int max_quantity; // the max quantity each item can add up to is 100, so 10 unique items can each have a quantity of 10, making the total quantity 100
-    void load(const std::string& user_id, db::Sqlite3 * database = nullptr, Client * client = nullptr); // loads cart data from database to memory (called on user login)
+    void load(const std::string& user_id, db::Sqlite3 * database = nullptr); // loads cart data from database to memory (called on user login)
     void set_id(const std::string& id);
     void set_owner_id(const std::string& owner_id);
     void set_contents(const std::vector<CartItem>& contents);

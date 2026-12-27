@@ -1,4 +1,5 @@
 // Offline test: cached data comes back after a restart, and expired data can be purged
+#include "core/crypto/sha3.hpp"
 #include "core/protocol/p2p/node.hpp"
 #include "core/database/database.hpp"
 #include "core/database/sqlite3/sqlite3.hpp"
@@ -31,9 +32,11 @@ int main() {
     }
 
     // Messages are not signature checked by peers, so no wallet is needed here
-    const std::string key_kept(64, 'a'), key_expired(64, 'b'), key_broken(64, 'c'), key_soon(64, 'd'), key_soon2(64, 'e');
+    // A message is stored under the hash of its value
+    using neroshop::crypto::sha3_256;
     const std::string kept = R"({"metadata":"message","content":"hello"})";
     const std::string expired = R"({"metadata":"message","expiration_date":"2001-01-01T00:00:00Z"})";
+    const std::string key_kept = sha3_256(kept), key_expired = sha3_256(expired), key_broken(64, 'c');
 
     // The address is never contacted
     neroshop::Node node("test.onion", 50881);
@@ -54,7 +57,9 @@ int main() {
     char date[32];
     std::strftime(date, sizeof(date), "%Y-%m-%dT%H:%M:%SZ", std::gmtime(&t));
     const std::string soon = std::string(R"({"metadata":"message","expiration_date":")") + date + R"("})";
-    check(node.put(key_soon, soon) && node.put(key_soon2, soon), "data that has not expired yet is stored");
+    const std::string soon2 = std::string(R"({"metadata":"message","content":"2","expiration_date":")") + date + R"("})";
+    const std::string key_soon = sha3_256(soon), key_soon2 = sha3_256(soon2);
+    check(node.put(key_soon, soon) && node.put(key_soon2, soon2), "data that has not expired yet is stored");
     std::this_thread::sleep_for(std::chrono::seconds(5));
     node.purge_once();
     check(!node.has_key(key_soon) && !node.has_key(key_soon2), "expired data is purged");

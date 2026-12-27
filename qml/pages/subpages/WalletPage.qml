@@ -496,7 +496,7 @@ Page {
                             id: addRecipientButton
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: qsTr("+ Add Recipient")
-                            width: 140; height: contentItem.content + 30
+                            width: 140; height: contentItem.contentHeight + 30
                             background: Rectangle {
                                 color: parent.hovered ? "#698b22" : "#506a1a"
                                 radius: 5

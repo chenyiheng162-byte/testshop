@@ -251,7 +251,7 @@ Page {
                         id: stockStatusText
                         property bool status: (stockAvailable > 0)
                         property int stockAvailable: productPage.model.quantity
-                        property int quantityPerOrder: productPage.model.hasOwnProperty("quantity_per_order") ? productPage.model.quantity_per_order : stockAvailable
+                        property int quantityPerOrder: productPage.model.quantity_per_order > 0 ? productPage.model.quantity_per_order : stockAvailable
                         text: qsTr(status ? "In stock" : "Out of stock")
                         color: status ? "#31652c" : "#d61f1f"
                         font.bold: true
@@ -334,7 +334,8 @@ Page {
                         SpinBox {
                             id: quantityBox
                             anchors.horizontalCenter: parent.horizontalCenter//Layout.alignment: Qt.AlignHCenter//anchors.horizontalCenter: parent.horizontalCenter
-                            from: 1; to: Math.max(1, stockStatusText.quantityPerOrder)
+                            from: 1
+                            to: Math.max(1, Math.min(stockStatusText.stockAvailable, stockStatusText.quantityPerOrder))
                         }
                         // Buttons row?
                         Column {
@@ -362,10 +363,15 @@ Page {
                                     verticalAlignment: Text.AlignVCenter
                                 }
                                 onClicked: {
-                                    let cartError = User.addToCart(productPage.model.key, quantityBox.value)
-                                    console.log("cartError",cartError)
+                                    if (!User.logged) {
+                                        messageBox.text = qsTr("Sign in to add items to your cart.")
+                                        messageBox.open()
+                                        return
+                                    }
+                                    const before = User.cartQuantity
+                                    const cartError = User.addToCart(productPage.model.key, quantityBox.value)
                                     if(cartError == Enum.CartError.Missing) {
-                                        messageBox.text = "Cart is missing from database"
+                                        messageBox.text = qsTr("Could not save your cart.")
                                         messageBox.open()
                                         return;
                                     }
@@ -375,12 +381,12 @@ Page {
                                         return;
                                     }
                                     if(cartError == Enum.CartError.ItemOutOfStock) {
-                                        messageBox.text = "%1 is out of stock".arg(productNameText.text)
+                                        messageBox.text = qsTr("%1 is currently unavailable.").arg(productNameText.text)
                                         messageBox.open()
                                         return;
                                     }
                                     if(cartError == Enum.CartError.ItemQuantitySurpassed) {
-                                        messageBox.text = "Only %1 %2 left in stock".arg(stockStatusText.stockAvailable).arg(productNameText.text)
+                                        messageBox.text = qsTr("Your cart already contains the maximum available quantity of %1.").arg(productNameText.text)
                                         messageBox.open()
                                         return;
                                     }
@@ -393,6 +399,11 @@ Page {
                                         messageBox.text = "You can't add your own listings to your cart"
                                         messageBox.open()
                                         return;
+                                    }
+                                    const added = User.cartQuantity - before
+                                    if (added < quantityBox.value) {
+                                        messageBox.text = qsTr("Added %1 of %2 requested.").arg(added).arg(quantityBox.value)
+                                        messageBox.open()
                                     }
                                     // Reset quantityBox value on success
                                     quantityBox.value = 1

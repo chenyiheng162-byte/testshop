@@ -29,7 +29,7 @@ public:
     Q_PROPERTY(int messagesCount READ getMessagesCount NOTIFY messagesCountChanged);
 
     Q_PROPERTY(QVariantList inventory READ getInventory NOTIFY inventoryChanged);
-    //Q_PROPERTY(QVariantList cart READ getCart NOTIFY cartQuantityChanged);
+    Q_PROPERTY(QVariantList cartItems READ getCartItems NOTIFY cartQuantityChanged);
 
     Q_INVOKABLE QString listProduct(
         const QString& name, 
@@ -60,7 +60,7 @@ public:
     Q_INVOKABLE void delistProducts(const QStringList& listing_keys);
     Q_INVOKABLE int addToCart(const QString& listing_key, int quantity);
     //Q_INVOKABLE void removeFromCart(const QString& listing_key, int quantity);
-    Q_INVOKABLE void createOrder(const QString& shipping_address);
+    Q_INVOKABLE bool createOrder(const QString& shipping_address);
     Q_INVOKABLE void rateItem(const QString& product_id, int stars, const QString& comments);//, const QString& signature);
     Q_INVOKABLE void rateSeller(const QString& seller_id, int score, const QString& comments);//, const QString& signature);
     
@@ -85,6 +85,8 @@ public:
     Q_INVOKABLE int getReputation() const;
     //Q_INVOKABLE <type> <function_name>() const;
     Q_INVOKABLE int getCartQuantity() const;
+    QVariantList getCartItems() const;
+    Q_INVOKABLE bool removeFromCart(const QString& listing_key, int quantity);
     
     Q_INVOKABLE QVariantList getInventory(int sorting = 0) const;
 

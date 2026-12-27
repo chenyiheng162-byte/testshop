@@ -249,17 +249,27 @@ void neroshop::UserManager::delistProducts(const QStringList& listing_keys) {
 int neroshop::UserManager::addToCart(const QString& listing_key, int quantity) {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
     int error = _user->add_to_cart(listing_key.toStdString(), quantity);
-    emit cartQuantityChanged(); // TODO: emit this when removing an item from the cart as well
+    emit cartQuantityChanged();
     return error;
 }
 //----------------------------------------------------------------
-//void removeFromCart(const QString& listing_key, int quantity) {}
-//----------------------------------------------------------------
-//----------------------------------------------------------------
-Q_INVOKABLE void neroshop::UserManager::createOrder(const QString& shipping_address) {
-    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
-    _user->create_order(shipping_address.toStdString());
+bool neroshop::UserManager::removeFromCart(const QString& listing_key, int quantity) {
+    try {
+        if (!_user || !_user->remove_from_cart(listing_key.toStdString(), quantity)) return false;
+    } catch (const std::exception& error) {
+        log_error("Could not update cart: {}", error.what());
+        return false;
+    }
     emit cartQuantityChanged();
+    return true;
+}
+//----------------------------------------------------------------
+//----------------------------------------------------------------
+bool neroshop::UserManager::createOrder(const QString& shipping_address) {
+    if (!_user) return false;
+    const bool completed = _user->create_order(shipping_address.toStdString());
+    emit cartQuantityChanged();
+    return completed;
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
@@ -361,6 +371,20 @@ int neroshop::UserManager::getReputation() const {
     return seller->get_reputation();
 }
 //----------------------------------------------------------------
+//----------------------------------------------------------------
+QVariantList neroshop::UserManager::getCartItems() const {
+    QVariantList rows;
+    if (!_user || !_user->get_cart()) return rows;
+    const auto* cart = _user->get_cart();
+    for (const auto& item : cart->get_items()) {
+        QVariantMap row;
+        row.insert("key", QString::fromStdString(item.key));
+        row.insert("name", QString::fromStdString(cart->get_listing_name(item.key)));
+        row.insert("quantity", item.quantity);
+        rows.append(row);
+    }
+    return rows;
+}
 //----------------------------------------------------------------
 int neroshop::UserManager::getCartQuantity() const {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");

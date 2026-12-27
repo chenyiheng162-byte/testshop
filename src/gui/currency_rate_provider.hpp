@@ -36,8 +36,6 @@ private:
 private:
     mutable QMutex mRatesMutex;
     mutable QHash<QPair<int, int>, double> mCurrentRates;
-    QTimer mUpdateTimer;
-    bool mRefreshPending = false;
     QFutureWatcher<QHash<QPair<int, int>, double>> mUpdateFutureWatcher;
 };
 

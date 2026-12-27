@@ -1,7 +1,6 @@
 #include "settings_manager.hpp"
 
 #include "../neroshop_config.hpp"   // get_default_config_path()
-#include "../core/price_api/currency_converter.hpp"
 #include "../core/tools/script.hpp"
 #include "../core/settings.hpp"     // neroshop::lua_state
 
@@ -102,10 +101,6 @@ void SettingsManager::initializeDefaults() {
     if (!m_settings.contains("preferred_currency")) {
         m_settings.setValue("preferred_currency", "USD");
     }
-    if (!m_settings.contains("price_source")) {
-        m_settings.setValue("price_source", "Automatic");
-    }
-    Converter::set_preferred_source(getString("price_source").toStdString());
     if (!m_settings.contains("dark_theme")) {
         m_settings.setValue("dark_theme", true);
     }
@@ -228,12 +223,7 @@ QString SettingsManager::fileName() const {
 //-----------------------------------------------------------------------------
 
 void SettingsManager::setString(const QString &key, const QString &value) {
-    const bool sourceChanged = key == "price_source" && value != getString(key);
     m_settings.setValue(key, value);
-    if (sourceChanged) {
-        Converter::set_preferred_source(value.toStdString());
-        emit priceSourceChanged();
-    }
 }
 
 //-----------------------------------------------------------------------------

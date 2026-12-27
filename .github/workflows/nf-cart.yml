@@ -1,0 +1,72 @@
+name: nf-cart
+# fork only: build the whole program with real Qt 5 and walk cart and checkout in Xvfb with local test data
+on:
+  push:
+    branches: [nf/cart]
+permissions:
+  contents: read
+concurrency: { group: nf-cart, cancel-in-progress: true }
+env:
+  PACKAGES: >-
+    build-essential cmake git libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev
+    libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev
+    libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev
+    libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev
+    libboost-serialization-dev libboost-system-dev libboost-thread-dev libnorm-dev python3 ccache bison flex
+    qtbase5-dev qtbase5-dev-tools qtdeclarative5-dev qttools5-dev-tools libsqlite3-dev xvfb xdotool sqlite3 imagemagick iproute2 tor
+    qml-module-qtqml qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2
+    qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtgraphicaleffects
+jobs:
+  walk:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: all, trees: "main=afea676d83c745531782f88c54ae6aac7d72d089 set=fe12291b1454082eb957aac972ee07114ef74af4 sign=f8b2ecb8a587c82ad3428b5249b601b5a3fef4e4" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES > /dev/null
+      - run: cp -r .github/nfcart /tmp/nfcart && echo "HEAD_SHA=$(git rev-parse HEAD)" >> $GITHUB_ENV
+      - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      # Runners have different CPUs and parts of the tree build for the host CPU, so caches are kept per CPU
+      - id: cpu
+        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | sha1sum | cut -c1-12)" >> $GITHUB_OUTPUT
+      - id: mc
+        uses: actions/cache/restore@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: "nfcart-monero-v1-${{ steps.cpu.outputs.id }}" }
+      - name: monero (only when not cached)
+        if: steps.mc.outputs.cache-hit != 'true'
+        run: |
+          mkdir /tmp/dl; cd /tmp/dl
+          curl -fsSLO https://github.com/libexpat/libexpat/releases/download/R_2_4_8/expat-2.4.8.tar.bz2 && tar xf expat-2.4.8.tar.bz2
+          curl -fsSLO https://www.nlnetlabs.nl/downloads/unbound/unbound-1.22.0.tar.gz && tar xf unbound-1.22.0.tar.gz
+          (cd expat-2.4.8 && ./configure --enable-static --disable-shared >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          (cd unbound-1.22.0 && ./configure --with-libexpat=/usr --with-ssl=/usr --enable-static-exe >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          sudo ldconfig
+          cd $GITHUB_WORKSPACE/external/monero-cpp/external/monero-project
+          make release-static -j4 > /tmp/monero.log 2>&1 || { grep -n 'error\|Error' /tmp/monero.log | head -40; tail -40 /tmp/monero.log; exit 1; }
+      - if: steps.mc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: "nfcart-monero-v1-${{ steps.cpu.outputs.id }}" }
+      - uses: actions/cache/restore@v4
+        with: { path: ~/.cache/ccache, key: "cc-nfcart-${{ matrix.name }}-${{ steps.cpu.outputs.id }}-${{ github.run_id }}", restore-keys: "cc-nfcart-" }
+      - name: external libraries
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          cd external; (cmake . -DCMAKE_BUILD_TYPE=Release && (make -j4 || make)) > /tmp/external.log 2>&1 || { tail -30 /tmp/external.log; exit 1; }
+      - name: build and walk
+        run: |
+          for t in ${{ matrix.trees }}; do bash /tmp/nfcart/build.sh ${t%=*} ${t#*=} || exit 1; done
+          fail=0; N="sudo timeout -k 10 1500 unshare --net --pid --fork --mount-proc bash -c"
+          for v in main set; do echo "######## set $v"; $N "ip link set lo up; exec sudo -u $USER HOME=$HOME bash /tmp/nfcart/walkset.sh /tmp/bins/$v /tmp/nfcart-out/set-$v" || fail=1; done
+          echo "######## signatures"
+          $N "ip link set lo up; exec sudo -u $USER HOME=$HOME bash /tmp/nfcart/walksig.sh /tmp/bins/set /tmp/bins/sign /tmp/nfcart-out/sig" || fail=1
+          echo "######## walk sign"
+          $N "ip link set lo up; exec sudo -u $USER HOME=$HOME bash /tmp/nfcart/walk.sh /tmp/bins/sign /tmp/nfcart-out/sign" || fail=1
+          exit $fail
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "walk-${{ matrix.name }}", path: /tmp/nfcart-out }

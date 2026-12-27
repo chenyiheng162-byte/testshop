@@ -20,7 +20,6 @@ enum class PriceSource {
     Fawazahmed0,
     // Exchanges
     Kraken,
-    Haveno,
 };
 
 class PriceApi

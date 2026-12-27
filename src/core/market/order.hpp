@@ -4,6 +4,7 @@
 #define ORDER_HPP_NEROSHOP
 
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -43,7 +44,8 @@ public:
 	    PaymentCoin payment_coin, DeliveryOption delivery_option, const std::string& notes,
 	    const std::vector<OrderItem>& items);
 	~Order();
-	void create_order(const neroshop::Cart& cart, const std::string& shipping_address);
+	using History = std::vector<std::shared_ptr<Order>>;
+	void create_order(Cart& cart, const std::string& shipping_address, History* submitted = nullptr);
 	void cancel_order(); // revoke the order
 	void change_order(); // edit the order info such as: shipping_address, contact_info, removing individual items from order or item_qty, or adding a note, applying coupon
 	void download_order(); // order details will be in JSON format
@@ -81,11 +83,11 @@ private:
 	double discount;
 	double shipping_cost;
 	double total;
-	PaymentMethod payment_method;
+	PaymentMethod payment_method = PaymentMethod::Crypto;
 	PaymentOption payment_option; // "Escrow", "Multisig", "Finalize"
 	PaymentCoin payment_coin; // "Monero"
 	DeliveryOption delivery_option; // "Delivery", "Pickup"
-	ShippingOption shipping_option;
+	ShippingOption shipping_option = ShippingOption::Standard;
 	std::string notes; // encrypted note containing sensative information
 	std::vector<OrderItem> items; // <product_id>,<quantity>,<seller_id>
 	// TODO: make cart contents a vector instead of a map so cart items can be in correct order
@@ -108,7 +110,8 @@ private:
 	void set_delivery_option_by_string(const std::string& delivery_option);
 	void set_notes(const std::string& notes);		
 	void set_items(const std::vector<OrderItem>& items);
-	void create_order_batch(const neroshop::Cart& cart, const std::string& shipping_address);
+	void create_order_batch(Cart& cart, const std::string& shipping_address, History* submitted);
+	bool submit(Cart& cart, History* submitted) const;
 };
 
 }

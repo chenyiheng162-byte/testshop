@@ -4,6 +4,7 @@
 #define NOTIFICATION_MANAGER_HPP_NEROSHOP
 
 #include <QObject>
+#include <QPointer>
 
 namespace neroshop {
 
@@ -19,7 +20,7 @@ public:
     static NotificationManager* instance(QObject* toastObject = nullptr);
 
 private:
-    QObject *m_toastObject;
+    QPointer<QObject> m_toastObject;
 };
 
 }

@@ -18,6 +18,10 @@ namespace db { class Sqlite3; }
 class Backend : public QObject { // This class was created for storing utility functions and backend implementations // Maybe I should rename this to BackendTools?
     Q_OBJECT
 public:
+    Q_PROPERTY(bool accountBusy READ accountBusy NOTIFY accountBusyChanged)
+    bool accountBusy() const { return accountPending; }
+    Q_SIGNAL void accountBusyChanged();
+
     Backend(QObject *parent = nullptr);
     ~Backend();
 
@@ -57,7 +61,11 @@ public:
     Q_INVOKABLE int getCategoryProductCount(int category_id) const; // returns number of products that fall under a specific category
     Q_INVOKABLE bool hasSubCategory(int category_id) const;
     
-    Q_INVOKABLE bool isWalletDaemonRunning() const;
+    Q_INVOKABLE static bool isWalletDaemonRunning();
+    Q_SIGNAL void walletSyncStarted(QObject *owner, bool missingPath, bool connected, const QString& nodeAddress);
+    Q_INVOKABLE void startWalletSync(WalletManager *wallet, bool local, const QString& nodeAddress,
+                                     const QString& daemonPath, bool externalBind, bool restricted,
+                                     const QString& dataDir, QObject *owner, bool automatic);
 
     QVariantList validateDisplayName(const QString& display_name) const; // Validates display name based on regex requirements
     
@@ -124,6 +132,7 @@ signals:
 private:
     int finishLogin(WalletManager* wallet_manager, UserManager* user_manager, db::Sqlite3* database);
     bool statusPending = false;
+    bool accountPending = false;
 };
 }
 #endif

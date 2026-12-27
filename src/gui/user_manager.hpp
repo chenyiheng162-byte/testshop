@@ -35,7 +35,9 @@ public:
     Q_PROPERTY(QVariantList inventory READ getInventory NOTIFY inventoryChanged);
     Q_PROPERTY(QVariantList cartItems READ getCartItems NOTIFY cartQuantityChanged);
 
-    Q_INVOKABLE QString listProduct(
+    Q_PROPERTY(bool publishing READ isPublishing NOTIFY publishingChanged)
+    bool isPublishing() const { return pendingListing != nullptr; }
+    Q_INVOKABLE bool listProduct(
         const QString& name, 
         const QString& description,
         double weight,
@@ -116,6 +118,8 @@ signals:
     void userLogged();
     void editingInventoryChanged();
     void inventoryEditFailed();
+    void publishingChanged();
+    void listingSubmitted(bool ok);
     void inventoryChanged(); // for inventory sorting
     void productsCountChanged();
     void ratingChanged();
@@ -135,6 +139,7 @@ private:
     void editInventory(QStringList keys, std::optional<int> quantity);
     void nextInventoryEdit(bool ok = true);
     void cancelInventoryEdit();
+    std::shared_ptr<std::atomic_bool> pendingListing;
     std::unique_ptr<neroshop::User> _user;
     std::shared_ptr<std::atomic_bool> pendingMessage;
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;

@@ -66,58 +66,47 @@ std::string Seller::list_item(
     const std::set<ShippingOption>& shipping_options, 
     const std::map<ShippingOption, double>& shipping_costs,
     const std::map<PaymentCoin, double>& custom_rates
-) const try
-{
-    if (!wallet) return {};
-    // Transition from Sqlite to DHT:
-    Client * client = Client::get_main_client();
-    // Create product object
-    const std::string listing_id = neroshop::uuid::generate();//std::cout << "listing id: " << listing_id << "\n";
-    const std::string product_id = listing_id;
-    Product product {
-        product_id, name, description, weight, variants, 
-        product_code, static_cast<unsigned int>(category_id), subcategory_ids, tags,
-        images
-    };
-    // Create listing object
-    const std::string seller_id = get_id();//std::cout << "seller_id: " << seller_id << "\n";
-
-    std::string created_at = neroshop::timestamp::get_current_utc_timestamp();//std::cout << "created_at: " << created_at << "\n";
-    
-    std::string signature = wallet->sign_message(listing_id, monero_message_signature_type::SIGN_WITH_SPEND_KEY);//std::cout << "signature: " << signature << "\n\n";
-    
-    #ifdef NEROSHOP_DEBUG0
-    auto result = wallet->verify_message(listing_id, signature);
-    std::cout << "\033[1mverified: " << (result == 1 ? "\033[32mpass" : "\033[91mfail") << "\033[0m\n";
-    assert(result == true);
-    #endif
-    
-    Listing listing { listing_id, product, seller_id,
-        quantity, price, currency,
-        condition, location, created_at, signature, quantity_per_order, 
-        PaymentMethod::Crypto/*payment_method*/, payment_coins, 
-        payment_options, delivery_options, shipping_options, shipping_costs,
-        custom_rates
-    };//listing.print_listing();
-    
-    auto data = Serializer::serialize(listing);
-    std::string key = data.first;
-    std::string value = data.second;//std::cout << "key: " << data.first << "\nvalue: " << data.second << "\n";
-    
-    // Send put request to neighboring nodes (and your node too JIC)
-    std::vector<uint8_t> response;
-    client->put(key, value, response);
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!response.empty() && resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) &&
-        resp_msg.has_response()) {
-        return key;
-    }
-    #endif
-    log_error("Could not confirm listing {}", listing_id);
+) const try {
+    Product product{uuid::generate(), name, description, weight, variants, product_code,
+                    static_cast<unsigned int>(category_id), subcategory_ids, tags, images};
+    auto listing = prepare_listing(product, quantity, price, currency, condition, location,
+        quantity_per_order, payment_coins, payment_options, delivery_options, shipping_options,
+        shipping_costs, custom_rates);
+    return publish_listing(*Client::get_main_client(), listing);
+} catch (const std::exception&) {
+    log_error("Listing submission failed");
     return {};
-} catch (const std::exception& error) {
-    log_error("Listing submission failed: {}", error.what());
+}
+
+Listing Seller::prepare_listing(const Product& product, unsigned int quantity, double price,
+                           const std::string& currency, const std::string& condition,
+                           const std::string& location, unsigned int quantity_per_order,
+                           const std::set<PaymentCoin>& payment_coins,
+                           const std::set<PaymentOption>& payment_options,
+                           const std::set<DeliveryOption>& delivery_options,
+                           const std::set<ShippingOption>& shipping_options,
+                           const std::map<ShippingOption, double>& shipping_costs,
+                           const std::map<PaymentCoin, double>& custom_rates) const {
+    // Only this step needs the seller and the open wallet.
+    if (!wallet) throw std::runtime_error("No wallet");
+    const auto id = product.get_id();
+    const auto signature = wallet->sign_message(id, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
+    if (signature.empty()) throw std::runtime_error("Missing listing signature");
+    return Listing{id, product, get_id(), quantity, price, currency, condition, location,
+        timestamp::get_current_utc_timestamp(), signature, quantity_per_order, PaymentMethod::Crypto,
+        payment_coins, payment_options, delivery_options, shipping_options, shipping_costs, custom_rates};
+}
+
+std::string Seller::publish_listing(Client& client, const Listing& listing) {
+    const auto data = Serializer::serialize(listing);
+    std::vector<uint8_t> response;
+    client.put(data.first, data.second, response);
+#if defined(NEROSHOP_USE_PROTOBUF)
+    DhtMessage reply;
+    if (!response.empty() && reply.ParseFromArray(response.data(), static_cast<int>(response.size())) &&
+        reply.has_response()) return data.first;
+#endif
+    log_error("Could not confirm listing {}", listing.get_id());
     return {};
 }
 ////////////////////

@@ -8,6 +8,9 @@
 #include "listings_model.hpp"
 #include "../core/market/inventory_edit.hpp"
 #include "../core/tools/timestamp.hpp"
+#include "backend.hpp"
+#include "../core/market/listing.hpp"
+#include "../core/tools/uuid.hpp"
 
 #include "../core/market/cart.hpp"
 #include "../core/market/category.hpp"
@@ -23,18 +26,20 @@ neroshop::UserManager::UserManager(QObject *parent) : QObject(parent)
     connect(this, &UserManager::userChanged, this, &UserManager::cancelInventoryEdit);
     connect(this, &UserManager::userChanged, this, [this] {
         if (pendingMessage) *pendingMessage = false;
+        if (pendingListing) *pendingListing = false;
     });
 }
 
 neroshop::UserManager::~UserManager() {
     if (pendingMessage) *pendingMessage = false;
     if (inventoryEdit) inventoryEdit->cancelled = true;
+    if (pendingListing) *pendingListing = false;
 #ifdef NEROSHOP_DEBUG
     std::cout << "user manager deleted\n";
 #endif
 }
 //----------------------------------------------------------------
-QString neroshop::UserManager::listProduct(
+bool neroshop::UserManager::listProduct(
     const QString& name, 
     const QString& description,
     double weight,
@@ -58,9 +63,9 @@ QString neroshop::UserManager::listProduct(
     const QList<int>& shippingOptions,
     const QList<QVariantMap>& shippingCosts,
     const QList<QVariantMap>& customRates
-) {
+) try {
     auto seller = dynamic_cast<neroshop::Seller *>(_user.get());
-    if (!seller) return {};
+    if (!seller || !seller->has_wallet() || isPublishing() || images.isEmpty()) return false;
     
     std::vector<ProductVariant> variantsList;
     for (const QVariantMap& variantMap : variants) {
@@ -129,7 +134,7 @@ QString neroshop::UserManager::listProduct(
     
     std::vector<Image> imagesVector;
     for (const QVariantMap& imageMap : images) {
-        Image image;
+        Image image{};
         std::vector<std::string> pieces;
         std::vector<unsigned char> data;
         
@@ -151,12 +156,14 @@ QString neroshop::UserManager::listProduct(
             for (int i = 0; i < imageData.size(); ++i) {
                 data.push_back(static_cast<unsigned char>(imageData.at(i)));
             }
-            image.data = data;
+            image.data = std::move(data);
         }
         if(imageMap.contains("width")) image.width = imageMap.value("width").toInt();
         if(imageMap.contains("height")) image.height = imageMap.value("height").toInt();
         
-        imagesVector.push_back(image);
+        if (image.data.empty() || image.data.size() != image.size ||
+            (imagesVector.empty() && image.id != 0)) return false;
+        imagesVector.push_back(std::move(image));
     }
     
     std::set<PaymentCoin> paymentCoinsSet;
@@ -207,36 +214,47 @@ QString neroshop::UserManager::listProduct(
         }
     }
     
-    auto listing_key = seller->list_item(
-        name.toStdString(), 
-        description.toStdString(),
-        weight,
-        variantsList, 
-        productCode.toStdString(),
-        categoryId, 
-        subcategoryIdsSet,
-        tagsSet,
-        imagesVector,
-        
-        quantity, 
-        price, 
-        currency.toStdString(), 
-        condition.toStdString(), 
-        location.toStdString(), 
-        quantityPerOrder, 
-        /*static_cast<PaymentMethod>(paymentMethod),*/ 
-        paymentCoinsSet, 
-        paymentOptionsSet, 
-        deliveryOptionsSet, 
-        shippingOptionsSet,
-        shippingCostsMap,
-        customRatesMap
-    );
-    if (listing_key.empty()) return {};
-    emit productsCountChanged();
-    emit inventoryChanged();
-    
-    return QString::fromStdString(listing_key);
+    const Product product{uuid::generate(), name.toStdString(), description.toStdString(), weight,
+        variantsList, productCode.toStdString(), static_cast<unsigned int>(categoryId),
+        subcategoryIdsSet, tagsSet, imagesVector};
+    auto listing = seller->prepare_listing(product, quantity, price, currency.toStdString(),
+        condition.toStdString(), location.toStdString(), quantityPerOrder, paymentCoinsSet,
+        paymentOptionsSet, deliveryOptionsSet, shippingOptionsSet, shippingCostsMap, customRatesMap);
+
+    auto active = std::make_shared<std::atomic_bool>(true);
+    ListingsLoader::instance()->submit([active, listing = std::move(listing)](Client *client) {
+        if (!client || !*active) return false;
+        const auto key = Seller::publish_listing(*client, listing);
+        if (key.empty()) return false;
+
+        // Never offer to retry a confirmed publication because the local cache failed.
+        try {
+            const auto id = QString::fromStdString(key);
+            const auto images = listing.get_product()->get_images();
+            if (!Backend::saveProductThumbnail(images.front(), id)) log_error("Could not save thumbnail");
+            for (const auto& image : images) {
+                if (!Backend::saveProductImage(image, id)) log_error("Could not save product image");
+            }
+        } catch (...) {
+            log_error("Could not save listing images");
+        }
+        return true;
+    }, this, [this, active](bool ok) {
+        QPointer<UserManager> self(this);
+        emit listingSubmitted(ok && *active);
+        if (self && ok && *active) emit productsCountChanged();
+        if (self && ok && *active) emit inventoryChanged();
+        if (self) {
+            pendingListing.reset();
+            emit publishingChanged();
+        }
+    });
+    pendingListing = active;
+    emit publishingChanged();
+    return true;
+} catch (const std::exception&) {
+    log_error("Could not start listing submission");
+    return false;
 }
 //----------------------------------------------------------------
 void neroshop::UserManager::delistProduct(const QString& listing_key) {

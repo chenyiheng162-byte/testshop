@@ -18,7 +18,6 @@
 #include <QUuid>
 #include <QDateTime>
 #include <QImage>
-#include <QPixmap>
 #include <QByteArray>
 #include <QBuffer>
 #include <QPainter>
@@ -386,7 +385,7 @@ bool neroshop::Backend::saveAvatarImage(const Image& image, const QString& userA
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
-bool neroshop::Backend::saveProductThumbnail(const QString& fileName, const QString& listingKey) {
+bool neroshop::Backend::saveProductThumbnail(const Image& image, const QString& listingKey) {
     std::string config_path = neroshop::get_default_config_path();
     std::string data_folder = config_path + "/" + NEROSHOP_DATA_FOLDER_NAME;
     std::string listings_folder = data_folder + "/" + NEROSHOP_CATALOG_FOLDER_NAME;
@@ -408,7 +407,7 @@ bool neroshop::Backend::saveProductThumbnail(const QString& fileName, const QStr
     if(!neroshop_filesystem::is_file(destinationPath)) {
         // Hopefully the image does not exceed 32 kB in file size :S
         QImage sourceImage;
-        sourceImage.load(fileName);
+        if (!sourceImage.loadFromData(image.data.data(), static_cast<int>(image.data.size()))) return false;
         QSize imageSize = sourceImage.size();
         int maxWidth = 192; // Set the maximum width for the resized image
         int maxHeight = 192; // Set the maximum height for the resized image
@@ -436,58 +435,29 @@ bool neroshop::Backend::saveProductThumbnail(const QString& fileName, const QStr
             }
         }
 
-        // Convert the QImage to QPixmap for further processing or saving
-        QPixmap resizedPixmap = QPixmap::fromImage(sourceImage);
-
-        // Save the resized image
-        resizedPixmap.save(QString::fromStdString(destinationPath), "JPEG");
+        // Save directly from the worker's QImage. QPixmap belongs to the GUI thread.
+        QSaveFile thumbnail(QString::fromStdString(destinationPath));
+        if (!thumbnail.open(QIODevice::WriteOnly) || !sourceImage.save(&thumbnail, "JPEG") ||
+            !thumbnail.commit()) return false;
     }
     
     neroshop::log_info("exported \"" + thumbnail_image + "\" to \"" + key_folder + "\"");
     return true;
 }
 //----------------------------------------------------------------
-bool neroshop::Backend::saveProductImage(const QString& fileName, const QString& listingKey) {
-    std::string config_path = neroshop::get_default_config_path();
-    std::string data_folder = config_path + "/" + NEROSHOP_DATA_FOLDER_NAME;
-    std::string listings_folder = data_folder + "/" + NEROSHOP_CATALOG_FOLDER_NAME;
-    //----------------------------------------
-    std::string image_file = fileName.toStdString(); // Full path with file name
-    std::string image_name = image_file.substr(image_file.find_last_of("\\/") + 1);// get filename from path (complete base name)
-    image_name = image_name.substr(0, image_name.find_last_of(".")); // remove ext
-    std::string image_name_hash = neroshop::crypto::sha3_256(image_name);
-    std::string image_ext = image_file.substr(image_file.find_last_of(".") + 1);
-    //----------------------------------------    
-    // datastore/listings/<listing_key>
-    std::string key_folder = listings_folder + "/" + listingKey.toStdString();
-    if (!neroshop_filesystem::is_directory(key_folder)) {
-        if (!neroshop_filesystem::make_directory(key_folder)) {
-            neroshop::log_error("Failed to create folder \"" + key_folder + "\" (ᵕ人ᵕ)!");
-            return false;
-        }
-        neroshop::log_info("\033[1;97;49mcreated path \"" + key_folder + "\"");
-    }
-    //----------------------------------------
-    // Generate the final destination path
-    std::string destinationPath = key_folder + "/" + (image_name_hash + "." + image_ext);
-    // Check if image already exists in cache so that we do not export the same image more than once
-    if(!neroshop_filesystem::is_file(destinationPath)) {
-        QImage sourceImage;
-        sourceImage.load(fileName);
-        QSize imageSize = sourceImage.size();
-        
-        if(isSupportedImageDimension(imageSize.width(), imageSize.height())) {
-            QFile sourceFile(fileName);
-            if(sourceFile.copy(QString::fromStdString(destinationPath))) {
-                neroshop::log_info("copied \"" + fileName.toStdString() + "\" to \"" + key_folder + "\"");
-                sourceFile.close();
-                return true;
-            }
-            sourceFile.close();
-        }
-    }
-    
-    return false;
+bool neroshop::Backend::saveProductImage(const Image& image, const QString& listingKey) {
+    // Use the bytes hashed for the listing even if the source file was changed
+    // or removed while we waited for a response.
+    const auto name = QString::fromStdString(image.name);
+    if (name.isEmpty() || QFileInfo(name).fileName() != name || image.data.empty()) return false;
+    const auto folder = get_default_database_path() + "/" + NEROSHOP_CATALOG_FOLDER_NAME + "/" + listingKey.toStdString();
+    if (!neroshop_filesystem::is_directory(folder) && !neroshop_filesystem::make_directory(folder)) return false;
+    const auto path = QString::fromStdString(folder) + "/" + name;
+    if (QFileInfo::exists(path)) return true;
+    QSaveFile file(path);
+    const auto bytes = static_cast<qint64>(image.data.size());
+    return file.open(QIODevice::WriteOnly) &&
+           file.write(reinterpret_cast<const char *>(image.data.data()), bytes) == bytes && file.commit();
 }
 //----------------------------------------------------------------
 QString neroshop::Backend::prepareProductImages(const QStringList& files) {

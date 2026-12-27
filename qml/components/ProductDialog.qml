@@ -9,6 +9,18 @@ import "." as NeroshopComponents
 
 Popup {
     id: productDialog
+    property bool pending: false
+    onClosed: pending = false
+    Connections {
+        target: User
+        function onUserChanged() { productDialog.pending = false }
+        function onListingSubmitted(ok) {
+            if (!productDialog.pending) return
+            productDialog.pending = false
+            if (ok) listProductButton.clearDraft()
+            else listProductButton.showFailure()
+        }
+    }
     implicitWidth: 800////parent.width
     implicitHeight: 500//mainWindow.height - (mainWindow.header.height + mainWindow.footer.height)////500    
     visible: false
@@ -99,7 +111,7 @@ Popup {
     
     contentItem: ScrollView {
         id: mainScrollView
-        enabled: !productDialog.imageJob
+        enabled: !productDialog.imageJob && !productDialog.pending
         anchors.fill: parent
         anchors.topMargin: titleBar.height + 20; anchors.bottomMargin: 20//anchors.topMargin////anchors.margins: 20
         clip: true
@@ -1700,9 +1712,15 @@ Popup {
                         // listButton
                         Button {
                             id: listProductButton
+                            enabled: !User.publishing
+                            function showFailure() {
+                                messageBox.text = qsTr("Could not confirm publication. Your draft is still here. Check your inventory before retrying.")
+                                messageBox.open()
+                            }
                             width: 333.333333333; height: contentItem.contentHeight + 30
                             hoverEnabled: true
-                            text: productDialog.imageJob ? qsTr("Reading images…") : qsTr("Submit")
+                            text: productDialog.imageJob ? qsTr("Reading images…")
+                                : User.publishing ? qsTr("Publishing…") : qsTr("Submit")
                             background: Rectangle {
                                 color: parent.hovered ? "#698b22" : "#506a1a"
                                 radius: productDialog.inputRadius
@@ -1841,7 +1859,7 @@ Popup {
                             }
                             function publish(productImages, weightValue, subcategory_ids, price) {
                                 // List product
-                                let listing_key = User.listProduct(
+                                productDialog.pending = User.listProduct(
                                     productNameField.text, 
                                     productDescriptionEdit.text,
                                     weightValue,
@@ -1864,18 +1882,10 @@ Popup {
                                     shippingOptionsItem.visible ? shippingOptionsItem.getSelectedShippingOptionsValue() : [],
                                     shippingCostsItem.getShippingCosts(),
                                     customRatesItem.getCustomRates()
-                                )                       
-                                if (!listing_key) {
-                                    messageBox.text = qsTr("Could not confirm publication. Your draft is still here. Check your inventory before retrying.")
-                                    messageBox.open()
-                                    return
-                                }
-                                // Save product thumbnail
-                                Backend.saveProductThumbnail(productImages[0].source, listing_key)
-                                // Save product image(s) to datastore folder
-                                for (let i = 0; i < productImages.length; i++) {
-                                    Backend.saveProductImage(productImages[i].source, listing_key)
-                                }
+                                )
+                                if (!productDialog.pending) listProductButton.showFailure()
+                            }
+                            function clearDraft() {
                                 // Clear input fields after listing product
                                 productNameField.text = ""
                                 productPriceField.text = ""

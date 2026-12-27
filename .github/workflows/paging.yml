@@ -47,6 +47,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - timeout-minutes: 8
         run: sudo apt-get update -q && sudo apt-get install -yq g++ pkg-config qtbase5-dev qtbase5-dev-tools qtdeclarative5-dev-tools > /dev/null
       - name: catalog_page_test
@@ -58,6 +59,15 @@ jobs:
           $(pkg-config --variable=host_bins Qt5Core)/moc src/gui/catalog_page_model.hpp -o /tmp/moc_catalog_page_model.cpp
           g++ -std=c++17 -fPIC -I src/gui tests/catalog_page_model_test.cpp /tmp/moc_catalog_page_model.cpp $(pkg-config --cflags --libs Qt5Core) -o /tmp/catalog_page_model_test
           /tmp/catalog_page_model_test
+      - name: the two new model checks fail on the model before the fix
+        run: |
+          mkdir -p /tmp/before/src/gui /tmp/before/tests
+          git show a6ed5bbc00a4a9b11916e0316bd595b6245928d7:src/gui/catalog_page_model.hpp > /tmp/before/src/gui/catalog_page_model.hpp
+          cp src/gui/catalog_page.hpp /tmp/before/src/gui/; cp tests/catalog_page_model_test.cpp /tmp/before/tests/
+          cd /tmp/before
+          $(pkg-config --variable=host_bins Qt5Core)/moc src/gui/catalog_page_model.hpp -o moc.cpp
+          g++ -std=c++17 -fPIC -I src/gui tests/catalog_page_model_test.cpp moc.cpp $(pkg-config --cflags --libs Qt5Core) -o t
+          ./t > out.txt && { cat out.txt; exit 1; }; cat out.txt; grep -q 'FAIL  no empty rows right after a reset' out.txt
       - name: qmllint on the changed QML
         run: |
           lint=$(pkg-config --variable=host_bins Qt5Core)/qmllint; $lint --version

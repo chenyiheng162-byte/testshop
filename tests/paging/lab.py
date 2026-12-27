@@ -260,7 +260,7 @@ def check(name, f, shop):
     if ONLY and name[:2] not in ONLY: return
     say('=== ', name)
     try:
-        if name[:2] not in ('00', '14'): # every point begins on a new catalog page, page 1 of the grid
+        if name[:2] not in ('00', '14', '15'): # every point begins on a new catalog page, page 1 of the grid
             fresh(shop, 'paging', TOTAL); by_name(shop); show(shop, 'Grid'); expect(shop, 1, 3, TOTAL)
         note('start of ' + name)
         R[name] = f(); R['passed'].append(name); say('PASSED', name, R[name])
@@ -542,6 +542,9 @@ def paging():
         show(s, 'Grid'); return True
     check('13 smallest window', c_small, s)
     check('14 warnings', lambda: warnings_of(s), s)
+    def c_clean():
+        note('end'); need(not R.get('warnings after'), R.get('warnings after')); return 'no TypeError in the window log'
+    check('15 window log', c_clean, s)
 
 def warnings_of(s):
     """which step makes the listing delegates log a TypeError; the same steps on main and on this branch"""

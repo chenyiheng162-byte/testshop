@@ -88,11 +88,11 @@ private:
 	double discount;
 	double shipping_cost;
 	double total;
-	PaymentMethod payment_method;
+	PaymentMethod payment_method = PaymentMethod::Crypto;
 	PaymentOption payment_option; // "Escrow", "Multisig", "Finalize"
 	PaymentCoin payment_coin; // "Monero"
 	DeliveryOption delivery_option; // "Delivery", "Pickup"
-	ShippingOption shipping_option;
+	ShippingOption shipping_option = ShippingOption::Standard;
 	std::string notes; // encrypted note containing sensative information
 	std::vector<OrderItem> items; // <product_id>,<quantity>,<seller_id>
 	// TODO: make cart contents a vector instead of a map so cart items can be in correct order

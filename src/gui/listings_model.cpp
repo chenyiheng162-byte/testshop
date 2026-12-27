@@ -20,6 +20,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cctype>
+#include <iterator>
 #include <algorithm>
 #include <cmath>
 
@@ -250,7 +251,13 @@ ListingsModel::ListingsModel(QObject * parent) : QAbstractListModel(parent) {
     timer->setInterval(0);
     connect(timer, &QTimer::timeout, this, &ListingsModel::reload);
     connect(this, &ListingsModel::activeChanged, this, &ListingsModel::queryChanged);
-    connect(this, &ListingsModel::queryChanged, timer, [this, timer] { if(complete) timer->start(); });
+    retryTimer.setSingleShot(true);
+    connect(&retryTimer, &QTimer::timeout, this, &ListingsModel::retryMissing);
+    connect(this, &ListingsModel::queryChanged, timer, [this, timer] {
+        retryTimer.stop();
+        retrying.clear(); // Don't start another round before the reload
+        if(complete) timer->start();
+    });
     connect(this, &ListingsModel::sortingChanged, this, &ListingsModel::sort);
     connect(CurrencyExchangeRatesProvider::instance(), &CurrencyExchangeRatesProvider::ratesUpdated,
             this, [this] { if(sortsByPrice()) sort(); });
@@ -349,14 +356,21 @@ void ListingsModel::cancelAll() {
     for(auto it = ratingListings.constBegin(); it != ratingListings.constEnd(); ++it) loader->cancel(it.key());
     positions.clear();
     ratingListings.clear();
+    keys.clear();
+    retryTimer.stop();
+    missing.clear();
+    retrying.clear();
+    retryRound = 0;
+    retryFrom = 0;
 }
 
 //-----------------------------------------------------------------------------
 
 void ListingsModel::reload() {
-    const QStringList keys = findKeys();
+    QStringList newKeys = findKeys();
+    newKeys.removeDuplicates(); // Different bytes can still become the same QString. Subscribe only once
     QHash<QString, int> newPositions;
-    for(int i = 0; i < keys.size(); i++) newPositions.insert(keys[i], i);
+    for(int i = 0; i < newKeys.size(); i++) newPositions.insert(newKeys[i], i);
 
     beginResetModel();
     rows.clear();
@@ -370,11 +384,13 @@ void ListingsModel::reload() {
     const bool inBackground = limit > 0 && categoryId < 0 && searchTerm.isEmpty();
     // Request the new keys before the old ones are cancelled, so that those in both lists keep their place
     QVector<QByteArray> known;
-    for(const QString& key : keys) known << ListingsLoader::instance()->load(key, inBackground);
+    for(const QString& key : newKeys) known << ListingsLoader::instance()->load(key, inBackground);
     cancelAll();
     background = inBackground;
+    keys = newKeys;
     positions = newPositions;
     hasRow.fill(false, keys.size());
+    if(keys.isEmpty()) scheduleRetry();
     for(int i = 0; i < keys.size(); i++) {
         if(!known[i].isEmpty()) setListing(keys[i], known[i]);
     }
@@ -382,13 +398,78 @@ void ListingsModel::reload() {
 
 //-----------------------------------------------------------------------------
 
+// The daemon can answer before it has any peers. Back off through one
+// heartbeat so a seller coming back can announce its listings again.
+void ListingsModel::scheduleRetry() {
+    static constexpr int seconds[] = { 3, 9, 20, 40, 60, 90, 90 };
+    if(active && !retryTimer.isActive() && retrying.isEmpty() && retryRound < static_cast<int>(std::size(seconds)))
+        retryTimer.start(1000 * seconds[retryRound]);
+}
+
+//-----------------------------------------------------------------------------
+
+void ListingsModel::retryMissing() {
+    if(keys.isEmpty()) {
+        if(!findKeys().isEmpty()) { // The first announcements may have arrived since the query
+            reload();
+        } else {
+            ++retryRound;
+            scheduleRetry();
+        }
+        return;
+    }
+    // Ask for a few, after everything else. Go around all of them, so that the
+    // same offline sellers don't use up every round.
+    static constexpr int batch = 24;
+    auto * loader = ListingsLoader::instance();
+    retryCount = std::min(batch, static_cast<int>(missing.size()));
+    retryFound = 0;
+    for(int i = 0; i < retryCount; i++) {
+        auto next = missing.lower_bound(retryFrom);
+        if(next == missing.end()) next = missing.begin();
+        const QString& key = keys.at(*next);
+        retryFrom = *next + 1;
+        missing.erase(next);
+        retrying.insert(key);
+        loader->load(key, true);
+        loader->cancel(key, true); // Keep the one subscription from reload()
+    }
+}
+
+//-----------------------------------------------------------------------------
+
+void ListingsModel::finishRetry() {
+    if(missing.empty()) return;
+    // Go on as long as enough of them arrive. Only the other rounds count, so
+    // this ends after a few batches while most sellers are offline.
+    if(retryFound * 4 >= retryCount) {
+        retryMissing();
+    } else {
+        ++retryRound;
+        scheduleRetry();
+    }
+}
+
+//-----------------------------------------------------------------------------
+
 void ListingsModel::onLoaded(const QString& key, const QByteArray& value, bool lost) {
     if(positions.contains(key)) {
+        const int position = positions.value(key);
+        const bool retried = retrying.remove(key);
         if(!value.isEmpty()) {
+            missing.erase(position);
+            if(retried) ++retryFound;
             setListing(key, value);
-        } else if(lost && hasRow.testBit(positions.value(key))) {
-            removeRow(findRow(key));
+        } else {
+            if(lost && hasRow.testBit(position)) {
+                const int row = findRow(key);
+                dropRatings(row); // They are requested again if the listing comes back
+                removeRow(row);
+            }
+            if(!hasRow.testBit(position)) missing.insert(position);
         }
+        if(retried && retrying.isEmpty()) finishRetry();
+        else if(!missing.empty()) scheduleRetry();
     } else if(!value.isEmpty() && ratingListings.contains(key)) {
         setRating(key, value);
     }
@@ -431,6 +512,16 @@ void ListingsModel::requestRatings(int row) {
         ratingListings.insert(key, rows[row].key);
         const QByteArray value = ListingsLoader::instance()->load(key);
         if(!value.isEmpty()) setRating(key, value);
+    }
+}
+
+//-----------------------------------------------------------------------------
+
+void ListingsModel::dropRatings(int row) {
+    for(const QString& key : rows[row].ratingKeys) {
+        if(ratingListings.value(key) != rows[row].key) continue;
+        ListingsLoader::instance()->cancel(key);
+        ratingListings.remove(key);
     }
 }
 

@@ -1106,6 +1106,7 @@ Page {
                             TextArea {
                                 id: walletMessageArea
                                 Accessible.name: (messageCode == 1) ? qsTr("Warning") : qsTr("Information") // same as the icon
+                                Accessible.description: text // the name is a label, so this is what gets the value read
                                 visible: true////false
                                 Layout.alignment: Qt.AlignHCenter | Qt.AlignTop
                                 Layout.fillWidth: true // extends the TextArea's width to the width of the Layout
@@ -1157,6 +1158,7 @@ Page {
                             TextArea {
                                 id: seedMessageArea
                                 Accessible.name: (messageCode == 1) ? qsTr("Warning") : qsTr("Information") // same as the icon
+                                Accessible.description: text // the name is a label, so this is what gets the value read
                                 visible: (walletSeedRepeater.model != null)
                                 Layout.alignment: Qt.AlignHCenter | Qt.AlignTop
                                 Layout.fillWidth: true // extends the TextArea's width to the width of the Layout

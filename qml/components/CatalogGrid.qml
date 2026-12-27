@@ -19,13 +19,6 @@ GridView {
     property int spacing: 5//rowSpacing: 5; columnSpacing: 5
     property int columns: Math.round(width / cellWidth)
     property int rows: Math.round(height / cellHeight)
-    Component.onCompleted: {
-        width = contentItem.childrenRect.width
-        height = contentItem.childrenRect.height
-        console.log("grid size", width, height)
-        console.log("grid columns", columns)
-        console.log("grid rows", rows)
-    }
     ScrollBar.vertical: ScrollBar {
         policy: ScrollBar.AsNeeded
     }    
@@ -35,7 +28,6 @@ GridView {
     function getBoxCount() {
         return catalogGridRepeater.count; // count is really just the number of items in the model :O
     }
-    model: Backend.getListings()//(rows * columns)//// rows and columns already set so this is useless (I think)
     // product box (GridBox)
     delegate: Rectangle { // delegates have a readonly "index" property that indicates the index of the delegate within the repeater
         id: productBox
@@ -250,6 +242,7 @@ GridView {
                     TextField { // Allows us to copy the string unlike Text
                         id: priceMonero
                         Accessible.name: qsTr("Price in XMR")
+                        Accessible.description: text // the name is a label, so this is what gets the value read
                         text: {
                             if(modelData.currency == "XMR") {
                                 return Number(modelData.price).toFixed(Backend.getCurrencyDecimals(modelData.currency))
@@ -273,6 +266,7 @@ GridView {
                 TextField {
                     id: priceFiat
                     Accessible.name: qsTr("Price")
+                    Accessible.description: text // the name is a label, so this is what gets the value read
                     states: [
                         State {
                             name: "left"
@@ -325,7 +319,7 @@ GridView {
                 Layout.preferredWidth: childrenRect.width
                 Layout.preferredHeight: childrenRect.height
                 property bool hovered: false
-                property var product_ratings_model: Backend.getProductRatings(modelData.listing_uuid)
+                property var product_ratings_model: ratings // from ListingsModel
                 property real avg_stars: Backend.getProductAverageStars(starsRect.product_ratings_model)
                 property int star_ratings_count: Backend.getProductStarCount(starsRect.product_ratings_model)
                 Row { 

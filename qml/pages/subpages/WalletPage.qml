@@ -43,6 +43,7 @@ Page {
                     TextField {
                         id: balanceUnlockedText
                         Accessible.name: qsTr("Unlocked balance in XMR")
+                        Accessible.description: text // the name is a label, so this is what gets the value read
                         visible: (settingsDialog.balanceDisplay == 1) ? false : true
                         property double balance: !Wallet.opened ? 0.000000000000 : Wallet.balanceUnlocked
                         text: balance.toFixed(settingsDialog.balanceAmountPrecision)
@@ -95,6 +96,7 @@ Page {
                     TextField {
                         id: balanceLockedText
                         Accessible.name: qsTr("Locked balance in XMR")
+                        Accessible.description: text // the name is a label, so this is what gets the value read
                         visible: (settingsDialog.balanceDisplay == 2) ? false : true
                         property double balance: !Wallet.opened || (Wallet.balanceLocked == Wallet.balanceUnlocked) ? 0.000000000000 : Wallet.balanceLocked - Wallet.balanceUnlocked
                         text: balance.toFixed(settingsDialog.balanceAmountPrecision)
@@ -643,6 +645,7 @@ Page {
                             TextArea {
                                 id: primaryAddressField
                                 Accessible.name: qsTr("Wallet address")
+                                Accessible.description: text // the name is a label, so this is what gets the value read
                                 width: 750; height: 50
                                 text: !Wallet.opened ? "" : Wallet.getPrimaryAddress()
                                 color: balanceTxColumn.textColor

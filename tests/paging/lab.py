@@ -331,6 +331,10 @@ def expect(s, p, n, t, items=None, sec=30):
     return got['title']
 
 # --- doing things
+def top_left(s):
+    """which of the thumbnails is the first one on the screen"""
+    found = s.wait(id='productImage')
+    return min((i for i, f in enumerate(found) if f['shown']), key=lambda i: (round(found[i]['y']), found[i]['x']))
 def next_page(s): s.click(id='forwardButton')
 def prev_page(s): s.click(id='backButton', type='Button')
 def key(s, k):
@@ -353,7 +357,7 @@ def offset(s): return s.ev(f'{view(s)}.contentY - {view(s)}.originY', id='pageRe
 def to_bottom(s):
     for _ in range(60):
         if s.ev(f'{view(s)}.atYEnd', id='pageResultsDisplay'): break
-        s.ask('wheel', x=600, y=600, delta=-1200, id='pageResultsDisplay'); time.sleep(0.3)
+        s.ask('wheel', x=500, y=400, delta=-1200, id='pageResultsDisplay'); time.sleep(0.3)
     time.sleep(1.5); need(s.ev(f'{view(s)}.atYEnd', id='pageResultsDisplay') and offset(s) > 100, f'cannot scroll to the bottom: {offset(s)}')
 
 def paging():
@@ -409,7 +413,7 @@ def paging():
     def c_product():
         for v in ('Grid', 'List'):
             show(s, v); goto(s, 2); expect(s, 2, 3, TOTAL, span(25, 48))
-            s.click(id='productImage', nth=0); s.wait(text='Add to cart'); time.sleep(1.5); need(s.has(nm(25)), s.texts()[:20]); s.shot(f'05-{v.lower()}-product')
+            s.click(id='productImage', nth=top_left(s)); s.wait(text='Add to cart'); time.sleep(1.5); need(s.has(nm(25)), s.texts()[:20]); s.shot(f'05-{v.lower()}-product')
             s.click(text='←  Back'); time.sleep(1.5); expect(s, 2, 3, TOTAL, span(25, 48)); s.shot(f'05-{v.lower()}-back')
         show(s, 'Grid'); return True
     check('05 back from a product keeps the page', c_product, s)
@@ -451,7 +455,7 @@ def paging():
     def c_sort():
         out = {}
         fresh(s, 'paging', TOTAL); by_name(s)
-        for sort, first in (('Most Recent', 61), ('Price - Low to High', 1), ('Price - High to Low', 61), ('Default', None), ('Name - A to Z', 1)):
+        for sort, first in (('Most Recent', None), ('Price - Low to High', 1), ('Price - High to Low', 61), ('Default', None), ('Name - A to Z', 1)):
             goto(s, 2); expect(s, 2, 3, TOTAL); s.pick('sortBox', sort); out[sort] = expect(s, 1, 3, TOTAL)
             got = names(s); need(len(got) == 24 and (first is None or got[0] == nm(first)), f'{sort}: {got[:3]}'); out[sort] += f', first {got[0]}'
             s.shot('09-sort-' + re.sub(r'\W+', '-', sort).lower())

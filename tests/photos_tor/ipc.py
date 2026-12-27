@@ -34,6 +34,9 @@ for line in sys.stdin:
         elif q['do'] == 'providers':
             r = request('get_providers', {'key': q['key']}, 60)
             out['peers'] = [] if r.HasField('error') else [p.address for p in r.response.response.nodes]
+        elif q['do'] == 'record': # a listing as the node has it, without asking others
+            r = request('get', {'key': q['key'], 'local': '1'}, 30)
+            out['found'] = not r.HasField('error') and bool(r.response.response.data.get('value', ''))
         elif q['do'] == 'get':
             r = request('get', {'key': q['key'], **({'local': '1'} if q.get('local') else {})}, 70)
             data = b'' if r.HasField('error') else base64.b64decode(r.response.response.data.get('value', ''), validate=True)

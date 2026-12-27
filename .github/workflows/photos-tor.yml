@@ -103,7 +103,8 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        mode: [windows, tor, load, torload]
+        # a commit message with [windows] or [load] runs only that one
+        mode: ${{ fromJSON(contains(github.event.head_commit.message, '[windows]') && '["windows"]' || contains(github.event.head_commit.message, '[load]') && '["load"]' || '["windows","tor","load","torload"]') }}
         r: [1]
     steps:
       - uses: actions/checkout@v4

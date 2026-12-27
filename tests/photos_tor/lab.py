@@ -288,6 +288,14 @@ def check(name, f):
             except Exception: pass
     save()
 
+def node_view(person, mine):
+    """what a node has of the listings: the records it can give out by itself, and the rows of its search index"""
+    view = {'records': {name: person.call('record', key=key)['found'] for name, (key, _) in mine.items()}}
+    for path in person.home.glob('**/data.sqlite3'):
+        db = sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=30)
+        view['index_rows'] = db.execute("SELECT COUNT(*) FROM mappings WHERE content = 'listing'").fetchone()[0]; db.close()
+    return view
+
 def windows():
     seller, buyer = people
     data = {n: photo(size, hue, n) for n, size, hue in SIZES}
@@ -347,6 +355,7 @@ def windows():
     def offline():
         buyer.new_window(seller.down); buyer.ask('resize', w=1100, h=1150)
         ping, out = [], {}
+        out['buyer_node'] = node_view(buyer, mine); say('buyer node', out['buyer_node'])
         began, out['results_s'] = buyer.search('Photomug', 1)
         t = time.time(); buyer.ask('click', type='ListingImage', nth=0); buyer.wait(text='Add to cart'); out['page_open_s'] = round(time.time() - t, 2)
         time.sleep(1); buyer.shot('offline-placeholder'); first = [f['status'] for f in buyer.pictures()[0]]; need(first and 1 not in first, f'photo while offline: {first}')
@@ -444,7 +453,8 @@ def load():
     seller.up(login=False); seller.register()
     for i in range(20): seller.sell(f'Snapbox {i:02}', [photo(100_000, (60 + i * 6, 60, 200 - i * 7), i)]); say('listed', i)
     for i in range(6): seller.sell(f'Filler {i}', [photo(20_000, (90, 90, 90), 100 + i)]) # the home page shows the newest six
-    time.sleep(20); R['listings'] = len(seller.listings()); buyer.holder(); buyer.close_window(); R['join'] = True
+    time.sleep(20); mine = {**seller.listings(), **other.listings()}; R['listings'] = len(mine); buyer.holder(); buyer.close_window()
+    R['buyer_node'] = node_view(buyer, mine); say('buyer node', R['buyer_node']['index_rows'], sum(R['buyer_node']['records'].values()), 'of', len(mine))
     def run(old, seller_online, immediately, rep):
         buyer.old = old; buyer.open(); buyer.login()
         need(buyer.ask('resize', w=1100, h=3100).get('ok'), 'resize'); time.sleep(3)

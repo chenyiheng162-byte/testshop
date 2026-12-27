@@ -114,7 +114,8 @@ public:
     Q_INVOKABLE QString getPaymentCoinAsString(int paymentCoin);
     Q_INVOKABLE QString getShippingOptionAsString(int shippingOption);
     
-    Q_INVOKABLE QVariantMap getNetworkStatus() const;
+    Q_INVOKABLE void requestNetworkStatus();
+    Q_SIGNAL void networkStatusReady(const QVariantMap& status);
     Q_INVOKABLE void clearHashTable();
 
 signals:
@@ -122,6 +123,7 @@ signals:
     //void searchResultsChanged();
 private:
     int finishLogin(WalletManager* wallet_manager, UserManager* user_manager, db::Sqlite3* database);
+    bool statusPending = false;
 };
 }
 #endif

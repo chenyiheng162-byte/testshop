@@ -1,5 +1,6 @@
 // Qt 5.15, QtCore + QtGui. No wallet, display or daemon required.
 #include "gui/product_photo.hpp"
+#include <QColorSpace>
 #include <QCoreApplication>
 #include <QTemporaryDir>
 #include <cassert>
@@ -47,6 +48,18 @@ int main(int argc, char **argv) {
     const auto turned = neroshop::photos::prepare(path, 0);
     assert(turned["width"].toInt() == 32 && turned["height"].toInt() == 64);
     assert(!turned["original"].toByteArray().contains("Exif"));
+    // turning must not lose the colour profile, or the colours of a wide gamut photo change
+    const QByteArray icc = QColorSpace(QColorSpace::DisplayP3).iccProfile();
+    QByteArray app2("ICC_PROFILE\0\1\1", 14);
+    app2 += icc;
+    const int length = app2.size() + 2;
+    app2.prepend(char(length & 0xff)).prepend(char(length >> 8)).prepend(char(0xe2)).prepend(char(0xff));
+    jpeg.insert(2, app2);
+    assert(neroshop::photos::write(path, jpeg));
+    const auto wide_gamut = neroshop::photos::prepare(path, 0);
+    const QByteArray kept = wide_gamut["original"].toByteArray();
+    assert(wide_gamut["width"].toInt() == 32);
+    assert(kept.count("ICC_PROFILE") == 1 && kept.contains(app2));
     assert(QFile::resize(path, 2097153));
     assert(neroshop::photos::prepare(path, 0).isEmpty());
 }

@@ -21,6 +21,9 @@ jobs:
   app:
     runs-on: ubuntu-22.04
     timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix: { kind: [base, new] }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -74,14 +77,14 @@ jobs:
       - if: steps.bins.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with: { path: /tmp/bins, key: "${{ steps.key.outputs.bins }}" }
-      - name: drive both builds
+      - name: drive the build
         run: |
           mkdir -p /tmp/a11y-out; chmod 777 /tmp/a11y-out
-          for k in base new; do
-            sudo timeout -k 10 2400 unshare --net --pid --fork --mount-proc bash -c "ip link set lo up; exec sudo -u $USER HOME=$HOME bash /tmp/a11y/one.sh /tmp/bins /tmp/a11y-out $k"
+          for k in ${{ matrix.kind }}; do
+            sudo timeout -k 10 4500 unshare --net --pid --fork --mount-proc bash -c "ip link set lo up; exec sudo -u $USER HOME=$HOME bash /tmp/a11y/one.sh /tmp/bins /tmp/a11y-out $k"
           done
       - if: always()
         run: sudo chmod -R a+rX /tmp/a11y-out || true
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: a11y, path: /tmp/a11y-out }
+        with: { name: "a11y-${{ matrix.kind }}", path: /tmp/a11y-out }

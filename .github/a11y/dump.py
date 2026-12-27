@@ -42,4 +42,5 @@ walk(application(), 0, out)
 if sys.argv[1] == 'tree':
     json.dump([d for _, d in out], open(sys.argv[2], 'w'))
 else:
-    out[int(sys.argv[2])][0].queryAction().doAction(0)
+    action = out[int(sys.argv[2])][0].queryAction()
+    action.doAction(next(i for i in range(action.nActions) if action.getName(i) == sys.argv[3]))

@@ -87,52 +87,59 @@ def walk_tab(back=False):
     return stops
 
 def activate(code, stops):
-    """For every distinct kind of Tab stop: reopen, Tab to it, press the key, see what changed."""
+    """For every distinct kind of Tab stop: reopen, focus it, press the key, see what changed."""
     results, done = [], {}
-    for index, stop in enumerate(stops):
+    for stop in stops:
         n = stop.get('node')
-        if not n or n['role'] in ('text', 'entry', 'password text', 'spin button'):
+        if not n or n['role'] in ('text', 'password text', 'spin button'):
             continue
         family = (n['role'], re.sub(r'\d+', '#', n['name']))
-        done[family] = done.get(family, 0) + 1
-        if done[family] > 1 or len(done) > 28:
+        if family in done or len(done) >= 16:
             continue
-        for k in ('space', 'Return', 'KP_Enter', 'action'):
-            if k == 'KP_Enter' and n['role'] not in ('push button', 'list item'):
-                continue
+        done[family] = True
+        for k in ('space', 'Return', 'action'):
             open_page(code)
-            for _ in range(index + 1):
-                key('Tab', 0.06)
-            time.sleep(0.4)
+            nodes = tree()
+            at = next((i for i, m in enumerate(nodes) if ident(m) == ident(n)), None)
+            if at is None:
+                results.append(dict(role=n['role'], name=n['name'], key=k, result='not found again'))
+                continue
+            if 'SetFocus' in nodes[at]['actions']:
+                sh('python3', T + '/dump.py', 'press', str(at), 'SetFocus')
+                time.sleep(0.3)
             before_nodes = tree()
             at, now = focused(before_nodes)
-            if not now or (now['role'], now['name']) != (n['role'], n['name']):
-                results.append(dict(role=n['role'], name=n['name'], key=k, result='could not return to it, got %r' % (ident(now),)))
+            if ident(now) != ident(n):
+                results.append(dict(role=n['role'], name=n['name'], key=k, result='could not focus it, got %r' % (ident(now),)))
                 continue
             before = cmd('state()')
+            mark = size()
             if k == 'action':
-                if not now['actions']:
+                first = next((a for a in now['actions'] if a != 'SetFocus'), None)
+                if not first:
                     results.append(dict(role=n['role'], name=n['name'], key=k, result='no action'))
                     continue
-                sh('python3', T + '/dump.py', 'press', str(at))
+                sh('python3', T + '/dump.py', 'press', str(at), first)
             else:
                 key(k, 0.1)
-            time.sleep(1.2)
+            time.sleep(1.0)
             after = cmd('state()')
             changed = {x: [before[x], after[x]] for x in after if before.get(x) != after[x]}
-            tree_changed = shown(before_nodes) != shown(tree())
-            results.append(dict(role=n['role'], name=n['name'], key=k, actions=now['actions'], changed=changed, tree_changed=tree_changed))
-            sh('xdotool', 'key', 'Escape') if changed.get('dialogs') else None
+            results.append(dict(role=n['role'], name=n['name'], key=k, actions=now['actions'], changed=changed,
+                                tree_changed=shown(before_nodes) != shown(tree()), speech=speech(mark)))
+            if changed.get('dialogs'):
+                sh('xdotool', 'key', 'Escape')
     return results
 
 def page(name, code, activation=True, tabs=True):
-    print('== page', name, flush=True)
+    print('== page', name, time.strftime('%T'), flush=True)
     try:
         open_page(code)
         r = dict(state=cmd('state()'), tree=tree())
         sh('import', '-window', 'root', '%s/%s.png' % (OUT, name))
         if tabs:
             r['tab'] = walk_tab()
+            print('   tab walk done', time.strftime('%T'), len(r['tab']), flush=True)
             open_page(code)
             r['backtab'] = walk_tab(back=True)
         if activation:
@@ -147,7 +154,11 @@ def page(name, code, activation=True, tabs=True):
 wm = subprocess.Popen(['openbox'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 sh('dbus-send', '--session', '--print-reply', '--dest=org.a11y.Bus', '/org/a11y/bus',
    'org.freedesktop.DBus.Properties.Set', 'string:org.a11y.Status', 'string:IsEnabled', 'variant:boolean:true')
-orca = subprocess.Popen(['orca', '--replace', '--debug', '--debug-file=' + ORCA_LOG],
+# Orca leaves its debug file block-buffered; open it line-buffered so speech can be read as it happens
+unbuffered = ('import builtins, runpy, sys; o = builtins.open; log = sys.argv[1]; '
+              'builtins.open = lambda f, *a, **k: o(f, "w", 1) if f == log else o(f, *a, **k); '
+              'sys.argv = ["/usr/bin/orca", "--replace", "--debug", "--debug-file=" + log]; runpy.run_path("/usr/bin/orca", run_name="__main__")')
+orca = subprocess.Popen(['python3', '-c', unbuffered, ORCA_LOG],
                         stdout=open(OUT + '/orca.out', 'w'), stderr=subprocess.STDOUT)
 time.sleep(8)
 env = dict(os.environ, NS_BENCH=T + '/a11y.qml', QT_LINUX_ACCESSIBILITY_ALWAYS_ON='1', QT_ACCESSIBILITY='1')

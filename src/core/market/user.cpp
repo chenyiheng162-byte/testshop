@@ -500,45 +500,26 @@ bool User::send_message(const std::string& recipient_id, const std::string& cont
     if (!wallet || id.empty() || recipient_id.empty() || recipient_id == id || public_key.empty() ||
         content.empty() || content.size() > max_message_bytes()) return false;
 
-    Message message;
-    // Encrypt sender
-    std::string sender_encrypted = neroshop::crypto::rsa_public_encrypt(public_key, this->id);//std::cout << "sender (encrypted): " << sender_encrypted << std::endl;
-    
-    if (sender_encrypted.empty()) return false;
-    // Convert to base64 (for transmission)
-    std::string sender_encoded = neroshop::base64_encode(sender_encrypted);
-    message.sender_id = sender_encoded;
-    
-    #ifdef NEROSHOP_DEBUG0
-    std::cout << "sender (base64 encoded): " << sender_encoded << std::endl;
-    std::string sender_decoded = neroshop::base64_decode(sender_encoded);
-    std::cout << "sender (base64 decoded): " << sender_decoded << std::endl << std::endl;
-    #endif
-    //----------------------------------------------------
-    // Encrypt message
-    std::string message_encrypted = neroshop::crypto::rsa_public_encrypt(public_key, content);//std::cout << "message (encrypted): " << message_encrypted << std::endl;
-    if(message_encrypted.empty()) {
-        neroshop::log_error("Error encrypting message");
-        return false;
-    }
-    
-    // Convert to base64 (for transmission)
-    std::string message_encoded = neroshop::base64_encode(message_encrypted);
-    message.content = message_encoded;
+    auto* client = Client::get_main_client();
+    return client && submit_message(*client, id, recipient_id, content, public_key,
+        wallet->sign_message(content, monero_message_signature_type::SIGN_WITH_SPEND_KEY));
+} catch (const std::exception&) {
+    log_error("Could not submit message");
+    return false;
+}
 
-    #ifdef NEROSHOP_DEBUG0
-    std::cout << "message (base64 encoded): " << message_encoded << std::endl;
-    std::string message_decoded = neroshop::base64_decode(message_encoded);
-    std::cout << "message (base64 decoded): " << message_decoded << std::endl << std::endl;
-    #endif
-    //----------------------------------------------------
-    message.recipient_id = recipient_id;
-    message.signature = wallet->sign_message(content, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
-    
-    if (message.signature.empty()) return false;
+bool User::submit_message(Client& client, const std::string& sender_id, const std::string& recipient_id,
+                          const std::string& content, const std::string& public_key, const std::string& signature) {
+    if (sender_id.empty() || recipient_id.empty() || sender_id == recipient_id ||
+        content.empty() || content.size() > max_message_bytes() || public_key.empty() || signature.empty()) return false;
+
+    const auto sender = crypto::rsa_public_encrypt(public_key, sender_id);
+    const auto text = crypto::rsa_public_encrypt(public_key, content);
+    if (sender.empty() || text.empty()) return false;
+    Message message{base64_encode(sender), base64_encode(text), recipient_id, signature};
     const auto data = Serializer::serialize(message);
     std::vector<uint8_t> response;
-    Client::get_main_client()->put(data.first, data.second, response);
+    client.put(data.first, data.second, response);
     #if defined(NEROSHOP_USE_PROTOBUF)
     DhtMessage reply;
     return !response.empty() && reply.ParseFromArray(response.data(), static_cast<int>(response.size())) &&
@@ -546,9 +527,6 @@ bool User::send_message(const std::string& recipient_id, const std::string& cont
     #else
     return false;
     #endif
-} catch (const std::exception&) {
-    log_error("Could not submit message");
-    return false;
 }
 ////////////////////
 std::pair<std::string, std::string> User::decrypt_message(const std::string& content_encoded, const std::string& sender_encoded) {

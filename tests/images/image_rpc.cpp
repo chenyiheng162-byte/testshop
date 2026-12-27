@@ -52,6 +52,9 @@ struct Endpoint {
 
 int main(int argc, char** argv) try {
     CHECK(argc == 2);
+    CHECK(!images::provider_address(onion('b'), 0));
+    CHECK(images::provider_address(onion('b'), 65535));
+    CHECK(!images::provider_address(onion('b'), 65537));
     const fs::path root = argv[1];
     CHECK(fs::create_directory(root));
     Endpoint client, seller;

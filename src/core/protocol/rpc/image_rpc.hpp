@@ -7,8 +7,8 @@
 
 namespace neroshop::images {
 
-inline bool onion_address(std::string_view address) {
-    return address.size() == 62 && address.substr(56) == ".onion" &&
+inline bool provider_address(std::string_view address, std::uint32_t port) {
+    return port > 0 && port <= 65535 && address.size() == 62 && address.substr(56) == ".onion" &&
            address.substr(0, 56).find_first_not_of("abcdefghijklmnopqrstuvwxyz234567") == std::string_view::npos;
 }
 
@@ -40,7 +40,7 @@ std::string dispatch(Node& node, const std::string& method, const Args& args, bo
                                     : node.get_providers(request.listing);
         for (const auto& peer : peers) {
             if (!node.is_running() || Clock::now() >= deadline || tried.size() >= 4) return {};
-            if (!peer.port || !onion_address(peer.address) || peer.address == node.get_address() ||
+            if (!provider_address(peer.address, peer.port) || peer.address == node.get_address() ||
                 !tried.insert(peer.address).second) continue;
             image = receive(request, [&](std::size_t offset) {
                 if (!node.is_running() || Clock::now() >= deadline) return std::string{};

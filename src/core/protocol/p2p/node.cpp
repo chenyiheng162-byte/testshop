@@ -1897,7 +1897,7 @@ std::deque<Peer> Node::send_get_providers(const std::string& key, std::chrono::s
         if (node->get_status() != NodeStatus::Active) continue;
         if (image_deadline != std::chrono::steady_clock::time_point::max()) {
             if (!is_running() || std::chrono::steady_clock::now() >= image_deadline) break;
-            if (!images::onion_address(node->get_address())) continue;
+            if (!images::provider_address(node->get_address(), node->get_port())) continue;
         }
         // Construct message with a unique tid
         std::string transaction_id = generate_transaction_id();
@@ -1958,6 +1958,8 @@ std::deque<Peer> Node::send_get_providers(const std::string& key, std::chrono::s
             const auto& payload = resp_msg.response().response();
             // If using nodes
             for (const auto& n : payload.nodes()) {
+                if (image_deadline != std::chrono::steady_clock::time_point::max() &&
+                    !images::provider_address(n.address(), n.port())) continue;
                 std::string peer_addr = n.address();
                 uint16_t peer_port = static_cast<uint16_t>(n.port());
                 // Check if the IP-port pair is already added

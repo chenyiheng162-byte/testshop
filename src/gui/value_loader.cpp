@@ -8,9 +8,7 @@
 #include <memory>
 
 namespace {
-constexpr int LOADER_THREADS = 6; // The first one never waits for other nodes
 constexpr int LOADER_TIMEOUT = 60000; // In milliseconds. The daemon needs this long if it has to ask many nodes that are offline
-constexpr size_t LOADER_MAX_VALUES = 5000;
 constexpr std::chrono::minutes LOADER_REFRESH_INTERVAL{5}; // Values from other nodes are requested again after this time
 }
 
@@ -18,8 +16,10 @@ namespace neroshop {
 
 //-----------------------------------------------------------------------------
 
-ValueLoader::ValueLoader(Callback callback, uint16_t port) : callback(std::move(callback)), port(port) {
-    for (int i = 0; i < LOADER_THREADS; ++i) {
+ValueLoader::ValueLoader(Callback callback, uint16_t port, int threadCount, size_t maxValues)
+    : callback(std::move(callback)), port(port), maxValues(maxValues) {
+    // The first thread never waits for other nodes. At least one more is needed for network requests.
+    for (int i = 0; i < std::max(2, threadCount); ++i) {
         threads.emplace_back([this, i] { run(i == 0); });
     }
 }
@@ -103,8 +103,8 @@ void ValueLoader::run(bool is_first) {
             }
             value = it->second.text; // From another node, but still new
             result = Result::Found;
-        } else if (result == Result::Found) {
-            if (values.size() >= LOADER_MAX_VALUES) values.clear();
+        } else if (result == Result::Found && maxValues) {
+            if (values.size() >= maxValues) values.clear();
             values[key] = Value{ value, std::chrono::steady_clock::now(), local };
         } else if (result == Result::NotFound) {
             values.erase(key);

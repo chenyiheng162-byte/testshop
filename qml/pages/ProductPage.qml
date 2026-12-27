@@ -77,25 +77,13 @@ Page {
                         width: 625/*parent.parent.width*/; height: 524//600
                         color: "transparent"; border.color: "#ffffff"
                         // Product image
-                        Image {
+                        NeroshopComponents.ListingImage {
                             id: productImage
-                            source: "image://listing?id=%1&image_id=%2".arg(productPage.model.key).arg(productPage.model.product_images[0].name)
+                            listing: productPage.model
                             anchors.centerIn: parent
-                            width: productImage.minImageSize; height: width
-                            fillMode: Image.PreserveAspectFit
-                            mipmap: true
-                            asynchronous: true
-                            property real minImageSize: 512//576
-                            onStatusChanged: {
-                                if(status == Image.Ready) {
-                                    console.log("original size", sourceSize)
-                                    width = (sourceSize.width < productImage.minImageSize) ? sourceSize.width : productImage.minImageSize
-                                    height = (sourceSize.height < productImage.minImageSize) ? sourceSize.height : productImage.minImageSize
-                                }
-                                if(status === Image.Error) {
-                                    source = "image://listing?id=%1&image_id=%2".arg(productPage.model.key).arg("thumbnail.jpg")
-                                }
-                            }
+                            property real minImageSize: 512
+                            width: status === Image.Ready ? Math.min(sourceSize.width, minImageSize) : minImageSize
+                            height: status === Image.Ready ? Math.min(sourceSize.height, minImageSize) : minImageSize
                         }
                     }
                     // Product gallery (up to 6 images maximum)
@@ -106,28 +94,19 @@ Page {
                         spacing: 5
                         Repeater {
                             id: productImageRepeater
-                            model: productPage.model.product_images
+                            model: productPage.model && productPage.model.product_images || []
                             delegate: Rectangle {
                                 color: "transparent"; border.color: "#ffffff"
                                 width: 100/*Math.min((parent.width / productImageRepeater.count) - (productImageGallery.spacing * (productImageRepeater.count - 1)), 100)*/; height: parent.height
-                                Image {
-                                    source: "image://listing?id=%1&image_id=%2".arg(productPage.model.key).arg(modelData.name)
+                                NeroshopComponents.ListingImage {
+                                    listing: productPage.model
+                                    imageIndex: index
                                     anchors.fill: parent
-                                    fillMode: Image.PreserveAspectFit
-                                    mipmap: true
-                                    asynchronous: true
-                                    onStatusChanged: {
-                                        if(status === Image.Error) {
-                                            if(index == 0) {
-                                                source = "image://listing?id=%1&image_id=%2".arg(productPage.model.key).arg("thumbnail.jpg")
-                                            }
-                                        }
-                                    }
                                     MouseArea {
                                         anchors.fill: parent
                                         acceptedButtons: Qt.LeftButton
                                         onClicked: { 
-                                            productImage.source = parent.source
+                                            productImage.imageIndex = index
                                         }
                                     }
                                 }

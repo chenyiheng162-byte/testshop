@@ -27,14 +27,12 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
     neroshop::DhtMessage response_msg;
     std::vector<uint8_t> response;
     
-    // Parse request protobuf message
+    // Error and Response share a oneof. Setting a version on Response clears Error.
     if (!request_msg.ParseFromArray(request.data(), static_cast<int>(request.size()))) {
         // Parsing error response
         auto* error = response_msg.mutable_error();
         error->set_code(static_cast<int>(DhtResultCode::ParseError));
         error->set_message("Parse error");
-        // Optionally put error data (no exception info here)
-        response_msg.mutable_response()->set_version(std::string(NEROSHOP_DHT_VERSION));
         // Serialize (error) response
         int size = response_msg.ByteSizeLong();
         response.resize(size);
@@ -51,7 +49,6 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
         auto* error = response_msg.mutable_error();
         error->set_code(static_cast<int>(DhtResultCode::ParseError));
         error->set_message("No query message");
-        response_msg.mutable_response()->set_version(version);
         int size = response_msg.ByteSizeLong();
         response.resize(size);
         response_msg.SerializeToArray(response.data(), size);
@@ -63,7 +60,6 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
         auto* error = response_msg.mutable_error();
         error->set_code(static_cast<int>(DhtResultCode::ParseError));
         error->set_message("Version mismatch");
-        response_msg.mutable_response()->set_version(version);
         int size = response_msg.ByteSizeLong();
         response.resize(size);
         response_msg.SerializeToArray(response.data(), size);
@@ -80,7 +76,6 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
             auto* error = response_msg.mutable_error();
             error->set_code(static_cast<int>(DhtResultCode::ParseError));
             error->set_message("Missing id in args");
-            response_msg.mutable_response()->set_version(version);
             int size = response_msg.ByteSizeLong();
             response.resize(size);
             response_msg.SerializeToArray(response.data(), size);
@@ -179,8 +174,6 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
                     error->set_code(code);
                     error->set_message("Key not found");
                     error->set_data("");
-                    response_msg.mutable_response()->set_version(version);
-                    response_msg.mutable_error()->set_code(code);
                 } else {
                     (*data_map)["value"] = value;
                 }
@@ -220,7 +213,6 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
                         error->set_code(code);
                         error->set_message("Key not found");
                         error->set_data("");
-                        response_msg.mutable_response()->set_version(version);
                     } else {
                         (*data_map)["value"] = value;
                     }
@@ -243,7 +235,6 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
                     auto* error = response_msg.mutable_error();
                     error->set_code(code);
                     error->set_message(get_dht_result_code_as_string(static_cast<DhtResultCode>(code)));
-                    response_msg.mutable_response()->set_version(version);
                 } else {
                     // ...
                 }
@@ -278,7 +269,6 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
                     auto* error = response_msg.mutable_error();
                     error->set_code(code);
                     error->set_message(get_dht_result_code_as_string(static_cast<DhtResultCode>(code)));
-                    response_msg.mutable_response()->set_version(version);
                 }
             }
         }
@@ -323,7 +313,6 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
                 auto* error = response_msg.mutable_error();
                 error->set_code(code);
                 error->set_message(get_dht_result_code_as_string(static_cast<DhtResultCode>(code)));
-                response_msg.mutable_response()->set_version(version);
             } else {
                 // ...
             }
@@ -335,7 +324,6 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
             auto* error = response_msg.mutable_error();
             error->set_code(code);
             error->set_message(get_dht_result_code_as_string(static_cast<DhtResultCode>(code)));
-            response_msg.mutable_response()->set_version(version);
         } else {
             // ...
         }
@@ -346,7 +334,6 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
         auto* error = response_msg.mutable_error();
         error->set_code(code);
         error->set_message("Unknown method");
-        response_msg.mutable_response()->set_version(version);
     }
 
     if (code != static_cast<int>(DhtResultCode::Success)) {
@@ -355,12 +342,6 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
         if (error->message().empty()) error->set_message(get_dht_result_code_as_string(static_cast<DhtResultCode>(code)));
     }
 
-    // Set version in response or error if not set
-    if (!response_msg.has_response() && !response_msg.has_error()) {
-        response_msg.mutable_response()->set_version(version);
-    }
-
-    // After building response_msg...
     
     int size = response_msg.ByteSizeLong();
     response.resize(size);

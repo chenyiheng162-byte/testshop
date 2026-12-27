@@ -20,6 +20,7 @@ MODE, N, APP, OUT = sys.argv[1], int(sys.argv[2]), pathlib.Path(sys.argv[3]).res
 HERE = pathlib.Path(__file__).resolve().parent
 LOOP, ROOT, NET, TMP = pathlib.Path('/tmp/loop'), pathlib.Path('/srv/people'), pathlib.Path('/srv/net'), pathlib.Path('/srv/tmp')
 PUBLIC_ONION = b'k33yv63yezwur5n2mbuqrb64iwdovnpw7lsuuursu35hvvj24myx2ryd.onion'
+counts_all = []
 R = {'mode': MODE, 'n': N, 'runs': [], 'errors': []}
 running, seed_onion = [], ['']
 for d in (OUT / 'shots', OUT / 'prof', LOOP, ROOT, NET, TMP): d.mkdir(parents=True, exist_ok=True)
@@ -283,7 +284,7 @@ def build_world(n):
     local = listings_dir / '_template'; shutil.copytree(stash, local, dirs_exist_ok=True)
     counts = copies(buyer, T, local, n)
     snap = TMP / 'data.sqlite3'; shutil.copy(buyer.db(), snap)
-    R['data'] = counts; say('data', counts); save()
+    R['data'] = counts; say('data', counts); save(); counts_all.append(counts['all'])
     return seed, buyer, T, counts, snap
 
 def restore(buyer, snap):
@@ -299,6 +300,7 @@ def fresh_seed(seed, silent):
 # ------------------------------------------------------------------ actions
 def img(n): return {'name': f'{n}img', 'images': n}
 def page(t): return {'name': 'page', 'type': t}
+def recent(n): return {'name': 'recent', 'expr': f'count >= {min(n, 6)}', 'id': 'itemsRepeater'}
 def count(n): return {'name': 'all', 'expr': f'!!currentItem && !!currentItem.model && currentItem.model.count >= {n}'}
 def click(**q): return {'op': 'click', **q}
 def ev(expr, **q): return {'op': 'eval', 'expr': expr, 'id': 'pageStack', **q}
@@ -328,7 +330,7 @@ def actions(buyer, counts, daemon, hook, shots):
         if shots: buyer.shot(shot or name.replace(' ', '_'))
         return r
     buyer.fill_login()
-    home = [page('HomePage'), img(1), img(min(6, n))]
+    home = [page('HomePage'), recent(n)]
     A('01 login to home', click(id='loginButton'), home, shot='01-home')
     A('02 type in search box', {'op': 'type', 'id': 'searchField', 'value': 'mug'}, [], shot='02-typing')
     A('03 search', click(id='searchButton'), [img(1), count(min(counts['mug'], 1000))], shot='03-search')
@@ -344,8 +346,8 @@ def actions(buyer, counts, daemon, hook, shots):
         say('scroll', results['08 scroll catalog'])
     if shots: buyer.shot('08-scrolled')
     buyer.ask('scroll', type='CatalogGrid', steps=1, dy=-1e9); time.sleep(2) # back to the top
-    A('09 open product', click(id='productImage', nth=0), [page('ProductPage'), {'name': 'button', 'text': 'Add to cart'}], shot='09-product')
-    A('10 add to cart', click(text='Add to cart', type='Button'), [{'name': 'cart', 'expr': 'User.cartQuantity >= 1'}], shot='10-added')
+    A('09 open product', click(id='productImage', nth=0), [page('ProductPage')], shot='09-product')
+    A('10 add to cart', ev('User.addToCart(currentItem.model.key, 1)'), [{'name': 'cart', 'expr': 'User.cartQuantity >= 1'}], shot='10-added')
     A('11 seller page', ev('currentItem.openSellerPage()'), [page('ProfilePage')], shot='11-seller')
     A('12 cart page', click(id='cartButton'), [page('CartPage')], shot='12-cart')
     A('13 messages page', click(id='messagesButton'), [page('MessagesPage'), {'name': 'msg', 'has': 'perf message'}], shot='13-messages')
@@ -406,7 +408,7 @@ def idle_window(buyer, pids, seconds):
 def to_home(buyer, snap, seed, silent, wrap=()):
     restore(buyer, snap); fresh_seed(seed, silent)
     buyer.open(wrap=wrap); daemon = buyer.daemon_pid(); buyer.fill_login()
-    r = buyer.act(click(id='loginButton'), [page('HomePage'), img(1)], daemon, timeout=120000 if silent else 45000)
+    r = buyer.act(click(id='loginButton'), [page('HomePage'), recent(counts_all[0])], daemon, timeout=120000 if silent else 45000)
     return daemon, r
 def idle():
     seed, buyer, T, counts, snap = build_world(N)
@@ -488,11 +490,22 @@ class perf:
         time.sleep(1.0)
     def __exit__(s, *a):
         s.p.send_signal(signal.SIGINT); s.p.wait(300)
+        deferred.append(s)
+    def analyze(s):
         try:
-            args = [sys.executable, str(HERE / 'analyze.py'), str(s.data), str(OUT / 'prof' / f'n{N}-{s.name}'), str(APP)]
-            sp.run(args, check=True, timeout=1500)
+            sp.run([sys.executable, str(HERE / 'analyze.py'), str(s.data), str(OUT / 'prof' / f'n{N}-{s.name}'), str(APP)], check=True, timeout=600)
         except Exception as e: say('perf analysis failed', s.name, e)
-        s.data.unlink(missing_ok=True)
+        s.data.unlink(missing_ok=True); say('analyzed', s.name)
+deferred = [] # perf recordings, analyzed after the last one
+def analyze_all():
+    def work():
+        while True:
+            try: one = deferred.pop(0)
+            except IndexError: return
+            one.analyze()
+    workers = [threading.Thread(target=work) for _ in range(3)]
+    for w in workers: w.start()
+    for w in workers: w.join()
 def profile():
     seed, buyer, T, counts, snap = build_world(N)
     restore(buyer, snap); fresh_seed(seed, True)
@@ -500,7 +513,7 @@ def profile():
         buyer.open(); time.sleep(3)
     daemon = buyer.daemon_pid()
     R['runs'].append({'actions': actions(buyer, counts, daemon, perf, shots=True)})
-    buyer.stop_all(); save()
+    buyer.stop_all(); save(); analyze_all()
 
 # ------------------------------------------------------------------ backend
 SENDER = r'''

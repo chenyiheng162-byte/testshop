@@ -30,6 +30,7 @@
 #include <cxxabi.h>
 #include <dlfcn.h>
 #include <cstdio>
+#include <functional>
 #include <ctime>
 #include <unistd.h>
 
@@ -48,8 +49,14 @@ __attribute__((visibility("default"), used)) void seen_throw(void * thrown, std:
     __builtin_unreachable();
 }
 
+std::function<void()> before_event; // restarts the clock of a measurement after the control has been found
 namespace {
-struct Found { QQuickItem * item; QQuickWindow * window; QRectF rect, seen; QString id; };
+QString id_of(QQuickItem * item) {
+    QString id;
+    for (QQmlContext * context = qmlContext(item); context && id.isEmpty(); context = context->parentContext()) id = context->nameForObject(item);
+    return id;
+}
+struct Found { QQuickItem * item; QQuickWindow * window; QRectF rect, seen; };
 
 QString text_of(QQuickItem * item, const char * name) {
     const QVariant value = item->property(name);
@@ -59,9 +66,7 @@ void walk(QQuickItem * item, QQuickWindow * window, QRectF clip, QList<Found>& o
     if (!item->isVisible() || item->opacity() == 0) return;
     const QRectF rect = item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
     if (item->clip()) clip &= rect;
-    QString id;
-    for (QQmlContext * context = qmlContext(item); context && id.isEmpty(); context = context->parentContext()) id = context->nameForObject(item);
-    out.append({ item, window, rect, rect & clip, id });
+    out.append({ item, window, rect, rect & clip });
     for (QQuickItem * child : item->childItems()) walk(child, window, clip, out);
 }
 QList<Found> everything() {
@@ -72,7 +77,7 @@ QList<Found> everything() {
     return out;
 }
 bool matches(const Found& f, const QJsonObject& want) {
-    if (want.contains("id") && f.id != want["id"].toString()) return false;
+    if (want.contains("id") && id_of(f.item) != want["id"].toString()) return false;
     if (want.contains("text") && text_of(f.item, "text") != want["text"].toString()) return false;
     if (want.contains("has") && !text_of(f.item, "text").contains(want["has"].toString())) return false;
     if (want.contains("hint") && text_of(f.item, "placeholderText") != want["hint"].toString()) return false;
@@ -80,7 +85,7 @@ bool matches(const Found& f, const QJsonObject& want) {
     return true;
 }
 QJsonObject describe(const Found& f) {
-    QJsonObject o { { "id", f.id }, { "type", f.item->metaObject()->className() }, { "text", text_of(f.item, "text") },
+    QJsonObject o { { "id", id_of(f.item) }, { "type", f.item->metaObject()->className() }, { "text", text_of(f.item, "text") },
         { "hint", text_of(f.item, "placeholderText") }, { "enabled", f.item->isEnabled() }, { "window", f.window->title() },
         { "y", f.rect.center().y() }, { "x", f.rect.center().x() }, { "h", f.rect.height() }, { "w", f.rect.width() }, { "window_h", f.window->height() },
         { "shown", f.seen.width() >= 2 && f.seen.height() >= qMin(8.0, f.rect.height()) },
@@ -144,6 +149,7 @@ QJsonObject answer(const QJsonObject& q) {
         if (!q.contains("id")) where = everything();
         for (const Found& f : where) if (QQmlContext * context = qmlContext(f.item)) {
             QQmlExpression expression(context, f.item, q["expr"].toString());
+            if (before_event) before_event();
             const QVariant value = expression.evaluate();
             if (expression.hasError()) return { { "error", expression.error().toString() } };
             return { { "ok", true }, { "value", QJsonValue::fromVariant(value) } };
@@ -156,6 +162,7 @@ QJsonObject answer(const QJsonObject& q) {
     if (!f.item->isEnabled()) return { { "error", "disabled" } };
     if (!f.seen.contains(f.rect.center()) && f.seen.isEmpty()) return { { "error", "not on screen" } };
     const QPoint at = f.seen.center().toPoint();
+    if (before_event) before_event();
     if (op == "click") {
         QTest::mouseMove(f.window, at);
         QTest::mouseClick(f.window, Qt::LeftButton, Qt::NoModifier, at);
@@ -205,7 +212,7 @@ struct Cond { QJsonObject q; double met = -1, shown = -1; };
 struct Act {
     QJsonObject q; QLocalSocket * socket = nullptr; QList<Cond> conds;
     double t0 = 0, handler = 0, last_busy = 0, cpu0 = 0, dcpu0 = 0, s_at = 0, s_cpu = 0, s_dcpu = 0; long frames0 = 0;
-    QTimer * timer = nullptr; QString error; double check_cost = 0;
+    QTimer * timer = nullptr; QString error; double check_cost = 0, next_check = 0;
 } act;
 struct Scroll { QPointer<QQuickItem> item; QLocalSocket * socket = nullptr; int left = 0; double dy = 40, sent = 0; QJsonArray ms; bool waiting = false; QTimer * guard = nullptr; } scrolling;
 void scroll_step();
@@ -242,7 +249,7 @@ bool evaluate(const Cond& c) {
     const QJsonObject& q = c.q;
     const QList<Found> all = everything();
     if (q.contains("expr")) {
-        for (const Found& f : all) if (f.id == q["id"].toString("pageStack")) if (QQmlContext * context = qmlContext(f.item)) {
+        for (const Found& f : all) if (id_of(f.item) == q["id"].toString("pageStack")) if (QQmlContext * context = qmlContext(f.item)) {
             QQmlExpression expression(context, f.item, q["expr"].toString());
             const QVariant value = expression.evaluate();
             return !expression.hasError() && value.toBool();
@@ -277,10 +284,12 @@ void check_act() {
     const double now = mono();
     bool all = true;
     for (Cond& c : act.conds) {
+        if (c.met < 0 && now < act.next_check) { all = false; continue; }
         if (c.met < 0) {
             const double a = mono();
             if (evaluate(c)) c.met = mono() - act.t0;
             act.check_cost = qMax(act.check_cost, mono() - a);
+            act.next_check = mono() + 5 * (mono() - a); // looking takes less than a fifth of the time
         } else if (c.shown < 0 && now - act.t0 - c.met > 200) c.shown = c.met; // nothing more to paint
         all &= c.met >= 0;
     }
@@ -293,7 +302,7 @@ void check_act() {
     if ((all && quiet) || now - act.t0 > act.q["timeout"].toDouble(60000)) finish_act();
 }
 void begin_act(QLocalSocket * socket, const QJsonObject& q) {
-    act.q = q; act.socket = socket; act.error.clear(); act.conds.clear(); act.check_cost = 0;
+    act.q = q; act.socket = socket; act.error.clear(); act.conds.clear(); act.check_cost = 0; act.next_check = 0;
     for (const QJsonValue& v : q["until"].toArray()) act.conds.append({ v.toObject() });
     if (!act.timer) { act.timer = new QTimer(QCoreApplication::instance()); act.timer->setInterval(15); QObject::connect(act.timer, &QTimer::timeout, act.timer, [] { check_act(); }); }
     const QJsonObject how = q["do"].toObject();
@@ -301,8 +310,10 @@ void begin_act(QLocalSocket * socket, const QJsonObject& q) {
     act.t0 = meter.t0 = meter.last_beat = act.last_busy = act.s_at = mono();
     meter.worst = 0; meter.blocked = 0; meter.first = -1; meter.active = true;
     if (!how.isEmpty()) {
+        before_event = [] { act.cpu0 = act.s_cpu = own_cpu(); act.t0 = meter.t0 = meter.last_beat = act.last_busy = act.s_at = mono(); meter.worst = 0; meter.blocked = 0; meter.first = -1; act.frames0 = meter.frames; };
         const QJsonObject r = answer(how);
         if (r.contains("error")) act.error = r["error"].toString();
+        before_event = nullptr;
     }
     act.handler = mono() - act.t0;
     act.timer->start();

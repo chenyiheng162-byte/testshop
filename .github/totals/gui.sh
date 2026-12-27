@@ -4,6 +4,7 @@ set -u
 BIN=$1; L=$2; O=$3; T=$(dirname "$(readlink -f "$0")")
 rm -rf "$HOME/.config/neroshop" /tmp/work; mkdir -p /tmp/work
 export DISPLAY=:99 QT_QUICK_BACKEND=software NS_WORK=/tmp/work
+rm -f /tmp/.X99-lock /tmp/.X11-unix/X99   # left over from the previous run
 Xvfb :99 -screen 0 1600x1000x24 >/dev/null 2>&1 & xvfb=$!
 (cd $BIN && exec stdbuf -oL ./neroshopd) > $O/$L-daemon.log 2>&1 & daemon=$!
 for i in $(seq 90); do ss -ltn | grep -q ':50880' && break; sleep 1; done
@@ -19,6 +20,6 @@ if wait_for '^BENCH button checkout '; then
         sleep 3; import -window root $O/$L-after.png
     else rc=1; fi
 else rc=1; import -window root $O/$L-failed.png; fi
-kill $gui $daemon $xvfb 2>/dev/null
+kill $gui $daemon 2>/dev/null; sleep 2; kill $xvfb 2>/dev/null; wait $xvfb 2>/dev/null
 grep -a -E '^BENCH|^value: |^Subtotal:|^Order total:' $O/$L-gui.log
 exit $rc

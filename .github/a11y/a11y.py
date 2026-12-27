@@ -75,20 +75,20 @@ def open_page(code):
     time.sleep(1.2)
 
 def walk_tab(back=False):
+    """Press Tab until the first stop comes round again (or nothing moves any more)."""
     stops, seen = [], []
-    for _ in range(90):
+    for _ in range(100):
         mark = size()
         key('shift+Tab' if back else 'Tab', 0.7)
-        t = time.time()
         _, n = focused(tree())
-        print('     stop %s %.1f s' % (n and n['name'], time.time() - t), flush=True)
-        i = ident(n)
-        if i in seen and i is not None:
-            stops.append(dict(cycle_to=seen.index(i)))
+        i = (ident(n), str(cmd('focusInfo()')))
+        if seen and i == seen[0]:
+            stops.append(dict(cycle_to=0))
             break
         seen.append(i)
-        stops.append(dict(node=n, speech=speech(mark)))
-        if len(seen) > 6 and all(x is None for x in seen[-6:]):
+        stops.append(dict(node=n, item=cmd('focusInfo()'), speech=speech(mark)))
+        if len(seen) > 4 and len(set(seen[-4:])) == 1 and not stops[-1]['speech']:
+            stops.append(dict(stuck=True))
             break
     return stops
 
@@ -100,7 +100,7 @@ def activate(code, stops):
         if not n or n['role'] in ('text', 'password text', 'spin button'):
             continue
         family = (n['role'], re.sub(r'\d+', '#', n['name']))
-        if family in done or len(done) >= 16:
+        if family in done or len(done) >= 14:
             continue
         done[family] = True
         for k in ('space', 'Return', 'action'):
@@ -142,7 +142,7 @@ def page(name, code, activation=True, tabs=True):
     try:
         open_page(code)
         r = dict(state=cmd('state()'), tree=tree())
-        sh('import', '-window', 'root', '%s/%s.png' % (OUT, name))
+        sh('import', '-window', 'root', '-resize', '50%%', '%s/%s.png' % (OUT, name))
         if tabs:
             r['tab'] = walk_tab()
             print('   tab walk done', time.strftime('%T'), len(r['tab']), flush=True)
@@ -183,6 +183,7 @@ try:
     probe('before')
     print('timers slowed', cmd('calm()'), flush=True)
     probe('after')
+    print('window height', cmd('tall()'), flush=True)
     cmd('made = JSON.parse(Bench.read(work + "/data.json")); 1')
 
     # before login
@@ -215,14 +216,15 @@ try:
     page('10-checkout', url('OrderCheckoutPage'), activation=False)
     page('11-messages', url('subpages/MessagesPage'))
     page('12-inventory', url('subpages/StorePage'), activation=False)
+    page('12-inventory-list', url('subpages/StorePage') + '; var t = find(pageStack.currentItem, /TabBar/)[0]; if (t) t.currentIndex = 1')
     page('13-orders', url('subpages/OrdersPage'), activation=False)
     page('14-account', url('subpages/AccountPage'), activation=False)
     for i in range(4):
         page('15-wallet-%d' % i, url('subpages/WalletPage') + '; var t = find(pageStack.currentItem, /TabBar/)[0]; if (t) t.currentIndex = %d' % i, activation=i == 0)
     n = cmd('var s = find(settingsDialog.contentItem, /StackLayout/); s.length ? s[0].count : 1') or 1
     for i in range(n):
-        page('16-settings-%d' % i, url('HomePage') + '; settingsDialog.open(); settingsDialog.currentIndex = %d' % i, activation=i == 0)
-    page('17-add-product', url('subpages/StorePage') + '; var d = find(pageStack.currentItem, /ProductDialog/)[0]; d.open(); 1', activation=False)
+        page('16-settings-%d' % i, url('HomePage') + '; settingsDialog.open(); settingsDialog.currentIndex = %d' % i, activation=i < 2)
+    page('17-add-product', url('subpages/StorePage') + '; var t = find(pageStack.currentItem, /TabBar/)[0]; if (t) t.currentIndex = 1; var d = find(pageStack.currentItem, /ProductDialog/)[0]; d.open(); 1', activation=False)
 finally:
     for p in (app, orca, wm):
         p.kill()

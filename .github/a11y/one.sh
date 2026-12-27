@@ -12,4 +12,4 @@ python3 -c 'import socket,time; s=socket.create_connection(("127.0.0.1",50880));
 grep -a '^BENCH' $O/$kind/setup.log
 [ -s $NS_WORK/data.json ] || { echo 'no test data'; grep -av '^recv:' $O/$kind/setup.log | tail -20; exit 1; }
 export NS_KIND=$kind
-timeout -k 20 3900 xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- python3 -u $T/a11y.py $BINS/$kind $T $O/$kind $kind 2>&1 | tee $O/$kind/drive.log
+timeout -k 20 3900 xvfb-run -a -s "-screen 0 1280x2400x24" dbus-run-session -- python3 -u $T/a11y.py $BINS/$kind $T $O/$kind $kind 2>&1 | tee $O/$kind/drive.log

@@ -47,6 +47,8 @@ Item {
         if (pageStack.depth > 1) pageStack.pop(null, StackView.Immediate)
         pageStack.lastPushedSource = ""
         if (navBar.uncheckAllButtons) navBar.uncheckAllButtons()
+        const r = find(pageStack.get(0), /StackLayout/).filter(function(s) { return s.count === 4 })[0]
+        if (r) r.currentIndex = 0
     }
     function open(url, props) {
         reset()
@@ -54,6 +56,12 @@ Item {
         else pageStack.pushPage(url, StackView.Immediate)
         pageStack.currentItem.forceActiveFocus()
     }
+    function focusInfo() {
+        const f = mainWindow.activeFocusItem
+        return f ? [String(f).split("(")[0].split("_QML")[0], f.Accessible.ignored ? "(ignored)" : String(f.Accessible.name)] : null
+    }
+    // tall enough that nothing a page holds is scrolled out of the accessibility tree
+    function tall() { mainWindow.height = 2200; return mainWindow.height }
     function state() {
         const p = pageStack.currentItem
         const restore = find(pageStack.get(0), /StackLayout/).filter(function(s) { return s.count === 4 })[0]

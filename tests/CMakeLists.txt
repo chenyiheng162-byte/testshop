@@ -476,6 +476,10 @@ endif()
 ######################################
 # All Tests go here...
 
+# DHT lookup with an in-memory network
+add_executable(lookup_test lookup_test.cpp)
+add_test(NAME lookup_test COMMAND lookup_test)
+
 # Encryption, Decryption, Signing, & Verifying tests by @yuriio147
 set(test_sign_verify_yuriio147 "sign_verify_test_yuriio147")
 add_executable(${test_sign_verify_yuriio147} sign_verify_test_yuriio147.cpp)

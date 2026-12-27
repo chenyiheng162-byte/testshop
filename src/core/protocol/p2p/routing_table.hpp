@@ -15,6 +15,7 @@ class Node; // forward declaration
 
 constexpr int BUCKET_COUNT = NEROSHOP_DHT_ROUTING_TABLE_BUCKETS; // should be 256
 using xor_id = std::array<uint8_t, BUCKET_COUNT / 8>; // should be equivalent to: std::array<uint8_t, 32>
+xor_id hex_string_to_node_id(const std::string& hex);
 
 struct Bucket {
     std::vector<std::shared_ptr<Node>> nodes;

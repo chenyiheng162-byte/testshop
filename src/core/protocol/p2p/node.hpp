@@ -12,6 +12,9 @@
 #include <future>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+
+class ThreadPool;
 
 namespace neroshop {
 
@@ -63,8 +66,9 @@ public:
     void persist_routing_table(const std::string& address, uint16_t port); // JIC bootstrap node faces outage and needs to recover
     void rebuild_routing_table(); // Re-builds routing table from data stored on disk
 
-    void send_query(const std::string& destination, uint16_t port, const std::vector<uint8_t>& payload);
-    
+    void send_query(const std::string& destination, uint16_t port, const std::vector<uint8_t>& payload,
+        std::chrono::steady_clock::time_point expires = std::chrono::steady_clock::time_point::max());
+
     bool send_ping(const std::string& destination, uint16_t port);
     std::vector<std::unique_ptr<Node>> send_find_node(const std::string& target_id, const std::string& destination, uint16_t port);
     int send_put(const std::string& key, const std::string& value);
@@ -150,6 +154,21 @@ private:
     // Callbacks
     void on_ping(const std::vector<uint8_t>& buffer, const std::string& destination);
     void on_map(const std::vector<uint8_t>& buffer, const std::string& destination);
+    struct LookupResult {
+        size_t stored = 0;
+        std::string value;
+        std::deque<Peer> providers;
+    };
+    LookupResult lookup(const std::string& key, const std::string& method, const std::string& value = {});
+    struct LookupRequest {
+        Peer peer;
+        std::string method, tid;
+        std::chrono::steady_clock::time_point expires;
+        std::future<std::vector<uint8_t>> reply;
+    };
+    void lookup_query(std::vector<LookupRequest>& pending, const Peer& peer, const std::string& method,
+        const std::string& key, const std::string& value, std::chrono::steady_clock::time_point expires,
+        bool ask_providers);
     // Background Threads
     void heartbeat();
     void refresh(); // Periodically sends find_node queries
@@ -220,6 +239,9 @@ private:
     std::atomic<bool> running;
     std::mutex cv_mutex;
     std::condition_variable cv;
+    std::atomic<size_t> shared_view_size{0}; // Small table confirmed since the last heartbeat
+    // Local node only. Join senders before destroying any state they use.
+    std::unique_ptr<ThreadPool> lookup_senders;
 };
 
 }

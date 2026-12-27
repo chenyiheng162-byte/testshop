@@ -3,12 +3,15 @@
 #ifndef LISTINGS_MODEL_HPP_NEROSHOP
 #define LISTINGS_MODEL_HPP_NEROSHOP
 
+#include <cstddef>
 #include <QAbstractListModel>
 #include <QByteArray>
 #include <QHash>
 #include <QQmlParserStatus>
+#include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QVector>
@@ -83,6 +86,8 @@ private:
 
     void reload(); // Forgets the old results
     void cancelAll();
+    void scheduleRetry();
+    void retryMissing();
     void sort();
     bool isBefore(const Row& a, const Row& b) const;
     QStringList findKeys() const;
@@ -104,6 +109,9 @@ private:
     int sorting = static_cast<int>(EnumWrapper::Sorting::SortNone);
 
     bool complete = false;
+    QTimer retryTimer;
+    QSet<QString> missing;
+    std::size_t retryRound = 0;
     QVector<Row> rows; // Sorted. May contain more than the limit
     int visibleCount = 0;
     QHash<QString, int> positions; // The keys of all listings in the search result

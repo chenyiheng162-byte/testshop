@@ -190,7 +190,15 @@ cd build
 cmake .. #-DNEROSHOP_BUILD_CLI=1 #-DNEROSHOP_BUILD_TESTS=1
 make -j$(nproc)
 ```
-> Other supported build systems: [`Meson`](https://mesonbuild.com/) (broken - for now)
+> [Meson](https://mesonbuild.com/) is experimental. For Meson 1.4.1 or newer, start
+> with a clean tree after step 4. Regenerate the Protobuf files when the schema changes.
+
+```bash
+meson setup build external && meson compile -C build
+mkdir -p build/pb
+protoc --proto_path=proto --cpp_out=build/pb proto/message.proto
+meson setup build-app . && meson compile -C build-app
+```
 
 
 ## Choosing a network

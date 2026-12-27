@@ -70,7 +70,7 @@ def photo(size, hue, seed):
 
 class Person:
     def __init__(s, name, screen=None, size='1100x800'):
-        s.name, s.screen, s.sock, s.app, s.daemon, s.words, s.ipc, s.old = name, screen, None, None, None, None, None, False
+        s.name, s.screen, s.sock, s.app, s.daemon, s.words, s.ipc, s.old, s.variant = name, screen, None, None, None, None, None, False, None
         s.home = ROOT / name; s.cfg = s.home / 'root/.config/neroshop'; s.cfg.mkdir(parents=True); (s.home / 'root/run').mkdir(mode=0o700)
         (s.home / 'root/pics').mkdir(); s.log = OUT / f'{name}-daemon.log'; s.log.touch(); s.mark = 0
         if TOR:
@@ -87,11 +87,11 @@ class Person:
     def ns(s, *c): return (['nsenter', '-t', s.pid, '-n'] if TOR else ['ip', 'netns', 'exec', s.name]) + [str(x) for x in c]
     def cmd(s, *c): return s.ns('unshare', '-m', 'sh', '-c', f'mount --bind {s.home} /home && cd /home/root && exec "$@"', 'sh', *c)
     def env(s): return {'HOME': '/home/root', 'USER': 'root', 'LD_LIBRARY_PATH': str(s.dir()), 'XDG_RUNTIME_DIR': '/home/root/run'}
-    def dir(s): return APP / ('old' if s.old else 'new')
+    def dir(s): return APP / (s.variant or ('old' if s.old else 'new'))
     def program(s, name):
         """a copy of the program in which the public bootstrap address is our own seed"""
         data = (s.dir() / name).read_bytes(); n = data.count(PUBLIC_ONION); need(n or name == 'neroshop', 'no bootstrap address in ' + name)
-        d = s.home / ('old' if s.old else 'new'); d.mkdir(exist_ok=True); f = d / name
+        d = s.home / s.dir().name; d.mkdir(exist_ok=True); f = d / name
         if not f.exists():
             f.write_bytes(data.replace(PUBLIC_ONION, seed_onion[0].encode())); f.chmod(0o755)
         return f'/home/{d.name}/{name}'
@@ -315,6 +315,21 @@ def windows():
         sec, states = buyer.ready(lambda: buyer.pictures()[0], 240); buyer.shot('home')
         need(states and all(x == 1 for x in states), f'home: {states}'); return {'photos': len(states), 'ready_after_s': sec}
     check('home', home)
+    def first_after_restart():
+        """the buyer's neroshopd has just started: the page must get its photo without being opened again"""
+        out = []
+        for n, _, _ in SIZES:
+            buyer.down(); buyer.up(); buyer.ask('resize', w=1100, h=1150)
+            buyer.search(n, 1); buyer.click(type='ListingImage', nth=0); buyer.wait(text='Add to cart')
+            began, seen = time.time(), []
+            while True:
+                found = buyer.pictures()[0]; st = found[0]['status'] if found else 0
+                if not seen or seen[-1][1] != st: seen.append([round(time.time() - began, 1), st])
+                if st == 1 or time.time() - began > 180: break
+                time.sleep(0.2)
+            out.append({'photo': n, 'shown': st == 1, 'after_s': seen[-1][0], 'statuses': seen}); say('first after restart', out[-1]); R['first_partial'] = out; buyer.shot('first-after-restart-' + n)
+        need(all(x['shown'] for x in out), f'not shown without reopening: {out}'); return out
+    check('first_after_restart', first_after_restart)
     def catalog():
         began, found = buyer.search('item', 3)
         sec, states = buyer.ready(lambda: buyer.pictures()[0], 240, began); buyer.shot('catalog')
@@ -406,7 +421,7 @@ def fetch(buyer, key, want):
     if not r['ok']:
         r['answer'] = got.get('error') or f"{got.get('size')} bytes"
         r['log'] = [l[:220] for l in log.splitlines() if re.search(r'fail|No answer|closed|error|timed? ?out|Dead', l, re.I)][-6:]
-        r['reason'] = ('45 s limit of neroshopd' if r['seconds'] >= 44 else 'a chunk reply took over 5 s' if r['chunks_received'] else 'no chunk arrived')
+        r['reason'] = ('stopped after some chunks' if r['chunks_received'] else 'no chunk arrived')
     return r
 def transfers(seller, buyer, mine, data):
     items = [(n, key_of(mine[f'{n} item'][0], mine[f'{n} item'][1][0]), sha3(data[n]), len(data[n])) for n, _, _ in SIZES]
@@ -503,11 +518,33 @@ def load():
             check(f"{'old' if old else 'new'}-{'now' if immediately else 'later'}-{rep}", lambda: rows.append(run(old, True, immediately, rep)) or rows[-1])
             if buyer.app: buyer.close_window()
 
+def slow():
+    """every connection carries 20 KiB/s (SIMULATED): this build against the first version of the transfer (APP_DIR/orig)"""
+    seller, buyer, other = people
+    data = {n: photo(size, hue, n) for n, size, hue in SIZES}
+    buyer.up(login=False); buyer.register(); seller.up(login=False); seller.register()
+    for n, _, _ in SIZES: seller.sell(f'{n} item', [data[n]]); say('listed', n)
+    mine = seller.listings(); out = R['slow'] = []
+    for variant in ('orig', 'new'):
+        (LOOP / 'rate').unlink(missing_ok=True); buyer.down(); buyer.variant = None if variant == 'new' else variant; buyer.up()
+        buyer.search('item', 3); buyer.holder(); buyer.close_window(); time.sleep(10) # the node has the listings, the window has no photo
+        (LOOP / 'rate').write_text('20480')
+        for n, _, _ in SIZES:
+            listing, images = mine[f'{n} item']; got = buyer.call('get', key=key_of(listing, images[0]))
+            out.append({'version': variant, 'photo': n, 'bytes': len(data[n]), 'ok': got.get('sha') == sha3(data[n]), 'seconds': got['seconds']}); say('slow', out[-1]); save()
+            time.sleep(15)
+    buyer.open(); buyer.login(); buyer.ask('resize', w=1100, h=1150); buyer.search('Bigbox', 1); buyer.click(type='ListingImage', nth=0); buyer.wait(text='Add to cart')
+    began = time.time(); shown = until(lambda: [f for f in buyer.pictures()[0] if f['status'] == 1], 400, 'the window does not show the large photo')
+    R['slow_window_s'] = round(time.time() - began, 1); buyer.shot('slow-large-photo')
+    (LOOP / 'rate').unlink(missing_ok=True)
+    need(all(x['ok'] for x in out if x['version'] == 'new'), f'slow link: {out}')
+
 people = []
 def main():
     if not TOR:
         need(sp.run(['ip', 'route'], capture_output=True, text=True).returncode == 0, 'ip')
-    if MODE.endswith('load'): people.extend(setup('1100x3200', ('other',))); load()
+    if MODE == 'slow': people.extend(setup('1100x1200', ('other',))); slow()
+    elif MODE.endswith('load'): people.extend(setup('1100x3200', ('other',))); load()
     else: people.extend(setup('1100x1200', ('other',))); windows()
 
 code = 0

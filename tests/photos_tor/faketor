@@ -12,9 +12,12 @@ socks = int(re.search(r'^SocksPort \S*?:?(\d+)$', rc, re.M)[1])
 def serve(sock, handle):
     while True:
         c, _ = sock.accept(); threading.Thread(target=handle, args=(c,), daemon=True).start()
+RATE = LOOP / 'rate' # bytes per second and direction of one connection, while this file exists
 def pump(a, b):
     try:
-        while d := a.recv(65536): b.sendall(d)
+        while d := a.recv(4096):
+            if RATE.exists(): time.sleep(len(d) / int(RATE.read_text()))
+            b.sendall(d)
     except OSError: pass
     for s in (a, b):
         try: s.shutdown(socket.SHUT_RDWR)

@@ -3,11 +3,12 @@ name: photos-tor
 # See tests/photos_tor/lab.py. A private seed node, throw-away accounts, no wallet ever connects to a Monero node.
 on:
   push:
-    branches: [nf/photos-tor]
+    branches: [nf/photos-4]
 permissions:
   contents: read
 env:
   MAIN: 971513550ac90e5acc62beb9e668cd07db521fb8
+  ORIG: ef858b092d7abae9d7c8c003da0e2c1f397cdf2a
   PACKAGES: >-
     build-essential cmake git libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev
     libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev
@@ -44,12 +45,12 @@ jobs:
   build:
     needs: monero
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - id: app
-        run: echo "key=photos-app-v1-$( (git ls-tree -r HEAD | grep -vP '\t(tests/|\.github/|README|cloud/)') | sha256sum | cut -c1-32)" >> $GITHUB_OUTPUT
+        run: echo "key=photos-app-v4-$( (git ls-tree -r HEAD | grep -vP '\t(tests/|\.github/|README|cloud/)') | sha256sum | cut -c1-32)" >> $GITHUB_OUTPUT
       - uses: actions/cache/restore@v4
         id: have
         with: { path: app, key: "${{ steps.app.outputs.key }}" }
@@ -86,6 +87,8 @@ jobs:
           mkdir -p app/pb && protoc -Iproto --python_out=app/pb proto/message.proto
           git checkout -f -q $MAIN
           build old
+          git checkout -f -q $ORIG
+          build orig
           git checkout -f -q $GITHUB_SHA
           sha256sum app/*/neroshop*
       - if: steps.have.outputs.cache-hit != 'true'
@@ -101,10 +104,10 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 4
       matrix:
         # a commit message with [load] runs only the two load tests
-        mode: ${{ fromJSON(contains(github.event.head_commit.message, '[load]') && '["load","torload"]' || '["windows","tor","tor2"]') }}
+        mode: ${{ fromJSON(contains(github.event.head_commit.message, '[load]') && '["load","torload"]' || '["windows","slow","tor","tor2"]') }}
         r: [1]
     steps:
       - uses: actions/checkout@v4
@@ -119,7 +122,7 @@ jobs:
             tor*) sudo apt-get install -yq tor > /dev/null; sudo systemctl stop tor 'tor@default' || true; tor --version | head -1;;
             *) ! command -v tor && sudo install -m 755 tests/photos_tor/faketor /usr/bin/tor;;
           esac
-          for p in new old; do LD_LIBRARY_PATH=/opt/photos/app/$p ldd /opt/photos/app/$p/neroshop /opt/photos/app/$p/neroshopd | grep 'not found' && exit 1 || true; done
+          for p in new old orig; do LD_LIBRARY_PATH=/opt/photos/app/$p ldd /opt/photos/app/$p/neroshop /opt/photos/app/$p/neroshopd | grep 'not found' && exit 1 || true; done
       - name: ${{ matrix.mode }}
         run: sudo -E timeout -k 60 100m python3 -u tests/photos_tor/lab.py ${{ matrix.mode }} /opt/photos/app out 2>&1 | tee lab.out; exit ${PIPESTATUS[0]}
       - if: always()

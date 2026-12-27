@@ -283,13 +283,14 @@ def run():
         result(f'header rate shown: {item}, no quote', header(), False)
         look(item, 'no quote', NONE)
         rates(True)
-        try: until(lambda: page() == QUOTE[item], 45, 'quote back')
+        try: until(lambda: page() == QUOTE[item] and header(), 45, 'quote back')
         except RuntimeError as e: say(e)
         result(f'header rate shown: {item}, quote back', header(), True)
         look(item, 'quote back', QUOTE)
     def wait_order(want, what):
         try: until(lambda: buyer.order_of(names) == want, 60, what, 1)
         except RuntimeError: pass
+        say('price display index', buyer.ev('settingsDialog.catalogPriceBox.currentIndex', id='catalogPage'), 'catalog fiat labels', [f['text'] for f in buyer.find(id='priceFiat')])
         result('sort: ' + what, buyer.order_of(names), want); buyer.shot('sort-' + what.replace(', ', '-').replace(' ', '_'))
     rates(False); buyer.restart_window(); buyer.search('Item', 4)
     buyer.pick('sortBox', 'Price - Low to High'); wait_order([z, x, five, thirty], 'low to high, no quote')

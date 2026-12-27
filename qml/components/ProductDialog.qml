@@ -20,6 +20,29 @@ Popup {
     property string inputBaseColor: (NeroshopComponents.Style.darkTheme) ? (NeroshopComponents.Style.themeName == "PurpleDust" ? "#17171c" : "#1a1a1a") : "#fafafa"
     property string inputBorderColor: (NeroshopComponents.Style.darkTheme) ? "#404040" : "#4d4d4d"
     property real inputRadius: 10
+    property string imageJob: ""
+    property var imageInputs
+    onAboutToHide: imageJob = ""
+    Connections {
+        target: User
+        function onUserChanged() { productDialog.imageJob = "" }
+    }
+    Connections {
+        target: Backend
+        function onProductImagesPrepared(job, images, error) {
+            if (!job || job !== productDialog.imageJob) return
+            productDialog.imageJob = ""
+            if (error) {
+                messageBox.text = error === 1 ? qsTr("Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600")
+                                : error === 2 ? qsTr("Image size must not exceed 2 MB")
+                                : qsTr("Could not read the selected image. Choose it again.")
+                messageBox.open()
+                return
+            }
+            const inputs = productDialog.imageInputs
+            listProductButton.publish(images, inputs.weight, inputs.subcategories, inputs.price)
+        }
+    }
     property string optTextColor: "#708090"
     
     background: Rectangle {
@@ -76,6 +99,7 @@ Popup {
     
     contentItem: ScrollView {
         id: mainScrollView
+        enabled: !productDialog.imageJob
         anchors.fill: parent
         anchors.topMargin: titleBar.height + 20; anchors.bottomMargin: 20//anchors.topMargin////anchors.margins: 20
         clip: true
@@ -1678,7 +1702,7 @@ Popup {
                             id: listProductButton
                             width: 333.333333333; height: contentItem.contentHeight + 30
                             hoverEnabled: true
-                            text: qsTr("Submit")
+                            text: productDialog.imageJob ? qsTr("Reading images…") : qsTr("Submit")
                             background: Rectangle {
                                 color: parent.hovered ? "#698b22" : "#506a1a"
                                 radius: productDialog.inputRadius
@@ -1690,6 +1714,7 @@ Popup {
                                 verticalAlignment: Text.AlignVCenter
                             }
                             onClicked: {
+                                if (productDialog.imageJob) return
                                 // Check input fields to see if entered info is valid
                                 // ...
                                 //---------------------------------------
@@ -1793,38 +1818,28 @@ Popup {
                                     }
                                 }
                                 //---------------------------------------
-                                // Create image objects with properties
-                                let productImages = []
-                                for(let i = 0; i < productImageRepeater.count; i++) {
-                                    let productImage = productImageRepeater.itemAt(i).children[0].children[0]
-                                    if (productImage.status === Image.Loading || productImage.status === Image.Error) {
-                                        messageBox.text = productImage.status === Image.Loading
+                                const files = []
+                                for (let i = 0; i < productImageRepeater.count; ++i) {
+                                    const image = productImageRepeater.itemAt(i).children[0].children[0]
+                                    if (image.status === Image.Null) {
+                                        files.push("")
+                                        continue
+                                    }
+                                    const path = Backend.urlToLocalFile(image.source)
+                                    if (image.status !== Image.Ready || !path) {
+                                        messageBox.text = image.status === Image.Loading
                                             ? qsTr("Wait for all selected images to finish loading.")
                                             : qsTr("Replace the image that failed to load.")
                                         messageBox.open()
                                         return
                                     }
-                                    if(productImage.status == Image.Ready) { // If image loaded
-                                        let image = Backend.uploadImageToObject(Backend.urlToLocalFile(productImage.source), i)
-                                        if (Object.keys(image).length === 0) {
-                                            messageBox.text = qsTr("Could not read the selected image. Choose it again.")
-                                            messageBox.open()
-                                            return
-                                        }
-                                        if(!Backend.isSupportedImageDimension(image.width, image.height)) {
-                                            messageBox.text = "Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600"
-                                            messageBox.open()
-                                            return; // exit function
-                                        }
-                                        if(!Backend.isSupportedImageSizeBytes(image.size)) {
-                                            messageBox.text = "Image size must not exceed 2 MB"
-                                            messageBox.open()
-                                            return; // exit function
-                                        }
-                                        productImages.push(image);
-                                    }
+                                    files.push(path)
                                 }
-                                //---------------------------------------
+                                productDialog.imageInputs = { weight: weightValue, subcategories: subcategory_ids,
+                                                              price: Number(productPriceField.text) }
+                                productDialog.imageJob = Backend.prepareProductImages(files)
+                            }
+                            function publish(productImages, weightValue, subcategory_ids, price) {
                                 // List product
                                 let listing_key = User.listProduct(
                                     productNameField.text, 

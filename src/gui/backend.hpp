@@ -85,6 +85,7 @@ public:
     Q_INVOKABLE int loginWithKeys(WalletManager* wallet_manager, UserManager * user_manager);
     Q_INVOKABLE int loginWithHW(WalletManager* wallet_manager, UserManager * user_manager);
 
+    Q_INVOKABLE QString prepareProductImages(const QStringList& files);
     static bool saveAvatarImage(const Image& image, const QString& userAccountKey);
         
     Q_INVOKABLE static QVariantMap uploadImageToObject(const QString& fileName, int imageId); // constructs image object rather than upload it
@@ -137,6 +138,7 @@ public:
     Q_INVOKABLE void clearHashTable();
 
 signals:
+    void productImagesPrepared(const QString& job, const QVariantList& images, int error);
     //void categoryProductCountChanged();//(int category_id);
     //void searchResultsChanged();
 private:

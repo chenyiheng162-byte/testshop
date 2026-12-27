@@ -20,6 +20,7 @@
 namespace neroshop {
 
 class MessagesModel;
+namespace inbox { template<class Wallet> class Verifier; }
 
 class UserManager : public QObject, public neroshop::Seller {
     Q_OBJECT
@@ -132,6 +133,7 @@ private:
     std::unique_ptr<neroshop::User> _user;
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;
     MessagesModel* inboxModel = nullptr;
+    std::shared_ptr<inbox::Verifier<monero::monero_wallet_full>> messageVerifier;
 };
 
 }

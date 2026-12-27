@@ -79,7 +79,7 @@ jobs:
       - name: pages and actions against a real daemon on loopback
         if: always()
         timeout-minutes: 80
-        env: { REPS: "1", DELAYS: "0 100" }
+        env: { REPS: "3", DELAYS: "0 100" }
         run: |
           sudo apt-get install -yq iproute2 > /dev/null
           sudo modprobe sch_netem || { sudo apt-get install -yq linux-modules-extra-$(uname -r) >/dev/null && sudo modprobe sch_netem; }

@@ -79,4 +79,16 @@ int main() {
     assert(unverified && !unverified->verified);
     assert((inbox::keys(db, "buyer") == std::vector<std::string>{"one"}));
     assert(sqlite3_close(db) == SQLITE_OK);
+
+    // Later batches reuse the wallet, and a failed creation is retried.
+    inbox::Verifier<int> verifier;
+    int creations = 0;
+    auto none = [&] { ++creations; return std::unique_ptr<int>(); };
+    auto make = [&] { ++creations; return std::make_unique<int>(7); };
+    auto seven = [](int value) { return value == 7; };
+    bool refused = false;
+    try { verifier.check(none, seven); } catch (const std::runtime_error&) { refused = true; }
+    assert(refused && creations == 1);
+    assert(verifier.check(make, seven) && verifier.check(make, seven));
+    assert(creations == 2);
 }

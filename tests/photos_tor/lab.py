@@ -277,6 +277,7 @@ def check(name, f):
     try: R[name] = f(); R.setdefault('passed', []).append(name)
     except Exception as e:
         R.setdefault('failed', []).append([name, str(e)[:500]]); say('FAILED', name, e); traceback.print_exc()
+        R['records'] = {p.name: sorted(p.listings()) for p in people}
         for p in people:
             try:
                 if p.app: p.shot('failed-' + name)
@@ -287,14 +288,17 @@ def windows():
     seller, buyer = people
     data = {n: photo(size, hue, n) for n, size, hue in SIZES}
     seller.up(login=False); seller.register()
+    # the buyer is online while the seller lists, so that its node keeps the records (the pictures are never among them)
+    buyer.up(login=False); buyer.register()
     for n, _, _ in SIZES: seller.sell(f'{n} item', [data[n]]); say('listed', n)
     seller.sell('Photomug set', [data['Tinybox'], data['Midbox'], data['Bigbox']]); say('listed Photomug'); seller.shot('inventory')
     mine = seller.listings(); need(len(mine) == 4, f'seller has {sorted(mine)}')
     R['photos'] = {n: {'bytes': len(d), 'sha3': sha3(d)} for n, d in data.items()}
     for n in data: # published bytes are the file we made (a PNG without metadata is not changed)
         (OUT / f'{n}.png').write_bytes(data[n]); need(mine[f'{n} item'][1][0]['name'] == sha3(data[n]) + '.png', 'published other bytes: ' + n)
-    buyer.up(login=False); buyer.register(); buyer.ask('resize', w=1100, h=1150); buyer.shot('registered')
+    buyer.down(); buyer.up(); buyer.ask('resize', w=1100, h=1150) # a new window has no photo in its memory
     def home():
+        until(lambda: len(buyer.pictures()[0]) >= 4, 120, 'the home page does not show the four listings')
         sec, states = buyer.ready(lambda: buyer.pictures()[0], 240); buyer.shot('home')
         need(states and all(x == 1 for x in states), f'home: {states}'); return {'photos': len(states), 'ready_after_s': sec}
     check('home', home)
@@ -356,6 +360,8 @@ def windows():
         out.update(back_online_to_photos_s=round(time.time() - t, 1), page_visits=tries, last_visit_s=sec); buyer.shot('seller-back')
         return out
     check('seller_offline_and_back', offline)
+    if not seller.app: seller.up(login=False) # after a failure, the transfers still need the seller
+    if not buyer.app: buyer.up()
     if TOR: transfers(seller, buyer, mine, data)
 
 # --- timed transfers over real Tor
@@ -428,12 +434,13 @@ def transfers(seller, buyer, mine, data):
 
 def load():
     seller, buyer, other = people
-    buyer.up(login=False); buyer.register(); buyer.down()
+    buyer.up(login=False); buyer.register() # stays online while the sellers list, so that its node keeps the records
     other.up(login=False); other.register(); other.sell('Lonelylamp', [photo(100_000, (160, 120, 30), 'lamp')])
     seller.up(login=False); seller.register()
     for i in range(20): seller.sell(f'Snapbox {i:02}', [photo(100_000, (60 + i * 6, 60, 200 - i * 7), i)]); say('listed', i)
     for i in range(6): seller.sell(f'Filler {i}', [photo(20_000, (90, 90, 90), 100 + i)]) # the home page shows the newest six
-    R['listings'] = len(seller.listings()); seller.down(); seller.up(login=False)
+    time.sleep(20); R['listings'] = len(seller.listings()); R['listings_at_buyer'] = len(buyer.listings())
+    buyer.down(); seller.down(); seller.up(login=False)
     def run(old, seller_online, immediately, rep):
         buyer.old = old; buyer.up()
         need(buyer.ask('resize', w=1100, h=3100).get('ok'), 'resize'); time.sleep(3)

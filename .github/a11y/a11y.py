@@ -104,6 +104,8 @@ def activate(code, stops):
             continue
         done[family] = True
         for k in (('Up',) if n['role'] == 'spin button' else ('space', 'Return', 'action')):
+            if n['name'] == 'Connect' or n['name'].startswith('http://'):
+                continue  # connecting blocks the GUI with no network
             print('     activate %s %r %s' % (n['role'], n['name'], k), time.strftime('%T'), flush=True)
             open_page(code)
             nodes = tree()

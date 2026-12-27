@@ -1,7 +1,131 @@
 #include "wallet_manager.hpp"
+#include "listings_model.hpp"
+#include <QPointer>
+#include <mutex>
 
 #include "notification_manager.hpp"
 #include "../core/tools/string.hpp"
+
+namespace neroshop {
+
+// Keep both the wallet and its native listener alive until the last connection
+// job finishes. An old listener can no longer post when the user switches nodes.
+struct WalletManager::SyncSession : monero_wallet_listener, std::enable_shared_from_this<SyncSession> {
+    SyncSession(WalletManager *manager, bool local)
+        : wallet(manager->_wallet), manager(manager), local(local) {}
+    ~SyncSession() { stop(); }
+
+    void detach() {
+        std::lock_guard<std::mutex> lock(mutex);
+        manager = nullptr;
+    }
+
+    void start() {
+        auto *native = wallet->get_monero_wallet();
+        if (local) native->add_listener(*wallet);
+        else native->add_listener(*this);
+        listening = true;
+        native->start_syncing(5000);
+    }
+
+    void stop() {
+        if (!listening) return;
+        auto *native = wallet->get_monero_wallet();
+        native->stop_syncing();
+        if (local) native->remove_listener(*wallet);
+        else native->remove_listener(*this);
+        listening = false;
+    }
+
+    void on_sync_progress(uint64_t height, uint64_t start, uint64_t end, double percent, const std::string& text) override {
+        std::lock_guard<std::mutex> lock(wallet->wallet_data_mutex);
+        wallet->percentage = percent;
+        wallet->height = height;
+        wallet->start_height = start;
+        wallet->end_height = end;
+        wallet->message = text;
+    }
+
+    void on_balances_changed(uint64_t balance, uint64_t unlocked) override {
+        const bool notify = balance == unlocked && wallet->is_synced();
+        post([notify](WalletManager *target) {
+            if (notify) {
+                if (auto *notifications = NotificationManager::instance())
+                    notifications->showToast("Wallet balance is now fully unlocked");
+            }
+            emit target->balanceChanged();
+        });
+    }
+
+    void on_output_received(const monero_output_wallet& output) override {
+        QStringList messages;
+        if (wallet->is_synced()) {
+            const auto tx = std::dynamic_pointer_cast<monero_tx_wallet>(output.m_tx);
+            if (tx && tx->m_is_locked && tx->m_is_confirmed && output.m_amount) {
+                const auto balance = QString::number(output.m_amount.get() * PICONERO, 'f', 12);
+                if (tx->m_is_locked.get()) messages << QString("TX incoming: %1 XMR").arg(balance);
+                if (tx->m_is_confirmed.get()) messages << QString("Received +%1 XMR").arg(balance);
+            }
+        }
+        post([messages](WalletManager *target) {
+            if (auto *notifications = NotificationManager::instance()) {
+                for (const auto& message : messages) notifications->showToast(message);
+            }
+            emit target->transfersChanged();
+        });
+    }
+
+    void on_output_spent(const monero_output_wallet&) override {
+        post([](WalletManager *target) { emit target->transfersChanged(); });
+    }
+
+    std::shared_ptr<Wallet> wallet;
+
+private:
+    void post(std::function<void(WalletManager *)> deliver) {
+        // Serialize only posting and detachment. Never hold this lock during
+        // network operations or while delivering notifications to QML.
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!manager) return;
+        QMetaObject::invokeMethod(manager, [target = manager, session = weak_from_this(), deliver] {
+            if (auto current = session.lock(); current && target->sync == current) deliver(target);
+        }, Qt::QueuedConnection);
+    }
+
+    std::mutex mutex;
+    WalletManager *manager;
+    bool local;
+    bool listening = false;
+};
+
+void WalletManager::connectWallet(bool automatic, bool local, std::function<bool(Wallet&)> connect,
+                                  std::function<void(bool)> finished) {
+    if (accountAction || connecting || (automatic && sync) || !isOpened()) return;
+    auto previous = std::move(sync);
+    if (previous) previous->detach();
+    sync = std::make_shared<SyncSession>(this, local);
+    connecting = true;
+    ListingsLoader::instance()->submit([session = sync, previous, connect](Client *) {
+        if (previous) previous->stop();
+        if (!connect(*session->wallet)) return false;
+        try {
+            session->start();
+        } catch (...) {
+            session->stop();
+            throw;
+        }
+        return true;
+    }, this, [manager = QPointer<WalletManager>(this), session = sync, finished](bool connected) {
+        if (!manager || manager->sync != session) return;
+        if (!connected) manager->sync.reset();
+        manager->connecting = false;
+        finished(connected);
+        if (manager) emit manager->connectingChanged();
+    }, false);
+    emit connectingChanged();
+}
+
+} // namespace neroshop
 
 neroshop::WalletManager::WalletManager(QObject *parent) : QObject(parent)
 {
@@ -9,6 +133,7 @@ neroshop::WalletManager::WalletManager(QObject *parent) : QObject(parent)
 }
 
 neroshop::WalletManager::~WalletManager() {
+    if (sync) sync->detach();
     #ifdef NEROSHOP_DEBUG
     std::cout << "wallet manager deleted\n";
     #endif
@@ -64,7 +189,12 @@ int neroshop::WalletManager::open(const QString& path, const QString& password) 
 }
 
 void neroshop::WalletManager::close(bool save) {
-    if (!canChangeWallet()) return;
+    if (accountAction || connecting) return;
+    if (sync) {
+        sync->detach();
+        sync->stop();
+        sync.reset();
+    }
     if (!_wallet)
         throw std::runtime_error("neroshop::Wallet is not initialized");
     _wallet->close(save);
@@ -345,24 +475,8 @@ QVariantList neroshop::WalletManager::getTransfers() const {
 }
 
 
-void neroshop::WalletManager::nodeConnect(const QString& ip, const QString& port, const QString& username, const QString& password) {
-    if (!canChangeWallet()) return;
-    if (!_wallet) throw std::runtime_error("neroshop::Wallet is not initialized");
-    _wallet->daemon_connect_remote(ip.toStdString(),
-                                   port.toStdString(),
-                                   username.toStdString(),
-                                   password.toStdString(),
-                                   this);//_wallet.get());
-}
-
-void neroshop::WalletManager::daemonConnect(const QString& username, const QString& password) {
-    if (!canChangeWallet()) return;
-    if (!_wallet) throw std::runtime_error("neroshop::Wallet is not initialized");
-    _wallet->daemon_connect_local(username.toStdString(), password.toStdString());
-}
-
 void neroshop::WalletManager::daemonExecute(const QString& daemon_dir, bool confirm_external_bind, bool restricted_rpc, QString data_dir, unsigned int restore_height) {//const {
-    if (!canChangeWallet()) return;
+    if (accountAction || connecting) return;
     if (!_wallet) throw std::runtime_error("neroshop::Wallet is not initialized");
     _wallet->daemon_open(daemon_dir.toStdString(),
                          confirm_external_bind,
@@ -414,18 +528,21 @@ void neroshop::WalletManager::setNetworkTypeByString(const QString& network_type
 
 
 bool neroshop::WalletManager::isConnectedToDaemon() const {
+    if (connecting) return false;
     if (!_wallet)
         throw std::runtime_error("neroshop::Wallet is not initialized");
     return _wallet->is_connected_to_daemon();
 }
 
 bool neroshop::WalletManager::isSynced() const {
+    if (connecting) return false;
     if (!_wallet)
         throw std::runtime_error("neroshop::Wallet is not initialized");
     return _wallet->is_synced();
 }
 
 bool neroshop::WalletManager::isDaemonSynced() const {
+    if (connecting) return false;
     if (!_wallet)
         throw std::runtime_error("neroshop::Wallet is not initialized");
     return _wallet->is_daemon_synced();
@@ -452,64 +569,3 @@ bool neroshop::WalletManager::isValidOpenAliasAddress(const QString& address) co
     if (!_wallet) throw std::runtime_error("neroshop::Wallet is not initialized");
     return _wallet->is_valid_openalias_address(address.toStdString());
 }
-
-// Callbacks
-void neroshop::WalletManager::on_sync_progress(uint64_t height, uint64_t start_height, uint64_t end_height, double percent_done, const std::string& message) {
-    std::lock_guard<std::mutex> lock(_wallet->wallet_data_mutex);
-
-    _wallet->percentage = percent_done;
-    _wallet->height = height;
-    _wallet->start_height = start_height;
-    _wallet->end_height = end_height;
-    _wallet->message = message;
-
-    //if(percent_done >= 1.0) emit daemonSynced();
-}
-
-void neroshop::WalletManager::on_new_block (uint64_t height) {
-}
-
-void neroshop::WalletManager::on_balances_changed(uint64_t new_balance, uint64_t new_unlocked_balance) {
-    if(isSynced()) {
-        double balance = (new_balance * PICONERO);
-        double unlocked_balance = (new_unlocked_balance * PICONERO);
-        
-        if(unlocked_balance == balance) {
-            QString message = "Wallet balance is now fully unlocked";
-            NotificationManager::instance()->showToast(message);
-        }
-    }
-    
-    emit balanceChanged();
-}
-
-void neroshop::WalletManager::on_output_received(const monero_output_wallet& output) {
-    if(isSynced()) {
-        uint64_t amount = output.m_amount.get();
-        bool is_confirmed = output.m_tx->m_is_confirmed.get(); // unlocked_balance (can be spent)
-        bool is_locked = std::dynamic_pointer_cast<monero_tx_wallet>(output.m_tx)->m_is_locked.get(); // balance (locked - still processing)
-        double balance = (amount * PICONERO);
-        int account_index = output.m_account_index.get(); // should always be 0 (default)
-        int subaddress_index = output.m_subaddress_index.get();
-        
-        // Convert balance to QString with desired precision (e.g., 12 decimals)
-        QString balanceStr = QString::number(balance, 'f', 12);
-        
-        if(is_locked) {
-            QString message = QString("TX incoming: %1 XMR").arg(balanceStr);
-            NotificationManager::instance()->showToast(message);
-        }
-
-        if(is_confirmed) {
-            QString message = QString("Received +%1 XMR").arg(balanceStr);
-            NotificationManager::instance()->showToast(message);
-        }
-    }
-    
-    emit transfersChanged();
-}
-
-void neroshop::WalletManager::on_output_spent (const monero_output_wallet &output) {
-    emit transfersChanged();
-}
-

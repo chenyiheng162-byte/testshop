@@ -16,12 +16,13 @@
 
 namespace neroshop {
 
-class WalletManager : public QObject, public monero_wallet_listener
+class WalletManager : public QObject
 {
     Q_OBJECT 
     // properties (for use in QML)
     Q_PROPERTY(neroshop::Wallet* wallet READ getWallet NOTIFY walletChanged);
     Q_PROPERTY(bool opened READ isOpened NOTIFY isOpenedChanged);
+    Q_PROPERTY(bool connecting READ isConnecting NOTIFY connectingChanged)
     Q_PROPERTY(double balanceLocked READ getBalanceLocked NOTIFY balanceChanged);
     Q_PROPERTY(double balanceUnlocked READ getBalanceUnlocked NOTIFY balanceChanged);
     Q_PROPERTY(QVariantList transfers READ getTransfers NOTIFY transfersChanged);
@@ -73,10 +74,9 @@ public:
     Q_INVOKABLE void setNetworkTypeByString(const QString& network_type);
     //Q_INVOKABLE <type> <function_name>() const {}
     
-    Q_INVOKABLE void nodeConnect(const QString& ip, const QString& port, const QString& username = "", const QString& password = "");
-    Q_INVOKABLE void daemonConnect(const QString& username = "", const QString& password = "");
     Q_INVOKABLE void daemonExecute(const QString& daemon_dir, bool confirm_external_bind, bool restricted_rpc, QString data_dir, unsigned int restore_height);
 
+    bool isConnecting() const { return connecting; }
     Q_INVOKABLE bool isOpened() const;
     Q_INVOKABLE bool isConnectedToDaemon() const;
     Q_INVOKABLE bool isSynced() const;
@@ -84,14 +84,8 @@ public:
     Q_INVOKABLE bool fileExists(const QString& filename) const;
     Q_INVOKABLE bool isValidAddress(const QString& address) const;
     Q_INVOKABLE bool isValidOpenAliasAddress(const QString& address) const;
-    // Callbacks
-    void on_sync_progress(uint64_t height, uint64_t start_height, uint64_t end_height, double percent_done, const std::string& message);
-    void on_new_block (uint64_t height);
-    void on_balances_changed(uint64_t new_balance, uint64_t new_unlocked_balance);
-    void on_output_received(const monero_output_wallet& output);
-    void on_output_spent (const monero_output_wallet &output);
-public slots:
 signals:
+    void connectingChanged();
     void walletChanged();
     void isOpenedChanged();
     void balanceChanged();
@@ -99,8 +93,13 @@ signals:
 private:
     friend class Backend;
     std::shared_ptr<neroshop::Wallet> _wallet;
+    bool connecting = false;
     bool accountAction = false;
-    bool canChangeWallet() const { return !accountAction; }
+    bool canChangeWallet() const { return !accountAction && !connecting && !sync; }
+    struct SyncSession;
+    std::shared_ptr<SyncSession> sync;
+    void connectWallet(bool automatic, bool local, std::function<bool(Wallet&)> connect,
+                       std::function<void(bool)> finished);
 
 public:
     WalletManager(QObject *parent = nullptr);

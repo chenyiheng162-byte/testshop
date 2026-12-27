@@ -1266,7 +1266,7 @@ void neroshop::Backend::createOrder(UserManager * user_manager, const QString& s
 //----------------------------------------------------------------
 
 // Todo: use QProcess to check if monero daemon is running
-bool neroshop::Backend::isWalletDaemonRunning() const {
+bool neroshop::Backend::isWalletDaemonRunning() {
     /*int monerod = Process::get_process_by_name("monerod");
     if(monerod == -1) { return false; }
     std::cout << "\033[1;90;49m" << "monerod is running (ID:" << monerod << ")\033[0m" << std::endl; 
@@ -1280,7 +1280,7 @@ bool neroshop::Backend::isWalletDaemonRunning() const {
     
     QProcess process;
     process.start("pgrep", QStringList() << program); // specific to Linux-based systems
-    process.waitForFinished();
+    if (!process.waitForFinished() || process.exitStatus() != QProcess::NormalExit) return false;
 
     if(process.exitCode() == 0) std::cout << "\033[1;90;49m" << program.toStdString() << " was already running in the background\033[0m" << std::endl;
     return process.exitCode() == 0;
@@ -1621,6 +1621,35 @@ int neroshop::Backend::loginWithMnemonic(WalletManager* wallet_manager, const QS
     neroshop::log_debug("Welcome back, user " + ((!display_name.empty()) ? (display_name + " (id: " + primary_address + ")") : primary_address));
     return static_cast<int>(EnumWrapper::LoginError::Ok);
 }
+//----------------------------------------------------------------
+namespace neroshop {
+void Backend::startWalletSync(WalletManager *manager, bool local, const QString& nodeAddress,
+                              const QString& daemonPath, bool externalBind, bool restricted,
+                              const QString& dataDir, QObject *owner, bool automatic) {
+    if (!owner || !manager || accountPending) return;
+    auto missingPath = std::make_shared<bool>(false);
+    // Do one connection probe per attempt. The page timer handles retries for
+    // a local daemon, so neither the event loop nor loader shutdown has to spin.
+    manager->connectWallet(automatic, local,
+        [missingPath, automatic, local, nodeAddress, daemonPath, externalBind, restricted, dataDir](Wallet& wallet) {
+            if (automatic && local && !isWalletDaemonRunning()) {
+                if (daemonPath.isEmpty()) {
+                    *missingPath = true;
+                    return false;
+                }
+                wallet.daemon_open(daemonPath.toStdString(), externalBind, restricted, dataDir.toStdString(), 0);
+            }
+            const auto address = local ? "127.0.0.1:" + wallet.get_network_port() : nodeAddress.toStdString();
+            auto connection = std::make_shared<monero::monero_rpc_connection>("http://" + address);
+            wallet.get_monero_wallet()->set_daemon_connection(connection);
+            return wallet.is_connected_to_daemon();
+        },
+        [backend = QPointer<Backend>(this), page = QPointer<QObject>(owner), missingPath, nodeAddress](bool connected) {
+            if (backend && page) emit backend->walletSyncStarted(page, *missingPath, connected, nodeAddress);
+        });
+}
+
+} // namespace neroshop
 //----------------------------------------------------------------
 int neroshop::Backend::loginWithKeys(WalletManager* wallet_manager, UserManager * user_manager) {
 /*

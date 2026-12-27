@@ -60,7 +60,11 @@ public:
     Q_INVOKABLE int getCategoryProductCount(int category_id) const; // returns number of products that fall under a specific category
     Q_INVOKABLE bool hasSubCategory(int category_id) const;
     
-    Q_INVOKABLE bool isWalletDaemonRunning() const;
+    Q_INVOKABLE static bool isWalletDaemonRunning();
+    Q_SIGNAL void walletSyncStarted(QObject *owner, bool missingPath, bool connected, const QString& nodeAddress);
+    Q_INVOKABLE void startWalletSync(WalletManager *wallet, bool local, const QString& nodeAddress,
+                                     const QString& daemonPath, bool externalBind, bool restricted,
+                                     const QString& dataDir, QObject *owner, bool automatic);
 
     QVariantList validateDisplayName(const QString& display_name) const; // Validates display name based on regex requirements
     

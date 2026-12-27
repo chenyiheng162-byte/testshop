@@ -1,0 +1,28 @@
+name: samkey
+on: { push: { branches: ['nf/samkey-ci'] } }
+permissions: { contents: read }
+jobs:
+  t:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq g++ libssl-dev > /dev/null
+      - name: main prints the key (this must fail)
+        run: |
+          git show 97911f36b88d53a73c95b9a6c48ea786522b1027:src/core/network/sam_client.cpp > /tmp/old.cpp
+          if python3 tests/sam_client_regression.py /tmp/old.cpp; then echo "unexpected pass"; exit 1; else echo "OLD FAILS AS EXPECTED"; fi
+      - name: with the change
+        run: python3 tests/sam_client_regression.py && python3 tests/sam_control_regression.py
+      - name: a real i2pd, first start and restart
+        run: |
+          set +e; mkdir -p /tmp/w; docker run -d --name i2pd --network host purplei2p/i2pd:latest --sam.enabled=true --sam.address=127.0.0.1 --sam.port=7656 --http.enabled=false --httpproxy.enabled=false --socksproxy.enabled=false --loglevel=warn > /dev/null
+          for i in $(seq 60); do ss -ltn | grep -q ':7656' && break; sleep 1; done; echo "SAM after ${i}s"; docker ps --format '{{.Image}} {{.Status}}'; docker logs i2pd 2>&1 | tail -4
+          for v in old new; do src=src/core/network/sam_client.cpp; [ $v = old ] && src=/tmp/old.cpp
+            g++ -std=c++17 -pthread -Isrc/core/network $src .github/samkey/real.cpp -lcrypto -o /tmp/real-$v; done
+          cd /tmp/w
+          for v in new old; do for n in first again; do timeout 240 /tmp/real-$v > /tmp/$v-$n.txt 2>&1; echo "$v $n exit $?"
+            K=$(cat i2p.key); echo "$v $n: key length ${#K}, times printed: $(grep -cF -- "$K" /tmp/$v-$n.txt || true)"; sed 's/[A-Za-z0-9~-]\{80,\}/<long>/g' /tmp/$v-$n.txt | head -12; done; rm -f i2p.key; done
+          test -s /tmp/new-again.txt && grep -q '^ADDRESS' /tmp/new-again.txt || { echo 'no session'; exit 1; }
+          for n in first again; do ! grep -q '[A-Za-z0-9~-]\{600,\}' /tmp/new-$n.txt || { echo "long key material in new-$n"; exit 1; }; done

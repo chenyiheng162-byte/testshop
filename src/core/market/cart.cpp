@@ -71,6 +71,7 @@ void Cart::load(const std::string& user_id) {
     this->id = database->get_text_params("SELECT uuid FROM cart WHERE user_id = $1", { user_id });
     // Set the cart's owner id
     this->owner_id = user_id;
+    pending_removals.clear();
     // Lock only for raw handle usage
     {
         ////if (database->is_mutex_enabled()) std::lock_guard<std::mutex> db_lock(database->get_mutex());
@@ -214,10 +215,13 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
         contents[listing_index].quantity = new_quantity; print_cart(); 
         return CartError::Ok;
     }
+    pending_removals.erase(listing_key);
     // Add item to cart (cart_item)
     database->execute_params("INSERT INTO cart_item (cart_id, listing_key, quantity, seller_id) "
                              "VALUES ($1, $2, $3, $4)", 
     { cart_id, listing_key, std::to_string(quantity), seller_id });
+    id = cart_id;
+    owner_id = user_id;
     contents.emplace_back(CartItem{listing_key, static_cast<unsigned int>(quantity), seller_id}); // Save in memory as well
     neroshop::log_info(item_name + " (" + std::to_string(quantity) + ") added to cart");
     print_cart();
@@ -235,6 +239,7 @@ void Cart::empty() {
     neroshop::db::Sqlite3 * database = neroshop::get_client_database();
     if(!database) throw std::runtime_error("database is NULL");
     database->execute_params("DELETE FROM cart_item WHERE cart_id = $1;", { this->id });
+    pending_removals.clear();
     contents.clear();
 }
 ////////////////////

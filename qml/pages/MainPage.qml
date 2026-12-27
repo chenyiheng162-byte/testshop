@@ -615,6 +615,9 @@ Page {
                 	            } else if(loginError == Enum.LoginError.DaemonIsNotConnected) {
                 	                messageBox.text = qsTr("Daemon (neroshopd) is not connected")
                 	                messageBox.open()
+                                } else if(loginError == Enum.LoginError.MessageKeyUnavailable) {
+                                    messageBox.text = qsTr("The local message key is missing, empty or unreadable. Restore it from your neroshop backup and try again.")
+                                    messageBox.open()
                 	            } else if(loginError == Enum.LoginError.UserNotFound) {
                 	                messageBox.text = qsTr("User not found. Please try again or register")
                 	                messageBox.open()
@@ -657,6 +660,9 @@ Page {
                 	            } else if(loginError == Enum.LoginError.DaemonIsNotConnected) {
                 	                messageBox.text = qsTr("Daemon (neroshopd) is not connected")
                 	                messageBox.open()
+                                } else if(loginError == Enum.LoginError.MessageKeyUnavailable) {
+                                    messageBox.text = qsTr("The local message key is missing, empty or unreadable. Restore it from your neroshop backup and try again.")
+                                    messageBox.open()
                 	            } else if(loginError == Enum.LoginError.UserNotFound) {
                 	                messageBox.text = qsTr("User not found. Please try again or register")
                 	                messageBox.open()

@@ -58,6 +58,7 @@ public:
         
         UserNotFound = 200,
         UserIsNullPointer,
+        MessageKeyUnavailable,
     };
     Q_ENUM(LoginError)
     

@@ -1,6 +1,7 @@
 #include "daemon_manager.hpp"
 
 #include <QFile>
+#include <QTimer>
 
 #include <iostream>
 #include <chrono>
@@ -11,7 +12,15 @@
 
 neroshop::DaemonManager::DaemonManager(QObject *parent)
     : QObject{parent}, m_daemonRunning(false), m_daemonConnected(false)//, pid(-1)
-{}
+{
+    // neroshopd can be restarted while the GUI is running
+    QTimer * timer = new QTimer(this);
+    QObject::connect(timer, &QTimer::timeout, this, [this]() {
+        if(!m_wasConnected) return;
+        setDaemonConnected(Client::get_main_client()->reconnect_if_lost(NEROSHOP_IPC_DEFAULT_PORT, "127.0.0.1"));
+    });
+    timer->start(5000);
+}
 
 neroshop::DaemonManager::~DaemonManager() {
     if(m_daemonConnected) {
@@ -150,6 +159,7 @@ void neroshop::DaemonManager::connectToDaemon() {
 void neroshop::DaemonManager::onConnectionSuccess() {
     std::cout << "\033[32;1mconnected to neroshopd\033[0m\n";
     setDaemonConnected(true);
+    m_wasConnected = true;
 }
 
 void neroshop::DaemonManager::onConnectionFailure() {
@@ -157,12 +167,13 @@ void neroshop::DaemonManager::onConnectionFailure() {
 
     std::this_thread::sleep_until(std::chrono::steady_clock::now() + std::chrono::seconds(5));
     Client* client = Client::get_main_client();
-    client->connect(NEROSHOP_IPC_DEFAULT_PORT, "127.0.0.1");
+    if(client->connect(NEROSHOP_IPC_DEFAULT_PORT, "127.0.0.1")) onConnectionSuccess();
 }
 
 void neroshop::DaemonManager::disconnect() {
     Client * client = Client::get_main_client();
     if(client->get_socket() != -1) { // also after the daemon dropped the connection
+        m_wasConnected = false;
         client->disconnect();
         setDaemonConnected(false);
         setDaemonRunning(false);

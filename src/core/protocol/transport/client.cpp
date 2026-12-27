@@ -359,8 +359,31 @@ void Client::disconnect() { // if only shutdown() is called, the client socket w
 //-----------------------------------------------------------------------------
 
 bool Client::reconnect(uint16_t port, std::string address) { // kill socket first before attempting to re-connect
-    close();
+    {
+        std::lock_guard<std::mutex> lock(mutex); // no request is using the socket
+        connection_lost = true; // requests give up until connect() succeeds
+        close();
+        sockfd = -1;
+        create(); // a closed socket cannot be connected again
+    }
     return connect(port, address);
+}
+
+//-----------------------------------------------------------------------------
+
+bool Client::reconnect_if_lost(uint16_t port, std::string address) {
+    {
+        std::unique_lock<std::mutex> lock(mutex, std::try_to_lock);
+        if (!lock.owns_lock()) return true; // a request is under way, which notices a loss itself
+        if (!connection_lost) {
+            // An idle connection only becomes readable with a late reply or when the other end is gone
+            struct pollfd pfd = { sockfd, POLLIN, 0 };
+            char byte;
+            if (::poll(&pfd, 1, 0) <= 0 || ::recv(sockfd, &byte, 1, MSG_PEEK) > 0) return true;
+            connection_lost = true;
+        }
+    }
+    return reconnect(port, address);
 }
 
 //-----------------------------------------------------------------------------

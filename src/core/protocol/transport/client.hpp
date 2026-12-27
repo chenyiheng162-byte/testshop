@@ -85,6 +85,7 @@ public:
 	void shutdown(); // shuts down connection (disconnects from server)
     void disconnect(); // breaks connection to server then closes the client socket // combination of shutdown() and close()
     bool reconnect(uint16_t port, std::string address = "0.0.0.0"); // closes socket then connects again
+    bool reconnect_if_lost(uint16_t port, std::string address = "0.0.0.0"); // false if the connection is gone and could not be opened again
     static Client * get_main_client();
     bool is_connected() const;
     

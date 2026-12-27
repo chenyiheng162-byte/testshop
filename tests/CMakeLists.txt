@@ -536,6 +536,15 @@ if(NEROSHOP_BUILD_GUI)
     target_link_libraries(${test_search_query} ${sqlite_src})
 endif()
 
+# Client reconnect test
+if(UNIX AND NOT APPLE AND NEROSHOP_USE_PROTOBUF)
+    set(test_client_reconnect "client_reconnect_test")
+    add_executable(${test_client_reconnect} client_reconnect_test.cpp)
+    target_sources(${test_client_reconnect} PUBLIC ${neroshop_proto_src} ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/client.cpp)
+    target_link_libraries(${test_client_reconnect} ${fmt_src})
+    target_compile_definitions(${test_client_reconnect} PUBLIC NEROSHOP_USE_PROTOBUF NEROSHOP_USE_SYSTEM_SOCKETS)
+endif()
+
 # Escrow test
 set(test_escrow "escrow_test")
 add_executable(${test_escrow} escrow.cpp)

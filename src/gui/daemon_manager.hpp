@@ -3,6 +3,7 @@
 #ifndef DAEMON_MANAGER_HPP_NEROSHOP
 #define DAEMON_MANAGER_HPP_NEROSHOP
 
+#include <atomic>
 #include <mutex>
 
 #include <QApplication>
@@ -50,6 +51,7 @@ private:
     QProcess daemonProcess;
     bool m_daemonRunning;
     bool m_daemonConnected;
+    std::atomic<bool> m_wasConnected{false}; // the main client had a connection, so restore it if it is lost
     static qint64 pid;
     std::mutex clientMutex;
     void onConnectionSuccess();

@@ -1,0 +1,202 @@
+name: bundle
+# Fork only, test branches. Own seed node, no route out of the network namespaces, no public neroshop network.
+on:
+  push:
+    branches: ['test/bundle*']
+permissions:
+  contents: read
+env:
+  PACKAGES: >-
+    build-essential cmake git libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev
+    libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev
+    libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev
+    libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev
+    libboost-serialization-dev libboost-system-dev libboost-thread-dev python3 ccache bison flex
+  QT: >-
+    qtbase5-dev qtdeclarative5-dev qttools5-dev-tools qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls
+    qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts
+    qml-module-qtquick-window2 qml-module-qtquick-templates2 qml-module-qtgraphicaleffects
+  SHOW: >-
+    xvfb openbox imagemagick x11-utils libgl1-mesa-dri fonts-dejavu-core procps util-linux iproute2 openssl ca-certificates
+    python3-protobuf iptables
+jobs:
+  monero:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - id: key
+        run: echo "sha=$(git rev-parse HEAD:external/monero-cpp)" >> $GITHUB_OUTPUT
+      - uses: actions/cache/restore@v4
+        id: libs
+        with: { path: external/monero-cpp/external/monero-project/build, key: "monero-2204-${{ steps.key.outputs.sha }}" }
+      - if: steps.libs.outputs.cache-hit != 'true'
+        timeout-minutes: 8
+        run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES > /dev/null
+      - if: steps.libs.outputs.cache-hit != 'true'
+        run: |
+          cd external/monero-cpp/external/monero-project
+          cmake -S . -B build/release -DSTATIC=ON -DARCH=x86-64 -DBUILD_64=ON -DCMAKE_BUILD_TYPE=Release -DUSE_DEVICE_TREZOR=OFF
+          timeout 30m cmake --build build/release -j4 --target wallet cryptonote_protocol
+      - if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: "monero-2204-${{ steps.key.outputs.sha }}" }
+  build:
+    needs: monero
+    name: "build ${{ matrix.variant }}"
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [base, new]
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: the source of this variant
+        run: |
+          cp -r tests/bundle /tmp/bundle
+          git config user.name ci; git config user.email ci@localhost
+          git fetch -q https://github.com/layters/testshop main && git rev-parse FETCH_HEAD
+          BASE=$(git merge-base HEAD FETCH_HEAD); echo "base $BASE"
+          case ${{ matrix.variant }} in
+            base) git checkout -q HEAD~2 ;;
+            with-387-391) for n in 387 391; do git fetch -q https://github.com/layters/testshop pull/$n/head && git merge -q --no-edit FETCH_HEAD; done ;;
+          esac
+          git log -3 --format='%h %s'
+      - id: app
+        run: echo "key=bundle-app-$( (git ls-tree -r HEAD | grep -vP '\t(tests/|\.github/|README)'; sha256sum < /tmp/bundle/model_test.cpp) | sha256sum | cut -c1-32)" >> $GITHUB_OUTPUT
+      - uses: actions/cache/restore@v4
+        id: have
+        with: { path: app, key: "${{ steps.app.outputs.key }}" }
+      - if: steps.have.outputs.cache-hit != 'true'
+        timeout-minutes: 8
+        run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES $QT > /dev/null
+      - if: steps.have.outputs.cache-hit != 'true'
+        id: key
+        run: |
+          git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+          echo "sha=$(git rev-parse HEAD:external/monero-cpp)" >> $GITHUB_OUTPUT
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: external/monero-cpp/external/monero-project/build
+          key: "monero-2204-${{ steps.key.outputs.sha }}"
+          fail-on-cache-miss: true
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with: { path: ~/.cache/ccache, key: "bundle-cc-${{ github.run_id }}-${{ matrix.variant }}", restore-keys: bundle-cc- }
+      - if: steps.have.outputs.cache-hit != 'true'
+        name: neroshopd and neroshop
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          (cd external && cmake . -DCMAKE_BUILD_TYPE=Release && (make -j4 || make)) > ext.log 2>&1 || { tail -40 ext.log; exit 1; }
+          mkdir -p build && (cd build && cmake .. -DCMAKE_BUILD_TYPE=Release > cmake.log && { make -k -j4 neroshopd neroshop > make.log 2>&1 || make neroshopd neroshop > make2.log 2>&1 || { grep -n -A4 'error' make2.log | head -60; tail -30 make2.log; exit 1; }; })
+          grep -n 'warning' build/make.log | grep -E 'src/(gui|core/market|core/protocol|daemon)/' | sort -u | head -40 || true
+          mkdir -p app/pb && protoc -Iproto --python_out=app/pb proto/message.proto
+          for b in neroshopd neroshop; do cp "$(find build -name $b -type f -perm -u+x | head -1)" app/; done
+          if [ ${{ matrix.variant }} = new ]; then
+            cp /tmp/bundle/model_test.cpp src/gui/main.cpp
+            (cd build && make neroshop > test.log 2>&1) || { grep -n -A4 error build/test.log | head -60; tail -20 build/test.log; exit 1; }
+            cp "$(find build -name neroshop -type f -perm -u+x | head -1)" app/model_test
+          fi
+          for l in $(ldd app/neroshopd app/neroshop | awk '/=> \/home/{print $3}' | sort -u); do cp $l app/; done
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: app, key: "${{ steps.app.outputs.key }}" }
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: ~/.cache/ccache, key: "bundle-cc-${{ github.run_id }}-${{ matrix.variant }}" }
+      - run: tar cf app.tar app
+      - uses: actions/upload-artifact@v4
+        with: { name: "app-${{ matrix.variant }}", path: app.tar, retention-days: 5 }
+  unit:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - timeout-minutes: 8
+        run: sudo apt-get update -q && sudo apt-get install -yq g++ pkg-config nodejs libsqlite3-dev libprotobuf-dev protobuf-compiler qtbase5-dev qtbase5-dev-tools qtdeclarative5-dev qtdeclarative5-dev-tools qml-module-qtquick2 qml-module-qtquick-controls2 > /dev/null
+      - run: bash tests/bundle/unit.sh
+  plan: # tests/bundle/only.txt: an expression for the runs to repeat, like "perf slow|walk trade"
+    runs-on: ubuntu-22.04
+    outputs: { runs: "${{ steps.p.outputs.runs }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: |
+          python3 -c "import json, re; only = open('tests/bundle/only.txt').read().strip(); print('runs=' + json.dumps([r for r in json.load(open('tests/bundle/runs.json')) if re.search(only, ' '.join(r.values()))]))" | tee -a $GITHUB_OUTPUT
+  model:
+    needs: [build, plan]
+    if: needs.plan.outputs.runs != '[]'
+    name: "model ${{ matrix.app }}"
+    strategy: { fail-fast: false, matrix: { app: [new] } }
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: "app-${{ matrix.app }}" }
+      - timeout-minutes: 8
+        run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES $QT > /dev/null
+      - name: each in a network namespace of its own
+        run: |
+          tar xf app.tar; mkdir out; export LD_LIBRARY_PATH=$PWD/app
+          for t in $(app/model_test | grep -E "$(cat tests/bundle/model_only.txt)"); do
+            (sudo unshare -n env LD_LIBRARY_PATH=$PWD/app sh -c "ip link set lo up; timeout 900 $PWD/app/model_test $t" > out/$t.log 2>&1; echo "exit $?" >> out/$t.log) &
+          done; wait
+          grep -hE '^(==|ok|FAIL|INFO|exit)' out/*.log | tee -a $GITHUB_STEP_SUMMARY
+          for f in out/*.log; do grep -q '^exit 0$' $f || { echo "--- $f"; tail -20 $f; bad=1; }; done; [ -z "$bad" ]
+  windows:
+    needs: [build, plan]
+    if: needs.plan.outputs.runs != '[]'
+    name: "${{ matrix.lab }} ${{ matrix.mode }} ${{ matrix.n }} ${{ matrix.app }} ${{ matrix.part }} ${{ matrix.rep }}"
+    runs-on: ubuntu-22.04
+    timeout-minutes: 130
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.runs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: "app-${{ matrix.app }}", path: dl/new }
+      - uses: actions/download-artifact@v4
+        with: { name: app-base, path: dl/base }
+      - timeout-minutes: 8
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq $PACKAGES $QT $SHOW > /dev/null
+          nproc; free -h; grep -m1 'model name' /proc/cpuinfo; ! command -v tor
+      - name: driver and the stand-in for Tor
+        run: |
+          sudo mkdir -p /opt/apps && sudo chown $USER /opt/apps
+          for k in base new; do mkdir /opt/apps/$k; tar xf dl/$k/app.tar -C /opt/apps/$k --strip-components=1
+            g++ -std=c++17 -O2 -shared -fPIC -DQT_GUI_LIB -DQT_WIDGETS_LIB tests/bundle/${{ matrix.lab }}/driver.cpp -o /opt/apps/$k/driver.so $(pkg-config --cflags --libs Qt5Quick Qt5Qml Qt5Widgets Qt5Network Qt5Test) -ldl
+            LD_LIBRARY_PATH=/opt/apps/$k ldd /opt/apps/$k/neroshop /opt/apps/$k/neroshopd | grep 'not found' && exit 1; done
+          sudo install -m 755 tests/bundle/${{ matrix.lab }}/faketor /usr/bin/tor
+      - name: ${{ matrix.lab }} ${{ matrix.mode }} ${{ matrix.n }}
+        timeout-minutes: 45
+        run: |
+          set -o pipefail
+          if [ ${{ matrix.lab }} = perf ]; then set -- ${{ matrix.mode }} ${{ matrix.n }} /opt/apps out; s=perf; else k=new; case ${{ matrix.mode }} in *base) k=base ;; esac; set -- ${{ matrix.mode }} /opt/apps/$k out; s=lab; fi
+          sudo -E timeout -k 60 42m env BUNDLE_REP=${{ matrix.rep }} BUNDLE_PART=${{ matrix.part }} python3 -u tests/bundle/${{ matrix.lab }}/$s.py "$@" 2>&1 | tee lab.out
+      - if: always()
+        run: |
+          sudo chown -R $USER out; cp lab.out out/
+          grep -h 'RESULT' lab.out >> "$GITHUB_STEP_SUMMARY" || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.lab }}-${{ matrix.mode }}-${{ matrix.n }}-${{ matrix.app }}-${{ matrix.part }}-${{ matrix.rep }}", path: out, retention-days: 30 }
+  summary:
+    needs: windows
+    if: always() && contains(needs.windows.result, 'success')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "perf-*", path: runs }
+      - run: python3 tests/bundle/perf/summary.py runs summary | tee -a $GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with: { name: summary, path: summary }

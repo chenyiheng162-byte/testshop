@@ -297,11 +297,12 @@ def node_view(person, mine):
     return view
 
 def windows():
-    seller, buyer = people
+    seller, buyer, other = people
     data = {n: photo(size, hue, n) for n, size, hue in SIZES}
     seller.up(login=False); seller.register()
     # the buyer is online while the seller lists, so that its node keeps the records (the pictures are never among them)
     buyer.up(login=False); buyer.register()
+    other.up(login=False); other.register(); other.sell('Lonelybox', [photo(100_000, (170, 130, 20), 'lonely')])
     for n, _, _ in SIZES: seller.sell(f'{n} item', [data[n]]); say('listed', n)
     seller.sell('Photomug set', [data['Tinybox'], data['Midbox'], data['Bigbox']]); say('listed Photomug'); seller.shot('inventory')
     mine = seller.listings(); need(len(mine) == 4, f'seller has {sorted(mine)}')
@@ -352,27 +353,45 @@ def windows():
         need(not [p for p in buyer.home.glob('**/listings/*/*') if p.is_file()], 'the buyer has copies on disk')
         buyer.ipc.stdin.close(); buyer.ipc.wait(30); buyer.ipc = None; return out
     check('same_bytes', same_bytes)
+    def product_page(word):
+        """search, then click the only result; returns the time of that click"""
+        buyer.search(word, 1); t = time.time(); buyer.ask('click', nth=0, **buyer.sel()); buyer.wait(text='Add to cart'); time.sleep(0.6); return t
+    everything = lambda: buyer.pictures()[0] + buyer.pictures()[1]
     def offline():
-        buyer.new_window(seller.down); buyer.ask('resize', w=1100, h=1150)
         ping, out = [], {}
-        out['buyer_node'] = node_view(buyer, mine); say('buyer node', out['buyer_node'])
-        began, out['results_s'] = buyer.search('Photomug', 1)
-        t = time.time(); buyer.ask('click', type='ListingImage', nth=0); buyer.wait(text='Add to cart'); out['page_open_s'] = round(time.time() - t, 2)
-        time.sleep(1); buyer.shot('offline-placeholder'); first = [f['status'] for f in buyer.pictures()[0]]; need(first and 1 not in first, f'photo while offline: {first}')
-        sec, states = buyer.ready(lambda: buyer.pictures()[0] + buyer.pictures()[1], 300, t, ping)
-        out.update(gave_up_after_s=sec, final_statuses=states, longest_ui_answer_s=round(max(ping), 3), ui_answers=len(ping)); buyer.shot('offline-gave-up')
-        need(1 not in states, f'offline: {states}')
-        t = time.time(); buyer.back(); until(lambda: len(buyer.pictures()[0]) == 1 and not buyer.find(text='Add to cart'), 30, 'back does not work', 0.1); out['back_s'] = round(time.time() - t, 2)
+        buyer.new_window(); buyer.ask('resize', w=1100, h=1150)
+        buyer.search('Photomug', 1); buyer.ready(lambda: buyer.pictures()[0], 240) # the list has loaded the first photo only
+        seller.down(); say('seller is gone')
+        t = product_page('Photomug'); out['page_open_s'] = round(time.time() - t, 2); buyer.shot('offline-product')
+        out['states_at_open'] = [f['status'] for f in everything()]
+        thumb = buyer.pictures()[1][1]; buyer.ask('click', type='ListingImage', nth=thumb['nth']); time.sleep(0.5); buyer.shot('offline-placeholder')
+        out['big_view_of_unseen_photo'] = buyer.pictures()[0][0]['status']
+        need(out['big_view_of_unseen_photo'] != 1, 'a photo of the offline seller that was never loaded is shown')
+        # another seller, while the two requests to the one who is gone are still running
+        t2 = product_page('Lonelybox'); sec, states = buyer.ready(buyer.main_photo, 400, t2, ping); buyer.shot('other-seller-while-one-is-gone')
+        out['other_sellers_photo_s'], out['other_sellers_photo_status'] = sec, states
+        product_page('Photomug'); sec, states = buyer.ready(everything, 400, t, ping)
+        out.update(all_given_up_after_s=sec, final_statuses=states, longest_ui_answer_s=round(max(ping), 3), ui_answers=len(ping)); buyer.shot('offline-gave-up')
+        t = time.time(); buyer.back(); until(lambda: not buyer.find(text='Add to cart'), 30, 'back does not work', 0.1); out['back_s'] = round(time.time() - t, 2)
         seller.up(login=False); t = time.time(); tries = 0
         while True:
-            tries += 1; buyer.ask('click', type='ListingImage', nth=0); buyer.wait(text='Add to cart')
-            sec, states = buyer.ready(lambda: buyer.pictures()[0] + buyer.pictures()[1], 300)
+            tries += 1; began = product_page('Photomug'); sec, states = buyer.ready(everything, 300, began)
             if states == [1] * 4: break
             need(time.time() - t < 420, f'seller is back but the buyer still sees {states} after {tries} visits')
             buyer.back(); time.sleep(10)
         out.update(back_online_to_photos_s=round(time.time() - t, 1), page_visits=tries, last_visit_s=sec); buyer.shot('seller-back')
         return out
     check('seller_offline_and_back', offline)
+    def new_window_while_offline():
+        """what main does with the listing itself: only the seller has the record, the others have the search index"""
+        if not seller.app: seller.up(login=False)
+        if not buyer.ipc: buyer.holder()
+        out = {}; buyer.close_window(); seller.down(); buyer.open(); buyer.login()
+        out['buyer_node'] = node_view(buyer, mine)
+        buyer.type('Photomug', id='searchField'); buyer.ask('click', id='searchButton'); time.sleep(45)
+        out['results_line_after_45_s'] = [t for t in buyer.texts() if 'Results' in t]; buyer.shot('new-window-seller-offline')
+        seller.up(login=False); return out
+    check('new_window_while_offline', new_window_while_offline)
     if not seller.app: seller.up(login=False) # after a failure, the transfers still need the seller
     if not buyer.app: buyer.up()
     if TOR: transfers(seller, buyer, mine, data)
@@ -404,12 +423,16 @@ def transfers(seller, buyer, mine, data):
         out = []
         for i in range(5):
             buyer.down(); buyer.start_daemon(); buyer.holder()
-            until(lambda: seller_onion() in buyer.call('providers', key=items[0][1].split(':')[1]).get('peers', []), 180, 'no provider', 3)
-            for j in range(3):
+            first = time.time(); tries = 0; n, key, want, size = items[i % 3]
+            while True:
+                tries += 1; r = fetch(buyer, key, want)
+                if r['ok'] or time.time() - first > 300: break
+                time.sleep(5)
+            r = {'photo': n, 'bytes': size, 'round': i + 1, 'first_after_restart': True, 'attempts': tries, 'until_photo_s': round(time.time() - first, 1), **r}; out.append(r); say('cold', n, r['until_photo_s'], r['ok'], tries); R['cold_partial'] = out; save()
+            for j in (1, 2):
                 n, key, want, size = items[(i + j) % 3]
-                r = {'photo': n, 'bytes': size, 'round': i + 1, 'first_after_restart': j == 0, **fetch(buyer, key, want)}; out.append(r); say('cold', n, j, r['seconds'], r['ok']); R['cold_partial'] = out; save()
+                r = {'photo': n, 'bytes': size, 'round': i + 1, 'first_after_restart': False, **fetch(buyer, key, want)}; out.append(r); say('cold', n, r['seconds'], r['ok']); save()
         return out
-    def seller_onion(): return (seller.cfg / 'tor/hidden_service/hostname').read_text().strip()
     check('after_restart', cold)
     def cut(who, on):
         for c, d in (('OUTPUT', '-o'), ('INPUT', '-i')): sp.run(who.ns('iptables', '-I' if on else '-D', c, d, 'eth0', '-j', 'DROP'), check=True)
@@ -475,20 +498,17 @@ def load():
         r['longest_ui_answer_s'] = round(max(ping, default=0), 3)
         buyer.close_window(); time.sleep(5); say(json.dumps(r)); return r
     rows = R['rows'] = []
-    for online in (True, False):
-        if not online: seller.down()
-        for rep in range(1, 4):
-            for old, immediately in ((True, False), (False, False), (True, True), (False, True)):
-                if not online and old and rep > 1: continue
-                check(f"{'old' if old else 'new'}-{'on' if online else 'off'}-{'now' if immediately else 'later'}-{rep}", lambda: rows.append(run(old, online, immediately, rep)) or rows[-1])
-                if buyer.app: buyer.close_window()
+    for rep in range(1, 4):
+        for old, immediately in ((True, False), (False, False), (True, True), (False, True)):
+            check(f"{'old' if old else 'new'}-{'now' if immediately else 'later'}-{rep}", lambda: rows.append(run(old, True, immediately, rep)) or rows[-1])
+            if buyer.app: buyer.close_window()
 
 people = []
 def main():
     if not TOR:
         need(sp.run(['ip', 'route'], capture_output=True, text=True).returncode == 0, 'ip')
     if MODE.endswith('load'): people.extend(setup('1100x3200', ('other',))); load()
-    else: people.extend(setup('1100x1200')); windows()
+    else: people.extend(setup('1100x1200', ('other',))); windows()
 
 code = 0
 try:

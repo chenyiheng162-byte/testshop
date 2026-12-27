@@ -67,6 +67,7 @@ static nlohmann::json get_listing_object(const std::string& listing_key) {
 void Cart::load(const std::string& user_id) {
     neroshop::db::Sqlite3 * database = neroshop::get_client_database();
     if(!database) throw std::runtime_error("database is NULL");
+    listing_names.clear();
     // Set the cart's id
     this->id = database->get_text_params("SELECT uuid FROM cart WHERE user_id = $1", { user_id });
     // Set the cart's owner id
@@ -119,6 +120,7 @@ void Cart::load(const std::string& user_id) {
         if (listing_obj.contains("product") && listing_obj["product"].is_object()) {
             nlohmann::json product_obj = listing_obj["product"];
             item_name = product_obj["name"].get<std::string>();
+            listing_names[listing_key] = item_name;
         }
         int stock_available = (!listing_obj.contains("quantity")) ? 0 : listing_obj["quantity"].get<int>();////database->get_integer_params("SELECT quantity FROM listings WHERE listing_key = $1 AND quantity > 0", { listing_key });
         if(stock_available == 0) {
@@ -213,16 +215,46 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
     database->execute_params("INSERT INTO cart_item (cart_id, listing_key, quantity, seller_id) "
                              "VALUES ($1, $2, $3, $4)", 
     { cart_id, listing_key, std::to_string(quantity), seller_id });
+    id = cart_id;
+    owner_id = user_id;
+    if (item_name != listing_key) listing_names[listing_key] = item_name;
     contents.emplace_back(CartItem{listing_key, static_cast<unsigned int>(quantity), seller_id}); // Save in memory as well
     neroshop::log_info(item_name + " (" + std::to_string(quantity) + ") added to cart");
     print_cart();
     return CartError::Ok;
 }
 ////////////////////
-void Cart::remove(const std::string& user_id, const std::string& listing_key, int quantity) {
-    neroshop::db::Sqlite3 * database = neroshop::get_client_database();
-    if(!database) throw std::runtime_error("database is NULL");
-    
+bool Cart::remove(const std::string& user_id, const std::string& listing_key, int quantity) {
+    if (user_id.empty() || user_id != owner_id || id.empty() || quantity <= 0) return false;
+    const auto index = get_listing_index(listing_key);
+    if (index >= contents.size()) return false;
+    const auto current = contents[index].quantity;
+    if (static_cast<unsigned int>(quantity) > current) return false;
+
+    auto* db = get_client_database();
+    if (!db) return false;
+
+    // Change only the row the buyer saw. Leave memory intact on a stale or failed write.
+    const auto remaining = current - quantity;
+    const std::string where = " WHERE cart_id = ?1 AND listing_key = ?2 AND quantity = ?3"
+                              " AND EXISTS (SELECT 1 FROM cart WHERE uuid = ?1 AND user_id = ?4)";
+    std::vector<std::string> params{id, listing_key, std::to_string(current), user_id};
+    if (remaining) params.push_back(std::to_string(remaining));
+    const auto sql = (remaining ? "UPDATE cart_item SET quantity = ?5" : "DELETE FROM cart_item") + where;
+    if (db->execute_params(sql, params) != SQLITE_OK || sqlite3_changes(db->get_handle()) != 1) return false;
+
+    if (remaining) {
+        contents[index].quantity = remaining;
+    } else {
+        listing_names.erase(listing_key);
+        contents.erase(contents.begin() + index);
+    }
+    return true;
+}
+
+std::string Cart::get_listing_name(const std::string& key) const {
+    const auto it = listing_names.find(key);
+    return it == listing_names.end() ? std::string{} : it->second;
 }
 ////////////////////
 void Cart::empty() {
@@ -231,6 +263,7 @@ void Cart::empty() {
     if(!database) throw std::runtime_error("database is NULL");
     database->execute_params("DELETE FROM cart_item WHERE cart_id = $1;", { this->id });
     contents.clear();
+    listing_names.clear();
 }
 ////////////////////
 void Cart::change_quantity(const std::string& user_id, const std::string& listing_key, int quantity) {

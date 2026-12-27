@@ -12,6 +12,9 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QVector>
+#include <QMap>
+#include <QPointer>
+#include <QTimer>
 
 #include "enum_wrapper.hpp"
 #include "value_loader.hpp"
@@ -111,6 +114,58 @@ private:
     int visibleCount = 0;
     QHash<QString, int> positions; // The keys of all listings in the search result
     QHash<QString, QString> ratingListings; // Rating key -> listing key
+};
+
+// One instance per profile page. Listings appear in mapping order as they arrive.
+class SellerProfile : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(QString sellerId MEMBER sellerId NOTIFY sellerIdChanged)
+    Q_PROPERTY(bool hideNsfw MEMBER hideNsfw NOTIFY filtersChanged)
+    Q_PROPERTY(bool hideIllicit MEMBER hideIllicit NOTIFY filtersChanged)
+    Q_PROPERTY(QVariantMap user READ user NOTIFY userChanged)
+    Q_PROPERTY(QVariantList ratings READ ratings NOTIFY ratingsChanged)
+public:
+    explicit SellerProfile(QObject * parent = nullptr);
+    ~SellerProfile() override;
+
+    QVariantMap user() const { return account; }
+    QVariantList ratings() const { return feedback.values(); }
+    int rowCount(const QModelIndex& parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex& index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+signals:
+    void sellerIdChanged();
+    void filtersChanged();
+    void userChanged();
+    void ratingsChanged();
+
+private:
+    enum class Kind { Account, Rating, Listing };
+    struct Request {
+        QString key;
+        Kind kind;
+        int position;
+    };
+
+    void reload();
+    void cancel();
+    void request(const std::string& key, Kind kind, int position);
+    void onLoaded(quint64 token, const QString& key, const QByteArray& value, bool lost);
+    bool show(const QVariantMap& listing) const;
+    void filter();
+
+    QString sellerId;
+    bool hideNsfw = false;
+    bool hideIllicit = true;
+    QPointer<ListingsLoader> loader;
+    quint64 generation = 0;
+    QHash<quint64, Request> pending;
+    QVariantMap account;
+    QMap<int, QVariant> feedback;
+    QTimer feedbackTimer;
+    QMap<int, QVariantMap> listings;
+    QVector<int> visible;
 };
 
 }

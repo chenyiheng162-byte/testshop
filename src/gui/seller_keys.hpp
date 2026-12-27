@@ -2,6 +2,7 @@
 
 #include <sqlite3.h>
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
@@ -42,13 +43,22 @@ inline SellerKeys findSellerKeys(sqlite3 * db, const std::string& seller) {
     return keys;
 }
 
-inline SellerKeys readSellerKeys(const std::string& path, const std::string& seller) {
+inline SellerKeys readSellerKeys(const std::string& path, const std::string& seller, std::atomic_bool& cancelled) {
+    if(cancelled) return {};
     // A private handle keeps lock waits and statement lifetimes off the GUI connection.
     sqlite3 * db = nullptr;
     const int status = sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READONLY, nullptr);
     std::unique_ptr<sqlite3, decltype(&sqlite3_close)> connection(db, sqlite3_close);
     if(status != SQLITE_OK) return {};
-    sqlite3_busy_timeout(db, 5000);
+    // Both callbacks run on this worker and expire with its private connection.
+    sqlite3_progress_handler(db, 1000, [](void * flag) -> int {
+        return static_cast<std::atomic_bool *>(flag)->load();
+    }, &cancelled);
+    sqlite3_busy_handler(db, [](void * flag, int attempts) -> int {
+        if(attempts >= 500 || static_cast<std::atomic_bool *>(flag)->load()) return 0;
+        sqlite3_sleep(10); // Keep the five-second limit, checking for cancellation between waits.
+        return 1;
+    }, &cancelled);
     return findSellerKeys(db, seller);
 }
 

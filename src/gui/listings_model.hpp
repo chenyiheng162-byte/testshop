@@ -3,7 +3,9 @@
 #ifndef LISTINGS_MODEL_HPP_NEROSHOP
 #define LISTINGS_MODEL_HPP_NEROSHOP
 
+#include <atomic>
 #include <map>
+#include <memory>
 
 #include <QAbstractListModel>
 #include <QBitArray>
@@ -212,6 +214,7 @@ private:
     bool hideNsfw = false;
     bool hideIllicit = true;
     QPointer<ListingsLoader> loader;
+    std::shared_ptr<std::atomic_bool> cancelScan;
     quint64 generation = 0;
     QHash<quint64, Request> pending;
     QVariantMap account;

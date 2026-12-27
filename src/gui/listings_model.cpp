@@ -776,6 +776,7 @@ QVariant SellerProfile::data(const QModelIndex& index, int role) const {
 }
 
 void SellerProfile::cancel() {
+    if(cancelScan) *cancelScan = true;
     if(loader) {
         for(auto it = pending.cbegin(); it != pending.cend(); ++it) loader->cancelFresh(it.key());
     }
@@ -796,8 +797,9 @@ void SellerProfile::reload() {
     emit ratingsChanged();
     if(sellerId.isEmpty() || current != generation) return;
 
-    // The worker only sees copies of the path and address. A page can disappear
-    // or change sellers while SQLite is waiting for a lock.
+    // A page can disappear or change sellers while SQLite is waiting for a lock.
+    // The worker owns its inputs and never touches the model.
+    cancelScan = std::make_shared<std::atomic_bool>(false);
     auto * watcher = new QFutureWatcher<SellerKeys>(this);
     connect(watcher, &QFutureWatcher<SellerKeys>::finished, this, [this, watcher, current] {
         watcher->deleteLater();
@@ -811,7 +813,9 @@ void SellerProfile::reload() {
         }
     });
     const auto path = get_default_database_path() + "/" + NEROSHOP_DATABASE_FILENAME;
-    watcher->setFuture(QtConcurrent::run(readSellerKeys, path, sellerId.toStdString()));
+    watcher->setFuture(QtConcurrent::run([path, seller = sellerId.toStdString(), cancelled = cancelScan] {
+        return readSellerKeys(path, seller, *cancelled);
+    }));
 }
 
 void SellerProfile::request(const std::string& key, Kind kind, int position) {

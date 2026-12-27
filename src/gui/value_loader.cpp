@@ -174,6 +174,13 @@ void ValueLoader::run(bool is_first) {
         // A failed catalog read must not put the network workers to sleep
         // with tickets still awaiting their final (possibly NoReply) answer.
         connected = sent || network_queue.hasFresh();
+        // The last page may have gone away while request() held no lock.
+        // Drop the reply before caching it, retrying it or queuing a GUI signal.
+        if (!wanted.count(key)) {
+            pending.erase(key);
+            cv.notify_all();
+            continue;
+        }
         auto& state = pending.at(key);
         item.background = state.background; // A page may have asked for it in the meantime
         if (!sent) { // The daemon is not running yet, so try again later

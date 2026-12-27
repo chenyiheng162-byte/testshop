@@ -191,15 +191,15 @@ class Person:
         s.click(id='shopButton'); s.click(text='Inventory', type='Button'); s.click(id='addProductButton'); s.wait(id='productNameField')
         s.type(name, id='productNameField'); s.click(id='currencyBox'); time.sleep(0.6); s.click(text='XMR')
         s.type('0.5', id='productPriceField')
-        if not any(f.get('checked') for t in ('Finalize', 'Multisig', 'Escrow') for f in s.find(text=t, type='CheckBox')):
-            t = next(t for t in ('Finalize', 'Multisig', 'Escrow') if s.find(text=t, type='CheckBox')); s.click(text=t, type='CheckBox')
-        if not s.reveal(text='Shipping', type='CheckBox').get('checked'): s.click(text='Shipping', type='CheckBox') # delivery option
         s.type('For testing: ' + name, id='productDescriptionEdit')
         for i in range(len(pictures)):
             s.reveal(id='chooseFileButton') # the row; the later slots are to the right of the first
             need(s.ask('click', id='chooseFileButton', nth=i).get('ok'), f'choose file {i}'); time.sleep(1)
             r = s.ask('file', value=f'/home/root/pics/p{i}.png'); need(r.get('ok'), f'file dialog: {r}'); time.sleep(1.5)
             until(lambda: s.find(id='chooseFileButton')[i]['enabled'], 60, 'photo not prepared', 0.5)
+        option = next(t for t in ('Finalize', 'Multisig', 'Escrow') if s.find(text=t, type='CheckBox'))
+        for t in (option, 'Monero', 'Shipping', 'Standard'): # the dialog unchecks all of them after each listing
+            if not s.reveal(text=t, type='CheckBox').get('checked'): s.click(text=t, type='CheckBox')
         s.reveal(id='listProductButton'); s.click(id='listProductButton')
         until(lambda: not s.find(id='productNameField'), 90, 'the item window did not close: ' + str(s.texts())[:600]); time.sleep(1.5)
     def listings(s):

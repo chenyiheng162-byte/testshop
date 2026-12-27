@@ -407,6 +407,17 @@ def windows():
         out['results_line_after_45_s'] = [t for t in buyer.texts() if 'Results' in t]; buyer.shot('new-window-seller-offline')
         seller.up(login=False); return out
     check('new_window_while_offline', new_window_while_offline)
+    def retry_without_reopening():
+        """the seller comes back while the page with its placeholders stays open: nobody clicks anything"""
+        if not seller.app: seller.up(login=False)
+        buyer.new_window(); buyer.ask('resize', w=1100, h=1150)
+        buyer.search('Photomug', 1); buyer.ready(lambda: buyer.pictures()[0], 240)
+        seller.down(); buyer.ask('click', nth=0, **buyer.sel()); buyer.wait(text='Add to cart')
+        until(lambda: 3 in [f['status'] for f in everything()], 240, 'no placeholder while the seller is gone', 0.2); buyer.shot('retry-placeholder')
+        t = time.time(); seller.up(login=False)
+        until(lambda: [f['status'] for f in everything()] == [1] * 4, 240, f"placeholders stay: {[f['status'] for f in everything()]}", 0.5)
+        buyer.shot('retry-shown'); return {'seller_start_to_all_photos_s': round(time.time() - t, 1)}
+    if not TOR: check('retry_without_reopening', retry_without_reopening)
     if not seller.app: seller.up(login=False) # after a failure, the transfers still need the seller
     if not buyer.app: buyer.up()
     if TOR: transfers(seller, buyer, mine, data)

@@ -18,7 +18,8 @@ inline QVariantMap prepare(const QString& path, int id) {
     if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly) || file.size() > limit) return {};
     auto bytes = file.read(limit + 1);
     if (bytes.isEmpty() || bytes.size() > limit || file.error() != QFile::NoError) return {};
-    const auto data = bytes.toStdString();
+    const auto data = images::without_metadata(bytes.toStdString());
+    bytes = QByteArray::fromStdString(data);
     const auto format = images::inspect(data);
     if (format == images::Format::Invalid) return {};
     const bool png = format == images::Format::Png;

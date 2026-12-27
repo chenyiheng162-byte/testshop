@@ -120,6 +120,56 @@ inline Format inspect(std::string_view bytes) {
     return Format::Invalid;
 }
 
+// Phones write the place and time of a photo into the file. Returns the same picture without
+// that, and without anything behind its end. Empty if the file cannot be followed to its end.
+inline std::string without_metadata(std::string_view bytes) {
+    using namespace std::string_view_literals;
+    const auto at = [&](std::size_t i) { return static_cast<unsigned char>(bytes[i]); };
+    const auto u16 = [&](std::size_t i) { return std::size_t(at(i)) << 8 | at(i + 1); };
+    std::string out;
+
+    if (bytes.substr(0, 8) == "\x89PNG\r\n\x1a\n"sv) {
+        out = bytes.substr(0, 8);
+        for (std::size_t i = 8; i + 12 <= bytes.size();) {
+            const auto length = u16(i) << 16 | u16(i + 2);
+            if (length > bytes.size() - i - 12) return {};
+            const auto type = bytes.substr(i + 4, 4);
+            // An upper case first letter marks the parts that are needed to decode it
+            if ((type[0] >= 'A' && type[0] <= 'Z') || type == "tRNS" || type == "gAMA" ||
+                type == "cHRM" || type == "sRGB" || type == "iCCP" || type == "sBIT")
+                out += bytes.substr(i, length + 12);
+            if (type == "IEND") return out;
+            i += length + 12;
+        }
+        return {};
+    }
+
+    if (bytes.substr(0, 2) != "\xff\xd8"sv) return {};
+    out = bytes.substr(0, 2);
+    for (std::size_t i = 2; i + 2 <= bytes.size();) {
+        if (at(i) != 0xff) return {};
+        while (i + 2 < bytes.size() && at(i + 1) == 0xff) ++i;
+        const auto marker = at(i + 1);
+        if (marker == 0xd9) return out += "\xff\xd9"sv;
+        if (i + 4 > bytes.size()) return {};
+        const auto length = u16(i + 2);
+        if (length < 2 || length > bytes.size() - i - 2) return {};
+        const auto segment = bytes.substr(i, length + 2);
+        // Keep the JFIF header, the colour profile and the Adobe colour transform
+        const bool app = marker >= 0xe0 && marker <= 0xef;
+        if (marker != 0xfe && (!app || segment.substr(4, 5) == "JFIF\0"sv ||
+            segment.substr(4, 12) == "ICC_PROFILE\0"sv || segment.substr(4, 5) == "Adobe"sv))
+            out += segment;
+        i += length + 2;
+        if (marker != 0xda) continue;
+        const auto scan = i; // up to the next marker, except for escaped bytes and restarts
+        while (i + 2 <= bytes.size() &&
+               (at(i) != 0xff || !at(i + 1) || (at(i + 1) >= 0xd0 && at(i + 1) <= 0xd7))) ++i;
+        out += bytes.substr(scan, i - scan);
+    }
+    return {};
+}
+
 inline bool verify(const Manifest& m, std::string_view bytes) {
     if (!valid(m) || bytes.size() != m.size) return false;
     for (std::size_t i = 0; i < m.pieces.size(); ++i) {

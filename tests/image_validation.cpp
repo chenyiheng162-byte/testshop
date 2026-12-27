@@ -100,10 +100,41 @@ static void images() {
     CHECK(inspect(jpeg) == Format::Invalid);
 }
 
+static void private_data() {
+    auto png = "\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\1\0\0\0\1\x08\0\0\0\0\x3a\x7e\x9b\x55"
+               "\0\0\0\x0aIDAT\x78\x9c\x63\x68\0\0\0\x82\0\x81\x77\xcd\x72\xb6"
+               "\0\0\0\0IEND\xae\x42\x60\x82"s;
+    auto jpeg = "\xff\xd8\xff\xdb\0\x43\0"s + std::string(64, '\1') +
+        "\xff\xc0\0\x0b\x08\0\1\0\1\1\1\x11\0\xff\xc4\0\x26\0\1"s +
+        std::string(16, '\0') + "\x10\1"s + std::string(16, '\0') +
+        "\xff\xda\0\x08\1\1\0\0\x3f\0\x3f\xff\xd9"s;
+    CHECK(without_metadata(png) == png && without_metadata(jpeg) == jpeg);
+    CHECK(without_metadata("GIF89a").empty() && without_metadata("").empty());
+    for (const auto& data : {png, jpeg}) {
+        for (std::size_t n = 0; n < data.size(); ++n)
+            CHECK(without_metadata(std::string_view(data).substr(0, n)).empty());
+        CHECK(without_metadata(data + "GPS" + data) == data);
+    }
+    for (const auto& type : {"eXIf"s, "tEXt"s, "iTXt"s, "zTXt"s, "tIME"s})
+        CHECK(without_metadata(std::string(png).insert(33, "\0\0\0\3"s + type + "GPS\0\0\0\0"s)) == png);
+    const auto profile = std::string(png).insert(33, "\0\0\0\3iCCPabc\0\0\0\0"s);
+    CHECK(without_metadata(profile) == profile);
+    for (const auto& segment : {"\xff\xe1\0\x0b" "Exif\0\0GPS"s, "\xff\xed\0\5GPS"s, "\xff\xfe\0\5GPS"s,
+                                "\xff\xe2\0\x09MPF\0GPS"s}) {
+        CHECK(without_metadata(std::string(jpeg).insert(2, segment)) == jpeg);
+        CHECK(without_metadata(std::string(jpeg).insert(jpeg.size() - 2, segment)) == jpeg);
+    }
+    for (const auto& segment : {"\xff\xe0\0\x07JFIF\0"s, "\xff\xe2\0\x0eICC_PROFILE\0"s, "\xff\xee\0\7Adobe"s}) {
+        const auto kept = std::string(jpeg).insert(2, segment);
+        CHECK(without_metadata(kept) == kept);
+    }
+}
+
 int main() {
     try {
         metadata();
         images();
+        private_data();
         std::cout << checks << " image validation checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << "check " << checks << " failed: " << e.what() << '\n';

@@ -58,6 +58,8 @@ struct ListingsLoader {
 };
 struct Cart {
     std::string owner;
+    bool checking = true;
+    void invalidate_stock_checks() { assert(!worker); checking = false; }
     std::string get_owner_id() const { return owner; }
 };
 struct Order {
@@ -151,6 +153,7 @@ int main() {
     auto& loader = *ListingsLoader::instance();
     auto send = [&] { return manager.sendMessage("shop", "first", "key"); };
     manager.createOrder("address");
+    assert(!manager.user.cart.checking); // Retire the login check before the receipt arrives.
     manager.createOrder("second");
     assert(send());
     assert(!manager.sendMessage("shop", "second", "key"));

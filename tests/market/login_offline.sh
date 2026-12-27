@@ -9,6 +9,9 @@ set -- -std=c++17 -Isrc -DFMT_HEADER_ONLY -isystem external/fmt/include \
        -isystem external/json/single_include -isystem external/stduuid/include -isystem external/stduuid
 "${CXX:-c++}" "$@" "$tests/login_registration.cpp" -o "$build/login_registration"
 "$build/login_registration"
+"${CXX:-c++}" "$@" -pthread -include netinet/in.h "$tests/loader_submit.cpp" \
+    src/gui/value_loader.cpp -o "$build/loader_submit"
+"$build/loader_submit"
 "${CXX:-c++}" "$@" -pthread -include "$tests/login_client.hpp" "$tests/login_cart.cpp" \
     src/core/market/cart.cpp src/core/database/sqlite3/sqlite3.cpp -lsqlite3 -o "$build/login_cart"
 "$build/login_cart"

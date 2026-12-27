@@ -344,6 +344,16 @@ void neroshop::UserManager::delistProducts(const QStringList& listing_keys) {
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
+void neroshop::UserManager::refreshCartStock() {
+    // Reopening this account can race a previous order's receipt.
+    if (!_user || isOrdering() || orderUnconfirmed()) return;
+    for (const auto& check : _user->get_cart()->stock_checks()) {
+        ListingsLoader::instance()->readOnce(check->key, this, [this, check](const std::string& listing) {
+            if (_user && _user->get_cart()->apply_stock(check, listing)) emit cartQuantityChanged();
+        });
+    }
+}
+//----------------------------------------------------------------
 int neroshop::UserManager::addToCart(const QString& listing_key, int quantity) {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
     if (isOrdering() || orderUnconfirmed()) return static_cast<int>(CartError::Missing);
@@ -357,6 +367,7 @@ int neroshop::UserManager::addToCart(const QString& listing_key, int quantity) {
 //----------------------------------------------------------------
 void neroshop::UserManager::createOrder(const QString& shipping_address) {
     if (!beginSubmit(Submit::Order)) return;
+    _user->get_cart()->invalidate_stock_checks();
     const auto session = submissionSession;
     try {
         auto snapshot = std::make_shared<const Cart>(*_user->get_cart());

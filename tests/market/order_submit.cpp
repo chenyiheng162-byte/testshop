@@ -43,6 +43,11 @@ int main() {
     const auto count = sent.size();
     Order::submit(snapshot, "address", connection, db.get_handle(), result);
     assert(confirmed.empty() && sent.size() == count);
+    auto shortStock = nlohmann::json::parse(listing);
+    shortStock["quantity"] = second.quantity - 1;
+    listings[second.key] = shortStock.dump();
+    Order::submit(snapshot, "address", connection, db.get_handle(), result);
+    assert(confirmed.empty() && sent.size() == count);
     auto tampered = nlohmann::json::parse(listing);
     tampered["seller_id"] = "wrong";
     listings[second.key] = tampered.dump();

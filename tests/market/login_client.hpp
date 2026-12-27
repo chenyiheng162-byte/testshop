@@ -1,7 +1,6 @@
 #pragma once
 
-// Force-included for Cart::load and registration tests. Stand in for transport and
-// protobuf, and reject any fallback to the application's shared client.
+// Stand in for transport and protobuf. Only explicit cart edits get a shared client.
 #ifndef _WIN32
 #include <netinet/in.h>
 #endif
@@ -15,7 +14,11 @@
 namespace neroshop {
 inline Client::Client() = default;
 inline Client::~Client() = default;
-inline Client* Client::get_main_client() { throw std::logic_error("unexpected shared client"); }
+inline Client* shared_client = nullptr;
+inline Client* Client::get_main_client() {
+    if (!shared_client) throw std::logic_error("unexpected shared client");
+    return shared_client;
+}
 
 inline std::map<std::string, std::string> replies;
 inline void Client::get(const std::string& key, std::vector<uint8_t>& reply) {

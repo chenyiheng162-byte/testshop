@@ -1,6 +1,6 @@
 // Run the seller and buyer image handlers on separate ends of a Unix stream.
 // Length-prefixed strings stand in for RPC. The cloud test covers daemon framing.
-#include "core/market/image_transfer.hpp"
+#include "core/protocol/rpc/image_rpc.hpp"
 #include "core/crypto/sha3.hpp"
 #include "core/tools/base64.hpp"
 #include <nlohmann/json.hpp>
@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -91,13 +92,13 @@ string read_frame(int fd) {
 
 struct Listing {
     const string id = crypto::sha3_256("listing");
-    const string name = crypto::sha3_256("photo.png") + ".png";
+    const string name = crypto::sha3_256("photo") + ".png";
     const string bytes = png(limit);
     string key, record;
     fs::path root;
 
     Listing() {
-        const size_t piece = 512 * 1024;
+        const size_t piece = 1024 * 1024;
         key = "image:" + id + ":" + std::to_string(bytes.size()) + ":" + std::to_string(piece);
         std::vector<string> hashes;
         for (size_t offset = 0; offset < bytes.size(); offset += piece) {
@@ -123,30 +124,48 @@ struct Listing {
 
 enum class Fault { none, corrupt, disconnect, offline, legacy };
 
+using Args = std::map<string, string>;
+struct Endpoint {
+    string listing, record;
+    NetworkType get_network_type() const { return NetworkType::Tor; }
+    string get_address() const { return string(56, record.empty() ? 'a' : 'b') + ".onion"; }
+    bool is_running() const { return true; }
+    string get_cached(const string& key) const { return key == listing ? record : ""; }
+    std::deque<Peer> get_providers(const string& key) const {
+        if (key != listing) return {};
+        return {{string(56, 'b') + ".onion", 50881}};
+    }
+    std::deque<Peer> send_get_providers(const string& key, std::chrono::steady_clock::time_point) const {
+        return get_providers(key); // A failed provider should not be tried again this round.
+    }
+    std::function<string(const Peer&, const string&, size_t)> send_get_image;
+};
+
 class Pair {
     int fd[2];
     std::thread seller;
+    Endpoint buyer;
 
 public:
     std::atomic<size_t> requests{0};
     size_t attempts = 0;
-    explicit Pair(const Listing& listing, Fault fault = Fault::none) {
+    explicit Pair(const Listing& listing, Fault fault = Fault::none) : buyer{listing.id, ""} {
         CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
         if (fault == Fault::offline) {
             ::shutdown(fd[1], SHUT_RDWR);
             return;
         }
         seller = std::thread([this, &listing, fault] {
+            Endpoint publisher{listing.id, listing.record};
             for (;;) {
                 const string query = read_frame(fd[1]);
                 const auto sep = query.find('\n');
                 if (sep == string::npos) break;
-                images::Request request;
-                if (!images::parse_key(query.substr(0, sep), request)) break;
+                Args args{{"key", query.substr(0, sep)}, {"offset", query.substr(sep + 1)}};
                 ++requests;
                 // An old peer cannot supply a value for get_image.
                 string answer = fault == Fault::legacy ? "" :
-                    images::serve(request, query.substr(sep + 1), listing.record, listing.root);
+                    images::dispatch(publisher, "get_image", args, false, listing.root);
                 const auto length = word(answer.size());
                 if (requests == 2 && !answer.empty()) {
                     if (fault == Fault::corrupt) answer[0] = answer[0] == 'A' ? 'B' : 'A';
@@ -166,16 +185,15 @@ public:
         for (int socket : fd) ::close(socket);
     }
     string fetch(const string& key) {
-        images::Request request;
-        if (!images::parse_key(key, request)) return {};
         const auto start = attempts;
-        return images::receive(request, [&](size_t offset) -> string {
+        buyer.send_get_image = [this, start](const Peer&, const string& requested, size_t offset) -> string {
             ++attempts;
             CHECK(attempts - start <= count); // Bail out even if a regression keeps retrying.
-            const string payload = key + '\n' + std::to_string(offset);
+            const string payload = requested + '\n' + std::to_string(offset);
             if (!send_all(fd[0], word(payload.size()) + payload)) return {};
             return read_frame(fd[0]);
-        });
+        };
+        return images::dispatch(buyer, "get", Args{{"key", key}}, true, {});
     }
 };
 } // namespace

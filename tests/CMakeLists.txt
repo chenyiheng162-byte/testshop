@@ -477,6 +477,11 @@ endif()
 ######################################
 # All Tests go here...
 
+add_executable(plugin_manager_test plugin_manager_test.cpp ${NEROSHOP_GUI_SRC_DIR}/plugin_manager.cpp)
+target_link_libraries(plugin_manager_test ${lua_src})
+add_test(NAME plugin_manager_test COMMAND plugin_manager_test WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
+set_tests_properties(plugin_manager_test PROPERTIES TIMEOUT 10)
+
 # Encryption, Decryption, Signing, & Verifying tests by @yuriio147
 set(test_sign_verify_yuriio147 "sign_verify_test_yuriio147")
 add_executable(${test_sign_verify_yuriio147} sign_verify_test_yuriio147.cpp)
@@ -566,6 +571,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Threads REQUIRED)
 
     foreach(test_target
+        plugin_manager_test
         ${test_utility}
         #${test_uuid}
         ${test_encrypt_decrypt}

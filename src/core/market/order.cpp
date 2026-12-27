@@ -189,6 +189,9 @@ void Order::create_order(neroshop::Cart& cart, const std::string& shipping_addre
             // Add each product to order_item of the same order_id
             order_items.emplace_back(OrderItem{listing_key, static_cast<unsigned int>(listing_qty), seller_id});
             // Only the seller can reduce stock quantity of each purchased item
+        } else {
+            neroshop::log_error("Order request failed: a listing could not be loaded");
+            return;
         }
     }
     //----------------------------------------------------------------------------

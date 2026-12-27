@@ -61,6 +61,10 @@ public:
     Q_INVOKABLE int getCategoryProductCount(int category_id) const; // returns number of products that fall under a specific category
     Q_INVOKABLE bool hasSubCategory(int category_id) const;
     
+    Q_INVOKABLE void generateWallet(WalletManager *wallet, const QString& password, const QString& confirmation,
+                                    const QString& path, UserManager *user, QObject *owner);
+    Q_SIGNAL void generationFinished(QObject *owner, int walletError, const QString& path, const QStringList& seedWords);
+
     Q_INVOKABLE bool isWalletDaemonRunning() const;
 
     QVariantList validateDisplayName(const QString& display_name) const; // Validates display name based on regex requirements

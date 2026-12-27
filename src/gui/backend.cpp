@@ -50,8 +50,8 @@
 #include "currency_rate_provider.hpp"
 #include "../core/protocol/rpc/protobuf.hpp"
 
-#include <future>
-#include <thread>
+#include <fstream>
+#include <sstream>
 
 namespace neroshop_filesystem = neroshop::filesystem;
 
@@ -1505,117 +1505,81 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     return { true, QString::fromStdString(key) };
 }
 //----------------------------------------------------------------
-int neroshop::Backend::loginWithWalletFile(WalletManager* wallet_manager, const QString& path, const QString& password, UserManager * user_manager) { 
-    db::Sqlite3 * database = neroshop::get_database();
-    if(!database) throw std::runtime_error("database is NULL");
-    
-    // Make sure daemon is connected first
-    if(!DaemonManager::isDaemonServerBound()) {
-        neroshop::log_error("Please wait for the local daemon IPC server to connect first");
-        return static_cast<int>(EnumWrapper::LoginError::DaemonIsNotConnected);
-    }    
-    // Open wallet file
-    std::packaged_task<int(void)> open_wallet_task([wallet_manager, path, password]() -> int {
-        int wallet_error = wallet_manager->open(path, password);
-        if(wallet_error != 0) {
-            if(wallet_error == static_cast<int>(WalletError::WrongPassword))
-                return static_cast<int>(EnumWrapper::LoginError::WrongPassword);
-            if(wallet_error == static_cast<int>(WalletError::IsOpenedByAnotherProgram))
-                return static_cast<int>(EnumWrapper::LoginError::WalletIsOpenedByAnotherProgram);
-            if(wallet_error == static_cast<int>(WalletError::DoesNotExist))
-                return static_cast<int>(EnumWrapper::LoginError::WalletDoesNotExist);
-            if(wallet_error == static_cast<int>(WalletError::BadNetworkType))
-                return static_cast<int>(EnumWrapper::LoginError::WalletBadNetworkType);
-            if(wallet_error == static_cast<int>(WalletError::IsNotOpened))
-                return static_cast<int>(EnumWrapper::LoginError::WalletIsNotOpened);
-            if(wallet_error == static_cast<int>(WalletError::BadWalletType))
-                return static_cast<int>(EnumWrapper::LoginError::WalletBadWalletType);    
+namespace neroshop {
+void Backend::beginLogin(WalletManager *wallet, UserManager *user, QObject *owner, bool file,
+                         std::function<int(Wallet&)> open) {
+    struct Reply {
+        int error = static_cast<int>(WalletError::IsNotOpened);
+        int messageCount = 0;
+    };
+    auto reply = std::make_shared<Reply>();
+    runAccountAction(Action::Login, wallet, user, owner, [open = std::move(open), reply](Account& result, Client *client) {
+        if (!client) {
+            reply->error = static_cast<int>(EnumWrapper::LoginError::DaemonIsNotConnected);
+            return false;
         }
-        return static_cast<int>(EnumWrapper::LoginError::Ok);
-    });
-    std::future<int> future_result = open_wallet_task.get_future();
-    // move the task (function) to a separate thread to prevent blocking of the main thread
-    std::thread worker(std::move(open_wallet_task));
-    worker.detach(); // join may block but detach won't
-    int login_error = future_result.get();
-    if(login_error != 0) return login_error;
-    return finishLogin(wallet_manager, user_manager, database);
-}
-//----------------------------------------------------------------
-int neroshop::Backend::loginWithMnemonic(WalletManager* wallet_manager, const QString& mnemonic, unsigned int restore_height, UserManager * user_manager) {
-    db::Sqlite3 * database = neroshop::get_database();
-    if(!database) throw std::runtime_error("database is NULL");
-    
-    // Make sure daemon is connected first
-    if(!DaemonManager::isDaemonServerBound()) {
-        neroshop::log_error("Please wait for the local daemon IPC server to connect first");
-        return static_cast<int>(EnumWrapper::LoginError::DaemonIsNotConnected);
-    }
-    // Initialize monero wallet with existing wallet mnemonic
-    std::packaged_task<int(void)> restore_wallet_task([wallet_manager, mnemonic, restore_height]() -> int {
-        int wallet_error = wallet_manager->restoreFromSeed(mnemonic, restore_height);
-        if(wallet_error != 0) {
-            if(wallet_error == static_cast<int>(WalletError::IsOpenedByAnotherProgram))
-                return static_cast<int>(EnumWrapper::LoginError::WalletIsOpenedByAnotherProgram);
-            if(wallet_error == static_cast<int>(WalletError::InvalidMnemonic))
-                return static_cast<int>(EnumWrapper::LoginError::WalletInvalidMnemonic);
-            if(wallet_error == static_cast<int>(WalletError::BadNetworkType))
-                return static_cast<int>(EnumWrapper::LoginError::WalletBadNetworkType);
-            if(wallet_error == static_cast<int>(WalletError::IsNotOpened))
-                return static_cast<int>(EnumWrapper::LoginError::WalletIsNotOpened);
-            if(wallet_error == static_cast<int>(WalletError::BadWalletType))
-                return static_cast<int>(EnumWrapper::LoginError::WalletBadWalletType);    
+        const int code = open(*result.wallet);
+        if (code != 0) {
+            reply->error = code; // LoginError uses the WalletError values.
+            return false;
         }
-        return static_cast<int>(EnumWrapper::LoginError::Ok);
+        const std::string address = result.wallet->get_primary_address();
+        const auto directory = get_default_database_path() + "/";
+        db::Sqlite3 mappings(directory + NEROSHOP_DATABASE_FILENAME, SQLITE_OPEN_READONLY);
+        const auto key = mappings.get_text_params(
+            "SELECT key FROM mappings WHERE search_term = ?1 AND content = 'user'", {address});
+        if (key.empty()) {
+            reply->error = static_cast<int>(EnumWrapper::LoginError::UserNotFound);
+            return false;
+        }
+        const auto keyPath = get_default_keys_path() + "/" + address;
+        std::ifstream privateFile(keyPath + ".key");
+        std::ostringstream privateKey;
+        if (!privateFile || !(privateKey << privateFile.rdbuf()) || privateFile.bad()) {
+            reply->error = static_cast<int>(EnumWrapper::LoginError::MessageKeyUnavailable);
+            return false;
+        }
+
+        db::Sqlite3 database(directory + NEROSHOP_USERDATA_FILENAME, SQLITE_OPEN_READWRITE);
+        result.seller.reset(Seller::on_login(*result.wallet, database, *client));
+        if (!result.seller) {
+            reply->error = static_cast<int>(EnumWrapper::LoginError::UserIsNullPointer);
+            return false;
+        }
+        result.seller->set_private_key(privateKey.str());
+        std::ifstream publicFile(keyPath + ".pub");
+        if (publicFile) {
+            std::ostringstream publicKey;
+            publicKey << publicFile.rdbuf();
+            result.seller->set_public_key(publicKey.str());
+        }
+        reply->messageCount = mappings.get_integer_params(
+            "SELECT COUNT(DISTINCT key) FROM mappings WHERE search_term = ?1 AND content = 'message'", {address});
+        const auto name = mappings.get_text_params(
+            "SELECT search_term FROM mappings WHERE key = ?1 AND LENGTH(search_term) <= 30 AND content = 'user'", {key});
+        log_debug("Welcome back, user " + (name.empty() ? address : name + " (id: " + address + ")"));
+        reply->error = 0;
+        return true;
+    }, [this, file, reply](QObject *page, bool) {
+        if (file) emit fileLoginFinished(page, reply->error, reply->messageCount);
+        else emit seedLoginFinished(page, reply->error);
     });
-    std::future<int> future_result = restore_wallet_task.get_future();
-    // move the task (function) to a separate thread to prevent blocking of the main thread
-    std::thread worker(std::move(restore_wallet_task));
-    worker.detach();
-    int login_error = future_result.get();
-    if(login_error != 0) return login_error;
-    return finishLogin(wallet_manager, user_manager, database);
 }
-//----------------------------------------------------------------
-int neroshop::Backend::finishLogin(WalletManager* wallet_manager, UserManager* user_manager, db::Sqlite3* database) {
-    const std::string primary_address = wallet_manager->getPrimaryAddress().toStdString();
-    if(!database->get_integer_params("SELECT EXISTS(SELECT * FROM mappings WHERE search_term = ?1 AND content = 'user')", { primary_address })) {
-        neroshop::log_error("Account not found in database. Please try again or register");
-        wallet_manager->close();
-        return static_cast<int>(EnumWrapper::LoginError::UserNotFound);
-    }
 
-    // A wallet restore alone does not restore the local message key.
-    const std::string key_path = neroshop::get_default_keys_path() + "/" + primary_address;
-    std::ifstream private_file(key_path + ".key");
-    std::ostringstream private_key;
-    if(!private_file || !(private_key << private_file.rdbuf()) || private_file.bad()) {
-        wallet_manager->close();
-        return static_cast<int>(EnumWrapper::LoginError::MessageKeyUnavailable);
-    }
-
-    std::string user_key = database->get_text_params("SELECT key FROM mappings WHERE search_term = ?1 AND content = 'user'", { primary_address });
-    std::string display_name = database->get_text_params("SELECT search_term FROM mappings WHERE key = ?1 AND LENGTH(search_term) <= 30 AND content = 'user'", { user_key });
-    std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
-    if(!seller) {
-        wallet_manager->close();
-        return static_cast<int>(EnumWrapper::LoginError::UserIsNullPointer);
-    }
-    seller->set_private_key(private_key.str());
-    std::ifstream public_file(key_path + ".pub");
-    if(public_file) {
-        std::ostringstream public_key;
-        public_key << public_file.rdbuf();
-        seller->set_public_key(public_key.str());
-    }
-    user_manager->_user = std::move(seller);
-    emit user_manager->userChanged();
-    emit user_manager->userLogged();
-
-    // Display message
-    neroshop::log_debug("Welcome back, user " + ((!display_name.empty()) ? (display_name + " (id: " + primary_address + ")") : primary_address));
-    return static_cast<int>(EnumWrapper::LoginError::Ok);
+void Backend::loginWithWalletFile(WalletManager *wallet, const QString& path, const QString& password,
+                                  UserManager *user, QObject *owner) {
+    beginLogin(wallet, user, owner, true, [path, password](Wallet& target) {
+        return target.open(path.toStdString(), password.toStdString());
+    });
 }
+
+void Backend::loginWithMnemonic(WalletManager *wallet, const QString& mnemonic, unsigned int restoreHeight,
+                                UserManager *user, QObject *owner) {
+    beginLogin(wallet, user, owner, false, [mnemonic, restoreHeight](Wallet& target) {
+        return target.restore_from_seed(mnemonic.toStdString(), restoreHeight);
+    });
+}
+} // namespace neroshop
 //----------------------------------------------------------------
 int neroshop::Backend::loginWithKeys(WalletManager* wallet_manager, UserManager * user_manager) {
 /*

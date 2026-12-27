@@ -197,6 +197,16 @@ Page {
         }
     }
     ///////////////////////////
+    Connections {
+        target: Backend
+        onFileLoginFinished: {
+            if (owner === mainPage) loginButton.finishFileLogin(loginError, messageCount)
+        }
+        onSeedLoginFinished: {
+            if (owner === mainPage) loginButton.finishSeedLogin(loginError)
+        }
+    }
+
     // for registration page
     FolderDialog {
         id: walletFolderDialog
@@ -579,106 +589,94 @@ Page {
                     	verticalAlignment: Text.AlignVCenter                    
                 	}               
                 	
-                	function activate() {
-                	    // restore from file
-                	    if(walletRestoreStack.currentIndex == 0) {
-                	    // Todo: place this in a seperate function
-                	        if(Wallet.isOpened()) {
-                	            /*messageBox.text = qsTr("Wallet is already opened")
-                	            messageBox.open()
-                	            return;*/
-                	            
-                	            /*Wallet.close()
-                	            if(!Wallet.isOpened()) console.log("old wallet closed");*/
-                	        }                	        
-                	        if(walletFileField.text.length == 0) {
-                	            messageBox.text = qsTr("Wallet path must be specified")
-                	            messageBox.open()
-                	            return;
-                	        }
-                	        // Process login credentials
-                	        //if(!Wallet.isOpened()) {
-                	        let loginError = Backend.loginWithWalletFile(Wallet, walletFileField.text, walletPasswordRestoreField.text, User)
-                	        if(loginError != Enum.LoginError.Ok) {
-                	            console.log("loginError", loginError)
-                	            if(loginError == Enum.LoginError.WalletBadNetworkType) {
-                	                messageBox.text = qsTr("Bad network type")
-                	                messageBox.open()
-                	            } else if(loginError == Enum.LoginError.WrongPassword) {
-                	                messageBox.text = qsTr("Invalid password")
-                	                messageBox.open()
-                	            } else if(loginError == Enum.LoginError.WalletIsOpenedByAnotherProgram) {
-                	                messageBox.text = qsTr("Wallet is opened by another program")
-                	                messageBox.open()
-                	            } else if(loginError == Enum.LoginError.WalletBadWalletType) {
-                	                messageBox.text = qsTr("Bad wallet type")
-                	                messageBox.open()
-                	            } else if(loginError == Enum.LoginError.DaemonIsNotConnected) {
-                	                messageBox.text = qsTr("Daemon (neroshopd) is not connected")
-                	                messageBox.open()
-                                } else if(loginError == Enum.LoginError.MessageKeyUnavailable) {
-                                    messageBox.text = qsTr("The local message key is missing, empty or unreadable. Restore it from your neroshop backup and try again.")
-                                    messageBox.open()
-                	            } else if(loginError == Enum.LoginError.UserNotFound) {
-                	                messageBox.text = qsTr("User not found. Please try again or register")
-                	                messageBox.open()
-                	            } else {
-                	                messageBox.text = qsTr("Login error")
-                	                messageBox.open()
-                	            }         
-                	            return;	        
-                	        }
-                	        settingsDialog.rememberWallet = rememberWalletCheckBox.checked
-                	        settingsDialog.lastOpenedWallet = walletFileField.text
-                	        settingsDialog.save()
-                            // Start synching the monero node as soon we hit the login button only sync automatically if auto-sync option is turned on (will be turned on by default)
-                            syncDelayTimer.start();
-                            // Switch to HomePage
-                            pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)
-                            //console.log("Seed:", Wallet.getSeed())
-                            navBar.messageCounterText = User.messagesCount
-                	    }
-                	    // restore from seed
-                	    if(walletRestoreStack.currentIndex == 1) {
-                	        if(seedInput.text.length == 0) {
-                	            messageBox.text = qsTr("No seed phrase was entered")
-                	            messageBox.open()
-                	            return;                	        
-                	        }
-                	        
-                	        let loginError = Backend.loginWithMnemonic(Wallet, seedInput.text, Number(walletRestoreHeightField.text), User)
-                	        if(loginError != Enum.LoginError.Ok) {
-                	            console.log("loginError", loginError)
-                	            if(loginError == Enum.LoginError.WalletBadNetworkType) {
-                	                messageBox.text = qsTr("Bad network type")
-                	                messageBox.open()
-                	            } else if(loginError == Enum.LoginError.WalletInvalidMnemonic) {
-                	                messageBox.text = qsTr("Invalid mnemonic")
-                	                messageBox.open()
-                	            } else if(loginError == Enum.LoginError.WalletBadWalletType) {
-                	                messageBox.text = qsTr("Bad wallet type")
-                	                messageBox.open()
-                	            } else if(loginError == Enum.LoginError.DaemonIsNotConnected) {
-                	                messageBox.text = qsTr("Daemon (neroshopd) is not connected")
-                	                messageBox.open()
-                                } else if(loginError == Enum.LoginError.MessageKeyUnavailable) {
-                                    messageBox.text = qsTr("The local message key is missing, empty or unreadable. Restore it from your neroshop backup and try again.")
-                                    messageBox.open()
-                	            } else if(loginError == Enum.LoginError.UserNotFound) {
-                	                messageBox.text = qsTr("User not found. Please try again or register")
-                	                messageBox.open()
-                	            } else {
-                	                messageBox.text = qsTr("Login error")
-                	                messageBox.open()
-                	            }
-                	            return;
-                	        }
-                	        syncDelayTimer.start();
-                            // Switch to HomePage
-                            pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)//stack.push(home_page)                	        
-                	    }                	
-                	}
-                	
+                    function activate() {
+                        if (Backend.accountBusy || User.logged) return
+                        if (walletRestoreStack.currentIndex == 0) {
+                            if (walletFileField.text.length == 0) {
+                                messageBox.text = qsTr("Wallet path must be specified")
+                                messageBox.open()
+                                return
+                            }
+                            Backend.loginWithWalletFile(Wallet, walletFileField.text, walletPasswordRestoreField.text, User, mainPage)
+                        } else if (walletRestoreStack.currentIndex == 1) {
+                            if (seedInput.text.length == 0) {
+                                messageBox.text = qsTr("No seed phrase was entered")
+                                messageBox.open()
+                                return
+                            }
+                            Backend.loginWithMnemonic(Wallet, seedInput.text, Number(walletRestoreHeightField.text), User, mainPage)
+                        }
+                    }
+
+                    function finishFileLogin(loginError, messageCount) {
+                        if(loginError != Enum.LoginError.Ok) {
+                            console.log("loginError", loginError)
+                            if(loginError == Enum.LoginError.WalletBadNetworkType) {
+                                messageBox.text = qsTr("Bad network type")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.WrongPassword) {
+                                messageBox.text = qsTr("Invalid password")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.WalletIsOpenedByAnotherProgram) {
+                                messageBox.text = qsTr("Wallet is opened by another program")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.WalletBadWalletType) {
+                                messageBox.text = qsTr("Bad wallet type")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.DaemonIsNotConnected) {
+                                messageBox.text = qsTr("Daemon (neroshopd) is not connected")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.MessageKeyUnavailable) {
+                                messageBox.text = qsTr("The local message key is missing, empty or unreadable. Restore it from your neroshop backup and try again.")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.UserNotFound) {
+                                messageBox.text = qsTr("User not found. Please try again or register")
+                                messageBox.open()
+                            } else {
+                                messageBox.text = qsTr("Login error")
+                                messageBox.open()
+                            }
+                            return;
+                        }
+                        settingsDialog.rememberWallet = rememberWalletCheckBox.checked
+                        settingsDialog.lastOpenedWallet = walletFileField.text
+                        settingsDialog.save()
+                        syncDelayTimer.start()
+                        pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)
+                        navBar.messageCounterText = messageCount
+                    }
+
+                    function finishSeedLogin(loginError) {
+                        if(loginError != Enum.LoginError.Ok) {
+                            console.log("loginError", loginError)
+                            if(loginError == Enum.LoginError.WalletBadNetworkType) {
+                                messageBox.text = qsTr("Bad network type")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.WalletInvalidMnemonic) {
+                                messageBox.text = qsTr("Invalid mnemonic")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.WalletBadWalletType) {
+                                messageBox.text = qsTr("Bad wallet type")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.DaemonIsNotConnected) {
+                                messageBox.text = qsTr("Daemon (neroshopd) is not connected")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.MessageKeyUnavailable) {
+                                messageBox.text = qsTr("The local message key is missing, empty or unreadable. Restore it from your neroshop backup and try again.")
+                                messageBox.open()
+                            } else if(loginError == Enum.LoginError.UserNotFound) {
+                                messageBox.text = qsTr("User not found. Please try again or register")
+                                messageBox.open()
+                            } else {
+                                messageBox.text = qsTr("Login error")
+                                messageBox.open()
+                            }
+                            return;
+                        }
+                        syncDelayTimer.start()
+                        pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)
+                    }
+
                 	onClicked: {
                         loginButton.activate()
                 	}     

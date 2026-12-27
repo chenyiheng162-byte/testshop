@@ -6,6 +6,9 @@
 #include <QAbstractListModel>
 #include <QByteArray>
 #include <QHash>
+#include <QMap>
+#include <QPointer>
+#include <QTimer>
 #include <QQmlParserStatus>
 #include <QString>
 #include <QStringList>
@@ -42,6 +45,7 @@ class ListingsModel : public QAbstractListModel, public QQmlParserStatus {
     Q_INTERFACES(QQmlParserStatus)
     Q_PROPERTY(bool active MEMBER active NOTIFY activeChanged) // Set to false to keep the list empty
     Q_PROPERTY(QString searchTerm MEMBER searchTerm NOTIFY queryChanged) // All listings if empty
+    Q_PROPERTY(QString sellerId MEMBER sellerId NOTIFY queryChanged)
     Q_PROPERTY(int categoryId MEMBER categoryId NOTIFY queryChanged) // -1 for all categories
     Q_PROPERTY(bool hideNsfw MEMBER hideNsfw NOTIFY queryChanged)
     Q_PROPERTY(bool hideIllicit MEMBER hideIllicit NOTIFY queryChanged)
@@ -97,6 +101,7 @@ private:
 
     bool active = true;
     QString searchTerm;
+    QString sellerId;
     int categoryId = -1;
     bool hideNsfw = false;
     bool hideIllicit = true;
@@ -108,6 +113,35 @@ private:
     int visibleCount = 0;
     QHash<QString, int> positions; // The keys of all listings in the search result
     QHash<QString, QString> ratingListings; // Rating key -> listing key
+};
+
+class SellerProfile : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString sellerId MEMBER sellerId NOTIFY sellerIdChanged)
+    Q_PROPERTY(QVariantMap user READ user NOTIFY userChanged)
+    Q_PROPERTY(QVariantList ratings READ ratings NOTIFY ratingsChanged)
+public:
+    explicit SellerProfile(QObject * parent = nullptr);
+    ~SellerProfile() override { cancel(); }
+    QVariantMap user() const { return account; }
+    QVariantList ratings() const { return feedback.values(); }
+
+signals:
+    void sellerIdChanged();
+    void userChanged();
+    void ratingsChanged();
+
+private:
+    void reload();
+    void cancel();
+    void onLoaded(const QString& key, const QByteArray& value, bool lost);
+
+    QPointer<ListingsLoader> loader;
+    QString sellerId, accountKey;
+    QVariantMap account;
+    QHash<QString, int> ratingKeys;
+    QMap<int, QVariant> feedback;
+    QTimer feedbackTimer;
 };
 
 }

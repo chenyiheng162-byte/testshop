@@ -7,6 +7,8 @@
 #include "backend.hpp"
 #include "currency_rate_provider.hpp"
 
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QTimer>
@@ -204,6 +206,77 @@ static QStringList selectKeys(const std::string& command, const QList<QByteArray
 
 //-----------------------------------------------------------------------------
 
+SellerProfile::SellerProfile(QObject * parent) : QObject(parent), loader(ListingsLoader::instance()) {
+    // Batch local replies so the page need not recompute totals after every rating.
+    feedbackTimer.setSingleShot(true);
+    feedbackTimer.setInterval(16);
+    connect(&feedbackTimer, &QTimer::timeout, this, &SellerProfile::ratingsChanged);
+    connect(this, &SellerProfile::sellerIdChanged, this, &SellerProfile::reload);
+    connect(loader.data(), &ListingsLoader::loaded, this, &SellerProfile::onLoaded, Qt::QueuedConnection);
+}
+
+void SellerProfile::cancel() {
+    if(!loader) return;
+    if(!accountKey.isEmpty()) loader->cancel(accountKey);
+    for(auto it = ratingKeys.cbegin(); it != ratingKeys.cend(); ++it) loader->cancel(it.key());
+}
+
+void SellerProfile::reload() {
+    cancel();
+    feedbackTimer.stop();
+    accountKey.clear();
+    ratingKeys.clear();
+    account.clear();
+    feedback.clear();
+    emit userChanged();
+    emit ratingsChanged();
+    if(sellerId.isEmpty() || !loader) return;
+
+    const auto id = sellerId.toUtf8();
+    accountKey = selectKeys("SELECT key FROM mappings WHERE search_term = ?1 AND content = 'user' LIMIT 1", {id}).value(0);
+    if(!accountKey.isEmpty()) loader->load(accountKey);
+    const auto keys = selectKeys("SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'seller_rating'", {id});
+    for(const auto& key : keys) {
+        ratingKeys.insert(key, ratingKeys.size());
+        loader->load(key);
+    }
+}
+
+void SellerProfile::onLoaded(const QString& key, const QByteArray& value, bool lost) {
+    if(key.isEmpty() || (key != accountKey && !ratingKeys.contains(key))) return;
+    if(!lost && value.isEmpty()) return;
+    const auto object = QJsonDocument::fromJson(value).object();
+    if(key == accountKey) {
+        if(lost) {
+            account.clear();
+        } else {
+            if(object["metadata"].toString() != "user" || object["monero_address"].toString() != sellerId ||
+               object["public_key"].toString().isEmpty() || !object["signature"].isString() ||
+               !QDateTime::fromString(object["created_at"].toString(), Qt::ISODateWithMs).isValid()) return;
+            account = object.toVariantMap();
+            account.insert("key", key);
+            account.insert("user_id", sellerId);
+        }
+        emit userChanged();
+        return;
+    }
+    const int row = ratingKeys.value(key);
+    if(lost) {
+        feedback.remove(row);
+    } else {
+        const int score = object["score"].toInt(-1);
+        if(object["metadata"].toString() != "seller_rating" || object["seller_id"].toString() != sellerId ||
+           !object["rater_id"].isString() || !object["comments"].isString() || !object["signature"].isString() ||
+           (score != 0 && score != 1)) return;
+        auto rating = object.toVariantMap();
+        rating.insert("key", key);
+        feedback.insert(row, rating);
+    }
+    if(!feedbackTimer.isActive()) feedbackTimer.start();
+}
+
+//-----------------------------------------------------------------------------
+
 ListingsLoader::ListingsLoader(QObject * parent) : QObject(parent), loader(
     [this](const std::string& key, const std::string& value, ValueLoader::Result result) {
         // Called in a background thread, so Qt delivers this to the models later, in the GUI thread
@@ -301,6 +374,9 @@ QVariantMap ListingsModel::get(int row) const {
 
 QStringList ListingsModel::findKeys() const {
     if(!active) return {};
+    if(!sellerId.isEmpty()) {
+        return selectKeys("SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'listing';", { sellerId.toUtf8() });
+    }
     if(categoryId >= 0) {
         return selectKeys("SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'listing';",
             { QByteArray::fromStdString(get_category_name_by_id(categoryId)) });
@@ -383,6 +459,7 @@ void ListingsModel::setListing(const QString& key, const QByteArray& value) {
         row.ratingsRequested = rows[old].ratingsRequested;
         removeRow(old);
     }
+    if(!sellerId.isEmpty() && row.listing["seller_id"].toString() != sellerId) return;
     // Skip products with NSFW tags
     if(hideNsfw && Backend::hasNsfwTag(row.listing)) return;
     // Skip products with illicit categories/subcategories

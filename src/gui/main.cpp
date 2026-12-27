@@ -141,6 +141,7 @@ int main(int argc, char *argv[])
     ProxyManager * proxyManager = new ProxyManager(&engine);
     engine.rootContext()->setContextProperty("ProxyManager", proxyManager);
     engine.setNetworkAccessManagerFactory(proxyManager);
+    NotificationManager::instance(); // Create on the GUI thread before wallet callbacks can arrive.
     // Register WalletManager (wallet)
     WalletManager *wallet = new WalletManager(&engine);
     auto walletType = static_cast<neroshop::WalletType>(wallet->getWalletType());
@@ -195,7 +196,7 @@ int main(int argc, char *argv[])
         qWarning() << "Toast object not found!";
         return -1;
     }
-    // Create NotificationManager with toastObject pointer
+    // The toast item is available once main.qml has loaded.
     NotificationManager::instance(toastObject);
     // Usage: NotificationManager::instance()->showToast("Message");
     

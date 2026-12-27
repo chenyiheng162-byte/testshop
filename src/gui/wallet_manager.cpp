@@ -445,61 +445,56 @@ bool neroshop::WalletManager::isValidOpenAliasAddress(const QString& address) co
 
 // Callbacks
 void neroshop::WalletManager::on_sync_progress(uint64_t height, uint64_t start_height, uint64_t end_height, double percent_done, const std::string& message) {
-    std::lock_guard<std::mutex> lock(_wallet->wallet_data_mutex);
-
-    _wallet->percentage = percent_done;
-    _wallet->height = height;
-    _wallet->start_height = start_height;
-    _wallet->end_height = end_height;
-    _wallet->message = message;
-
-    //if(percent_done >= 1.0) emit daemonSynced();
+    {
+        std::lock_guard<std::mutex> lock(_wallet->wallet_data_mutex);
+        _wallet->percentage = percent_done;
+        _wallet->height = height;
+        _wallet->start_height = start_height;
+        _wallet->end_height = end_height;
+        _wallet->message = message;
+    }
+    NotificationManager::instance()->walletEvent("onSyncProgress", {
+        std::to_string(height), std::to_string(start_height), std::to_string(end_height),
+        std::to_string(percent_done), message});
 }
 
-void neroshop::WalletManager::on_new_block (uint64_t height) {
+void neroshop::WalletManager::on_new_block(uint64_t height) {
+    NotificationManager::instance()->walletEvent("onNewBlock", {std::to_string(height)});
+}
+
+static QString walletAmount(uint64_t amount) {
+    return QString::number(amount * PICONERO, 'f', 12);
 }
 
 void neroshop::WalletManager::on_balances_changed(uint64_t new_balance, uint64_t new_unlocked_balance) {
-    if(isSynced()) {
-        double balance = (new_balance * PICONERO);
-        double unlocked_balance = (new_unlocked_balance * PICONERO);
-        
-        if(unlocked_balance == balance) {
-            QString message = "Wallet balance is now fully unlocked";
-            NotificationManager::instance()->showToast(message);
-        }
-    }
-    
+    QString message;
+    if (isSynced() && new_unlocked_balance == new_balance)
+        message = "Wallet balance is now fully unlocked";
+    NotificationManager::instance()->walletEvent("onBalanceChanged", {
+        walletAmount(new_balance).toStdString(), walletAmount(new_unlocked_balance).toStdString()}, message);
     emit balanceChanged();
 }
 
 void neroshop::WalletManager::on_output_received(const monero_output_wallet& output) {
-    if(isSynced()) {
-        uint64_t amount = output.m_amount.get();
-        bool is_confirmed = output.m_tx->m_is_confirmed.get(); // unlocked_balance (can be spent)
-        bool is_locked = std::dynamic_pointer_cast<monero_tx_wallet>(output.m_tx)->m_is_locked.get(); // balance (locked - still processing)
-        double balance = (amount * PICONERO);
-        int account_index = output.m_account_index.get(); // should always be 0 (default)
-        int subaddress_index = output.m_subaddress_index.get();
-        
-        // Convert balance to QString with desired precision (e.g., 12 decimals)
-        QString balanceStr = QString::number(balance, 'f', 12);
-        
-        if(is_locked) {
-            QString message = QString("TX incoming: %1 XMR").arg(balanceStr);
-            NotificationManager::instance()->showToast(message);
-        }
-
-        if(is_confirmed) {
-            QString message = QString("Received +%1 XMR").arg(balanceStr);
-            NotificationManager::instance()->showToast(message);
-        }
-    }
-    
+    auto tx = std::dynamic_pointer_cast<monero_tx_wallet>(output.m_tx);
+    const bool locked = tx && tx->m_is_locked && *tx->m_is_locked;
+    const bool confirmed = output.m_tx && output.m_tx->m_is_confirmed && *output.m_tx->m_is_confirmed;
+    const QString amount = output.m_amount ? walletAmount(*output.m_amount) : QString();
+    const bool notify = isSynced() && !amount.isEmpty();
+    auto *notifications = NotificationManager::instance();
+    if (locked)
+        notifications->walletEvent("onOutputReceived", {amount.toStdString(), "incoming"},
+            notify ? QString("TX incoming: %1 XMR").arg(amount) : QString());
+    if (confirmed)
+        notifications->walletEvent("onOutputReceived", {amount.toStdString(), "confirmed"},
+            notify ? QString("Received +%1 XMR").arg(amount) : QString());
+    if (!locked && !confirmed)
+        notifications->walletEvent("onOutputReceived", {amount.toStdString(), ""});
     emit transfersChanged();
 }
 
-void neroshop::WalletManager::on_output_spent (const monero_output_wallet &output) {
+void neroshop::WalletManager::on_output_spent(const monero_output_wallet& output) {
+    NotificationManager::instance()->walletEvent("onOutputSpent", {
+        output.m_amount ? walletAmount(*output.m_amount).toStdString() : ""});
     emit transfersChanged();
 }
-

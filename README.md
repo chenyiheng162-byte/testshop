@@ -17,6 +17,7 @@ NeroShop is a decentralized peer-to-peer marketplace for trading goods and servi
 - [Building neroshop](#building-neroshop)
   - [Dependencies](#dependencies)
   - [Compiling neroshop from source](#compiling-neroshop-from-source)
+- [Lua wallet plugins](#lua-wallet-plugins)
 - [Choosing a network](#choosing-a-network)
   - [Using Tor (default)](#using-tor-default)
   - [Using i2p](#using-i2p)
@@ -76,7 +77,7 @@ NeroShop is a decentralized peer-to-peer marketplace for trading goods and servi
 | [Qt](https://www.qt.io/)                                           | 5.15.0             | graphical user interface                                               | :heavy_check_mark:                                 |
 | [stduuid](https://github.com/mariusbancila/stduuid)                | ?                  | unique id generation                                                   | :heavy_check_mark: :white_square_button: :package: |
 | [linenoise](https://github.com/antirez/linenoise)                  | ?                  | command line interface                                                 | :heavy_check_mark: :white_square_button: :package: |
-| [lua](https://www.lua.org/)                                        | 5.1.5              | custom plugins                                                         | :heavy_check_mark: :package:                       |
+| [lua](https://www.lua.org/)                                        | 5.4.4              | custom plugins                                                         | :heavy_check_mark: :package:                       |
 | [cxxopts](https://github.com/jarro2783/cxxopts)                    | ?                  | command line option parser                                             | :heavy_check_mark: :package:                       |
 | [i2pd](https://github.com/PurpleI2P/i2pd)                          | ?                  | anonymous network                                                      | :x: :package:                                      |
 | [fmt](https://github.com/fmtlib/fmt)                               | ?                  | log formatting                                                         | :heavy_check_mark: :package:                       |
@@ -192,6 +193,38 @@ make -j$(nproc)
 ```
 > Other supported build systems: [`Meson`](https://mesonbuild.com/) (broken - for now)
 
+
+## Lua wallet plugins
+
+1. Create a `plugins/` folder next to `neroshop.conf` and copy [payment.lua](examples/plugins/payment.lua) into it. On Linux the file usually goes in `~/.config/neroshop/plugins/payment.lua`.
+2. Open the copy and change `Payment received` to `Deposit confirmed` on the `return` line.
+
+   ```lua
+   function onOutputReceived(amount, status, text)
+       if status == "confirmed" then
+           return "Deposit confirmed: " .. amount .. " XMR"
+       end
+   end
+   ```
+
+3. Save the file and restart neroshop. With a synced wallet on **Remote node**, a confirmation for 1.2 XMR now reads `Deposit confirmed: 1.200000000000 XMR`. The incoming notification stays the same.
+
+You can define any of these functions. All arguments are strings. Amounts are in XMR with 12 decimal places.
+
+| Function | Wallet event |
+| --- | --- |
+| `onSyncProgress(height, startHeight, endHeight, percentDone, message, text)` | Sync progress (0 to 1) |
+| `onNewBlock(height, text)` | New block |
+| `onBalanceChanged(balance, unlockedBalance, text)` | Balance change |
+| `onOutputReceived(amount, status, text)` | Payment arrives (`"incoming"`) or confirms (`"confirmed"`) |
+| `onOutputSpent(amount, text)` | Output spent |
+
+A locked, confirmed output calls `onOutputReceived` twice, incoming first.
+If neither flag is set, status is empty. Missing amounts are empty too.
+
+Plugins run in filename order. Each gets the current notification as `text`, or an empty string for a silent event. Silent events can update plugin state but never show a toast. During a busy sync, silent events may be skipped if the worker falls behind.
+
+Return plain UTF-8 text up to 512 bytes to change it. Returning nothing or an empty string keeps the current text, as do errors and timeouts. To disable a plugin, move it out of `plugins/` and restart.
 
 ## Choosing a network
 

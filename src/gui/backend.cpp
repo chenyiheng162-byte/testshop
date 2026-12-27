@@ -1323,6 +1323,21 @@ void neroshop::Backend::createOrder(UserManager * user_manager, const QString& s
 //----------------------------------------------------------------
 //----------------------------------------------------------------
 
+void neroshop::Backend::generateWallet(WalletManager *wallet, const QString& password, const QString& confirmation,
+                                       const QString& path, UserManager *user, QObject *owner) {
+    auto error = std::make_shared<int>(static_cast<int>(WalletError::IsNotOpened));
+    auto words = std::make_shared<QStringList>();
+    runAccountAction(Action::Generate, wallet, user, owner,
+        [error, words, password, confirmation, path](Account& result, Client *) {
+            const int code = result.wallet->create_random(password.toStdString(), confirmation.toStdString(), path.toStdString());
+            if (code == 0) *words = QString::fromStdString(result.wallet->get_seed()).split(' ');
+            *error = code;
+            return code == 0;
+        }, [this, path, error, words](QObject *page, bool) {
+            emit generationFinished(page, *error, path, *words);
+        });
+}
+
 // Todo: use QProcess to check if monero daemon is running
 bool neroshop::Backend::isWalletDaemonRunning() {
     /*int monerod = Process::get_process_by_name("monerod");

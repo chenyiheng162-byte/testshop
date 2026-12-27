@@ -67,6 +67,10 @@ public:
                                      const QString& daemonPath, bool externalBind, bool restricted,
                                      const QString& dataDir, QObject *owner, bool automatic);
 
+    Q_INVOKABLE void generateWallet(WalletManager *wallet, const QString& password, const QString& confirmation,
+                                    const QString& path, UserManager *user, QObject *owner);
+    Q_SIGNAL void generationFinished(QObject *owner, int walletError, const QString& path, const QStringList& seedWords);
+
     QVariantList validateDisplayName(const QString& display_name) const; // Validates display name based on regex requirements
     
     Q_INVOKABLE QVariantList registerUser(WalletManager* wallet_manager, const QString& display_name, UserManager * user_manager, const QVariantMap& avatarMap);

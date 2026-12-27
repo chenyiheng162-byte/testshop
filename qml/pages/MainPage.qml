@@ -66,15 +66,16 @@ Page {
         }
     }
 
+    ///////////////////////////
+    Connections {
+        target: Backend
+        onGenerationFinished: {
+            if (owner === mainPage) mainPage.finishGeneration(walletError, path, seedWords)
+        }
+    }
+
     function generateWalletKeys() {
-        // Convert folder url to string
-        let folder = Backend.urlToLocalFile(walletFolderDialog.folder);////let folder = (isWindows) ? walletFolderDialog.folder.toString().replace("file:///", "") : walletFolderDialog.folder.toString().replace("file://", "")
-        // Check whether wallet file exists
-        if(Wallet.fileExists((walletNameField.text) ? qsTr(folder + "/%1").arg(walletNameField.text) : qsTr(folder + "/%1").arg(walletNameField.placeholderText))) {
-            walletMessageArea.text = qsTr("A wallet file with the same name already exists")
-            walletMessageArea.messageCode = 1
-            return; // exit function and do not proceed any further
-        }        
+        if (Backend.accountBusy || User.logged) return
         // In case password does not fit the regex requirements
         if(!walletPasswordField.acceptableInput) {
             walletMessageArea.text = "Wallet password is too short (minimum length: 8)"
@@ -87,18 +88,27 @@ Page {
             walletMessageArea.messageCode = 1
             return;
         }
-        // Close (destroy) the current monero_wallet first before re-creating a new monero_wallet (In case user decides to re-generate wallet keys)
-        if(Wallet.isOpened()) Wallet.close();
-        // Generate wallet
-        Wallet.createRandomWallet(walletPasswordField.text, walletPasswordConfirmField.text, (walletNameField.text) ? qsTr(folder + "/%1").arg(walletNameField.text) : qsTr(folder + "/%1").arg(walletNameField.placeholderText))
-        // Exit function if wallet fails to generate
-        if(!Wallet.isOpened()) return;
+        let folder = Backend.urlToLocalFile(walletFolderDialog.folder)
+        let path = qsTr(folder + "/%1").arg(walletNameField.text || walletNameField.placeholderText)
+        Backend.generateWallet(Wallet, walletPasswordField.text, walletPasswordConfirmField.text, path, User, mainPage)
+    }
+
+    function finishGeneration(walletError, path, seedWords) {
+        if (walletError === Enum.WalletError.AlreadyExists) {
+            walletMessageArea.text = qsTr("A wallet file with the same name already exists")
+            walletMessageArea.messageCode = 1
+        }
+        else if (walletError !== Enum.WalletError.Ok) {
+            walletMessageArea.text = qsTr("Could not create the wallet")
+            walletMessageArea.messageCode = 1
+        }
+        if (walletError !== Enum.WalletError.Ok) return
         // Increase the number of times a wallet has been generated this session (not necessary)
         walletGenerationCount = walletGenerationCount + 1
         // Display seed phrase in Repeater model
-        walletSeedRepeater.model = Wallet.getSeedList()
+        walletSeedRepeater.model = seedWords
         // Show wallet-related message(s)
-        walletMessageArea.text = qsTr("\"%1\" has been created successfully.").arg((walletNameField.text) ? qsTr(folder + "/%1.keys").arg(walletNameField.text) : qsTr(folder + "/%1.keys").arg(walletNameField.placeholderText))
+        walletMessageArea.text = qsTr("\"%1\" has been created successfully.").arg(path + ".keys")
         walletMessageArea.messageCode = 0
         seedMessageArea.text = qsTr("These %1 words are the key to your account. Please store them safely before proceeding to the registration page.").arg(walletSeedRepeater.count)
         seedMessageArea.messageCode = 0//2

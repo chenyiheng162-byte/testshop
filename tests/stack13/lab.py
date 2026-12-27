@@ -241,8 +241,8 @@ class Person:
         found = [f for f in s.find(id='productNameText') if f['text'] in names]
         return [f['text'] for f in sorted(found, key=lambda f: (round(f['y']), f['x']))]
 
-# Second run: only the two checks that did not pass in the first one, and what they need
-ONLY = {'forms': {'19 lost reply', 'setup sort listings', '14 missing quote'}}
+# Third run: only the lost reply check
+ONLY = {'forms': {'19 lost reply'}}
 def check(name, f, people=()):
     """one change; a failure is recorded with a picture, the windows are restarted and the next one still runs"""
     if MODE in ONLY and name not in ONLY[MODE]: return
@@ -310,18 +310,16 @@ def forms():
     check('17 precision', c17, both)
     def c19():
         seller.new_item(); seller.fill('Lost thing', '0.3')
-        # the node takes the request, but waits 5 s for each of its two peers: longer than the window waits for the answer
-        need('Lost thing' not in seller.listings(), 'setup')
-        for p in (seed, buyer): p.signal_daemon(signal.SIGSTOP)
-        began = time.time()
+        # our own node does not answer at all; then it is back, and the kept draft is submitted again
+        def mine(): return sum(1 for v in seller.records('listing').values() if v['product']['name'] == 'Lost thing')
+        need(mine() == 0, 'setup')
+        seller.signal_daemon(signal.SIGSTOP); began = time.time()
         try:
             seller.publish(); seller.dismiss('Could not confirm the listing. Check your inventory before trying again.'); waited = round(time.time() - began, 1)
             seller.shot('19-no-reply'); seller.ok_box(); need(seller.field('productNameField') == 'Lost thing' and float(seller.field('productPriceField')) == 0.3, 'the draft is gone'); seller.shot('19-draft-kept')
-        finally:
-            for p in (seed, buyer): p.signal_daemon(signal.SIGCONT)
-        until(lambda: 'Lost thing' in seller.listings(), 60, 'the request was not stored'); seller.restart_window()
-        seller.click(id='shopButton'); seller.click(text='Inventory', type='Button'); until(lambda: seller.has('Lost thing'), 30, 'not in the inventory'); seller.shot('19-inventory-after')
-        return {'message after s': waited, 'item stored although unconfirmed': True}
+        finally: seller.signal_daemon(signal.SIGCONT)
+        time.sleep(20); stored = mine(); seller.publish(); seller.closed(); until(lambda: mine() == stored + 1, 60, f'the retry was not stored: {mine()}')
+        seller.shot('19-inventory-after-retry'); return {'message after s': waited, 'stored by the unanswered try': stored, 'stored after the retry': mine()}
     check('19 lost reply', c19, both)
     names = ['Sortme zero', 'Sortme five', 'Sortme xmr', 'Sortme thirty']
     def sort_listings():

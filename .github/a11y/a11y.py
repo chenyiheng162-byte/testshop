@@ -9,7 +9,11 @@ ORCA_LOG = OUT + '/orca-debug.log'
 seq = 0
 
 def sh(*a):
-    return subprocess.run(a, capture_output=True, text=True, timeout=60)
+    t = time.time()
+    r = subprocess.run(a, capture_output=True, text=True, timeout=120)
+    if time.time() - t > 2:
+        print('slow %.1f s: %s' % (time.time() - t, ' '.join(a)[:120]), flush=True)
+    return r
 
 def cmd(code, limit=60):
     global seq
@@ -75,7 +79,9 @@ def walk_tab(back=False):
     for _ in range(90):
         mark = size()
         key('shift+Tab' if back else 'Tab', 0.7)
+        t = time.time()
         _, n = focused(tree())
+        print('     stop %s %.1f s' % (n and n['name'], time.time() - t), flush=True)
         i = ident(n)
         if i in seen and i is not None:
             stops.append(dict(cycle_to=seen.index(i)))

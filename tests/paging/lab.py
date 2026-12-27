@@ -250,7 +250,10 @@ CAT_A, CAT_B = 1, 2  # items 1..30 are in category 1, items 31..61 in category 2
 def check(name, f, shop):
     """one point of the list; a failure is recorded with a picture, the window is restarted and the next one still runs"""
     say('=== ', name)
-    try: R[name] = f(); R['passed'].append(name); say('PASSED', name, R[name])
+    try:
+        if not name.startswith('00'): # every point begins on a new catalog page, page 1 of the grid
+            fresh(shop, 'paging', TOTAL); by_name(shop); show(shop, 'Grid'); expect(shop, 1, 3, TOTAL)
+        R[name] = f(); R['passed'].append(name); say('PASSED', name, R[name])
     except Exception as e:
         R['failed'].append([name, str(e)[:900]]); say('FAILED', name, e); traceback.print_exc()
         try:
@@ -305,7 +308,7 @@ def title(s): return s.wait(id='pageResultsDisplay')[0]['text']
 def view(s): return 'listView' if s.ev('settingsDialog.catalogViewBox.currentIndex', id='pageResultsDisplay') == 1 else 'gridView'
 def names(s, v=None):
     """the names that the model of a view holds, in order"""
-    return s.ev(f'(function() {{ var m = {v or view(s)}.model, o = []; for (var i = 0; i < m.rowCount(); i++) o.push(m.data(m.index(i, 0), 257).product_name); return o }})()', id='pageResultsDisplay')
+    return json.loads(s.ev(f'(function() {{ var m = {v or view(s)}.model, o = []; for (var i = 0; i < m.rowCount(); i++) o.push(m.data(m.index(i, 0), 257).product_name); return JSON.stringify(o) }})()', id='pageResultsDisplay'))
 def painted(s):
     """the names of the thumbnails that are painted on the screen, row by row"""
     by_key = {k: name for name, (k, v) in s.listings().items()}
@@ -443,7 +446,7 @@ def paging():
 
     def c_category():
         out = {}
-        go_home(s); cats = s.ev(f'(function() {{ var l = Backend.getCategoryList(); return [l[{CAT_A}].name, l[{CAT_B}].name] }})()', id='categoryThumbnail')
+        go_home(s); cats = json.loads(s.ev(f'(function() {{ var l = Backend.getCategoryList(); return JSON.stringify([l[{CAT_A}].name, l[{CAT_B}].name]) }})()', id='categoryThumbnail'))
         s.shot('08-home')
         for c, name, total, first in ((CAT_A, cats[0], 30, 1), (CAT_B, cats[1], 31, 31), (CAT_A, cats[0], 30, 1)):
             go_home(s); s.click(id='categoryThumbnail', nth=c); by_name(s)
@@ -468,7 +471,11 @@ def paging():
             for tab in [f['text'] for f in s.find(type='TabButton')]:
                 s.ask('click', type='TabButton', text=tab); time.sleep(0.6)
                 if s.find(id='hideNsfwProductsSwitch'): break
-            s.click(id='hideNsfwProductsSwitch'); on = s.find(id='hideNsfwProductsSwitch')[0]['checked']
+            for _ in range(60): # the list of the dialog scrolls, not the page behind it
+                found = s.find(id='hideNsfwProductsSwitch')
+                if found and found[0]['whole'] and found[0]['y'] < 700: break
+                s.ask('wheel', x=600, y=500, delta=-120, id='hideNsfwProductsSwitch'); time.sleep(0.3)
+            time.sleep(0.8); s.shot('10-settings-switch'); s.click(id='hideNsfwProductsSwitch'); on = s.find(id='hideNsfwProductsSwitch')[0]['checked']
             s.click(id='closeButton'); time.sleep(2); return on
         fresh(s, 'paging', TOTAL); by_name(s); out = {}
         goto(s, 3); expect(s, 3, 3, TOTAL); need(switch() is True, 'switch not on'); out['hide NSFW on, from page 3'] = expect(s, 1, 3, 56, span(1, 24)); s.shot('10-nsfw-hidden')

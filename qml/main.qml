@@ -429,7 +429,7 @@ ApplicationWindow {
                         property string scriptCurrency: settingsDialog.currency.currentText
                         property string currency: Backend.isSupportedCurrency(scriptCurrency) ? scriptCurrency : "usd"
                         readonly property double price: CurrencyExchangeRates.getXmrPrice(priceDisplayText.currency)
-                        text: qsTr(FontAwesome.monero + "  %1%2").arg(Backend.getCurrencySign(currency)).arg(price.toFixed(Backend.getCurrencyDecimals(currency)))
+                        text: price <= 0 ? qsTr("Rate unavailable") : qsTr(FontAwesome.monero + "  %1%2").arg(Backend.getCurrencySign(currency)).arg(price.toFixed(Backend.getCurrencyDecimals(currency)))
                         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         font.bold: true
                         anchors.verticalCenter: parent.verticalCenter

@@ -202,7 +202,8 @@ Page {
                                             font.bold: true
                                         }
                                         Text {
-                                            text: (!Wallet.opened) ? "" : qsTr("%1 %2%3 %4").arg(modelData.is_incoming ? "+" : "-").arg(Backend.getCurrencySign(priceDisplayText.currency)).arg(CurrencyExchangeRates.getXmrPrice(priceDisplayText.currency) * modelData.amount.toFixed(12)).arg(priceDisplayText.currency.toUpperCase())
+                                            readonly property var convertedAmount: Wallet.opened ? CurrencyExchangeRates.convertFromXmr(Number(modelData.amount.toFixed(12)), priceDisplayText.currency) : null
+                                            text: convertedAmount === null ? "" : qsTr("%1 %2%3 %4").arg(modelData.is_incoming ? "+" : "-").arg(Backend.getCurrencySign(priceDisplayText.currency)).arg(convertedAmount).arg(priceDisplayText.currency.toUpperCase())
                                             color: "#777"
                                             font.pointSize: 10
                                             visible: (Wallet.getWalletType() == 0 && priceDisplayText.currency != "XMR")

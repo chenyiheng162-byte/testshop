@@ -10,14 +10,21 @@ QtObject {
     }
 
     function getXmrPrice(currency) {
-        return getPrice("XMR", currency);
+        if (currency && currency.toUpperCase() === "XMR") return 1
+        const rate = getPrice("XMR", currency)
+        return rate > 0 && isFinite(rate) ? rate : 0
     }
 
+    // An unavailable quote is different from an explicitly free listing.
     function convertToXmr(amount, currency) {
-        let rate = getXmrPrice(currency);
-        if (rate > 0.0) {
-            return amount / rate;
-        }
-        return 0.0;
+        if (amount === 0) return 0
+        const rate = getXmrPrice(currency)
+        return rate > 0 && isFinite(amount / rate) ? amount / rate : null
+    }
+
+    function convertFromXmr(amount, currency) {
+        if (amount === 0) return 0
+        const rate = getXmrPrice(currency)
+        return rate > 0 && isFinite(amount * rate) ? amount * rate : null
     }
 }

@@ -229,7 +229,7 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     std::string your_currency = (json.is_discarded()) ? "USD" : json["preferred_currency"].get<std::string>();
     if(your_currency.empty() || !neroshop::Converter::is_supported_currency(your_currency)) your_currency = "USD"; // default //neroshop::Converter::from_xmr(neroshop::Converter::to_xmr(, currency), your_currency);
     neroshop::log_info("Sit tight as we notify the seller(s) about your order.");
-    auto from = neroshop::Currency::XMR;
+    auto from = Converter::get_currency_enum("XMR");
     auto to = Converter::get_currency_enum(your_currency);
     std::cout << "Subtotal: " << std::fixed << std::setprecision(12) << subtotal_monero << " xmr" << std::fixed << std::setprecision(2) << " (" << neroshop::Converter::get_currency_sign(your_currency) << (neroshop::Converter::get_price(from, to) * subtotal_monero) << " " << neroshop::string_tools::upper(your_currency) << ")" <<  std::endl; // (() ? : "")
     if(discount_monero > 0) std::cout << "Discount: -" << std::fixed << std::setprecision(12) << discount_monero << " xmr" << std::fixed << std::setprecision(2) << " (-" << neroshop::Converter::get_currency_sign(your_currency) << (neroshop::Converter::get_price(from, to) * discount_monero) << " " << neroshop::string_tools::upper(your_currency) << ")" <<  std::endl;

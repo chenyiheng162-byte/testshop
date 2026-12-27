@@ -385,11 +385,20 @@ void ListingsModel::onLoaded(const QString& key, const QByteArray& value, bool l
 
 //-----------------------------------------------------------------------------
 
+QVariantMap ListingsModel::parse(const QString& key, const QByteArray& value) {
+    QVariantMap listing;
+    if(!parseListing(key, value, listing)) return {};
+    return listing;
+}
+
+//-----------------------------------------------------------------------------
+
 void ListingsModel::setListing(const QString& key, const QByteArray& value) {
     Row row;
     row.key = key;
     row.position = positions.value(key);
-    if(!parseListing(key, value, row.listing)) return;
+    row.listing = parse(key, value);
+    if(row.listing.isEmpty()) return;
     row.date = QDateTime::fromString(row.listing["date"].toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
 
     const int old = findRow(key);

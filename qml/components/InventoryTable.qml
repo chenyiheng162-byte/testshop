@@ -4,7 +4,7 @@ import QtQuick.Layouts 1.12
 
 import FontAwesome 1.0
 
-import neroshop.Enums 1.0
+import neroshop.InventoryModel 1.0
 
 import "." as NeroshopComponents
 
@@ -15,6 +15,26 @@ Item {
     property string columnBorderColor: (NeroshopComponents.Style.darkTheme) ? "#404040" : "#4d4d4d"
     property string columnColor: listView.cellColor//"transparent"//(NeroshopComponents.Style.darkTheme) ? (NeroshopComponents.Style.themeName == "PurpleDust" ? "#0e0e11" : "#101010") : "#f0f0f0"////"transparent"//"#6c6c6f"
     property alias list: listView
+    readonly property int productsCount: inventoryModel.productsCount
+
+    // Hidden pages stay on the stack. Drop their requests until they return.
+    property bool pageVisible: true
+    onPageVisibleChanged: refreshInventory()
+    Component.onCompleted: refreshInventory()
+
+    function refreshInventory(reload) {
+        const owner = pageVisible && User.logged ? User.getId() : ""
+        if (inventoryModel.sellerId !== owner) inventoryModel.sellerId = owner
+        else if (owner && reload) inventoryModel.reload()
+    }
+
+    Connections {
+        target: User
+        function onUserChanged() { table.refreshInventory(true) }
+        function onUserLogged() { table.refreshInventory() }
+        function onInventoryChanged() { table.refreshInventory(true) }
+    }
+
     function removeSelectedItems() { listView.removeSelectedItems() }
     function getSelectionCount() { const selection_count = listView.getSelectedItems().length; return selection_count }
     //width: childrenRect.width; height: childrenRect.height
@@ -177,7 +197,10 @@ Item {
                 // This is due to the model changing every time we emit the signal
                 // Hence the creation of User.delistProducts (notice the s) which solves the issue
             }
-            model: showOutOfStockProductsBox.checked ? User.inventory : User.getInventory(Enum.Sorting.SortByAvailability)
+            model: InventoryModel {
+                id: inventoryModel
+                showOutOfStock: showOutOfStockProductsBox.checked
+            }
             delegate: Rectangle {
                 width: listView.width
                 height: listView.cellHeight

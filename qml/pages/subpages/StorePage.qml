@@ -12,6 +12,14 @@ import "../../components" as NeroshopComponents
 
 Page {
     id: sellerHub
+    Connections {
+        target: User
+        function onInventoryEditFailed() {
+            if (!sellerHub.visible) return
+            messageBox.text = qsTr("Some inventory changes could not be confirmed. Check your stock before trying again.")
+            messageBox.open()
+        }
+    }
     background: Rectangle {
         color: "transparent"
     }
@@ -314,6 +322,7 @@ Page {
                                         anchors.verticalCenter: parent.verticalCenter
                                         //width: 32; height: 32
                                         text: qsTr("Remove selection")
+                                        enabled: !User.editingInventory
                                         display: AbstractButton.IconOnly
                                         hoverEnabled: true
         
@@ -426,7 +435,7 @@ Page {
                             buttonAt(0).onClickedCallback = function() { close() }
                             buttonAt(1).color = "#4169e1"//"#4682b4"
                             buttonAt(1).onClickedCallback = function() {
-                                inventoryTable.removeSelectedItems()
+                                if (!User.editingInventory) inventoryTable.removeSelectedItems()
                                 close()
                             }
                         }    

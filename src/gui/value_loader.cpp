@@ -59,16 +59,71 @@ void ValueLoader::cancel(const std::string& key) {
 
 //-----------------------------------------------------------------------------
 
+void ValueLoader::submit(Job job, bool connect) {
+    std::scoped_lock lock(mutex);
+    jobs.emplace_back(std::move(job), connect);
+    cv.notify_all();
+}
+
+//-----------------------------------------------------------------------------
+
+void ValueLoader::runJob(Job job, bool connect) {
+    std::unique_ptr<Client> client;
+    bool online = false;
+    if (connect) try {
+        client = std::make_unique<Client>();
+        {
+            std::scoped_lock lock(mutex);
+            if (stopped) return;
+            clients.insert(client.get());
+        }
+        online = client->connect(port, "127.0.0.1");
+    } catch (...) {
+        // Report a connection failure to the job just like connect returning false.
+    }
+
+    {
+        std::scoped_lock lock(mutex);
+        if (stopped) {
+            clients.erase(client.get());
+            return;
+        }
+    }
+    try {
+        job(online ? client.get() : nullptr);
+    } catch (...) {
+        // A failed job must not terminate the other workers.
+        log_error("Background job failed");
+    }
+
+    if (client) {
+        std::scoped_lock lock(mutex);
+        clients.erase(client.get());
+    }
+}
+
+//-----------------------------------------------------------------------------
+
 void ValueLoader::run(bool is_first) {
     std::unique_ptr<Client> client;
 
     std::unique_lock<std::mutex> lock(mutex);
     while (true) {
-        // Until the daemon is up only the first thread tries to connect
+        // Keep the first thread available for local reads. One-shot work must
+        // also run when the daemon isn't available and reads are being retried.
         cv.wait(lock, [&] {
-            return stopped || ((is_first || connected) && (!local_queue.empty() || (!is_first && !network_queue.empty())));
+            return stopped || (!is_first && !jobs.empty()) ||
+                ((is_first || connected) && (!local_queue.empty() || (!is_first && !network_queue.empty())));
         });
         if (stopped) break;
+        if (!is_first && !jobs.empty()) {
+            auto job = std::move(jobs.front());
+            jobs.pop_front();
+            lock.unlock();
+            runJob(std::move(job.first), job.second);
+            lock.lock();
+            continue;
+        }
 
         const bool local = !local_queue.empty();
         auto& queue = local ? local_queue : network_queue;

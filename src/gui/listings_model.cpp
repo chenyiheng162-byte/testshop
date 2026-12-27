@@ -16,6 +16,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <iterator>
 
 namespace neroshop {
 
@@ -227,8 +228,13 @@ ListingsModel::ListingsModel(QObject * parent) : QAbstractListModel(parent) {
     timer->setSingleShot(true);
     timer->setInterval(0);
     connect(timer, &QTimer::timeout, this, &ListingsModel::reload);
+    retryTimer.setSingleShot(true);
+    connect(&retryTimer, &QTimer::timeout, this, &ListingsModel::retryMissing);
     connect(this, &ListingsModel::activeChanged, this, &ListingsModel::queryChanged);
-    connect(this, &ListingsModel::queryChanged, timer, [this, timer] { if(complete) timer->start(); });
+    connect(this, &ListingsModel::queryChanged, timer, [this, timer] {
+        retryTimer.stop();
+        if(complete) timer->start();
+    });
     connect(this, &ListingsModel::sortingChanged, this, &ListingsModel::sort);
     connect(ListingsLoader::instance(), &ListingsLoader::loaded, this, &ListingsModel::onLoaded);
 }
@@ -312,6 +318,9 @@ QStringList ListingsModel::findRatingKeys(const QString& listingUuid) {
 //-----------------------------------------------------------------------------
 
 void ListingsModel::cancelAll() {
+    retryTimer.stop();
+    retryRound = 0;
+    missing.clear();
     auto * loader = ListingsLoader::instance();
     for(auto it = positions.constBegin(); it != positions.constEnd(); ++it) loader->cancel(it.key());
     for(auto it = ratingListings.constBegin(); it != ratingListings.constEnd(); ++it) loader->cancel(it.key());
@@ -337,6 +346,7 @@ void ListingsModel::reload() {
     for(const QString& key : keys) known << ListingsLoader::instance()->load(key);
     cancelAll();
     positions = newPositions;
+    if(positions.isEmpty()) scheduleRetry();
     for(int i = 0; i < keys.size(); i++) {
         if(!known[i].isEmpty()) setListing(keys[i], known[i]);
     }
@@ -344,12 +354,45 @@ void ListingsModel::reload() {
 
 //-----------------------------------------------------------------------------
 
+// The daemon can answer before it has any peers. Back off through one
+// heartbeat so a seller coming back can announce its listings again.
+void ListingsModel::scheduleRetry() {
+    static constexpr int seconds[] = { 3, 9, 20, 40, 60, 90, 90 };
+    if(active && !retryTimer.isActive() && retryRound < std::size(seconds))
+        retryTimer.start(1000 * seconds[retryRound]);
+}
+
+void ListingsModel::retryMissing() {
+    if(!active) return;
+    ++retryRound;
+    auto * loader = ListingsLoader::instance();
+    if(positions.isEmpty()) { // The first announcements may have arrived since the query.
+        for(const QString& key : findKeys()) {
+            positions.insert(key, positions.size());
+            loader->load(key);
+        }
+        if(positions.isEmpty()) scheduleRetry();
+        return;
+    }
+    for(const QString& key : missing) {
+        loader->load(key);
+        loader->cancel(key); // Keep exactly one subscription for this model.
+    }
+    missing.clear();
+}
+
+//-----------------------------------------------------------------------------
+
 void ListingsModel::onLoaded(const QString& key, const QByteArray& value, bool lost) {
     if(positions.contains(key)) {
         if(!value.isEmpty()) {
+            missing.remove(key);
+            if(missing.isEmpty()) retryTimer.stop();
             setListing(key, value);
-        } else if(lost) {
-            removeRow(findRow(key));
+        } else {
+            if(lost) removeRow(findRow(key));
+            missing.insert(key);
+            scheduleRetry();
         }
     } else if(!value.isEmpty() && ratingListings.contains(key)) {
         setRating(key, value);

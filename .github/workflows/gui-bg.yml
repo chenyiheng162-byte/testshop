@@ -1,0 +1,93 @@
+name: gui-bg
+# fork only: real Qt 5 build and tests of the background-loading branches
+on:
+  push:
+    branches: [nf/gui-bg]
+permissions:
+  contents: read
+concurrency: { group: gui-bg, cancel-in-progress: true }
+env:
+  PACKAGES: >-
+    build-essential cmake git libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev
+    libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev
+    libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev
+    libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev
+    libboost-serialization-dev libboost-system-dev libboost-thread-dev libnorm-dev python3 ccache bison flex
+    qtbase5-dev qtbase5-dev-tools qtdeclarative5-dev qttools5-dev-tools libsqlite3-dev xvfb tor
+    qml-module-qtqml qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2
+    qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtgraphicaleffects
+jobs:
+  tests:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES > /dev/null
+      - name: Qt and offline tests, each branch and merged
+        run: bash .github/gui-bg/tests.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: tests, path: /tmp/gbg-out }
+  app:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES > /dev/null
+      - run: cp -r .github/gui-bg /tmp/gbg
+      - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      # Runners have different CPUs and parts of the tree build for the host CPU, so caches are kept per CPU
+      - id: cpu
+        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | sha1sum | cut -c1-12)" >> $GITHUB_OUTPUT
+      - id: mc
+        uses: actions/cache/restore@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: "gbg-monero-v2-${{ steps.cpu.outputs.id }}" }
+      - name: monero (only when not cached)
+        if: steps.mc.outputs.cache-hit != 'true'
+        run: |
+          mkdir /tmp/dl; cd /tmp/dl
+          curl -fsSLO https://github.com/libexpat/libexpat/releases/download/R_2_4_8/expat-2.4.8.tar.bz2 && tar xf expat-2.4.8.tar.bz2
+          curl -fsSLO https://www.nlnetlabs.nl/downloads/unbound/unbound-1.22.0.tar.gz && tar xf unbound-1.22.0.tar.gz
+          (cd expat-2.4.8 && ./configure --enable-static --disable-shared >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          (cd unbound-1.22.0 && ./configure --with-libexpat=/usr --with-ssl=/usr --enable-static-exe >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          sudo ldconfig
+          cd $GITHUB_WORKSPACE/external/monero-cpp/external/monero-project
+          make release-static -j4 > /tmp/monero.log 2>&1 || { grep -n 'error\|Error' /tmp/monero.log | head -40; tail -40 /tmp/monero.log; exit 1; }
+      - if: steps.mc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: "gbg-monero-v2-${{ steps.cpu.outputs.id }}" }
+      - uses: actions/cache/restore@v4
+        with: { path: ~/.cache/ccache, key: "cc2-gbg-${{ steps.cpu.outputs.id }}-${{ github.run_id }}", restore-keys: "cc2-gbg-${{ steps.cpu.outputs.id }}-" }
+      - name: external libraries
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          cd external; (cmake . -DCMAKE_BUILD_TYPE=Release && (make -j4 || make)) > /tmp/external.log 2>&1 || { tail -30 /tmp/external.log; exit 1; }
+      - name: build gui-base, each branch, merged
+        run: bash /tmp/gbg/build.sh
+      - if: always()
+        uses: actions/cache/save@v4
+        with: { path: ~/.cache/ccache, key: "cc2-gbg-${{ steps.cpu.outputs.id }}-${{ github.run_id }}" }
+      - name: the GUI starts and loads its QML
+        run: |
+          for k in base new; do
+            (cd /tmp/bins/$k; sudo unshare -n bash -c 'ip link set lo up; exec sudo -u runner HOME=/home/runner timeout 25 xvfb-run -a ./neroshop' > /tmp/gbg-out/start-$k.log 2>&1 || true)
+            echo "== $k"; tail -30 /tmp/gbg-out/start-$k.log
+          done
+          ! grep -E "is not a type|not installed|Cannot assign|Binding loop|Model.*(Error|error)|Segmentation|ReferenceError|TypeError" /tmp/gbg-out/start-new.log
+      - name: pages and actions against a real daemon on loopback
+        if: always()
+        timeout-minutes: 80
+        env: { REPS: "3", DELAYS: "0 100" }
+        run: |
+          sudo apt-get install -yq iproute2 > /dev/null
+          sudo modprobe sch_netem || { sudo apt-get install -yq linux-modules-extra-$(uname -r) >/dev/null && sudo modprobe sch_netem; }
+          timeout -k 30 3600 bash /tmp/gbg/run.sh /tmp/bins /tmp/gbg-out
+      - if: always()
+        run: |
+          sudo chmod -R a+rX /tmp/gbg-out
+          (cat /tmp/gbg-out/builds.txt; python3 /tmp/gbg/summarize.py /tmp/gbg-out) | tee -a $GITHUB_STEP_SUMMARY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: app, path: /tmp/gbg-out }

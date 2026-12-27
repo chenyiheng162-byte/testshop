@@ -16,6 +16,9 @@
 
 namespace neroshop {
 
+class MessagesModel;
+namespace inbox { template<class Wallet> class Verifier; }
+
 class UserManager : public QObject, public neroshop::Seller {
     Q_OBJECT
 public:
@@ -88,9 +91,7 @@ public:
     
     Q_INVOKABLE QVariantList getInventory(int sorting = 0) const;
 
-    Q_INVOKABLE QVariantList getMessages() const;
-    Q_INVOKABLE QVariantList getMessages(const QString& sender_id) const;
-    Q_INVOKABLE QVariantList getMessages(const QString& sender_id, const QVariantList& messages) const;
+    Q_INVOKABLE QObject* getMessages(QObject* page);
     Q_INVOKABLE int getMessagesCount() const;
 
     Q_INVOKABLE neroshop::User * getUser() const;
@@ -109,6 +110,8 @@ signals:
 private:
     std::unique_ptr<neroshop::User> _user;
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;
+    MessagesModel* inboxModel = nullptr;
+    std::shared_ptr<inbox::Verifier<monero::monero_wallet_full>> messageVerifier;
 };
 
 }

@@ -1,4 +1,7 @@
 #include "user_manager.hpp"
+#include "inbox.hpp"
+#include "messages_model.hpp"
+#include "../neroshop_config.hpp"
 
 #include <QDateTime>
 
@@ -712,140 +715,85 @@ QVariantList neroshop::UserManager::getInventory(int sorting) const {
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
-QVariantList neroshop::UserManager::getMessages() const {
-    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
-    Client * client = Client::get_main_client();
-    
-    neroshop::db::Sqlite3 * database = neroshop::get_database();
-    if(!database) throw std::runtime_error("database is NULL");
-    std::string command = "SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'message'";
-    sqlite3_stmt * stmt = nullptr;
-    // Prepare (compile) statement
-    if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-        neroshop::log_error("sqlite3_prepare_v2: " + std::string(sqlite3_errmsg(database->get_handle())));
-        return {};
-    }
-    // Bind user_id to TEXT
-    std::string user_id = _user->get_id();
-    if(sqlite3_bind_text(stmt, 1, user_id.c_str(), user_id.length(), SQLITE_STATIC) != SQLITE_OK) {
-        neroshop::log_error("sqlite3_bind_text (arg: 1): " + std::string(sqlite3_errmsg(database->get_handle())));
-        sqlite3_finalize(stmt);
-        return {};
-    }    
-    
-    QVariantList messages_array;
-    // Get all table values row by row
-    while(sqlite3_step(stmt) == SQLITE_ROW) {
-        QVariantMap message_object; // Create an object for each row
+namespace neroshop {
+namespace {
 
-        for(int i = 0; i < sqlite3_column_count(stmt); i++) {
-            std::string column_value = (sqlite3_column_text(stmt, i) == nullptr) ? "NULL" : reinterpret_cast<const char *>(sqlite3_column_text(stmt, i));//std::cout << column_value  << " (" << i << ")" << std::endl;
-            if(column_value == "NULL") continue; // Skip invalid columns
-            QString key = QString::fromStdString(column_value);
-            
-            // Get the value of the corresponding key from the DHT
-            std::vector<uint8_t> response;
-            client->get(key.toStdString(), response);
-            // Skip empty and invalid responses
-            if(response.empty()) continue;
-            #if defined(NEROSHOP_USE_PROTOBUF)
-            neroshop::DhtMessage resp_msg;
-            if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-                continue; // Parsing error, skip to next iteration
-            }
-            if (resp_msg.has_error()) {
-                log_trace("Received error (get): {}", resp_msg.error().DebugString());
-                // Remove obsolete keys from our datastore
-                std::vector<uint8_t> response2;
-                client->remove(key.toStdString(), response2);
-                neroshop::DhtMessage resp_msg2;
-                if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-                    if(resp_msg2.has_response()) log_info("Removed key {}", key.toStdString());//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-                }
-                continue; // Key is lost or missing from DHT, skip to next iteration
-            } else if(resp_msg.has_response()) {
-                log_trace("Received response (get): {}", resp_msg.response().DebugString());
-            }
-            
-            const auto& payload = resp_msg.response().response();
-            const auto& data_map = payload.data();
-            if (data_map.find("value") != data_map.end()) {
-                std::string value = data_map.at("value");
-            #endif
-                nlohmann::json value_obj = nlohmann::json::parse(value);
-                assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
-                std::string metadata = value_obj["metadata"].get<std::string>();
-                if (metadata != "message") { std::cerr << "Invalid metadata. \"message\" expected, got \"" << metadata << "\" instead\n"; continue; }
-                message_object.insert("key", key);
-                std::string content = value_obj["content"].get<std::string>();
-                std::string sender_id = value_obj["sender_id"].get<std::string>();
-                auto message_decrypted = _user->decrypt_message(content, sender_id);
-                message_object.insert("content", QString::fromStdString(message_decrypted.first));
-                message_object.insert("sender_id", QString::fromStdString(message_decrypted.second));
-                message_object.insert("recipient_id", QString::fromStdString(value_obj["recipient_id"].get<std::string>()));
-                message_object.insert("timestamp", QString::fromStdString(value_obj["timestamp"].get<std::string>()));
-                std::string signature = value_obj["signature"].get<std::string>();
-                auto verified = _user->get_wallet()->get_monero_wallet()->verify_message(message_decrypted.first, message_decrypted.second, signature).m_is_good;
-                message_object.insert("verified", verified);
-            }
-            if(message_object.isEmpty()) continue; // the answer had no value
-            messages_array.append(message_object);
-        }
+// Worker-local objects only. As in Node::verify, the verifier is an in-memory
+// wallet with no keys from the active wallet and no daemon connection.
+QVariantList decodeMessages(const MessagesModel::Batch& batch, const std::string& userId,
+                            const std::string& privateKey, monero::monero_network_type network,
+                            const std::string& file,
+                            inbox::Verifier<monero::monero_wallet_full>& verifier) {
+    auto db = inbox::open(file);
+    User reader;
+    reader.set_private_key(privateKey);
+    auto decrypt = [&reader](const std::string& content, const std::string& sender) {
+        return reader.decrypt_message(content, sender);
+    };
+
+    auto create = [network] {
+        monero::monero_wallet_config config;
+        config.m_path = "";
+        config.m_password = "";
+        config.m_network_type = network;
+        return std::unique_ptr<monero::monero_wallet_full>(monero::monero_wallet_full::create_wallet(config, nullptr));
+    };
+    auto verify = [&](const std::string& content, const std::string& sender, const std::string& signature) {
+        return verifier.check(create, [&](monero::monero_wallet_full& wallet) {
+            return wallet.verify_message(content, sender, signature).m_is_good;
+        });
+    };
+
+    QVariantList messages;
+    for (const auto& entry : batch) {
+        auto message = inbox::read(entry.second.toStdString(), userId, decrypt, verify);
+        if (!message) continue;
+        const auto name = inbox::displayName(db.get(), message->sender);
+        messages.append(QVariantMap{
+            {"key", entry.first},
+            {"content", QString::fromStdString(message->content)},
+            {"sender_id", QString::fromStdString(message->sender)},
+            {"display_name", QString::fromStdString(name.empty() ? message->sender : name)},
+            {"recipient_id", QString::fromStdString(userId)},
+            {"timestamp", QString::fromStdString(message->timestamp)},
+            {"verified", message->verified}
+        });
     }
-    
-    std::sort(messages_array.begin(), messages_array.end(), [](const QVariant& a, const QVariant& b) {
-        QVariantMap mapA = a.toMap();
-        QVariantMap mapB = b.toMap();
-        QString timestampA = mapA.value("timestamp").toString();
-        QString timestampB = mapB.value("timestamp").toString();
-        
-        // Convert 'Z' to UTC+0 offset
-        if (timestampA.endsWith("Z")) {
-            timestampA.replace(timestampA.length() - 1, 1, "+00:00");
-        }
-        if (timestampB.endsWith("Z")) {
-            timestampB.replace(timestampB.length() - 1, 1, "+00:00");
-        }
-                
-        QDateTime dateTimeA = QDateTime::fromString(timestampA, Qt::ISODateWithMs);
-        QDateTime dateTimeB = QDateTime::fromString(timestampB, Qt::ISODateWithMs);
-        
-        return dateTimeA > dateTimeB;
-    });
-    
-    sqlite3_finalize(stmt);
-    
-    return messages_array;
+    return messages;
 }
-//----------------------------------------------------------------
-QVariantList neroshop::UserManager::getMessages(const QString& sender_id) const {
-    QVariantList allMessages = getMessages();
-    QVariantList filteredMessages;
 
-    // Filter the messages based on the specified sender_id
-    for (const QVariant &message : allMessages) {
-        QVariantMap messageMap = message.toMap();
-        if (messageMap["sender_id"].toString() == sender_id) {
-            filteredMessages.append(messageMap);
+} // namespace
+
+QObject* UserManager::getMessages(QObject* page) {
+    if (!page) return nullptr;
+    const auto refresh = [this] {
+        const auto key = _user ? std::make_shared<const std::string>(_user->get_private_key()) : nullptr;
+        if (!inboxModel->hasPages() || !key || key->empty()) {
+            inboxModel->reload({}, {});
+            return;
         }
+        const auto userId = _user->get_id();
+        const auto file = get_default_database_path() + "/" + NEROSHOP_DATABASE_FILENAME;
+        const auto network = static_cast<monero::monero_network_type>(Wallet::get_network_type());
+        inboxModel->reload([userId, file] {
+            auto db = inbox::open(file);
+            QStringList keys;
+            for (const auto& value : inbox::keys(db.get(), userId)) keys.append(QString::fromStdString(value));
+            return keys;
+        }, [userId, key, network, file, verifier = messageVerifier](const MessagesModel::Batch& batch) {
+            return decodeMessages(batch, userId, *key, network, file, *verifier);
+        });
+    };
+    if (!inboxModel) {
+        messageVerifier = std::make_shared<inbox::Verifier<monero::monero_wallet_full>>();
+        inboxModel = new MessagesModel(this);
+        connect(this, &UserManager::userChanged, inboxModel, refresh);
     }
-
-    return filteredMessages;
+    if (inboxModel->subscribe(page)) refresh();
+    return inboxModel;
 }
-//----------------------------------------------------------------
-QVariantList neroshop::UserManager::getMessages(const QString& sender_id, const QVariantList& messages) const {
-    QVariantList filteredMessages;
 
-    // Filter the messages based on the specified sender_id
-    for (const QVariant &message : messages) {
-        QVariantMap messageMap = message.toMap();
-        if (messageMap["sender_id"].toString() == sender_id) {
-            filteredMessages.append(messageMap);
-        }
-    }
-
-    return filteredMessages;
-}
+} // namespace neroshop
 //----------------------------------------------------------------
 int neroshop::UserManager::getMessagesCount() const {
     neroshop::db::Sqlite3 * database = neroshop::get_database();

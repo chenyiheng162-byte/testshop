@@ -74,7 +74,7 @@ jobs:
           for t in after=25cd7d9eadfcb28e357d24bdba24805d11e349ac before=61d9a15179f2313cd26870aacc79fc9bbe34747c; do
             name=${t%=*}; bash /tmp/search/build.sh $name ${t#*=} || { fail=1; continue; }
             echo "######## $name"
-            sudo timeout -k 10 600 unshare --net --pid --fork --mount-proc bash -c \\
+            sudo timeout -k 10 600 unshare --net --pid --fork --mount-proc bash -c \
               "ip link set lo up; exec sudo -u $USER HOME=$HOME bash /tmp/search/walk.sh /tmp/bins/$name /tmp/search-out/$name" || fail=1
           done
           python3 /tmp/search/check.py || fail=1

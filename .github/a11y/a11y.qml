@@ -21,6 +21,12 @@ Item {
         }
     }
     function run(code) { return eval(code) }
+    // the footer polls the wallet every millisecond, which leaves little time to answer AT-SPI calls
+    function calm() {
+        const t = find(mainWindow.footer, /QQmlTimer/).filter(function(x) { return x.interval < 100 })
+        for (let i = 0; i < t.length; i++) t[i].interval = 1000
+        return t.length
+    }
     // every object under o (visual children, declared objects, contentItem) whose type name matches
     function find(o, re, out, seen) {
         out = out || []; seen = seen || []

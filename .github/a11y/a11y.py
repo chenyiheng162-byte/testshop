@@ -166,6 +166,14 @@ app = subprocess.Popen(['stdbuf', '-oL', './neroshop'], cwd=BIN, env=env, stdout
 time.sleep(8)
 try:
     sh('xdotool', 'search', '--sync', '--name', '^neroshop', 'windowactivate', '--sync')
+    def probe(label):
+        cmd('Bench.begin(); 1')
+        time.sleep(5)
+        stall = cmd('Bench.stall()')
+        t = time.time(); n = len(tree()); print('probe', label, 'longest GUI stall ms', stall, 'dump nodes', n, 'seconds %.1f' % (time.time() - t), flush=True)
+    probe('before')
+    print('timers slowed', cmd('calm()'), flush=True)
+    probe('after')
     cmd('made = JSON.parse(Bench.read(work + "/data.json")); 1')
 
     # before login

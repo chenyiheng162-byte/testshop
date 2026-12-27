@@ -342,7 +342,12 @@ std::string Sqlite3::get_text_params(const std::string& command, const std::vect
         }
     }
     // Evaluate statement
-    sqlite3_step(statement); // Don't check for error or it'll keep saying: "another row available" or "no more rows available"
+    result = sqlite3_step(statement);
+    if(result != SQLITE_ROW) {
+        if(result != SQLITE_DONE) neroshop::log_error("sqlite3_step: {}", sqlite3_errstr(result));
+        sqlite3_finalize(statement);
+        return "";
+    }
     // Check the type of the statement's return value
     int column_type = sqlite3_column_type(statement, 0);
     if(column_type == SQLITE_NULL) {

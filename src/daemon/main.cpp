@@ -17,7 +17,6 @@
 #include "../core/database/database.hpp"
 #include "../core/tools/logger.hpp"
 #include "../core/version.hpp"
-#include "../core/tools/filesystem.hpp"
 
 #include <cxxopts.hpp>
 
@@ -292,15 +291,13 @@ int main(int argc, char** argv)
     }
     
     //-------------------------------------------------------
-    // create "datastore" folder within "~/.config/neroshop/" path (to prevent sqlite3_open: out of memory error)
-    std::string data_dir = neroshop::get_default_database_path();
-    if(!neroshop::filesystem::is_directory(data_dir)) {
-        if(!neroshop::filesystem::make_directory(data_dir)) {
-            throw std::runtime_error("Failed to create neroshop data dir");
-        }
-    }
-    
+    // Older databases may never have cached a value. Prepare this file
+    // before starting any IPC or DHT workers, including on a fresh install.
     db::Sqlite3 * database = neroshop::get_database();
+    if(database->execute("CREATE TABLE IF NOT EXISTS hash_table("
+                         "key TEXT, value TEXT, UNIQUE(key));") != SQLITE_OK) {
+        throw std::runtime_error("Failed to initialize the local cache");
+    }
     if(!database->table_exists("mappings")) { 
         database->execute("CREATE VIRTUAL TABLE mappings USING fts5(search_term, key, content, tokenize = \"porter unicode61 remove_diacritics 1 tokenchars '-_:'\");"); // 0=uses accent characters (diacritics) like é; default is 1
     }

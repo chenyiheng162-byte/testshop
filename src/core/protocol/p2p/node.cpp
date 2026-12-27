@@ -1374,12 +1374,7 @@ std::string Node::send_get(const std::string& key) {
     (*args_map)["key"] = key;
     #endif
 
-    // First, check to see if we have the key before performing any other operations
-    if(has_key(key)) { return get(key); }
-
-    if(has_key_cached(key)) {
-        return get_cached(key); // Validate is slow so don't validate our cached hash table (for now)
-    }
+    if(auto local = get_local(key); !local.empty()) return local;
     //-----------------------------------------------
     // Second option is to check our providers to see if any holds the key we are looking for
     auto our_providers = get_providers(key);
@@ -1708,7 +1703,7 @@ void Node::announce() {
 
     db::Sqlite3 * database = neroshop::get_database();
     if(!database) throw std::runtime_error("database is not opened");
-    if(database->table_exists("hash_table")) {
+    {
         std::scoped_lock lock(announce_mutex);
         announce_log = database->get_rows("SELECT key FROM hash_table ORDER BY rowid;");
     }
@@ -2248,15 +2243,7 @@ void Node::expire(const std::string& key, const std::string& value) {
 
 int Node::cache(const std::string& key, const std::string& value) {
     db::Sqlite3 * database = neroshop::get_database();
-    int rescode = SQLITE_OK;
-
-    // A UNIQUE INDEX is automatically created for "key" in the database: https://sqlite.org/lang_createtable.html#unique_constraints
-    database->execute("CREATE TABLE IF NOT EXISTS hash_table("
-        "key TEXT, value TEXT, UNIQUE(key));");
-
-    // To prevent SQLite from throwing a UNIQUE constraint failed error
-    // If the key already exists, just update the value to the one we tried to insert (excluded.value): https://sqlite.org/lang_upsert.html#examples
-    rescode = database->execute_params("INSERT INTO hash_table (key, value) VALUES (?1, ?2) "
+    const int rescode = database->execute_params("INSERT INTO hash_table (key, value) VALUES (?1, ?2) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value;", { key, value });
     {
         std::scoped_lock lock(announce_mutex);
@@ -3541,10 +3528,17 @@ int Node::get_data_ram_usage() const {
 
 //-----------------------------------------------------------------------------
 
+std::string Node::get_local(const std::string& key) {
+    auto value = get(key);
+    if(value.empty()) return get_cached(key);
+    return value;
+}
+
+//-----------------------------------------------------------------------------
+
 std::string Node::get_cached(const std::string& key) {
     db::Sqlite3 * database = neroshop::get_database();
     if(!database) { throw std::runtime_error("database is not opened"); }
-    if(!database->table_exists("hash_table")) { return ""; }
 
     return database->get_text_params("SELECT value FROM hash_table WHERE key = ?1 LIMIT 1", { key });
 }
@@ -3587,7 +3581,6 @@ bool Node::has_key(const std::string& key) const {
 bool Node::has_key_cached(const std::string& key) const {
     db::Sqlite3 * database = neroshop::get_database();
     if(!database) { throw std::runtime_error("database is not opened"); }
-    if(!database->table_exists("hash_table")) { return false; }
 
     return database->get_integer_params("SELECT EXISTS(SELECT key FROM hash_table WHERE key = ?1)", { key });
 }

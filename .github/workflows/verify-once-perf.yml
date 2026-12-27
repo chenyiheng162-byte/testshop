@@ -1,0 +1,185 @@
+name: verify-once-perf
+# Fork only, test branch. main (92b5dc32) against perf/verify-once: real signatures, receiving, the window while receiving.
+# Own seed node, no route out of the network namespaces, no public neroshop network.
+on:
+  push:
+    branches: [test/verify-once-perf]
+permissions:
+  contents: read
+env:
+  PACKAGES: >-
+    build-essential cmake git libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev
+    libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev
+    libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev
+    libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev
+    libboost-serialization-dev libboost-system-dev libboost-thread-dev python3 ccache bison flex
+  QT: >-
+    qtbase5-dev qtdeclarative5-dev qttools5-dev-tools qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls
+    qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts
+    qml-module-qtquick-window2 qml-module-qtquick-templates2 qml-module-qtgraphicaleffects
+  SHOW: >-
+    xvfb openbox imagemagick x11-utils libgl1-mesa-dri fonts-dejavu-core procps util-linux iproute2 openssl ca-certificates
+    python3-protobuf heaptrack strace
+jobs:
+  monero:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - id: key
+        run: echo "sha=$(git rev-parse HEAD:external/monero-cpp)" >> $GITHUB_OUTPUT
+      - uses: actions/cache/restore@v4
+        id: libs
+        with: { path: external/monero-cpp/external/monero-project/build, key: "monero-2204-${{ steps.key.outputs.sha }}" }
+      - if: steps.libs.outputs.cache-hit != 'true'
+        timeout-minutes: 8
+        run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES > /dev/null
+      - if: steps.libs.outputs.cache-hit != 'true'
+        run: |
+          cd external/monero-cpp/external/monero-project
+          cmake -S . -B build/release -DSTATIC=ON -DARCH=x86-64 -DBUILD_64=ON -DCMAKE_BUILD_TYPE=Release -DUSE_DEVICE_TREZOR=OFF
+          timeout 30m cmake --build build/release -j4 --target wallet cryptonote_protocol
+      - if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: "monero-2204-${{ steps.key.outputs.sha }}" }
+  build:
+    needs: monero
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: wallet double
+        run: bash tests/verify/run.sh
+      - id: app
+        run: echo "key=vfperf-app-$( (git ls-tree -r HEAD | grep -vP '\t(tests/perf1/(perf\.py|driver)|\.github/|README)') | sha256sum | cut -c1-32)" >> $GITHUB_OUTPUT
+      - uses: actions/cache/restore@v4
+        id: have
+        with: { path: app, key: "${{ steps.app.outputs.key }}" }
+      - if: steps.have.outputs.cache-hit != 'true'
+        timeout-minutes: 8
+        run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES $QT > /dev/null
+      - if: steps.have.outputs.cache-hit != 'true'
+        run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      - if: steps.have.outputs.cache-hit != 'true'
+        id: key
+        run: echo "sha=$(git rev-parse HEAD:external/monero-cpp)" >> $GITHUB_OUTPUT
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: external/monero-cpp/external/monero-project/build
+          key: "monero-2204-${{ steps.key.outputs.sha }}"
+          fail-on-cache-miss: true
+      - if: steps.have.outputs.cache-hit != 'true'
+        name: neroshopd and neroshop, release flags plus symbols and frame pointers
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          export CFLAGS="-g -fno-omit-frame-pointer" CXXFLAGS="-g -fno-omit-frame-pointer"
+          (cd external && cmake . -DCMAKE_BUILD_TYPE=Release && (make -j4 || make)) > ext.log 2>&1 || { tail -40 ext.log; exit 1; }
+          mkdir -p build
+          bash tests/verify/run.sh --prepare build/verify
+          cat > build/verify.cmake <<'CMAKE'
+          function(add_verification_test)
+            add_executable(verify_records tests/verify/verify.cpp)
+            target_compile_definitions(verify_records PRIVATE REAL_MONERO)
+            get_target_property(includes neroshopd INCLUDE_DIRECTORIES)
+            get_target_property(libraries neroshopd LINK_LIBRARIES)
+            target_include_directories(verify_records PRIVATE ${CMAKE_BINARY_DIR}/verify ${includes})
+            target_link_libraries(verify_records PRIVATE ${libraries})
+          endfunction()
+          cmake_language(DEFER CALL add_verification_test)
+          CMAKE
+          python3 tests/perf1/time_verify.py
+          (cd build && cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_PROJECT_neroshop_INCLUDE="$PWD/verify.cmake" > cmake.log && { make -j4 neroshopd neroshop > make.log 2>&1 || make neroshopd neroshop > make.log 2>&1 || { grep -n error make.log | head -30; tail -30 make.log; exit 1; }; })
+          mkdir -p app/main
+          (cd build && make -j4 verify_records > verify-make.log 2>&1) || { grep -n -A3 'error' build/verify-make.log | head -60; }
+          if [ -x "$(find build -name verify_records -type f | head -1)" ]; then rc=0; $(find build -name verify_records -type f | head -1) > app/verify.txt 2>&1 || rc=$?; echo "exit $rc" >> app/verify.txt; else grep -n -A3 'error' build/verify-make.log | head -60 > app/verify.txt; echo 'DID NOT BUILD' >> app/verify.txt; fi || true
+          tail -60 app/verify.txt
+          grep -E '^CMAKE_(C|CXX)_FLAGS(_RELEASE)?:' build/CMakeCache.txt
+          git checkout src/core/protocol/p2p/node.cpp
+          test -z "$(git status --porcelain --untracked-files=no --ignore-submodules)"
+          mkdir -p app/pb && protoc -Iproto --python_out=app/pb proto/message.proto
+          for b in neroshopd neroshop; do cp "$(find build -name $b -type f -perm -u+x | head -1)" app/; done
+          readelf -h app/neroshop app/neroshopd | grep -E 'File|Type'
+          git show 92b5dc320f8b5e20074ae71f532dd889eb49907b:src/core/protocol/p2p/node.cpp > src/core/protocol/p2p/node.cpp
+          python3 tests/perf1/time_verify.py
+          (cd build && make neroshopd > make-main.log 2>&1) || { grep -n error build/make-main.log | head -30; exit 1; }
+          cp "$(find build -name neroshopd -type f -perm -u+x | head -1)" app/main/
+          git checkout src/core/protocol/p2p/node.cpp
+          cmp -s app/neroshopd app/main/neroshopd && { echo 'the two daemons are the same file'; exit 1; }
+          for l in $(ldd app/neroshopd app/neroshop | awk '/=> \/home/{print $3}' | sort -u); do cp $l app/; done
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: app, key: "${{ steps.app.outputs.key }}" }
+      - run: tar cf app.tar app
+      - uses: actions/upload-artifact@v4
+        with: { name: app, path: app.tar, retention-days: 5 }
+  recv:
+    needs: build
+    name: recv
+    runs-on: ubuntu-22.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: app }
+      - timeout-minutes: 8
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq $PACKAGES $QT $SHOW > /dev/null
+          sudo apt-get install -yq linux-tools-common linux-tools-$(uname -r) > /dev/null || sudo apt-get install -yq linux-tools-azure > /dev/null
+          perf version || { sudo ln -sf "$(ls /usr/lib/linux-tools/*/perf /usr/lib/linux-azure-tools-*/perf 2>/dev/null | head -1)" /usr/local/bin/perf; perf version; }
+          sudo git clone -q --depth 1 https://github.com/brendangregg/FlameGraph /opt/FlameGraph
+          nproc; free -h; grep -m1 'model name' /proc/cpuinfo
+      - name: driver and the stand-in for Tor
+        run: |
+          sudo mkdir -p /opt/perf && sudo chown $USER /opt/perf && tar xf app.tar -C /opt/perf
+          g++ -std=c++17 -O2 -shared -fPIC -DQT_GUI_LIB -DQT_WIDGETS_LIB tests/perf1/driver.cpp -o /opt/perf/app/driver.so $(pkg-config --cflags --libs Qt5Quick Qt5Qml Qt5Widgets Qt5Network Qt5Test) -ldl
+          ! command -v tor && sudo install -m 755 tests/perf1/faketor /usr/bin/tor
+          LD_LIBRARY_PATH=/opt/perf/app ldd /opt/perf/app/neroshop /opt/perf/app/neroshopd | grep 'not found' && exit 1 || true
+      - name: recv 0
+        timeout-minutes: 50
+        run: |
+          set -o pipefail
+          sudo -E timeout -k 60 48m python3 -u tests/perf1/perf.py recv 0 /opt/perf/app out 2>&1 | tee lab.out
+      - if: always()
+        run: sudo chown -R $USER out; cp lab.out out/
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "recv", path: out, retention-days: 30 }
+  gui:
+    needs: recv
+    if: ${{ !cancelled() }}
+    name: gui
+    runs-on: ubuntu-22.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: app }
+      - timeout-minutes: 8
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq $PACKAGES $QT $SHOW > /dev/null
+          sudo apt-get install -yq linux-tools-common linux-tools-$(uname -r) > /dev/null || sudo apt-get install -yq linux-tools-azure > /dev/null
+          perf version || { sudo ln -sf "$(ls /usr/lib/linux-tools/*/perf /usr/lib/linux-azure-tools-*/perf 2>/dev/null | head -1)" /usr/local/bin/perf; perf version; }
+          sudo git clone -q --depth 1 https://github.com/brendangregg/FlameGraph /opt/FlameGraph
+          nproc; free -h; grep -m1 'model name' /proc/cpuinfo
+      - uses: actions/download-artifact@v4
+        with: { name: recv, path: rows }
+      - run: cp rows/rows.json .
+      - name: driver and the stand-in for Tor
+        run: |
+          sudo mkdir -p /opt/perf && sudo chown $USER /opt/perf && tar xf app.tar -C /opt/perf
+          g++ -std=c++17 -O2 -shared -fPIC -DQT_GUI_LIB -DQT_WIDGETS_LIB tests/perf1/driver.cpp -o /opt/perf/app/driver.so $(pkg-config --cflags --libs Qt5Quick Qt5Qml Qt5Widgets Qt5Network Qt5Test) -ldl
+          ! command -v tor && sudo install -m 755 tests/perf1/faketor /usr/bin/tor
+          LD_LIBRARY_PATH=/opt/perf/app ldd /opt/perf/app/neroshop /opt/perf/app/neroshopd | grep 'not found' && exit 1 || true
+      - name: recvgui 1000
+        timeout-minutes: 50
+        run: |
+          set -o pipefail
+          sudo -E timeout -k 60 48m python3 -u tests/perf1/perf.py recvgui 1000 /opt/perf/app out 2>&1 | tee lab.out
+      - if: always()
+        run: sudo chown -R $USER out; cp lab.out out/
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "gui", path: out, retention-days: 30 }

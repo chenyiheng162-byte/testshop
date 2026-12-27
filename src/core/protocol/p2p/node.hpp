@@ -57,7 +57,7 @@ public:
     void join_until_connected(); // Repeats join() until the routing table has peers, and again when all are lost. Returns when the node is stopped
     void run(); // Main loop that listens for incoming messages
     void republish_once();
-    bool validate(const std::string& key, const std::string& value); // Validates data before storing it
+    bool validate(const std::string& key, const std::string& value, bool* had_transient_error = nullptr);
     bool prune_if_stale(const std::string& key, const std::string& value); // Removes locally stored data that is corrupt or expired
     int cache(const std::string& key, const std::string& value); // Cache data created by local client
     //---------------------------------------------------

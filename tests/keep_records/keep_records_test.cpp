@@ -238,6 +238,7 @@ NodeStatus Node::get_status() const { return NodeStatus::Active; }
 int Node::send_put(const std::string&, const std::string&) { return 0; }
 
 bool Node::verify(const std::string& value) const {
+    if (value.find("SigThrow") != std::string::npos) throw std::runtime_error("Verifier unavailable");
     if (!g_net.verify_accept) return false;
     auto j = nlohmann::json::parse(value, nullptr, false);
     if (!j.is_object()) return false;
@@ -730,6 +731,9 @@ int main() {
         send_remote_map(*node, k_sole_bad, good_listing);
         node->add_provider(k_sole_bad, seller_peer);
         g_net.peer_modes["seller.onion"] = PeerMode::ValidValue;
+        g_net.peer_values["seller.onion"] = make_listing_json("list-d", seller_addr, "ItemD", "SigThrow");
+        check(node->send_get(k_sole_bad).empty() && has_mapping(k_sole_bad),
+              "4.1a verifier unavailable: keep the mapping for another attempt");
         g_net.peer_values["seller.onion"] = bad_listing;
 
         std::string got = node->send_get(k_sole_bad);

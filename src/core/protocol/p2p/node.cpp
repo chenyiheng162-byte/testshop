@@ -1460,7 +1460,7 @@ std::string Node::send_get(const std::string& key) {
                 had_transient_error = true;
                 continue;
             }
-            if (validate(key, it->second)) return it->second;
+            if (validate(key, it->second, &had_transient_error)) return it->second;
             saw_invalid = true;
         }
     }
@@ -1969,7 +1969,7 @@ void Node::republish() {
 
 //-----------------------------------------------------------------------------
 
-bool Node::validate(const std::string& key, const std::string& value) {
+bool Node::validate(const std::string& key, const std::string& value, bool* had_transient_error) {
     if(key.length() != 64) {
         log_error("validate: Invalid key length");
         return false;
@@ -2000,8 +2000,12 @@ bool Node::validate(const std::string& key, const std::string& value) {
         return false;
     }
 
-    // Verify the value using the signature field
-    if(!verify(value)) {
+    try {
+        if (!verify(value)) return false;
+    } catch (...) {
+        // A local verifier failure says nothing about the provider's record.
+        if (had_transient_error) *had_transient_error = true;
+        log_error("Could not verify the record");
         return false;
     }
 
@@ -2154,6 +2158,7 @@ bool Node::verify(const std::string& value) const {
     wallet_config_obj.m_password = "";
     wallet_config_obj.m_network_type = network_type;
     std::unique_ptr<monero::monero_wallet_full> monero_wallet_obj = std::unique_ptr<monero_wallet_full>(monero_wallet_full::create_wallet (wallet_config_obj, nullptr));
+    if (!monero_wallet_obj) throw std::runtime_error("Could not create verification wallet");
     bool verified = monero_wallet_obj->verify_message(signed_message, signing_address, signature).m_is_good;
     if(!verified) {
         log_error("verify: Data verification failed");

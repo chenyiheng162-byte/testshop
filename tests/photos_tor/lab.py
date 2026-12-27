@@ -116,7 +116,7 @@ class Person:
             need(s.daemon.poll() is None, f'{s.name}: neroshopd exited: {s.text()[-800:]}')
             return '.onion' in s.text() and s.listens(50881) and (not s.screen or s.listens(50880))
         until(up, 180, f'{s.name}: neroshopd does not start')
-        if s.screen: until(lambda: f'{seed_onion[0]} added to routing table' in s.text(), 300, f'{s.name}: does not reach the seed', 2)
+        if s.screen: until(lambda: f'RECEIVED from {seed_onion[0]}' in s.text(), 300, f'{s.name}: the seed does not answer', 2) # the first one gets no peers yet
         R.setdefault('join_seconds', []).append([s.name, round(time.time() - began, 1)])
     def holder(s):
         """a local IPC connection; neroshopd lives as long as somebody is connected"""

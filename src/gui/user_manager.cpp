@@ -308,6 +308,10 @@ void neroshop::UserManager::uploadAvatar(const QString& filename) {
     _user->upload_avatar(filename.toStdString());
 }
 //----------------------------------------------------------------
+int neroshop::UserManager::messageByteCount(const QString& content) const {
+    return content.toUtf8().size();
+}
+//----------------------------------------------------------------
 void neroshop::UserManager::sendMessage(const QString& recipient_id, const QString& content, 
     const QString& public_key) {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");

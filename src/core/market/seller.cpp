@@ -739,29 +739,26 @@ bool Seller::has_stock(const neroshop::Product& item) const {
 ////////////////////
 // callbacks
 ////////////////////
-neroshop::User * Seller::on_login(const neroshop::Wallet& wallet) { // assumes user data already exists in database
-    std::string monero_primary_address = wallet.get_primary_address();
-    if(!wallet.is_valid_address(monero_primary_address)) {
+neroshop::User * Seller::on_login(const Wallet& wallet) {
+    return on_login(wallet, *get_client_database(), *Client::get_main_client());
+}
+
+neroshop::User * Seller::on_login(const Wallet& wallet, db::Sqlite3& database, Client& client) {
+    const auto address = wallet.get_primary_address();
+    if (!wallet.is_valid_address(address)) {
         neroshop::log_error("Invalid monero address");
         return nullptr;
     }
-    // create a new user (seller)
-    neroshop::User * user = new Seller();
-    // set user properties retrieved from database
-    dynamic_cast<Seller *>(user)->set_logged(true); // protected, so can only be accessed by child class obj    
-    dynamic_cast<Seller *>(user)->set_id(monero_primary_address);
-    dynamic_cast<Seller *>(user)->set_wallet(&wallet);
-    dynamic_cast<Seller *>(user)->set_account_type(UserAccountType::Seller);
-    //-------------------------------
-    /*// load orders
-    dynamic_cast<Seller *>(user)->load_orders();*/
-    // load wishlists
-    dynamic_cast<Seller *>(user)->load_favorites();    
-    /*// load customer_orders
-    static_cast<Seller *>(user)->load_customer_orders();*/
-    // Load cart (into memory)
-    user->get_cart()->load(user->get_id());
-    return user;
+    // Both connections belong to the login worker. Do not queue behind or
+    // hold up the GUI's database or daemon connection while checking stock.
+    auto user = std::make_unique<Seller>();
+    user->set_logged(true);
+    user->set_id(address);
+    user->set_wallet(&wallet);
+    user->set_account_type(UserAccountType::Seller);
+    user->load_favorites(&database);
+    user->get_cart()->load(address, &database, &client);
+    return user.release();
 }
 ////////////////////
 void Seller::on_order_received(std::string& subaddress) {

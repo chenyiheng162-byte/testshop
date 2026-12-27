@@ -21,8 +21,8 @@ Cart::~Cart() {
 }
 ////////////////////
 ////////////////////
-static nlohmann::json get_listing_object(const std::string& listing_key) {
-    neroshop::Client * client = neroshop::Client::get_main_client();
+static nlohmann::json get_listing_object(const std::string& listing_key, Client *client = nullptr) {
+    if (!client) client = Client::get_main_client();
     
     // Get the value of the corresponding key from the DHT
     std::vector<uint8_t> response;
@@ -64,8 +64,8 @@ static nlohmann::json get_listing_object(const std::string& listing_key) {
 
 ////////////////////
 ////////////////////
-void Cart::load(const std::string& user_id) {
-    neroshop::db::Sqlite3 * database = neroshop::get_client_database();
+void Cart::load(const std::string& user_id, db::Sqlite3 *database, Client *client) {
+    if (!database) database = neroshop::get_client_database();
     if(!database) throw std::runtime_error("database is NULL");
     // Set the cart's id
     this->id = database->get_text_params("SELECT uuid FROM cart WHERE user_id = $1", { user_id });
@@ -115,7 +115,7 @@ void Cart::load(const std::string& user_id) {
         int quantity = cart_item.quantity;
         std::string item_name = listing_key;
         // Get listing object from DHT and use it to check the stock available.
-        nlohmann::json listing_obj = get_listing_object(listing_key);
+        nlohmann::json listing_obj = get_listing_object(listing_key, client);
         if (listing_obj.contains("product") && listing_obj["product"].is_object()) {
             nlohmann::json product_obj = listing_obj["product"];
             item_name = product_obj["name"].get<std::string>();

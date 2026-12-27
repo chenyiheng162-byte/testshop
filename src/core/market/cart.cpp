@@ -21,8 +21,8 @@ Cart::~Cart() {
 }
 ////////////////////
 ////////////////////
-static nlohmann::json get_listing_object(const std::string& listing_key) {
-    neroshop::Client * client = neroshop::Client::get_main_client();
+static nlohmann::json get_listing_object(const std::string& listing_key, Client * client = nullptr) {
+    if (!client) client = Client::get_main_client();
     
     // Get the value of the corresponding key from the DHT
     std::vector<uint8_t> response;
@@ -34,43 +34,28 @@ static nlohmann::json get_listing_object(const std::string& listing_key) {
     if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
         return nlohmann::json(); // Parsing error, return empty object
     }
-    if (resp_msg.has_error()) {
-        log_trace("Received error (get): {}", resp_msg.error().DebugString());
-        // Remove obsolete key from local storage
-        std::vector<uint8_t> response2;
-        client->remove(listing_key, response2);
-        neroshop::DhtMessage resp_msg2;
-        if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-            if(resp_msg2.has_response()) log_info("Removed key {}", listing_key);//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-        }
-        return nlohmann::json(); // Key is lost or missing from DHT, return empty object
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (get): {}", resp_msg.response().DebugString());
+    if (!resp_msg.has_response()) return {};
+    const auto& data = resp_msg.response().response().data();
+    const auto value = data.find("value");
+    if (value == data.end()) return {};
+    auto listing = nlohmann::json::parse(value->second, nullptr, false);
+    if (listing.is_object() && listing.contains("metadata") && listing["metadata"] == "listing") {
+        return listing;
     }
-    
-    const auto& payload = resp_msg.response().response();
-    const auto& data_map = payload.data();
-    if (data_map.find("value") != data_map.end()) {
-        std::string value = data_map.at("value");
     #endif
-        nlohmann::json value_obj = nlohmann::json::parse(value);
-        assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
-        std::string metadata = value_obj["metadata"].get<std::string>();
-        if (metadata != "listing") { std::cerr << "Invalid metadata. \"listing\" expected, got \"" << metadata << "\" instead\n"; return nlohmann::json(); }
-        return value_obj;
-    }
-    return nlohmann::json(); // Return an empty JSON object if "value" is not found or not a string
+    return {};
 }
 
 ////////////////////
 ////////////////////
-void Cart::load(const std::string& user_id) {
-    neroshop::db::Sqlite3 * database = neroshop::get_client_database();
+void Cart::load(const std::string& user_id, db::Sqlite3 * database, Client * client) {
+    if (!database) database = neroshop::get_client_database();
     if(!database) throw std::runtime_error("database is NULL");
     // Set the cart's id
     this->id = database->get_text_params("SELECT uuid FROM cart WHERE user_id = $1", { user_id });
     // Set the cart's owner id
     this->owner_id = user_id;
+    contents.clear();
     // Lock only for raw handle usage
     {
         ////if (database->is_mutex_enabled()) std::lock_guard<std::mutex> db_lock(database->get_mutex());
@@ -109,38 +94,30 @@ void Cart::load(const std::string& user_id) {
         sqlite3_finalize(stmt);
     } // Mutex released here
     //----------------------------------
-    // Update item quantities based on stock available
-    for (auto& cart_item : contents) {
-        std::string listing_key = cart_item.key;
-        int quantity = cart_item.quantity;
-        std::string item_name = listing_key;
-        // Get listing object from DHT and use it to check the stock available.
-        nlohmann::json listing_obj = get_listing_object(listing_key);
-        if (listing_obj.contains("product") && listing_obj["product"].is_object()) {
-            nlohmann::json product_obj = listing_obj["product"];
-            item_name = product_obj["name"].get<std::string>();
+    // A failed lookup says nothing about stock. Keep the saved quantity until
+    // a listing explicitly confirms a reduction, including zero stock.
+    for (auto it = contents.begin(); it != contents.end();) {
+        const auto listing = get_listing_object(it->key, client);
+        const auto stock = listing.find("quantity");
+        if (stock == listing.end() || !stock->is_number_integer() || *stock < 0) {
+            ++it;
+            continue;
         }
-        int stock_available = (!listing_obj.contains("quantity")) ? 0 : listing_obj["quantity"].get<int>();////database->get_integer_params("SELECT quantity FROM listings WHERE listing_key = $1 AND quantity > 0", { listing_key });
-        if(stock_available == 0) {
-            neroshop::log_error(item_name + " is out of stock");
-            // Set item quantity to zero
-            database->execute_params("UPDATE cart_item SET quantity = $1 WHERE cart_id = $2 AND listing_key = $3", { std::to_string(0), this->id, listing_key });
-            // Remove the item from the user's cart
-            database->execute_params("DELETE FROM cart_item WHERE cart_id = $1 AND listing_key = $2", { this->id, listing_key });
-            neroshop::log_info(item_name + " (x" + std::to_string(quantity) + ") removed from cart");
-            // Remove the item from std::map
-            contents.erase(std::remove_if(contents.begin(), contents.end(), [&](const CartItem& item){ return item.key == listing_key; }), contents.end());
-            continue; // skip this item since it is no longer in stock, and so we do not store it in the cart            
+        const auto available = stock->get<uint64_t>();
+        if (available == 0) {
+            if (database->execute_params("DELETE FROM cart_item WHERE cart_id = $1 AND listing_key = $2",
+                                         {id, it->key}) == SQLITE_OK) {
+                it = contents.erase(it);
+                continue;
+            }
+        } else if (available < it->quantity) {
+            if (database->execute_params("UPDATE cart_item SET quantity = $1 WHERE cart_id = $2 AND listing_key = $3",
+                                         {std::to_string(available), id, it->key}) == SQLITE_OK) {
+                it->quantity = static_cast<unsigned int>(available);
+            }
         }
-        // Adjust item quantity to match the stock available
-        if(quantity >= stock_available) quantity = stock_available;
-        // Update the item's quantity (just to be sure it does not surpass the stock available)
-        database->execute_params("UPDATE cart_item SET quantity = $1 WHERE cart_id = $2 AND listing_key = $3", { std::to_string(quantity), this->id, listing_key });        
-        // Update item quantity in memory
-        cart_item.quantity = quantity;
-        neroshop::log_info("loaded cart item (id: " + listing_key + ", qty: " + std::to_string(quantity) + ")");
+        ++it;
     }
-    //print_cart();
 }
 ////////////////////
 neroshop::CartError Cart::add(const std::string& user_id, const std::string& listing_key, int quantity) {

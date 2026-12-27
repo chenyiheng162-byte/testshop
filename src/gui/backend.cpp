@@ -3,6 +3,7 @@
 #include <QClipboard>
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -46,10 +47,12 @@
 #include "../core/protocol/p2p/file_piece_hasher.hpp"
 #include "../core/market/location.hpp"
 #include "currency_rate_provider.hpp"
+#include "../core/market/pending_write.hpp"
 #include "../core/protocol/rpc/protobuf.hpp"
 
-#include <future>
-#include <thread>
+#include "listings_model.hpp"
+#include <fstream>
+#include <sstream>
 
 namespace neroshop_filesystem = neroshop::filesystem;
 
@@ -90,6 +93,21 @@ QImage neroshop::Backend::base64ToImage(const QString& base64Data) {
     return image;
 }
 //----------------------------------------------------------------
+//----------------------------------------------------------------
+// A source file can change while the daemon handles the write. Cache only
+// the bytes whose hashes went into the signed record.
+static bool saveUploadedImage(const neroshop::Image& image, const QString& key, const char *folderName) {
+    const auto name = QString::fromStdString(image.name);
+    if (name.isEmpty() || QFileInfo(name).fileName() != name || image.data.empty()) return false;
+    const auto folder = neroshop::get_default_database_path() + "/" + folderName + "/" + key.toStdString();
+    if (!neroshop_filesystem::is_directory(folder) && !neroshop_filesystem::make_directory(folder)) return false;
+    const auto path = QString::fromStdString(folder) + "/" + name;
+    if (QFileInfo::exists(path)) return true;
+    QSaveFile file(path);
+    const auto bytes = static_cast<qint64>(image.data.size());
+    return file.open(QIODevice::WriteOnly) &&
+           file.write(reinterpret_cast<const char *>(image.data.data()), bytes) == bytes && file.commit();
+}
 //----------------------------------------------------------------
 bool neroshop::Backend::isSupportedImageDimension(int width, int height) {
     // App will crash if images are the following dimensions or larger: 1700×1700, 1800×1800, 1920×1440, 1920x1920, 2048x2048
@@ -309,47 +327,8 @@ bool neroshop::Backend::hasSubCategory(int category_id) const {
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
-bool neroshop::Backend::saveAvatarImage(const QString& fileName, const QString& userAccountKey) {
-    std::string config_path = neroshop::get_default_config_path();
-    std::string data_folder = config_path + "/" + NEROSHOP_DATA_FOLDER_NAME;
-    std::string avatars_folder = data_folder + "/" + NEROSHOP_AVATAR_FOLDER_NAME;
-    //----------------------------------------
-    std::string image_file = fileName.toStdString(); // Full path with file name
-    std::string image_name = image_file.substr(image_file.find_last_of("\\/") + 1);// get filename from path (complete base name)
-    image_name = image_name.substr(0, image_name.find_last_of(".")); // remove ext
-    std::string image_name_hash = neroshop::crypto::sha3_256(image_name);
-    std::string image_ext = image_file.substr(image_file.find_last_of(".") + 1);
-    //----------------------------------------
-    // datastore/avatars/<account_key>
-    std::string key_folder = avatars_folder + "/" + userAccountKey.toStdString();
-    if (!neroshop_filesystem::is_directory(key_folder)) {
-        if (!neroshop_filesystem::make_directory(key_folder)) {
-            neroshop::log_error("Failed to create folder \"" + key_folder + "\" (ᵕ人ᵕ)!");
-            return false;
-        }
-        neroshop::log_info("\033[1;97;49mcreated path \"" + key_folder + "\"");
-    }
-    //----------------------------------------
-    // Generate the final destination path
-    std::string destinationPath = key_folder + "/" + (image_name_hash + "." + image_ext);
-    // Check if image already exists in cache so that we do not export the same image more than once
-    if(!neroshop_filesystem::is_file(destinationPath)) {
-        QImage sourceImage;
-        sourceImage.load(fileName);
-        QSize imageSize = sourceImage.size();
-        
-        if(isSupportedImageDimension(imageSize.width(), imageSize.height())) {
-            QFile sourceFile(fileName);
-            if(sourceFile.copy(QString::fromStdString(destinationPath))) {
-                neroshop::log_info("copied \"" + fileName.toStdString() + "\" to \"" + key_folder + "\"");
-                sourceFile.close();
-                return true;
-            }
-            sourceFile.close();
-        }
-    }
-    
-    return false;
+bool neroshop::Backend::saveAvatarImage(const Image& image, const QString& userAccountKey) {
+    return saveUploadedImage(image, userAccountKey, NEROSHOP_AVATAR_FOLDER_NAME);
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
@@ -494,7 +473,7 @@ QVariantMap neroshop::Backend::uploadImageToObject(const QString& fileName, int 
     }
     
     // Create the image VariantMap (object)
-    assert(file_size == size);
+    if (size < 0 || file_size != static_cast<size_t>(size)) return {}; // File changed during upload
     std::string image_file = fileName.toStdString(); // Full path with file name
     std::string image_name = image_file.substr(image_file.find_last_of("\\/") + 1);
     image_name = image_name.substr(0, image_name.find_last_of(".")); // Remove ext
@@ -887,7 +866,7 @@ void neroshop::Backend::createOrder(UserManager * user_manager, const QString& s
 //----------------------------------------------------------------
 
 // Todo: use QProcess to check if monero daemon is running
-bool neroshop::Backend::isWalletDaemonRunning() const {
+bool neroshop::Backend::isWalletDaemonRunning() {
     /*int monerod = Process::get_process_by_name("monerod");
     if(monerod == -1) { return false; }
     std::cout << "\033[1;90;49m" << "monerod is running (ID:" << monerod << ")\033[0m" << std::endl; 
@@ -901,7 +880,7 @@ bool neroshop::Backend::isWalletDaemonRunning() const {
     
     QProcess process;
     process.start("pgrep", QStringList() << program); // specific to Linux-based systems
-    process.waitForFinished();
+    if (!process.waitForFinished() || process.exitStatus() != QProcess::NormalExit) return false;
 
     if(process.exitCode() == 0) std::cout << "\033[1;90;49m" << program.toStdString() << " was already running in the background\033[0m" << std::endl;
     return process.exitCode() == 0;
@@ -909,7 +888,7 @@ bool neroshop::Backend::isWalletDaemonRunning() const {
 //----------------------------------------------------------------
 //----------------------------------------------------------------
 // TODO: replace function return type with enum
-QVariantList neroshop::Backend::validateDisplayName(const QString& display_name) const {
+QVariantList neroshop::Backend::validateDisplayName(const QString& display_name) {
     // username (will appear only in lower-case letters within the app)
     std::string username = display_name.toStdString();
     // Empty display names are acceptable
@@ -949,299 +928,276 @@ QVariantList neroshop::Backend::validateDisplayName(const QString& display_name)
     return { true, "" };
 }
 //----------------------------------------------------------------
-// TODO: replace function return type with enum
-QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, const QString& display_name, UserManager * user_manager, const QVariantMap& avatarMap) {
-    // Make sure daemon is connected first
-    if(!DaemonManager::isDaemonServerBound()) {
-        return { false, "Please wait for the local daemon IPC server to connect first" };
-    }
-    //---------------------------------------------
-    db::Sqlite3 * database = neroshop::get_client_database();
-    if(!database) throw std::runtime_error("database is NULL");
-    //---------------------------------------------
-    // Validate display name
-    auto name_validation_result = validateDisplayName(display_name);
-    if(!name_validation_result[0].toBool()) {
-        bool boolean_result = name_validation_result[0].toBool();
-        QString message_result = name_validation_result[1].toString();
-        return { boolean_result, message_result };
-    }
-    //---------------------------------------------
-    // Get wallet primary address and check its validity
-    std::string primary_address = wallet_manager->getPrimaryAddress().toStdString();//neroshop::log_info("Primary address: \033[1;33m" + primary_address + "\033[1;37m\n");
-    if(!wallet_manager->getWallet()->is_valid_address(primary_address)) {
-        return { false, "Invalid monero address" };
-    }
-    //---------------------------------------------
-    // Generate RSA key pair (this is for sending/receiving encrypted messages)
-    std::string keys_path = neroshop::get_default_keys_path();
-    std::string public_key_filename = keys_path + "/" + primary_address + ".pub";
-    std::string private_key_filename = keys_path + "/" + primary_address + ".key";
-    EVP_PKEY * pkey = neroshop::crypto::rsa_generate_keys_get();
-    if(pkey == nullptr) {
-        return { false, "Failed to generate RSA key pair" };
-    }
-    // Get a copy of the public key
-    std::string public_key = neroshop::crypto::rsa_get_public_key(pkey);
-    std::string private_key = neroshop::crypto::rsa_get_private_key(pkey);
-    // Save the key pair to disk
-    if(!neroshop::crypto::rsa_save_keys(pkey, public_key_filename, private_key_filename)) {
-        return { false, "Failed to save RSA key pair" };
-    }
-    //---------------------------------------------
-    // Note: Multiple users can have the same display_name as long as the id is unique!
-    // initialize user obj
-    std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
-    user_manager->_user = std::move(seller);
-    if (user_manager->getUser() == nullptr) {
-        return {false, "user is NULL"};
-    }
-    user_manager->_user->set_name(display_name.toStdString());
-    user_manager->_user->set_public_key(public_key);
-    user_manager->_user->set_private_key(private_key);
-    if(!avatarMap.isEmpty()) {
-        Image image;
-        std::vector<std::string> pieces;
-        std::vector<unsigned char> data;
-        
-        if(avatarMap.contains("name")) image.name = avatarMap.value("name").toString().toStdString();
-        if(avatarMap.contains("size")) image.size = avatarMap.value("size").toInt();
-        if(avatarMap.contains("id")) image.id = avatarMap.value("id").toInt();
-        if(avatarMap.contains("source")) image.source = avatarMap.value("source").toString().toStdString();
-        if(avatarMap.contains("pieces") && avatarMap.value("pieces").canConvert<QStringList>()) {
-            QStringList piecesList = avatarMap.value("pieces").toStringList();
-            for(const QString& pieceHashStr : piecesList) {
-                pieces.push_back(pieceHashStr.toStdString());
-            }
-            image.pieces = pieces;
+namespace neroshop {
+
+// Owned exclusively by a loader job until it posts the result. No GUI objects
+// cross into the job. A seller keeps a non-owning pointer to this exact wallet.
+struct Backend::Account {
+    std::shared_ptr<Wallet> wallet;
+    std::unique_ptr<User> seller;
+    QString path;
+    QStringList seedWords;
+    int error = static_cast<int>(WalletError::IsNotOpened);
+    int messageCount = 0;
+    QVariantList registration;
+    PendingWrite publication;
+    std::weak_ptr<Wallet> originalWallet;
+
+    void login(Client& client, int walletError) {
+        if (walletError != 0) {
+            error = walletError; // LoginError uses the WalletError values
+            return;
         }
-        if(avatarMap.contains("piece_size")) image.piece_size = avatarMap.value("piece_size").toInt();
-        if(avatarMap.contains("data") && avatarMap.value("data").canConvert<QByteArray>()) {
-            QByteArray imageData = avatarMap.value("data").toByteArray();
-            data.reserve(imageData.size());  // Reserve space to avoid reallocations
-            for (int i = 0; i < imageData.size(); ++i) {
-                data.push_back(static_cast<unsigned char>(imageData.at(i)));
-            }
-            image.data = data;
+        const std::string address = wallet->get_primary_address();
+        const auto directory = get_default_database_path() + "/";
+        db::Sqlite3 mappings(directory + NEROSHOP_DATABASE_FILENAME, SQLITE_OPEN_READONLY);
+        const auto key = mappings.get_text_params(
+            "SELECT key FROM mappings WHERE search_term = ?1 AND content = 'user'", {address});
+        if (key.empty()) {
+            error = static_cast<int>(EnumWrapper::LoginError::UserNotFound);
+            return;
         }
-        if(avatarMap.contains("width")) image.width = avatarMap.value("width").toInt();
-        if(avatarMap.contains("height")) image.height = avatarMap.value("height").toInt();
-    
-        user_manager->_user->avatar = std::make_unique<Image>(std::move(image));
-    }
-    //---------------------------------------------
-    // Store login credentials in DHT
-    Client * client = Client::get_main_client();
-    // If client is not connect, return error
-    if (!client->is_connected()) return { false, "Not connected to local daemon IPC server" };
-    // Serialize user object
-    auto data = Serializer::serialize(*user_manager->_user);
-    std::string key = data.first;
-    std::string value = data.second;
-    
-    // Send put and receive response
-    std::vector<uint8_t> response;
-    client->put(key, value, response);
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return { false, "Failed to parse response" };
+        const auto keyPath = get_default_keys_path() + "/" + address;
+        std::ifstream privateFile(keyPath + ".key");
+        std::ostringstream privateKey;
+        if (!privateFile || !(privateKey << privateFile.rdbuf()) || privateFile.bad()) return;
+
+        db::Sqlite3 database(directory + NEROSHOP_USERDATA_FILENAME, SQLITE_OPEN_READWRITE);
+        seller.reset(Seller::on_login(*wallet, database, client));
+        if (!seller) {
+            error = static_cast<int>(EnumWrapper::LoginError::UserIsNullPointer);
+            return;
+        }
+        seller->set_private_key(privateKey.str());
+        std::ifstream publicFile(keyPath + ".pub");
+        if (publicFile) {
+            std::ostringstream publicKey;
+            publicKey << publicFile.rdbuf();
+            seller->set_public_key(publicKey.str());
+        }
+        messageCount = mappings.get_integer_params(
+            "SELECT COUNT(DISTINCT key) FROM mappings WHERE search_term = ?1 AND content = 'message'", {address});
+        const auto name = mappings.get_text_params(
+            "SELECT search_term FROM mappings WHERE key = ?1 AND LENGTH(search_term) <= 30 AND content = 'user'", {key});
+        log_debug("Welcome back, user " + (name.empty() ? address : name + " (id: " + address + ")"));
+        error = 0;
     }
 
-    if (resp_msg.has_error()) {
-        log_trace("Received error (put): {}", resp_msg.error().DebugString());
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (put): {}", resp_msg.response().DebugString());
-    }
-    #endif
-    //---------------------------------------------
-    // Create cart for user
-    QString cart_uuid = QUuid::createUuid().toString();
-    cart_uuid = cart_uuid.remove("{").remove("}"); // remove brackets
-    database->execute_params("INSERT INTO cart (uuid, user_id) VALUES ($1, $2)", { cart_uuid.toStdString(), user_manager->_user->get_id() });
-    // Set cart id
-    user_manager->_user->get_cart()->set_id(cart_uuid.toStdString());
-    //---------------------------------------------
-    emit user_manager->userChanged();
-    emit user_manager->userLogged();
-    // Display registration message
-    neroshop::log_debug(((!display_name.isEmpty()) ? "Welcome to neroshop, " : "Welcome to neroshop") + display_name.toStdString());
-    return { true, QString::fromStdString(key) };
-}
-//----------------------------------------------------------------
-int neroshop::Backend::loginWithWalletFile(WalletManager* wallet_manager, const QString& path, const QString& password, UserManager * user_manager) { 
-    db::Sqlite3 * database = neroshop::get_database();
-    if(!database) throw std::runtime_error("database is NULL");
-    
-    // Make sure daemon is connected first
-    if(!DaemonManager::isDaemonServerBound()) {
-        neroshop::log_error("Please wait for the local daemon IPC server to connect first");
-        return static_cast<int>(EnumWrapper::LoginError::DaemonIsNotConnected);
-    }    
-    // Open wallet file
-    std::packaged_task<int(void)> open_wallet_task([wallet_manager, path, password]() -> int {
-        int wallet_error = wallet_manager->open(path, password);
-        if(wallet_error != 0) {
-            if(wallet_error == static_cast<int>(WalletError::WrongPassword))
-                return static_cast<int>(EnumWrapper::LoginError::WrongPassword);
-            if(wallet_error == static_cast<int>(WalletError::IsOpenedByAnotherProgram))
-                return static_cast<int>(EnumWrapper::LoginError::WalletIsOpenedByAnotherProgram);
-            if(wallet_error == static_cast<int>(WalletError::DoesNotExist))
-                return static_cast<int>(EnumWrapper::LoginError::WalletDoesNotExist);
-            if(wallet_error == static_cast<int>(WalletError::BadNetworkType))
-                return static_cast<int>(EnumWrapper::LoginError::WalletBadNetworkType);
-            if(wallet_error == static_cast<int>(WalletError::IsNotOpened))
-                return static_cast<int>(EnumWrapper::LoginError::WalletIsNotOpened);
-            if(wallet_error == static_cast<int>(WalletError::BadWalletType))
-                return static_cast<int>(EnumWrapper::LoginError::WalletBadWalletType);    
-        }
-        return static_cast<int>(EnumWrapper::LoginError::Ok);
-    });
-    std::future<int> future_result = open_wallet_task.get_future();
-    // move the task (function) to a separate thread to prevent blocking of the main thread
-    std::thread worker(std::move(open_wallet_task));
-    worker.detach(); // join may block but detach won't
-    int login_error = future_result.get();
-    if(login_error != 0) return login_error;
-    // Get the primary address
-    std::string primary_address = wallet_manager->getPrimaryAddress().toStdString();
-    //----------------------------------------
-    // Check database to see if user key (hash of primary address) exists
-    bool user_found = database->get_integer_params("SELECT EXISTS(SELECT * FROM mappings WHERE search_term = ?1 AND content = 'user')", { primary_address });
-    // If user key is not found in the database, then create one. This is like registering for an account
-    if(!user_found) {
-        // In reality, this function will return false if user key is not registered in the database
-        neroshop::log_error("Account not found in database. Please try again or register");
-        wallet_manager->close();
-        return static_cast<int>(EnumWrapper::LoginError::UserNotFound);
-    }
-    // Get the account DHT key
-    std::string user_key = database->get_text_params("SELECT key FROM mappings WHERE search_term = ?1 AND content = 'user'", { primary_address });
-    // Save user information in memory
-    std::string display_name = database->get_text_params("SELECT search_term FROM mappings WHERE key = ?1 AND LENGTH(search_term) <= 30 AND content = 'user'", { user_key });
-    std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
-    user_manager->_user = std::move(seller);
-    if(user_manager->getUser() == nullptr) {
-        return static_cast<int>(EnumWrapper::LoginError::UserIsNullPointer);
-    }
-    //----------------------------------------
-    // Load RSA keys from file
-    std::string keys_path = neroshop::get_default_keys_path();
-    std::string public_key_path = keys_path + "/" + (primary_address + ".pub");
-    std::string private_key_path = keys_path + "/" + (primary_address + ".key");
-    //----------------------------------------
-    // Load public_key (optional)
-    std::ifstream public_key_file(public_key_path);
-    if (public_key_file) {
-        std::ostringstream buffer;
-        buffer << public_key_file.rdbuf();
-        std::string public_key = buffer.str();
-        user_manager->_user->set_public_key(public_key);
-    }
-    //----------------------------------------
-    // Load private_key (mandatory)
-    std::ifstream private_key_file(private_key_path);
-    if (!private_key_file) {
-        throw std::runtime_error("Failed to open private key file: " + private_key_path);
-    }
-    std::ostringstream buffer;
-    buffer << private_key_file.rdbuf();
-    std::string private_key = buffer.str();    
-    user_manager->_user->set_private_key(private_key); // Set RSA private key
-    //----------------------------------------
-    emit user_manager->userChanged();
-    emit user_manager->userLogged();
-    // Display message
-    neroshop::log_debug("Welcome back, user " + ((!display_name.empty()) ? (display_name + " (id: " + primary_address + ")") : primary_address));
-    return static_cast<int>(EnumWrapper::LoginError::Ok);
-}
-//----------------------------------------------------------------
-int neroshop::Backend::loginWithMnemonic(WalletManager* wallet_manager, const QString& mnemonic, unsigned int restore_height, UserManager * user_manager) {
-    db::Sqlite3 * database = neroshop::get_database();
-    if(!database) throw std::runtime_error("database is NULL");
-    
-    // Make sure daemon is connected first
-    if(!DaemonManager::isDaemonServerBound()) {
-        neroshop::log_error("Please wait for the local daemon IPC server to connect first");
-        return static_cast<int>(EnumWrapper::LoginError::DaemonIsNotConnected);
-    }
-    // Initialize monero wallet with existing wallet mnemonic
-    std::packaged_task<int(void)> restore_wallet_task([wallet_manager, mnemonic, restore_height]() -> int {
-        int wallet_error = wallet_manager->restoreFromSeed(mnemonic, restore_height);
-        if(wallet_error != 0) {
-            if(wallet_error == static_cast<int>(WalletError::IsOpenedByAnotherProgram))
-                return static_cast<int>(EnumWrapper::LoginError::WalletIsOpenedByAnotherProgram);
-            if(wallet_error == static_cast<int>(WalletError::InvalidMnemonic))
-                return static_cast<int>(EnumWrapper::LoginError::WalletInvalidMnemonic);
-            if(wallet_error == static_cast<int>(WalletError::BadNetworkType))
-                return static_cast<int>(EnumWrapper::LoginError::WalletBadNetworkType);
-            if(wallet_error == static_cast<int>(WalletError::IsNotOpened))
-                return static_cast<int>(EnumWrapper::LoginError::WalletIsNotOpened);
-            if(wallet_error == static_cast<int>(WalletError::BadWalletType))
-                return static_cast<int>(EnumWrapper::LoginError::WalletBadWalletType);    
-        }
-        return static_cast<int>(EnumWrapper::LoginError::Ok);
-    });
-    std::future<int> future_result = restore_wallet_task.get_future();
-    // move the task (function) to a separate thread to prevent blocking of the main thread
-    std::thread worker(std::move(restore_wallet_task));
-    worker.detach();
-    int login_error = future_result.get();
-    if(login_error != 0) return login_error;
-    
-    // Get the primary address
-    std::string primary_address = wallet_manager->getPrimaryAddress().toStdString();
-    // Check database to see if user key (hash of primary address) exists
-    bool user_found = database->get_integer_params("SELECT EXISTS(SELECT * FROM mappings WHERE search_term = ?1 AND content = 'user')", { primary_address });
-    // If user key is not found in the database, then create one. This is like registering for an account
-    if(!user_found) {
-        // In reality, this function will return false if user key is not registered in the database
-        neroshop::log_error("user key not found in database. Please try again or register");
-        wallet_manager->close();
-        return static_cast<int>(EnumWrapper::LoginError::UserNotFound);
-    }
-    // Get the account DHT key
-    std::string user_key = database->get_text_params("SELECT key FROM mappings WHERE search_term = ?1 AND content = 'user'", { primary_address });
-    // Save user information in memory
-    std::string display_name = database->get_text_params("SELECT search_term FROM mappings WHERE key = ?1 AND LENGTH(search_term) <= 30 AND content = 'user'", { user_key });
-    std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
-    user_manager->_user = std::move(seller);
-    if(user_manager->getUser() == nullptr) {
-        return static_cast<int>(EnumWrapper::LoginError::UserIsNullPointer);
-    }
-    
-    // Load RSA keys from file
-    std::string keys_path = neroshop::get_default_keys_path();
-    std::string public_key_path = keys_path + "/" + (primary_address + ".pub");
-    std::string private_key_path = keys_path + "/" + (primary_address + ".key");
-    
-    // Load public_key (optional)
-    std::ifstream public_key_file(public_key_path);
-    if (public_key_file) {
-        std::ostringstream buffer;
-        buffer << public_key_file.rdbuf();
-        std::string public_key = buffer.str();
-        user_manager->_user->set_public_key(public_key);
-    }
-    
-    // Load private_key (mandatory)
-    std::ifstream private_key_file(private_key_path);
-    if (!private_key_file) {
-        throw std::runtime_error("Failed to open private key file: " + private_key_path);
-    }
-    std::ostringstream buffer;
-    buffer << private_key_file.rdbuf();
-    std::string private_key = buffer.str();    
-    user_manager->_user->set_private_key(private_key); // Set RSA private key
-    
-    // Emit signals
-    emit user_manager->userChanged();
-    emit user_manager->userLogged();
+    QVariantList registerSeller(Client *client, const QString& displayName, const QString& avatarPath) {
+        if (!client) return {false, "Please wait for the local daemon IPC server to connect first"};
+        if (publication.sent()) return finishRegistration(publication.check(*client));
 
-    // Display message
-    neroshop::log_debug("Welcome back, user " + ((!display_name.empty()) ? (display_name + " (id: " + primary_address + ")") : primary_address));
-    return static_cast<int>(EnumWrapper::LoginError::Ok);
+        QVariantMap avatar;
+        if (!avatarPath.isEmpty()) {
+            avatar = uploadImageToObject(avatarPath, 0);
+            if (avatar.isEmpty()) return {false, "Could not read the avatar image"};
+            if (!isSupportedImageDimension(avatar["width"].toInt(), avatar["height"].toInt()))
+                return {false, "Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600"};
+            if (!isSupportedImageSizeBytes(avatar["size"].toInt()))
+                return {false, "Image size must not exceed 2 MB"};
+        }
+        const auto validation = validateDisplayName(displayName);
+        if (!validation[0].toBool()) return validation;
+
+        const auto address = wallet->get_primary_address();
+        if (!wallet->is_valid_address(address)) return {false, "Invalid monero address"};
+        if (!client->is_connected()) return {false, "Not connected to local daemon IPC server"};
+
+        const auto path = get_default_keys_path() + "/" + address;
+        bool generationFailed = false;
+        const auto keys = crypto::rsa_load_or_create_keys(path + ".pub", path + ".key", &generationFailed);
+        if (generationFailed) return {false, "Failed to generate RSA key pair"};
+        if (keys.first.empty() || keys.second.empty()) return {false, "Failed to save RSA key pair"};
+
+        db::Sqlite3 database(get_default_database_path() + "/" + NEROSHOP_USERDATA_FILENAME, SQLITE_OPEN_READWRITE);
+        seller.reset(Seller::on_login(*wallet, database, *client));
+        if (!seller) return {false, "Could not prepare the account"};
+        seller->set_name(displayName.toStdString());
+        seller->set_public_key(keys.first);
+        seller->set_private_key(keys.second);
+        if (!avatar.isEmpty()) {
+            auto image = std::make_unique<Image>();
+            image->name = avatar["name"].toString().toStdString();
+            image->size = avatar["size"].toUInt();
+            image->source = avatarPath.toStdString();
+            for (const auto& piece : avatar["pieces"].toStringList()) image->pieces.push_back(piece.toStdString());
+            image->piece_size = avatar["piece_size"].toUInt();
+            const auto bytes = avatar["data"].toByteArray();
+            image->data.assign(bytes.begin(), bytes.end());
+            image->width = avatar["width"].toUInt();
+            image->height = avatar["height"].toUInt();
+            seller->avatar = std::move(image);
+        }
+        // A local database error must not turn an accepted write into a retry.
+        if (seller->get_cart()->get_id().empty()) {
+            const auto uuid = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+            if (database.execute_params("INSERT INTO cart (uuid, user_id) VALUES ($1, $2)", {uuid, address}) != SQLITE_OK)
+                return {false, "Could not prepare the account"};
+            seller->get_cart()->set_id(uuid);
+        }
+        return finishRegistration(publication.send(*client, Serializer::serialize(*seller)));
+    }
+
+    QVariantList finishRegistration(bool accepted) {
+        if (!accepted) {
+            if (!publication.sent()) return {false, "The daemon rejected the registration"};
+            return {false, "Registration not confirmed. Press Register again to check the original request."};
+        }
+        const auto key = QString::fromStdString(publication.key());
+        if (const auto *image = seller->get_avatar()) saveAvatarImage(*image, key);
+        return {true, key};
+    }
+};
+
+void Backend::runAccountAction(Action action, WalletManager *wallet, UserManager *user, QObject *owner,
+                               std::function<void(Account&, Client *)> work) {
+    if (accountPending || !owner || !wallet || !wallet->canChangeWallet()) return;
+    if (!user || user->isUserLogged()) return;
+    accountPending = true;
+    accountPage = owner;
+    accountSession = user;
+    const auto changed = connect(user, &UserManager::userChanged, this, [this] { accountSession.clear(); });
+    wallet->accountAction = true;
+    const bool registration = action == Action::Register;
+    // Keep the exact signed record and seller across a lost receipt. A different
+    // generated wallet must never inherit this attempt.
+    auto result = registration && pendingRegistration && pendingRegistration->originalWallet.lock() == wallet->_wallet
+        ? std::move(pendingRegistration) : std::make_shared<Account>();
+    result->wallet = std::make_shared<Wallet>(wallet->getWallet()->get_wallet_type());
+    // Registration needs the generated wallet for signing. Leave an unopened
+    // wallet in the manager for the GUI's sync and balance bindings.
+    if (registration) {
+        result->originalWallet = wallet->_wallet;
+        result->wallet.swap(wallet->_wallet);
+    }
+    // The loader outlives the backend. Finish cleanup even if either manager
+    // or the page disappeared while the worker was opening the wallet.
+    auto *loader = ListingsLoader::instance();
+    loader->submit([work = std::move(work), result, registration](Client *client) {
+        try {
+            work(*result, client);
+        } catch (...) {
+            if (!registration) result->wallet.reset();
+            throw;
+        }
+        // Closing an unsuccessfully opened wallet may touch disk too.
+        if (!registration && result->error != 0) result->wallet.reset();
+        return true;
+    }, loader, [backend = QPointer<Backend>(this), result, action, registration,
+              changed, manager = QPointer<WalletManager>(wallet)](bool completed) {
+        QObject::disconnect(changed);
+        const bool generate = action == Action::Generate;
+        const auto page = backend ? backend->accountPage : QPointer<QObject>();
+        const auto users = backend ? backend->accountSession : QPointer<UserManager>();
+        const bool sameSession = manager && users && !users->isUserLogged();
+        const bool current = sameSession && page;
+        const bool success = completed && (registration ? result->registration.value(0).toBool() : result->error == 0);
+        if ((registration && sameSession) || (current && success)) {
+            result->wallet.swap(manager->_wallet);
+            if (current && success) {
+                backend->pendingRegistration.reset();
+                if (!generate) users->_user = std::move(result->seller);
+            } else if (registration && result->publication.sent()) {
+                backend->pendingRegistration = result;
+            }
+            emit manager->walletChanged();
+            if (manager) emit manager->isOpenedChanged();
+            if (current && success && !generate && users && manager) {
+                emit users->userChanged();
+                if (users && manager) emit users->userLogged();
+            }
+        }
+        // Retire a replaced wallet (or a successful result whose owner went
+        // away) off the GUI thread. No socket is needed for this job.
+        if (result->wallet && result->wallet->is_opened()) {
+            ListingsLoader::instance()->submit([old = std::move(result->wallet)](Client *) mutable {
+                old.reset();
+                return true;
+            }, backend, [](bool) {}, false);
+        }
+        if (current && backend && page && manager && users) {
+            const int error = completed ? result->error : static_cast<int>(WalletError::IsNotOpened);
+            switch (action) {
+            case Action::Generate: emit backend->generationFinished(page, error, result->path, result->seedWords); break;
+            case Action::File: emit backend->fileLoginFinished(page, error, result->messageCount); break;
+            case Action::Seed: emit backend->seedLoginFinished(page, error); break;
+            case Action::Register:
+                if (!completed) result->registration = {false, "Registration not confirmed"};
+                emit backend->registrationFinished(page, result->registration);
+                break;
+            }
+        }
+        if (manager) manager->accountAction = false;
+        if (backend) {
+            backend->accountPage.clear();
+            backend->accountSession.clear();
+            backend->accountPending = false;
+            emit backend->accountBusyChanged();
+        }
+    }, action != Action::Generate);
+    emit accountBusyChanged();
 }
+
+void Backend::generateWallet(WalletManager *wallet, const QString& password, const QString& confirmation,
+                             const QString& path, UserManager *user, QObject *owner) {
+    runAccountAction(Action::Generate, wallet, user, owner, [password, confirmation, path](Account& result, Client *) {
+        result.path = path;
+        result.error = result.wallet->create_random(password.toStdString(), confirmation.toStdString(), path.toStdString());
+        if (!result.error) result.seedWords = QString::fromStdString(result.wallet->get_seed()).split(' ');
+    });
+}
+
+void Backend::registerUser(WalletManager *wallet, const QString& displayName, UserManager *user,
+                           const QString& avatarPath, QObject *owner) {
+    runAccountAction(Action::Register, wallet, user, owner, [displayName, avatarPath](Account& result, Client *client) {
+        result.registration = result.registerSeller(client, displayName, avatarPath);
+    });
+}
+
+void Backend::loginWithWalletFile(WalletManager *wallet, const QString& path, const QString& password,
+                                  UserManager *user, QObject *owner) {
+    runAccountAction(Action::File, wallet, user, owner, [path, password](Account& result, Client *client) {
+        if (!client) result.error = static_cast<int>(EnumWrapper::LoginError::DaemonIsNotConnected);
+        else result.login(*client, result.wallet->open(path.toStdString(), password.toStdString()));
+    });
+}
+
+void Backend::loginWithMnemonic(WalletManager *wallet, const QString& mnemonic, unsigned int restoreHeight,
+                                UserManager *user, QObject *owner) {
+    runAccountAction(Action::Seed, wallet, user, owner, [mnemonic, restoreHeight](Account& result, Client *client) {
+        if (!client) result.error = static_cast<int>(EnumWrapper::LoginError::DaemonIsNotConnected);
+        else result.login(*client, result.wallet->restore_from_seed(mnemonic.toStdString(), restoreHeight));
+    });
+}
+
+void Backend::startWalletSync(WalletManager *manager, bool local, const QString& nodeAddress,
+                              const QString& daemonPath, bool externalBind, bool restricted,
+                              const QString& dataDir, QObject *owner, bool automatic) {
+    if (!owner || !manager || accountPending) return;
+    auto missingPath = std::make_shared<bool>(false);
+    // Do one connection probe per attempt. The page timer handles retries for
+    // a local daemon, so neither the event loop nor loader shutdown has to spin.
+    manager->connectWallet(automatic, local,
+        [missingPath, automatic, local, nodeAddress, daemonPath, externalBind, restricted, dataDir](Wallet& wallet) {
+            if (automatic && wallet.is_daemon_synced()) return true;
+            if (automatic && local && !isWalletDaemonRunning()) {
+                if (daemonPath.isEmpty()) {
+                    *missingPath = true;
+                    return false;
+                }
+                wallet.daemon_open(daemonPath.toStdString(), externalBind, restricted, dataDir.toStdString(), 0);
+            }
+            const auto address = local ? "127.0.0.1:" + wallet.get_network_port() : nodeAddress.toStdString();
+            auto connection = std::make_shared<monero::monero_rpc_connection>("http://" + address);
+            wallet.get_monero_wallet()->set_daemon_connection(connection);
+            return wallet.is_connected_to_daemon();
+        },
+        [backend = QPointer<Backend>(this), page = QPointer<QObject>(owner), missingPath, nodeAddress](bool connected) {
+            if (backend && page) emit backend->walletSyncStarted(page, *missingPath, connected, nodeAddress);
+        });
+}
+
+} // namespace neroshop
 //----------------------------------------------------------------
 int neroshop::Backend::loginWithKeys(WalletManager* wallet_manager, UserManager * user_manager) {
 /*
@@ -1299,10 +1255,8 @@ QString neroshop::Backend::getShippingOptionAsString(int shippingOption) {
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
-QVariantMap neroshop::Backend::getNetworkStatus() const {
-    if(!DaemonManager::isDaemonServerBound()) { return {}; }
-    
-    Client * client = Client::get_main_client();
+namespace neroshop {
+static QVariantMap readNetworkStatus(Client * client) {
     std::vector<uint8_t> response;
     client->get("status", response);
     
@@ -1395,6 +1349,7 @@ QVariantMap neroshop::Backend::getNetworkStatus() const {
     
     return network_status;
 }
+} // namespace neroshop
 //----------------------------------------------------------------
 void neroshop::Backend::clearHashTable() {
     if(!DaemonManager::isDaemonServerBound()) { return; }
@@ -1415,6 +1370,20 @@ void neroshop::Backend::clearHashTable() {
         //log_trace("Received response (clear): {}", resp_msg.response().DebugString());
     }
     #endif
+}
+
+void neroshop::Backend::requestNetworkStatus() {
+    if (statusPending) return;
+    statusPending = true;
+    auto status = std::make_shared<QVariantMap>();
+    ListingsLoader::instance()->submit([status](Client * client) {
+        if (!client) return false;
+        *status = readNetworkStatus(client);
+        return true;
+    }, this, [this, status](bool success) {
+        statusPending = false;
+        emit networkStatusReady(success ? *status : QVariantMap{});
+    });
 }
 //----------------------------------------------------------------
 

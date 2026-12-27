@@ -57,6 +57,13 @@ Popup {
     // Listing properties
     property int lastUsedListingSorting: 0
     
+    Connections {
+        target: Backend
+        function onWalletSyncStarted(owner, missingPath, connected, nodeAddress) {
+            if (owner === settingsDialog && User.logged && connected) moneroDaemonSyncBar.title = nodeAddress
+        }
+    }
+
     function resetScrollBar() {
         scrollView.ScrollBar.vertical.position = 0.0
     }
@@ -900,6 +907,7 @@ Popup {
         // Network settings
             ColumnLayout {
                 id: networkSettings
+                enabled: !Wallet.connecting
                 Layout.minimumWidth: parent.width - 10 // 10 is the scrollView's right margin
                 Layout.minimumHeight: 500 // Increase this value whenever more items are added inside the scrollview
                 //rowSpacing:  // The default value is 5 but we'll set this later
@@ -1134,7 +1142,7 @@ Item {
                         Layout.preferredWidth: parent.width////contentItem.contentWidth + 30
                         Layout.preferredHeight: contentItem.contentHeight + 30
                         text: qsTr("Connect")
-                        enabled: Wallet.opened
+                        enabled: Wallet.opened && User.logged && !Backend.accountBusy
                         background: Rectangle {
                             color: !remoteNodeConnectButton.enabled ? NeroshopComponents.Style.disabledColor : NeroshopComponents.Style.moneroOrangeColor
                             radius: 3//6
@@ -1152,10 +1160,8 @@ Item {
                             let remote_node_ip = remote_node.split(":")[0]
                             let remote_node_port = remote_node.split(":")[1]
                             console.log("connecting to remote node:", (remote_node_ip + ":" + remote_node_port))
-                            Wallet.nodeConnect(remote_node_ip, remote_node_port)
-                            if(Wallet.isConnectedToDaemon()) {
-                                moneroDaemonSyncBar.title = settingsDialog.moneroNodeAddress
-                            }
+                            Backend.startWalletSync(Wallet, false, remote_node_ip + ":" + remote_node_port,
+                                                    "", false, false, "", settingsDialog, false)
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -1441,9 +1447,6 @@ Item {
                             if(monerodPathField.text.length < 1) {messageBox.text="monerod not found. Please set the path to monerod or use a remote node instead";messageBox.open();return;}
                             Wallet.daemonExecute(monerodPathField.text, confirmExternalBindSwitch.checked, restrictedRpcSwitch.checked, settingsDialog.moneroDataDir,
                                 Wallet.getNetworkTypeString(), 0); // 0 = placeholder restore_height
-                           // Connect to local node
-                           /*if(!Wallet.isOpened()) return; // no need for this if we are only launching the monerod executable
-                           Wallet.daemonConnect()//(moneroDaemonRpcLoginUser.text, moneroDaemonRpcLoginPwd.text)*/
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -1457,7 +1460,7 @@ Item {
                         Layout.preferredWidth: 250////contentItem.contentWidth + 30
                         Layout.preferredHeight: contentItem.contentHeight + 30
                         text: qsTr("Connect")
-                        enabled: Wallet.opened
+                        enabled: Wallet.opened && User.logged && !Backend.accountBusy
                         background: Rectangle {
                             color: !localNodeConnectButton.enabled ? NeroshopComponents.Style.disabledColor : NeroshopComponents.Style.moneroOrangeColor
                             radius: 3
@@ -1472,12 +1475,8 @@ Item {
                             //localNodeConnectButton.disabled = (!Backend.isWalletDaemonRunning() || !Wallet.isOpened()) // doesn't work :(
                             if(!localNodeConnectButton.enabled) return; // button is disabled, exit function
                             if(!Wallet.opened) {messageBox.text="Wallet must be opened first before connecting to a node";messageBox.open();return;} // make sure wallet is opened beforehand
-                            if(Wallet.isDaemonSynced()) return; // local node is already synced so there's no need to connect to it again
-                            ////if(!Backend.isWalletDaemonRunning()) {messageBox.text="monerod must be launched first before connecting to it";messageBox.open();return;}
-                            Wallet.daemonConnect()//(moneroDaemonRpcLoginUser.text, moneroDaemonRpcLoginPwd.text)     
-                            if(Wallet.isConnectedToDaemon()) {
-                                moneroDaemonSyncBar.title = settingsDialog.moneroNodeAddress
-                            }
+                            Backend.startWalletSync(Wallet, true, settingsDialog.moneroNodeAddress,
+                                                    "", false, false, "", settingsDialog, false)
                         }
                         MouseArea {
                             anchors.fill: parent

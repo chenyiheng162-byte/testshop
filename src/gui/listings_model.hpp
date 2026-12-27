@@ -31,6 +31,10 @@ public:
     QByteArray load(const QString& key); // Returns the last known value. loaded() follows in any case
     void cancel(const QString& key);
 
+    // job runs in a worker. Only finished may touch the GUI or its context.
+    void submit(std::function<bool(Client *)> job, QObject * context,
+                std::function<void(bool)> finished, bool connect = true);
+
 signals:
     void freshLoaded(quint64 ticket, const QString& key, const QByteArray& value, bool lost);
     void loaded(const QString& key, const QByteArray& value, bool lost); // value is empty if there is none

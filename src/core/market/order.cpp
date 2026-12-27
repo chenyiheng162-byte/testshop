@@ -98,11 +98,24 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
         return;
     }
     //----------------------------------------------------------------------------
+    // Choose the path before any lookup. Switching halfway through would
+    // fetch the first listings again and could mix different snapshots.
+    bool batch = false;
+    for (const auto& line : cart.contents) {
+        if (line.seller_id.empty() || line.seller_id == cart.owner_id) {
+            neroshop::log_error("Order request failed: missing or invalid seller");
+            return;
+        }
+        if (line.seller_id != cart.contents.front().seller_id) batch = true;
+    }
+    if (batch) {
+        create_order_batch(cart, shipping_address);
+        return;
+    }
     std::vector<OrderItem> order_items;
     double subtotal = 0.00, discount = 0.00, shipping_cost = 0.00, total = 0.00;
     std::string currency = "USD"; // default
     std::unordered_map<std::string, nlohmann::json> listing_cache;
-    std::string first_seller_id;
     //----------------------------------------------------------------------------
     for (const auto& [listing_key, listing_qty, seller_id] : cart.contents) {
         nlohmann::json listing_obj = get_listing_object(listing_key);
@@ -113,32 +126,6 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
             listing_cache.insert({listing_key, listing_obj});
             std::string product_name = listing_obj["product"]["name"].get<std::string>();
         
-            // Make sure there is a seller for the item
-            if(seller_id.empty()) {
-                neroshop::log_error("No seller found for the following item: " + product_name);
-                // TODO: Remove this item from cart
-                return;
-            }
-            
-            // Prevent customer from purchasing their own products
-            if(cart.owner_id == seller_id) {
-                neroshop::log_error("You cannot order from yourself");
-                return;
-            }
-            
-            // Save the seller ID of the first item in the cart
-            if (first_seller_id.empty()) {
-                first_seller_id = seller_id;
-            }
-            // Compare the seller ID with the seller ID of the first item
-            if (seller_id != first_seller_id) {
-                ////neroshop::log_error("You cannot order items from different sellers in a single order");
-                // TODO: Switch to batch mode (create order in batches)
-                std::cout << "Order contains items from different sellers.\n\033[1;35mSwitching to batch mode\033[0m\n";
-                create_order_batch(cart, shipping_address);
-                return;
-            }
-            
             // Get currency that product is priced in
             currency = listing_obj["currency"].get<std::string>();
             

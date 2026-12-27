@@ -178,6 +178,7 @@ int main(int argc, char *argv[])
     // Register enums
     qmlRegisterType<ProductRatings>("neroshop.ListingsModel", 1, 0, "ProductRatings");
     qmlRegisterType<ListingsModel>("neroshop.ListingsModel", 1, 0, "ListingsModel");
+    qmlRegisterType<SellerProfile>("neroshop.ListingsModel", 1, 0, "SellerProfile");
     qmlRegisterUncreatableType<EnumWrapper>("neroshop.Enums", 1, 0, "Enum", "Enums cannot be created.");//neroshop::EnumWrapper::registerEnums(&engine);
 
     engine.addImageProvider(WALLET_QR_PROVIDER, new WalletQrProvider(WALLET_QR_PROVIDER));

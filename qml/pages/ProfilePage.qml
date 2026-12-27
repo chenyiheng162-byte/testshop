@@ -7,6 +7,7 @@ import QtGraphicalEffects 1.12 // ColorOverlay
 import FontAwesome 1.0
 
 import neroshop.CurrencyExchangeRates 1.0
+import neroshop.ListingsModel 1.0
 
 import "../components" as NeroshopComponents
 
@@ -15,12 +16,21 @@ Page {
     background: Rectangle {
         color: "transparent"
     }
-    property var userModel: Backend.getUser((productModel === null) ? messagesModel.sender_id : productModel.seller_id)
-    property var productModel: null // <- the product listing that redirected user to this profile page
-    property var ratingsModel: Backend.getSellerRatings((productModel === null) ? messagesModel.sender_id : productModel.seller_id)
-    property var listingsModel: Backend.getInventory((productModel === null) ? messagesModel.sender_id : productModel.seller_id, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts)
+    property var productModel: null // The product listing that opened this page
     property var messagesModel: null
-    
+    readonly property var userModel: seller.user
+    readonly property var ratingsModel: seller.ratings
+    readonly property bool sellerReady: !!userModel.monero_address && userModel.monero_address === seller.sellerId
+
+    SellerProfile {
+        id: seller
+        sellerId: productModel ? productModel.seller_id : (messagesModel ? messagesModel.sender_id : "")
+        onSellerIdChanged: {
+            if (messageDialog.visible) messageDialog.reject()
+            if (rateDialog.visible) rateDialog.reject()
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.bottomMargin: 10
@@ -135,6 +145,7 @@ Page {
                 
                     Button {
                         Layout.fillWidth: true
+                        visible: profilePage.sellerReady
                         implicitHeight: 40
                         text: "Rate"
                         background: Rectangle {
@@ -359,6 +370,7 @@ Page {
                 
                     Button {
                         Layout.fillWidth: true
+                        visible: profilePage.sellerReady
                         implicitHeight: 40
                         text: "Send"
                         enabled: messageTextArea.text.length > 0
@@ -531,16 +543,17 @@ Page {
 
                         Image {
                             id: profilePicture
-                            source: !userModel.hasOwnProperty("avatar") ? "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(userModel.monero_address) : "image://avatar?id=%1&image_id=%2".arg(userModel.key).arg(userModel.avatar.name)
+                            property bool failed: false
+                            readonly property string avatar: userModel.avatar ? "image://avatar?id=%1&image_id=%2".arg(userModel.key).arg(userModel.avatar.name) : ""
+                            onAvatarChanged: failed = false
+                            source: !profilePage.sellerReady ? "" : (avatar && !failed ? avatar : "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(userModel.monero_address))
                             anchors.centerIn: parent
                             width: parent.width - (profilePictureRect.border.width * 2); height: width
                             fillMode: Image.PreserveAspectFit
                             mipmap: true
                             asynchronous: true
                             onStatusChanged: {
-                                if (profilePicture.status === Image.Error) {
-                                    profilePicture.source = "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(userModel.monero_address)
-                                }
+                                if (status === Image.Error) failed = true
                             }
                             // Apply rounded rectangle mask (radius)
                             layer.enabled: true
@@ -564,7 +577,7 @@ Page {
                         }
                         // user id
                         TextArea {
-                            text: userModel.monero_address
+                            text: userModel.monero_address || ""
                             font.pixelSize: 16
                             //font.bold: true
                             color: (NeroshopComponents.Style.darkTheme) ? "#d0d0d0" : "#464646"
@@ -579,6 +592,7 @@ Page {
                     // buttonsRow
                     Row {
                         id: buttonsRow
+                        enabled: profilePage.sellerReady
                         layoutDirection: Qt.RightToLeft
                         anchors.right: parent.right; anchors.rightMargin: 24
                         anchors.top: profilePictureRect.top
@@ -929,7 +943,7 @@ Page {
                                         id: listingsCountText
                                         anchors.horizontalCenter: parent.horizontalCenter
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: (profilePage.listingsModel != null) ? profilePage.listingsModel.length : "0"
+                                        text: listingsGrid.count
                                         color: "#ffffff"
                                         font.pixelSize: 12
                                     }
@@ -1055,7 +1069,12 @@ Page {
                     anchors.leftMargin: listingsGrid.margins; anchors.rightMargin: anchors.leftMargin
                     cellWidth: 200; cellHeight: 128//200
                     property int spacing: 5
-                    model: profilePage.listingsModel
+                    model: ListingsModel {
+                        active: seller.sellerId.length > 0
+                        sellerId: seller.sellerId
+                        hideNsfw: settingsDialog.hideNsfwProducts
+                        hideIllicit: settingsDialog.hideIllicitProducts
+                    }
                     ScrollBar.vertical: ScrollBar {
                         policy: ScrollBar.AsNeeded
                     }
@@ -1221,11 +1240,11 @@ Page {
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         }
                         Text {
-                            text: qsTr("User ID: %1").arg(userModel.monero_address)
+                            text: qsTr("User ID: %1").arg(userModel.monero_address || "")
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         }
                         Text {
-                            text: qsTr("Account age: %1 days old").arg(Backend.getAccountAge(userModel))
+                            text: profilePage.sellerReady ? qsTr("Account age: %1 days old").arg(Backend.getAccountAge(userModel)) : ""
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         }
                         Text {

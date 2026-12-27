@@ -8,6 +8,9 @@
 #include <QAbstractListModel>
 #include <QByteArray>
 #include <QHash>
+#include <QMap>
+#include <QPointer>
+#include <QTimer>
 #include <QQmlParserStatus>
 #include <QSet>
 #include <QString>
@@ -149,6 +152,35 @@ private:
     int visibleCount = 0;
     QHash<QString, int> positions; // The keys of all listings in the search result
     QHash<QString, QString> ratingListings; // Rating key -> listing key
+};
+
+class SellerProfile : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString sellerId MEMBER sellerId NOTIFY sellerIdChanged)
+    Q_PROPERTY(QVariantMap user READ user NOTIFY userChanged)
+    Q_PROPERTY(QVariantList ratings READ ratings NOTIFY ratingsChanged)
+public:
+    explicit SellerProfile(QObject * parent = nullptr);
+    ~SellerProfile() override { cancel(); }
+    QVariantMap user() const { return account; }
+    QVariantList ratings() const { return feedback.values(); }
+
+signals:
+    void sellerIdChanged();
+    void userChanged();
+    void ratingsChanged();
+
+private:
+    void reload();
+    void cancel();
+    void onLoaded(const QString& key, const QByteArray& value, bool lost);
+
+    QPointer<ListingsLoader> loader;
+    QString sellerId, accountKey;
+    QVariantMap account;
+    QHash<QString, int> ratingKeys;
+    QMap<int, QVariant> feedback;
+    QTimer feedbackTimer;
 };
 
 }

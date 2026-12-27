@@ -156,7 +156,7 @@ class Person:
         s.wait(**q); s.reveal(**q); r = s.ask('type', value=value, **q); need(r.get('ok'), f'{s.name}: typing into {q}: {r}'); time.sleep(0.2)
     def field(s, id): return s.wait(id=id)[0]['text']
     def shot(s, what):
-        shots[0] += 1; name = f'{MODE}-{shots[0]:02}-{s.name}-{what}.png'; time.sleep(0.8)
+        shots[0] += 1; name = f'{MODE}-{shots[0]:02}-{s.name}-{what}.png'; time.sleep(0.8); note('shot ' + what)
         sp.run(['import', '-display', s.screen, '-window', 'root', str(OUT / 'shots' / name)], check=True, timeout=120)
         say(f'{s.name}: shot {what}'); R['steps'].append({'who': s.name, 'what': what, 'shot': name})
     def register(s):
@@ -244,7 +244,14 @@ class Person:
 
 # ---------------------------------------------------------------- catalog pages
 TOTAL = 61
-ONLY = {'00', '14'}
+ONLY = set()
+warned = [0]
+def note(label):
+    """says after which step new TypeErrors are in the window's log"""
+    f = OUT / 'shop-gui.log'
+    lines = f.read_text(errors='replace').splitlines() if f.exists() else []
+    new = [l for l in lines[warned[0]:] if 'TypeError' in l]; warned[0] = len(lines)
+    if new: R.setdefault('warnings after', []).append(f'{label}: {len(new)}'); say('WARNINGS after', label, len(new))
 KEY_TAB, KEY_BACKTAB, KEY_RETURN, KEY_ENTER, KEY_SPACE = 0x01000001, 0x01000002, 0x01000004, 0x01000005, 0x20
 CAT_A, CAT_B = 1, 2  # items 1..30 are in category 1, items 31..61 in category 2
 
@@ -255,7 +262,9 @@ def check(name, f, shop):
     try:
         if name[:2] not in ('00', '14'): # every point begins on a new catalog page, page 1 of the grid
             fresh(shop, 'paging', TOTAL); by_name(shop); show(shop, 'Grid'); expect(shop, 1, 3, TOTAL)
+        note('start of ' + name)
         R[name] = f(); R['passed'].append(name); say('PASSED', name, R[name])
+        note('end of ' + name)
     except Exception as e:
         R['failed'].append([name, str(e)[:900]]); say('FAILED', name, e); traceback.print_exc()
         try:

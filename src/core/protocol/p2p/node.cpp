@@ -642,6 +642,7 @@ void Node::send_query(const std::string& destination, uint16_t port, const std::
         case NetworkType::Tor: {
             // Unlike UDP where we ::sendto() right away without any connections, in TCP we have to connect to a client before we can send payloads to them
             std::vector<uint8_t> framed_payload = frame_tor_message(payload);
+            if (framed_payload.empty()) return;
 
             // Re-use socket tor_peers[dest_onion] if it's already connected
             {
@@ -725,7 +726,12 @@ std::vector<uint8_t> Node::frame_tor_message(const std::vector<uint8_t>& payload
     if (neroshop::string_tools::ends_with(sender_onion, ".onion")) {
         sender_onion = sender_onion.substr(0, 56); // Strip the ".onion" suffix
     }
-    assert(sender_onion.length() == 56);//if (sender_onion.length() != 56) throw std::runtime_error("Invalid onion address length");
+    // Empty when an external Tor has no hidden service for us. The frame would then be shorter than
+    // its length prefix says, so there is nothing valid to send
+    if (sender_onion.length() != 56) {
+        log_error("Cannot send over Tor: this node has no onion address");
+        return {};
+    }
 
     // Frame the message: [4-byte length prefix][56-byte .onion address][2-byte port][payload]
     uint32_t total_len = static_cast<uint32_t>(56 + 2 + payload.size()); // onion + port + payload
@@ -744,6 +750,7 @@ std::vector<uint8_t> Node::frame_tor_message(const std::vector<uint8_t>& payload
 
 bool Node::send_tor_reply(const std::string& connection, const std::vector<uint8_t>& payload) {
     std::vector<uint8_t> framed_payload = frame_tor_message(payload);
+    if (framed_payload.empty()) return true; // Connecting back would not help
 
     std::scoped_lock lock(tor_peers_mutex);
     auto it = tor_peers.find(connection);

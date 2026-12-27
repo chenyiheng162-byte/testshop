@@ -1,5 +1,7 @@
 #include "cart.hpp"
 
+#include <limits>
+
 #include "../database/database.hpp"
 #include "../tools/logger.hpp"
 #include "../protocol/transport/client.hpp"
@@ -141,19 +143,19 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
     std::string item_name = listing_key;
     // Get listing object from DHT and use it to check the stock available.
     nlohmann::json listing_obj = get_listing_object(listing_key);
-    if (listing_obj.contains("product") && listing_obj["product"].is_object()) {
-        nlohmann::json product_obj = listing_obj["product"];
-        item_name = product_obj["name"].get<std::string>();
-    }    
-    // Make sure the user adding the item in the cart isn't the seller itself ... lol
-    std::string seller_id = "";
-    if(listing_obj.contains("seller_id")) {
-        seller_id = listing_obj["seller_id"].get<std::string>();
-        if(seller_id == user_id) {
-            neroshop::log_error("You can't add your own listings to your cart lol"); 
-            return CartError::SellerAddOwnItem;
-        }
+    const auto stock = listing_obj.find("quantity");
+    const auto seller = listing_obj.find("seller_id");
+    if (stock == listing_obj.end() || !stock->is_number_integer() || *stock <= 0 ||
+        *stock > std::numeric_limits<int>::max() || seller == listing_obj.end() ||
+        !seller->is_string() || seller->get_ref<const std::string&>().empty()) {
+        return CartError::ItemOutOfStock;
     }
+    const int stock_available = stock->get<int>();
+    const auto seller_id = seller->get<std::string>();
+    if (seller_id == user_id) return CartError::SellerAddOwnItem;
+    const auto product = listing_obj.find("product");
+    if (product != listing_obj.end() && product->contains("name") && product->at("name").is_string())
+        item_name = product->at("name").get<std::string>();
     // Get cart uuid
     std::string cart_id = database->get_text_params("SELECT uuid FROM cart WHERE user_id = $1", { user_id });//std::cout << "cart_uuid: " << cart_id << std::endl;
     // Create a cart if cart does not exist in database
@@ -171,13 +173,15 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
         neroshop::log_error("Cart is full"); 
         return CartError::Full;
     }
-    // Out of stock - exit function
-    // TODO: get listing quantity from DHT
-    int stock_available = (!listing_obj.contains("quantity")) ? 0 : listing_obj["quantity"].get<int>();////database->get_integer_params("SELECT quantity FROM listings WHERE listing_key = $1 AND quantity > 0", { listing_key });
-    if(stock_available == 0) {
-        neroshop::log_error(item_name + " is out of stock"); 
-        return CartError::ItemOutOfStock;
-    }
+    // Compare in SQLite before narrowing a changed total to int.
+    const int cart_qty = get_quantity();
+    if (!database->get_integer_params(
+            "SELECT total(quantity) = CAST(?2 AS INTEGER) AND coalesce(min(quantity), 1) > 0 "
+            "AND count(*) = count(CASE WHEN typeof(quantity) = 'integer' THEN 1 END) "
+            "AND EXISTS (SELECT 1 FROM cart WHERE uuid = ?1 AND user_id = ?3) "
+            "FROM cart_item WHERE cart_id = ?1", {cart_id, std::to_string(cart_qty), user_id}))
+        return CartError::Missing;
+    quantity = std::min(quantity, get_max_quantity() - cart_qty);
     //-------------------------------
     // find the index of the tuple containing the specified listing_key
     std::size_t listing_index = get_listing_index(listing_key);
@@ -190,6 +194,8 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
         return rc == SQLITE_OK && sqlite3_changes(database->get_handle()) == 1;
     };
     //-------------------------------
+    if (listing_index < contents.size() && contents[listing_index].seller_id != seller_id)
+        return CartError::ItemOutOfStock;
     // Make sure user-specified quantity does not exceed amount in stock
     int item_qty = database->get_integer_params("SELECT quantity FROM cart_item WHERE cart_id = $1 AND listing_key = $2", { cart_id, listing_key });
     if (item_qty < 0 || item_qty > get_max_quantity()) return CartError::Missing;
@@ -208,11 +214,6 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
         quantity = stock_available - item_qty; // add only what is left, through the same path as below
     }
     //-------------------------------
-    // If cart_qty added with the user-specified quantity exceeds max_quantity (cart does not have to be full)
-    // Adjust the quantity so it can fit into the cart
-    // Example: 100-10=90 (max_quantity-cart_qty=quantity)(you need at least a quantity of 90 to fit everything into the cart)
-    int cart_qty = database->get_integer_params("SELECT SUM(quantity) FROM cart_item WHERE cart_id = $1", { cart_id });
-    if((cart_qty + quantity) > max_quantity) quantity = max_quantity - cart_qty;////neroshop::log_error(std::string("\033[0;33m") + std::string("Cart is full (max_quantity (") + std::to_string(max_quantity) + ") has been reached)\033[0m"); }
     // If item is already in the cart, just update the quantity and exit the function
     if(in_cart(listing_key) && quantity > 0) {
         int new_quantity = item_qty + quantity;

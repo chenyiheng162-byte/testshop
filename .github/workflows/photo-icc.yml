@@ -1,0 +1,32 @@
+name: photo-icc
+on:
+  push:
+    branches: [nf/photos-ci2]
+permissions:
+  contents: read
+jobs:
+  icc:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: git submodule update --init --depth 1 external/fmt || git submodule update --init external/fmt
+      - run: sudo apt-get update -q && sudo apt-get install -yq g++ qtbase5-dev libssl-dev nodejs > /dev/null
+      - name: before and after
+        run: |
+          FLAGS="-std=c++17 -fPIC -Isrc -Iexternal/fmt/include -DFMT_HEADER_ONLY src/core/crypto/sha3.cpp"
+          QT="$(pkg-config --cflags --libs Qt5Gui) -lcrypto"
+          cp src/gui/product_photo.hpp fixed.hpp
+          git show d52b620717da1fe2ede5aaf0a9f1b544bb10b7b9:src/gui/product_photo.hpp > src/gui/product_photo.hpp
+          g++ $FLAGS tests/probe/icc.cpp -o before $QT
+          echo -n "BEFORE "; QT_QPA_PLATFORM=offscreen ./before
+          cp fixed.hpp src/gui/product_photo.hpp
+          g++ $FLAGS tests/probe/icc.cpp -o after $QT
+          echo -n "AFTER "; QT_QPA_PLATFORM=offscreen ./after
+          g++ $FLAGS tests/images/product_photo.cpp -o pp $QT
+          QT_QPA_PLATFORM=offscreen ./pp
+          echo "RAN product_photo: ok"
+          g++ $FLAGS tests/image_validation.cpp -o iv -lcrypto
+          ./iv
+          node tests/images/publish.cjs

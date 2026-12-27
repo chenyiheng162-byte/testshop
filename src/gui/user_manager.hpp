@@ -66,6 +66,8 @@ public:
     Q_INVOKABLE void delistProducts(const QStringList& listing_keys);
     Q_INVOKABLE int addToCart(const QString& listing_key, int quantity);
     //Q_INVOKABLE void removeFromCart(const QString& listing_key, int quantity);
+    Q_PROPERTY(bool ordering READ isOrdering NOTIFY orderingChanged)
+    bool isOrdering() const { return bool(activeOrder); }
     Q_INVOKABLE void createOrder(const QString& shipping_address);
     Q_INVOKABLE void rateItem(const QString& product_id, int stars, const QString& comments);//, const QString& signature);
     Q_PROPERTY(bool rating READ isRating NOTIFY ratingChanged)
@@ -127,6 +129,8 @@ signals:
     void cartQuantityChanged();
     void sendingMessageChanged();
     void messageSubmitted(bool ok);
+    void orderingChanged();
+    void orderSubmitted(bool completed);
     void messagesCountChanged();
 private:
     struct InventoryEdit {
@@ -140,6 +144,7 @@ private:
     void nextInventoryEdit(bool ok = true);
     void cancelInventoryEdit();
     std::shared_ptr<std::atomic_bool> pendingListing;
+    std::shared_ptr<std::atomic_bool> activeOrder;
     std::unique_ptr<neroshop::User> _user;
     std::shared_ptr<std::atomic_bool> pendingMessage;
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;

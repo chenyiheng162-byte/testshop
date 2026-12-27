@@ -3,7 +3,7 @@
 #include "cart.hpp"
 #include "../price_api/currency_converter.hpp" // currency converter, enums.hpp
 #include "../settings.hpp" // neroshop::lua_state
-////#include "../database/database.hpp"
+#include "../database/database.hpp"
 #include "../tools/logger.hpp"
 #include "../tools/string.hpp"
 #include "../tools/uuid.hpp" // neroshop::uuid::generate()
@@ -100,9 +100,119 @@ static bool subtotal_in_xmr(const CheckoutAmounts& amounts, CheckoutQuotes& quot
     return std::isfinite(subtotal);
 }
 ////////////////////
-static nlohmann::json get_listing_object(const std::string& listing_key) {
-    neroshop::Client * client = neroshop::Client::get_main_client();
-    
+void Order::apply(Cart& cart, const Cart& snapshot, const Receipts& receipts) {
+    if (cart.id != snapshot.id || cart.owner_id != snapshot.owner_id) return;
+    // The worker has already updated SQLite. Never erase a row that has changed
+    // since the click, even if the same listing is still in the cart.
+    auto find = [&](const OrderItem& item) {
+        return std::find_if(cart.contents.begin(), cart.contents.end(), [&](const CartItem& line) {
+            return line.key == item.key && line.seller_id == item.seller_id && line.quantity == item.quantity;
+        });
+    };
+    for (const auto& item : receipts.removed) {
+        auto row = find(item);
+        if (row == cart.contents.end()) continue;
+        cart.pending_removals.erase(item.key);
+        cart.listing_names.erase(item.key);
+        cart.contents.erase(row);
+    }
+    for (const auto& item : receipts.deferred) {
+        auto row = find(item);
+        if (row != cart.contents.end()) cart.pending_removals[item.key] = *row;
+    }
+}
+
+static bool remove_purchased(sqlite3 *db, const Cart& cart, const std::string& cart_id, const OrderItem& item) {
+    static constexpr char sql[] =
+        "DELETE FROM cart_item WHERE cart_id = (SELECT uuid FROM cart WHERE user_id = ?1 "
+        "AND uuid = ?2) AND listing_key = ?3 AND seller_id = ?4 AND quantity = ?5";
+    sqlite3_stmt *stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
+    std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> query(stmt, sqlite3_finalize);
+    if (sqlite3_bind_text(stmt, 1, cart.get_owner_id().c_str(), -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+        sqlite3_bind_text(stmt, 2, cart_id.c_str(), -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+        sqlite3_bind_text(stmt, 3, item.key.c_str(), -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+        sqlite3_bind_text(stmt, 4, item.seller_id.c_str(), -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+        sqlite3_bind_int64(stmt, 5, item.quantity) != SQLITE_OK ||
+        sqlite3_step(stmt) != SQLITE_DONE) return false;
+    return sqlite3_changes(db) == 1;
+}
+
+struct Order::Submission {
+    Client& client;
+    sqlite3* db;
+    const Cart& cart;
+    const std::string& cart_id;
+    Receipts& receipts;
+    const std::atomic_bool* stop;
+
+    bool cancelled() const { return stop && *stop; }
+    bool valid(double amount) const {
+        return std::isfinite(amount) && amount >= 0 && amount < std::ldexp(1.0, 64) * 1e-12;
+    }
+    void remove(const OrderItem& item) {
+        if (receipts.deferred.empty() && remove_purchased(db, cart, cart_id, item))
+            receipts.removed.push_back(item);
+        else
+            receipts.deferred.push_back(item);
+    }
+
+    bool publish(const Order& order) {
+        if (cancelled()) return false;
+        auto data = Serializer::serialize(order);
+        if (cancelled()) return false;
+        std::vector<uint8_t> bytes;
+        client.put(data.first, data.second, bytes);
+        DhtMessage reply;
+        if (bytes.empty() || !reply.ParseFromArray(bytes.data(), static_cast<int>(bytes.size())) ||
+            !reply.has_response()) return false;
+        receipts.confirmed.push_back(std::make_shared<Order>(order));
+        for (const auto& item : order.items) remove(item);
+        return receipts.deferred.empty();
+    }
+};
+
+void Order::submit(const Cart& cart, const std::string& shipping_address, Client& client,
+                   sqlite3 *db, Receipts& receipts, const std::atomic_bool *cancelled) {
+    if (cart.is_empty()) {
+        log_error("You are unable to place an order because your cart is empty");
+        return;
+    }
+    if (!db || cart.owner_id.empty() || (cancelled && *cancelled)) return;
+
+    for (const auto& line : cart.contents)
+        if (!line.quantity || line.seller_id.empty() || line.seller_id == cart.owner_id) return;
+
+    // Older callers can pass a cart created since login without its saved id.
+    // Resolve it once, before any PUT, and never guess between multiple carts.
+    std::string cart_id = cart.id;
+    if (cart_id.empty()) {
+        sqlite3_stmt *stmt = nullptr;
+        if (sqlite3_prepare_v2(db, "SELECT uuid FROM cart WHERE user_id = ?1", -1, &stmt, nullptr) != SQLITE_OK) return;
+        std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> query(stmt, sqlite3_finalize);
+        if (sqlite3_bind_text(stmt, 1, cart.owner_id.c_str(), -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+            sqlite3_step(stmt) != SQLITE_ROW) return;
+        const auto *id = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
+        if (!id || !*id) return;
+        cart_id = id;
+        if (sqlite3_step(stmt) != SQLITE_DONE) return;
+    }
+
+    Submission run{client, db, cart, cart_id, receipts, cancelled};
+    for (const auto& line : cart.contents) {
+        const auto old = cart.pending_removals.find(line.key);
+        if (old != cart.pending_removals.end() && old->second.seller_id == line.seller_id &&
+            old->second.quantity == line.quantity)
+            run.remove({line.key, line.quantity, line.seller_id});
+    }
+    if (!receipts.removed.empty() || !receipts.deferred.empty()) return;
+
+    Order coordinator;
+    coordinator.job = &run;
+    coordinator.create_order(cart, shipping_address);
+}
+
+static nlohmann::json get_listing_object(const std::string& listing_key, Client* client) {
     // Get the value of the corresponding key from the DHT
     std::vector<uint8_t> response;
     client->get(listing_key, response);
@@ -147,7 +257,9 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     std::unordered_map<std::string, nlohmann::json> listing_cache;
     //----------------------------------------------------------------------------
     for (const auto& [listing_key, listing_qty, seller_id] : cart.contents) {
-        nlohmann::json listing_obj = get_listing_object(listing_key);
+        if (job && job->cancelled()) return;
+        nlohmann::json listing_obj = get_listing_object(listing_key, job ? &job->client : Client::get_main_client());
+        if (job && job->cancelled()) return;
         if (valid_checkout_listing(listing_obj, seller_id, listing_qty)) {
             listing_cache.insert({listing_key, listing_obj});
             std::string product_name = listing_obj["product"]["name"].get<std::string>();
@@ -195,6 +307,8 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     double shipping_cost_monero = shipping_cost;
     total = (subtotal - discount) + shipping_cost;
     double total_monero = total;
+    if (job && (job->cancelled() || !job->valid(subtotal_monero) || !job->valid(discount_monero) ||
+                !job->valid(shipping_cost_monero) || !job->valid(total_monero) || (total > 0 && total_monero == 0))) return;
     //----------------------------------------------------------------------------
     // Construct the order
     std::string order_id = neroshop::uuid::generate();
@@ -221,6 +335,7 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
         notes, order_items
     };
 
+    if (job) { job->publish(order); return; }
     auto data = Serializer::serialize(order);
     std::string key = data.first;
     std::string value = data.second;
@@ -314,7 +429,9 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         for (const auto& [listing_key, listing_qty] : items) {
             ////std::cout << "\tItem: " << listing_key << " Quantity: " << listing_qty << std::endl;
             // Look up listing_obj and perform calculations for each item in the seller's vector
-            nlohmann::json listing_obj = get_listing_object(listing_key);
+            if (job && job->cancelled()) return;
+            nlohmann::json listing_obj = get_listing_object(listing_key, job ? &job->client : Client::get_main_client());
+            if (job && job->cancelled()) return;
             if (!valid_checkout_listing(listing_obj, seller_id, listing_qty)) {
                 neroshop::log_error("Order request failed: a listing could not be loaded");
                 return;
@@ -362,6 +479,8 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         double shipping_cost_monero = shipping_cost;
         total = (subtotal - discount) + shipping_cost;
         double total_monero = total;
+        if (job && (job->cancelled() || !job->valid(subtotal_monero) || !job->valid(discount_monero) ||
+                    !job->valid(shipping_cost_monero) || !job->valid(total_monero) || (total > 0 && total_monero == 0))) return;
         //----------------------------------------------------------------------------
         // Construct the order
         std::string order_id = neroshop::uuid::generate();
@@ -391,8 +510,12 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         orders.push_back(order);
     } // for loop
     //----------------------------------------------------------------------------
-    Client * client = Client::get_main_client();
+    Client * client = job ? &job->client : Client::get_main_client();
     for (const auto& order : orders) {
+        if (job) {
+            if (!job->publish(order)) return;
+            continue;
+        }
         auto data = Serializer::serialize(order);
         std::string key = data.first;
         std::string value = data.second;
@@ -436,8 +559,8 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         //std::cout << "Estimated delivery date: " << delivery_date_est << std::endl;
     }
     //----------------------------------------------------------------------------
-    // Empty cart after completing order
-    const_cast<neroshop::Cart&>(cart).empty();    
+    // The worker already persisted each confirmed line.
+    if (!job) const_cast<neroshop::Cart&>(cart).empty();
 }
 ////////////////////
 void Order::cancel_order()

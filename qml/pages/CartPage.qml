@@ -52,18 +52,19 @@ Page {
             Label { text: qsTr("Qty. %1").arg(modelData.quantity) }
             Button {
                 text: qsTr("−1")
-                enabled: modelData.quantity > 1
+                enabled: !User.ordering && modelData.quantity > 1
                 onClicked: cartPage.removeUnits(modelData.key, 1)
             }
             Button {
                 text: qsTr("Remove")
+                enabled: !User.ordering
                 onClicked: cartPage.removeUnits(modelData.key, modelData.quantity)
             }
         }
     }
     footer: Button {
         text: qsTr("Checkout")
-        enabled: User.logged && cartList.count > 0
+        enabled: User.logged && !User.ordering && cartList.count > 0
         onClicked: pageStack.pushPage("qrc:/qml/pages/OrderCheckoutPage.qml", StackView.Immediate)
     }
 }

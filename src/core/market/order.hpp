@@ -3,6 +3,8 @@
 #ifndef ORDER_HPP_NEROSHOP
 #define ORDER_HPP_NEROSHOP
 
+#include <atomic>
+#include <memory>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -10,7 +12,11 @@
 #include "payment.hpp"
 #include "delivery.hpp"
 
+struct sqlite3;
+
 namespace neroshop {
+
+class Client;
 
 class Cart; // forward declaration
 
@@ -44,6 +50,14 @@ public:
 	    const std::vector<OrderItem>& items);
 	~Order();
 	void create_order(const neroshop::Cart& cart, const std::string& shipping_address);
+    struct Receipts {
+        std::vector<std::shared_ptr<Order>> confirmed;
+        std::vector<OrderItem> removed, deferred;
+    };
+    // Use only the snapshot and the worker's connections during submission.
+    static void submit(const Cart&, const std::string&, Client&, sqlite3*, Receipts&,
+                       const std::atomic_bool* cancelled = nullptr);
+    static void apply(Cart&, const Cart& snapshot, const Receipts&);
 	void cancel_order(); // revoke the order
 	void change_order(); // edit the order info such as: shipping_address, contact_info, removing individual items from order or item_qty, or adding a note, applying coupon
 	void download_order(); // order details will be in JSON format
@@ -73,6 +87,8 @@ public:
 	friend class Seller;
 	friend class Serializer;
 private:
+    struct Submission;
+    Submission* job = nullptr; // Only set on the local coordinator in submit()
 	std::string id;
 	std::string date; // date of creation
 	OrderStatus status;

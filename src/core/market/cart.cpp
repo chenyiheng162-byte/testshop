@@ -63,6 +63,7 @@ void Cart::load(const std::string& user_id, db::Sqlite3 *database, Client *clien
     // Set the cart's owner id
     this->owner_id = user_id;
     contents.clear();
+    pending_removals.clear();
     // Lock only for raw handle usage
     {
         ////if (database->is_mutex_enabled()) std::lock_guard<std::mutex> db_lock(database->get_mutex());
@@ -227,6 +228,7 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
         "INSERT INTO cart_item (cart_id, listing_key, quantity, seller_id) VALUES (?1, ?2, ?3, ?4)",
         {cart_id, listing_key, std::to_string(quantity), seller_id});
     if (rc != SQLITE_OK || sqlite3_changes(database->get_handle()) != 1) return CartError::Missing;
+    pending_removals.erase(listing_key);
     owner_id = user_id;
     if (item_name != listing_key) listing_names[listing_key] = item_name;
     contents.emplace_back(CartItem{listing_key, static_cast<unsigned int>(quantity), seller_id}); // Save in memory as well
@@ -254,6 +256,7 @@ bool Cart::remove(const std::string& user_id, const std::string& listing_key, in
     const auto sql = (remaining ? "UPDATE cart_item SET quantity = ?5" : "DELETE FROM cart_item") + where;
     if (db->execute_params(sql, params) != SQLITE_OK || sqlite3_changes(db->get_handle()) != 1) return false;
 
+    pending_removals.erase(listing_key);
     if (remaining) {
         contents[index].quantity = remaining;
     } else {
@@ -273,6 +276,7 @@ void Cart::empty() {
     neroshop::db::Sqlite3 * database = neroshop::get_client_database();
     if(!database) throw std::runtime_error("database is NULL");
     database->execute_params("DELETE FROM cart_item WHERE cart_id = $1;", { this->id });
+    pending_removals.clear();
     contents.clear();
     listing_names.clear();
 }

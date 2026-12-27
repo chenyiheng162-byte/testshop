@@ -85,6 +85,8 @@ public:
 	friend class Serializer;
 	friend class Backend;
 private:
+    // Confirmed lines whose local cleanup must be retried without another PUT.
+    std::map<std::string, CartItem> pending_removals;
     std::string id;
     std::string owner_id;
     std::vector<CartItem> contents;

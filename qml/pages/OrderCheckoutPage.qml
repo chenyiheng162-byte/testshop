@@ -15,12 +15,21 @@ Page {
     background: Rectangle {
         color: "transparent"
     }
+    Connections {
+        target: User
+        function onOrderSubmitted(completed) {
+            messageBox.text = completed ? qsTr("Order submitted.")
+                                        : qsTr("Checkout could not be confirmed in full. Check your orders before trying again.")
+            messageBox.open()
+        }
+    }
     RowLayout {
 	    width: parent.width
 		Button {
 			implicitWidth: parent.width
 			implicitHeight: 50
-			text: "Place order"
+			enabled: User.logged && !User.ordering && User.cartQuantity > 0
+			text: User.ordering ? qsTr("Placing order…") : qsTr("Place order")
 			font.pixelSize: 16
 			background: Rectangle {
 				color: "#8071a8"

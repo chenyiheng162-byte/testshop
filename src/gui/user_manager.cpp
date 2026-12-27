@@ -3,6 +3,7 @@
 #include "messages_model.hpp"
 #include "../neroshop_config.hpp"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QPointer>
 #include "listings_model.hpp"
@@ -27,6 +28,13 @@ neroshop::UserManager::UserManager(QObject *parent) : QObject(parent)
     connect(this, &UserManager::userChanged, this, [this] {
         if (pendingMessage) *pendingMessage = false;
         if (pendingListing) *pendingListing = false;
+        if (!activeOrder) return;
+        *activeOrder = true;
+        activeOrder.reset();
+        emit orderingChanged();
+    });
+    connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this] {
+        if (activeOrder) *activeOrder = true;
     });
 }
 
@@ -34,6 +42,7 @@ neroshop::UserManager::~UserManager() {
     if (pendingMessage) *pendingMessage = false;
     if (inventoryEdit) inventoryEdit->cancelled = true;
     if (pendingListing) *pendingListing = false;
+    if (activeOrder) *activeOrder = true;
 #ifdef NEROSHOP_DEBUG
     std::cout << "user manager deleted\n";
 #endif
@@ -268,12 +277,14 @@ void neroshop::UserManager::delistProducts(const QStringList& listing_keys) {
 //----------------------------------------------------------------
 int neroshop::UserManager::addToCart(const QString& listing_key, int quantity) {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
+    if (isOrdering()) return static_cast<int>(CartError::Missing);
     int error = _user->add_to_cart(listing_key.toStdString(), quantity);
     emit cartQuantityChanged();
     return error;
 }
 //----------------------------------------------------------------
 bool neroshop::UserManager::removeFromCart(const QString& listing_key, int quantity) {
+    if (isOrdering()) return false;
     try {
         if (!_user || !_user->remove_from_cart(listing_key.toStdString(), quantity)) return false;
     } catch (const std::exception& error) {
@@ -286,9 +297,49 @@ bool neroshop::UserManager::removeFromCart(const QString& listing_key, int quant
 //----------------------------------------------------------------
 //----------------------------------------------------------------
 Q_INVOKABLE void neroshop::UserManager::createOrder(const QString& shipping_address) {
-    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
-    _user->create_order(shipping_address.toStdString());
-    emit cartQuantityChanged();
+    if (isOrdering()) return;
+    if (!_user || !_user->get_cart() || _user->get_cart()->is_empty()) {
+        emit orderSubmitted(false);
+        return;
+    }
+    QPointer<UserManager> self(this);
+    try {
+        auto snapshot = std::make_shared<const Cart>(*_user->get_cart());
+        auto receipts = std::make_shared<Order::Receipts>();
+        auto stop = std::make_shared<std::atomic_bool>(false);
+        const auto path = get_default_database_path() + "/" + NEROSHOP_USERDATA_FILENAME;
+        activeOrder = stop;
+        ListingsLoader::instance()->submit([snapshot, receipts, path, stop,
+                                            address = shipping_address.toStdString()](Client *client) {
+            if (!client || *stop) return false;
+            sqlite3 *db = nullptr;
+            const auto rc = sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READWRITE, nullptr);
+            std::unique_ptr<sqlite3, decltype(&sqlite3_close)> connection(db, sqlite3_close);
+            if (rc != SQLITE_OK || sqlite3_busy_timeout(db, 5000) != SQLITE_OK) return false;
+            Order::submit(*snapshot, address, *client, db, *receipts, stop.get());
+            return !receipts->confirmed.empty();
+        }, this, [this, self, snapshot, receipts, stop](bool) {
+            if (activeOrder != stop || *stop) return;
+            // The first seller may have confirmed even if a later one failed.
+            if (_user && _user->get_id() == snapshot->get_owner_id()) {
+                Order::apply(*_user->get_cart(), *snapshot, *receipts);
+                auto& history = _user->order_list;
+                history.insert(history.end(), receipts->confirmed.begin(), receipts->confirmed.end());
+                const bool completed = !receipts->removed.empty() && _user->get_cart()->is_empty();
+                emit cartQuantityChanged();
+                if (self && activeOrder == stop) emit orderSubmitted(completed);
+            }
+            if (self && activeOrder == stop) {
+                activeOrder.reset();
+                emit orderingChanged();
+            }
+        });
+        emit orderingChanged();
+    } catch (...) {
+        activeOrder.reset();
+        emit orderingChanged();
+        if (self) emit orderSubmitted(false);
+    }
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------

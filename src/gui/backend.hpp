@@ -14,6 +14,7 @@
 #include <iostream>
 
 namespace neroshop {
+class Client;
 class Backend : public QObject { // This class was created for storing utility functions and backend implementations // Maybe I should rename this to BackendTools?
     Q_OBJECT
 public:
@@ -125,6 +126,11 @@ signals:
     //void searchResultsChanged();
 private:
     bool accountPending = false;
+    enum class Action { Generate, Login, Register };
+    struct Account;
+    void runAccountAction(Action action, WalletManager *wallet, UserManager *user, QObject *owner,
+                          std::function<bool(Account&, Client *)> work,
+                          std::function<void(QObject *, bool)> finished);
 };
 }
 #endif

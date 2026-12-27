@@ -64,6 +64,63 @@ neroshop::Backend::~Backend() {
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
+namespace neroshop {
+
+struct Backend::Account {
+    std::shared_ptr<Wallet> wallet;
+    std::unique_ptr<User> seller; // Keeps a non-owning pointer to this exact wallet.
+};
+
+void Backend::runAccountAction(Action action, WalletManager *wallet, UserManager *user, QObject *owner,
+                               std::function<bool(Account&, Client *)> work,
+                               std::function<void(QObject *, bool)> finished) {
+    if (accountPending || !owner || !wallet || !wallet->canChangeWallet() || !user || user->isUserLogged()) return;
+    auto result = std::make_shared<Account>();
+    result->wallet = std::make_shared<Wallet>(wallet->getWallet()->get_wallet_type());
+    accountPending = true;
+    wallet->accountAction = true;
+    // Registration signs with the generated wallet. GUI bindings must never
+    // touch that object until we return it, including after a failed attempt.
+    const bool registration = action == Action::Register;
+    if (registration) result->wallet.swap(wallet->_wallet);
+    auto *loader = ListingsLoader::instance();
+    loader->submit([work = std::move(work), result](Client *client) {
+        return work(*result, client);
+    }, loader, [backend = QPointer<Backend>(this), page = QPointer<QObject>(owner),
+                manager = QPointer<WalletManager>(wallet), users = QPointer<UserManager>(user),
+                result, finished = std::move(finished), registration](bool success) {
+        const bool current = backend && page && manager && users && !users->isUserLogged();
+        if (manager && ((registration && (!users || !users->isUserLogged())) || (current && success))) {
+            result->wallet.swap(manager->_wallet);
+            const bool activate = current && success && result->seller;
+            if (activate) users->_user = std::move(result->seller);
+            emit manager->walletChanged();
+            if (manager) emit manager->isOpenedChanged();
+            if (activate && users && manager) {
+                emit users->userChanged();
+                if (users && manager) emit users->userLogged();
+            }
+        }
+        // Release an old, failed or abandoned wallet off the GUI thread.
+        if (result->wallet && result->wallet->is_opened()) {
+            ListingsLoader::instance()->submit([result](Client *) {
+                result->seller.reset();
+                result->wallet.reset();
+                return true;
+            }, backend, [](bool) {}, false);
+        }
+        if (current && backend && page && manager && users) finished(page, success);
+        if (manager) manager->accountAction = false;
+        if (backend) {
+            backend->accountPending = false;
+            emit backend->accountBusyChanged();
+        }
+    }, action != Action::Generate);
+    emit accountBusyChanged();
+}
+
+} // namespace neroshop
+
 QString neroshop::Backend::urlToLocalFile(const QUrl &url) const
 {
     return url.toLocalFile();

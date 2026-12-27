@@ -98,7 +98,7 @@ Page {
                                     anchors.top: parent.children[0].top
                             
                                     Text {
-                                        text: User.productsCount//"0"//"5430"
+                                        text: inventoryTable.productsCount
                                         font.bold: true
                                         font.pointSize: stats.numberTextFontSize
                                         color: stats.textColor
@@ -283,22 +283,6 @@ Page {
                         Row { // Row 1 (left)
                             anchors.left: parent.left
                             spacing: 15
-                            // Filter box - hard to implement so disable for now
-                            /*NeroshopComponents.ComboBox {
-                                width: 200
-                                currentIndex: 0
-                                displayText: (currentIndex == find("None")) ? "Filter by " : currentText
-                                model: ["None", "Date"]
-                                onActivated: {
-                                    if(currentIndex == find("None")) {
-                                        inventoryTable.list.model = User.inventory
-                                    }
-                                    if(currentIndex == find("Date")) {
-                                        inventoryTable.list.model = User.inventoryDate//User.getInventory(Neroshop.SortByDateOldest)
-                                    }
-                                }
-                            }*/
-                            // TODO: Checkbox with "show only in stock items" option
                             // Global actions (applies to selected items)
                             Frame {
                                 height: 40
@@ -405,6 +389,7 @@ Page {
                         }
                         NeroshopComponents.InventoryTable {
                             id: inventoryTable
+                            pageVisible: sellerHub.visible
                             width: parent.width
                         }
                     }

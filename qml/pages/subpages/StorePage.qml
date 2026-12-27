@@ -314,6 +314,7 @@ Page {
                                         anchors.verticalCenter: parent.verticalCenter
                                         //width: 32; height: 32
                                         text: qsTr("Remove selection")
+                                        enabled: !!User && !User.editingInventory
                                         display: AbstractButton.IconOnly
                                         hoverEnabled: true
         
@@ -426,6 +427,7 @@ Page {
                             buttonAt(0).onClickedCallback = function() { close() }
                             buttonAt(1).color = "#4169e1"//"#4682b4"
                             buttonAt(1).onClickedCallback = function() {
+                                if (User.editingInventory) return
                                 inventoryTable.removeSelectedItems()
                                 close()
                             }

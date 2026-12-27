@@ -95,10 +95,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [ui, idle-silent, idle-peer, mem, profile]
-        n: [100, 1000, 10000]
-        exclude:
-          - { mode: profile, n: 100 }
+        mode: [backend]
+        n: [0]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

@@ -70,7 +70,7 @@ class Person:
         if not f.exists():
             data = (APP / src).read_bytes(); need(src == 'neroshop' or data.count(PUBLIC_ONION), 'no bootstrap address in ' + src)
             f.write_bytes(data.replace(PUBLIC_ONION, seed_onion[0].encode())); f.chmod(0o755)
-        if s.name == 'buyer': # perf looks for the files under the path the process sees
+        if s.name in ('buyer', 'recv', 'seller'): # perf looks for the files under the path the process sees
             h = pathlib.Path('/home') / (dest or src)
             if not h.parent.exists(): h.parent.mkdir(parents=True)
             shutil.copy(f, h)
@@ -543,10 +543,13 @@ def backend():
     seed = seed_node()
     seller = Person('seller', ':12'); photo(seller); seller.start_daemon(); seller.holder(); seller.open(); seller.register()
     began = time.time(); made = 0
-    for i in range(0, 1000, 20):
-        made += seller.ev(LIST % (i, i + 20))
-        if i % 200 == 0: say('listed', made, round(time.time() - began))
-        if time.time() - began > 600: break
+    with perf('publish 5 listings from the window', freq=199): t = time.time(); made += seller.ev(LIST % (9000, 9005)); R['publish_5_profiled_s'] = time.time() - t
+    each = []
+    for i in range(0, 300, 1):
+        t = time.time(); made += seller.ev(LIST % (i, i + 1)); each.append((time.time() - t) * 1000)
+        if i % 50 == 0: say('listed', made, round(time.time() - began))
+        if time.time() - began > 480: break
+    each.sort(); R['publish_one_from_window_ms'] = {'median': each[len(each) // 2], 'p95': each[int(len(each) * .95)], 'n': len(each)}
     R['publish_from_gui'] = {'listings': made, 'seconds': time.time() - began}; say(R['publish_from_gui']); save()
     time.sleep(5)
     rows = [(k, v) for k, v in sqlite3.connect(seller.db(), timeout=60).execute('SELECT key, value FROM hash_table') if '"listing"' in v and json.loads(v)['metadata'] == 'listing']
@@ -580,12 +583,14 @@ def backend():
         out = sp.run(recv.ns('python3', TMP / 'sender.py', APP / 'pb', TMP / 'rows.json', window, limit), capture_output=True, text=True, timeout=limit + 600)
         o = json.loads(out.stdout); o.update(label=label, daemon_cpu_s=(cpu_of(pid) - cpu) / 1000, disk_write_mb=(io(pid)['write_bytes'] - before['write_bytes']) / 1e6, write_syscalls=io(pid)['syscw'] - before['syscw'], rss=rss(pid))
         cm.__exit__(None, None, None)
-        db = sqlite3.connect(recv.cfg / rel, timeout=30); o['listings_stored'] = db.execute('SELECT COUNT(*) FROM hash_table').fetchone()[0]; o['mappings'] = db.execute('SELECT COUNT(*) FROM mappings').fetchone()[0]; db.close()
+        say(o, out.stderr[-500:])
+        db = sqlite3.connect(recv.cfg / rel, timeout=30) # a put from a peer is kept in memory and in mappings, not in hash_table
+        o['mapping_rows_after'] = db.execute('SELECT COUNT(*) FROM mappings').fetchone()[0]; db.close()
         R['runs'].append(o); say(o); save()
         if wrap: recv.release(); time.sleep(8)
         recv.release(); stop(recv.daemon, 30); recv.daemon = None
         return o
-    limit = 150
+    limit = 100
     for rep in range(3): one(1, limit, f'one at a time, run {rep + 1}')
     for rep in range(3): one(64, limit, f'64 in flight, run {rep + 1}')
     one(1, 60, 'profiled, one at a time', hook=perf('backend one at a time', freq=199))

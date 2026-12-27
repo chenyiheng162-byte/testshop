@@ -1,0 +1,81 @@
+name: nf-train
+# fork only: build the whole program with real Qt 5 and search (all pending fixes together)
+on:
+  push:
+    branches: [nf/train]
+permissions:
+  contents: read
+concurrency: { group: nf-train, cancel-in-progress: true }
+env:
+  PACKAGES: >-
+    build-essential cmake git libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev
+    libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev
+    libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev
+    libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev
+    libboost-serialization-dev libboost-system-dev libboost-thread-dev libnorm-dev python3 ccache bison flex
+    qtbase5-dev qtbase5-dev-tools qtdeclarative5-dev qttools5-dev-tools libsqlite3-dev xvfb xdotool sqlite3 imagemagick iproute2 tor
+    qml-module-qtqml qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2
+    qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtgraphicaleffects
+jobs:
+  walk:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: train
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES > /dev/null
+      - run: cp -r .github/search /tmp/search && echo "HEAD_SHA=$(git rev-parse HEAD)" >> $GITHUB_ENV
+      - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
+      # Runners have different CPUs and parts of the tree build for the host CPU, so caches are kept per CPU
+      - id: cpu
+        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | sha1sum | cut -c1-12)" >> $GITHUB_OUTPUT
+      - id: mc
+        uses: actions/cache/restore@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: "search-monero-v1-${{ steps.cpu.outputs.id }}" }
+      - name: monero (only when not cached)
+        if: steps.mc.outputs.cache-hit != 'true'
+        run: |
+          mkdir /tmp/dl; cd /tmp/dl
+          curl -fsSLO https://github.com/libexpat/libexpat/releases/download/R_2_4_8/expat-2.4.8.tar.bz2 && tar xf expat-2.4.8.tar.bz2
+          curl -fsSLO https://www.nlnetlabs.nl/downloads/unbound/unbound-1.22.0.tar.gz && tar xf unbound-1.22.0.tar.gz
+          (cd expat-2.4.8 && ./configure --enable-static --disable-shared >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          (cd unbound-1.22.0 && ./configure --with-libexpat=/usr --with-ssl=/usr --enable-static-exe >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          sudo ldconfig
+          cd $GITHUB_WORKSPACE/external/monero-cpp/external/monero-project
+          make release-static -j4 > /tmp/monero.log 2>&1 || { grep -n 'error\|Error' /tmp/monero.log | head -40; tail -40 /tmp/monero.log; exit 1; }
+      - if: steps.mc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: external/monero-cpp/external/monero-project/build, key: "search-monero-v1-${{ steps.cpu.outputs.id }}" }
+      - uses: actions/cache/restore@v4
+        with: { path: ~/.cache/ccache, key: "cc-search-${{ matrix.name }}-${{ steps.cpu.outputs.id }}-${{ github.run_id }}", restore-keys: "cc-search-${{ matrix.name }}-${{ steps.cpu.outputs.id }}-" }
+      - name: external libraries
+        run: |
+          export PATH=/usr/lib/ccache:$PATH
+          cd external; (cmake . -DCMAKE_BUILD_TYPE=Release && (make -j4 || make)) > /tmp/external.log 2>&1 || { tail -30 /tmp/external.log; exit 1; }
+      - name: build the app and the daemon
+        run: bash /tmp/search/build.sh train 0b40055c597780fde2ff28616320b725724bffeb
+      - name: start the window (no network)
+        run: |
+          cat > /tmp/start.sh <<'S'
+          export QT_QUICK_BACKEND=software HOME=/tmp/h; mkdir -p $HOME
+          cd /tmp/bins/train; (stdbuf -oL ./neroshopd > /tmp/search-out/daemon.log 2>&1 &)
+          sleep 5
+          timeout 40 xvfb-run -a -s "-screen 0 1600x1200x24" stdbuf -oL ./neroshop > /tmp/search-out/gui.log 2>&1; echo "gui exit $? (124 = still running when stopped)"
+          grep -aE "qrc:.*(Error|error|is not|Cannot|Unable|undefined)|module .* is not installed|QQmlApplicationEngine failed" /tmp/search-out/gui.log | sort | uniq -c | head -40
+          S
+          sudo timeout -k 10 120 unshare --net --pid --fork --mount-proc bash -c "ip link set lo up; exec sudo -u $USER bash /tmp/start.sh" | tee /tmp/search-out/start.txt
+          grep -q "gui exit 124" /tmp/search-out/start.txt
+      - name: Qt tests from the branches
+        if: always()
+        run: |
+          git checkout -qf 0b40055c597780fde2ff28616320b725724bffeb; fail=0
+          for t in messages_qt quote_qt; do timeout 300 sh tests/market/$t.sh && echo "ok $t" || { echo "FAIL $t"; fail=1; }; done
+          exit $fail
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: train, path: /tmp/search-out }

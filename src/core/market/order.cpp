@@ -34,6 +34,19 @@ Order::Order(const std::string& id, const std::string& date, OrderStatus status,
 	  delivery_option(delivery_option), notes(notes), items(items)
 {}
 
+// Round the seller's whole order once. Never turn a paid order into a free one.
+static bool round_subtotal(double& subtotal) {
+    constexpr long double scale = 1'000'000'000'000.0L;
+    const long double atomic = std::round(subtotal * scale);
+    if (!std::isfinite(atomic) || subtotal < 0 || atomic >= std::ldexp(1.0L, 64) ||
+        (subtotal > 0 && atomic == 0)) {
+        log_error("Order request failed: total outside the supported XMR range");
+        return false;
+    }
+    subtotal = static_cast<double>(atomic / scale);
+    return true;
+}
+
 Order::~Order() {
 #ifdef NEROSHOP_DEBUG
     std::cout << "order deleted\n";
@@ -176,17 +189,12 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     if (!subtotal_in_xmr(amounts, quotes, subtotal)) return;
     // Convert price to Monero (XMR)
     currency = "XMR"; // the sums below are already in XMR
+    if (!round_subtotal(subtotal)) return;
     double subtotal_monero = subtotal;
     double discount_monero = discount;
     double shipping_cost_monero = shipping_cost;
     total = (subtotal - discount) + shipping_cost;
     double total_monero = total;
-    // Convert monero to piconero (for storing in DHT)
-    double piconero = 0.000000000001;
-    uint64_t subtotal_piconero = subtotal_monero / piconero;
-    uint64_t discount_piconero = discount_monero / piconero;
-    uint64_t shipping_cost_piconero = shipping_cost_monero / piconero;
-    uint64_t total_piconero = total_monero / piconero;
     //----------------------------------------------------------------------------
     // Construct the order
     std::string order_id = neroshop::uuid::generate();
@@ -348,17 +356,12 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         if (!subtotal_in_xmr(amounts, quotes, subtotal)) return;
         // Convert price to Monero (XMR)
         currency = "XMR"; // the sums below are already in XMR
+        if (!round_subtotal(subtotal)) return;
         double subtotal_monero = subtotal;
         double discount_monero = discount;
         double shipping_cost_monero = shipping_cost;
         total = (subtotal - discount) + shipping_cost;
         double total_monero = total;
-        // Convert monero to piconero (for storing in DHT)
-        double piconero = 0.000000000001;
-        uint64_t subtotal_piconero = subtotal_monero / piconero;
-        uint64_t discount_piconero = discount_monero / piconero;
-        uint64_t shipping_cost_piconero = shipping_cost_monero / piconero;
-        uint64_t total_piconero = total_monero / piconero;
         //----------------------------------------------------------------------------
         // Construct the order
         std::string order_id = neroshop::uuid::generate();

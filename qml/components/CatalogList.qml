@@ -5,6 +5,7 @@ import QtQuick.Layouts 1.12
 
 import FontAwesome 1.0
 import "." as NeroshopComponents
+import "ListingImage.js" as ListingImage
 
 ListView {
     id: catalogList
@@ -45,9 +46,9 @@ ListView {
                              
             Image {
                 id: productImage
-                readonly property string photo: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)
+                readonly property string photo: ListingImage.source(modelData)
                 property string failedPhoto: ""
-                source: photo === failedPhoto ? "image://listing?id=%1&image_id=thumbnail.jpg".arg(modelData.key) : photo
+                source: photo && photo === failedPhoto ? "image://listing?id=%1&image_id=thumbnail.jpg".arg(modelData.key) : photo
                 anchors.centerIn: parent
                 width: 192; height: 192
                 fillMode: Image.PreserveAspectFit

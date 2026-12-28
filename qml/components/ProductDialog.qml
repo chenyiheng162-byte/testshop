@@ -1679,11 +1679,11 @@ Popup {
                     verticalAlignment: TextEdit.AlignVCenter
                     wrapMode: TextEdit.Wrap
                     text: qsTr("Price field is empty")
-                    color: (messageCode == 1) ? "#ffd700" : ((NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#404040")
+                    color: NeroshopComponents.Style.darkTheme ? (messageCode == 1 ? "#ffd700" : "#ffffff") : "#404040"
                     property int messageCode: 1 // 0 = info; 1 = warning
                     background: Rectangle { 
                         color: "transparent"
-                        border.color: (parent.messageCode == 1) ? "#ffd700" : "#2196f3"
+                        border.color: (parent.messageCode == 1) ? productMessageArea.color : "#2196f3"
                         radius: 3
                     }            
                     leftPadding: 30 + warningSign.contentWidth
@@ -1693,7 +1693,7 @@ Popup {
                         anchors.leftMargin: 15
                         anchors.verticalCenter: parent.verticalCenter                         
                         text: (parent.messageCode == 1) ? qsTr(FontAwesome.triangleExclamation) : qsTr(FontAwesome.circleInfo)
-                        color: (parent.messageCode == 1) ? "#ffd700" : "#2196f3"
+                        color: (parent.messageCode == 1) ? productMessageArea.color : "#2196f3"
                         font.bold: true
                         font.family: FontAwesome.fontFamily
                     }

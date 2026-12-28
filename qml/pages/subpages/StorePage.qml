@@ -6,7 +6,7 @@ import Qt.labs.platform 1.1 // FileDialog
 
 import FontAwesome 1.0
 
-//import neroshop.namespace 1.0
+import neroshop.ListingsModel 1.0
 
 import "../../components" as NeroshopComponents
 
@@ -38,6 +38,11 @@ Page {
             
         Item {
             id: overviewTab
+            SellerProfile {
+                id: storeSeller
+                sellerId: overviewTab.visible && User.logged ? User.getId() : ""
+            }
+            property int reputation: User.logged ? Backend.getSellerReputation(storeSeller.ratings) : 0
                 // StackLayout child Items' Layout.fillWidth and Layout.fillHeight properties default to true
             ScrollView {
                 id: overviewTabScrollable
@@ -174,7 +179,7 @@ Page {
                         // Ratings/Feedback/Reputation
                         Rectangle {
                             Accessible.role: Accessible.StaticText
-                            Accessible.name: qsTr("Reputation: %1").arg(User.getReputation() + "%")
+                            Accessible.name: qsTr("Reputation: %1").arg(overviewTab.reputation + "%")
                             Layout.preferredWidth: stats.boxWidth
                             Layout.preferredHeight: stats.boxHeight
                             color: stats.useDefaultBoxColor ? stats.boxColor : "#fffbe5"
@@ -210,7 +215,7 @@ Page {
                                     anchors.top: parent.children[0].top
                             
                                     Text {
-                                        text: qsTr("%1%2").arg(User.getReputation()).arg("%")
+                                        text: qsTr("%1%2").arg(overviewTab.reputation).arg("%")
                                         font.bold: true
                                         font.pointSize: stats.numberTextFontSize
                                         color: stats.textColor

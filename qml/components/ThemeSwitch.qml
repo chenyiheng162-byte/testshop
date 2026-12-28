@@ -25,7 +25,7 @@ Switch {
         y: parent.height / 2 - height / 2
         radius: 50//13
         color: "transparent"//control.checked ? "black" : "white"//control.checked ? "#6b5b95" : "dimgray" // background color
-        border.color: control.checked ? "#ffc408" : "black"//control.checked ? /*"#6b5b95"*/ : "#cccccc"
+        border.color: control.checked ? NeroshopComponents.Style.neroshopPurpleShadedColor : "#ffc408"
         border.width: 3
 
         Rectangle {
@@ -40,7 +40,7 @@ Switch {
             width: parent.height - 15//26
             height: width
             radius: parent.radius//50//13
-            color: control.checked ? "#ffc408" : "black"//control.down ? "#cccccc" : "#ffffff" // foreground color
+            color: parent.border.color
             border.color: parent.border.color//control.checked ? "#6b5b95"/*(control.down ? "#6b5b95" : "#6b5b95")*/ : "#999999"
         
             /*Image {

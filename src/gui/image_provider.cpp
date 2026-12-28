@@ -1,7 +1,6 @@
 #include "image_provider.hpp"
 
 #include "image_loader.hpp"
-#include <QGuiApplication>
 
 ImageProvider::ImageProvider(const QString &name)
     : QQuickImageProvider(QQuickImageProvider::ImageType::Image), mName{name}
@@ -13,13 +12,23 @@ QImage ImageProvider::requestImage(const QString &id, QSize *size, const QSize &
 {
     QImage result;
 
-    if (!mCache.contains(id)) {
-        auto *image = new QImage(ImageLoader::instance()->load(QString("%1/%2").arg(mName, id)));
-        mCache.insert(id, image, image->bytesPerLine() * image->height());
+    {
+        std::lock_guard<std::mutex> lock(mCacheMutex);
+        if (const auto *cached = mCache.object(id)) result = *cached;
     }
-    result = *mCache.object(id);
 
-    if (!requestedSize.isEmpty()) {
+    if (result.isNull()) {
+        result = ImageLoader::instance()->load(QString("%1/%2").arg(mName, id));
+        if (!result.isNull()) {
+            const auto cost = result.sizeInBytes();
+            std::lock_guard<std::mutex> lock(mCacheMutex);
+            if (cost > 0 && cost <= mCache.maxCost()) {
+                mCache.insert(id, new QImage(result), static_cast<int>(cost));
+            }
+        }
+    }
+
+    if (!result.isNull() && !requestedSize.isEmpty()) {
         result = result.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
 
@@ -32,11 +41,13 @@ QImage ImageProvider::requestImage(const QString &id, QSize *size, const QSize &
 
 int ImageProvider::cacheSize() const
 {
+    std::lock_guard<std::mutex> lock(mCacheMutex);
     return mCache.maxCost();
 }
 
 void ImageProvider::setCacheSize(int cacheSize)
 {
+    std::lock_guard<std::mutex> lock(mCacheMutex);
     mCache.setMaxCost(cacheSize);
 }
 

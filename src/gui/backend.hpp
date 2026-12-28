@@ -29,7 +29,8 @@ public:
     QImage base64ToImage(const QString& base64Data); // un-tested
     
     Q_INVOKABLE bool isSupportedImageDimension(int width, int height);
-    Q_INVOKABLE bool isSupportedImageSizeBytes(int sizeBytes);
+    Q_INVOKABLE bool isSupportedImageSizeBytes(qint64 sizeBytes);
+    Q_INVOKABLE QVariantMap imageFileInfo(const QString& fileName);
     
     Q_INVOKABLE double weightToKg(double amount, const QString& unit_name) const;
     Q_INVOKABLE double lgToKg(double amount) const;

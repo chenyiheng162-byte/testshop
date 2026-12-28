@@ -62,7 +62,7 @@ Page {
                         text: qsTr("XMR")
                         font.bold: balanceUnlockedText.font.bold
                         font.pointSize: balanceUnlockedText.font.pointSize
-                        color: "#404040"
+                        color: balanceTxColumn.textColor
                         visible: settingsDialog.showCurrencySign && balanceUnlockedText.visible
                     }
                 }
@@ -114,7 +114,7 @@ Page {
                         text: qsTr("XMR")
                         font.bold: balanceLockedText.font.bold
                         font.pointSize: balanceLockedText.font.pointSize
-                        color: "#404040"
+                        color: balanceTxColumn.textColor
                         visible: settingsDialog.showCurrencySign && balanceLockedText.visible
                     } 
                 }                               
@@ -524,7 +524,7 @@ Page {
                             id: addRecipientButton
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: qsTr("+ Add Recipient")
-                            width: 140; height: contentItem.content + 30
+                            width: 140; height: contentItem.contentHeight + 30
                             background: Rectangle {
                                 color: parent.hovered ? "#698b22" : "#506a1a"
                                 radius: 5
@@ -610,10 +610,6 @@ Page {
                             password_edit.text = ""
                         }
                         
-                        buttonAt(0).onClickedCallback = function() { 
-                            onCloseCallback()
-                            close()
-                        }
                         buttonAt(1).onClickedCallback = function() {
                             if(!Wallet.opened || !Wallet.verifyPassword(password_edit.text)) {
                                 error_edit.color = "#b22222"
@@ -621,7 +617,6 @@ Page {
                                 password_edit.text = ""
                                 return;
                             }
-                            onCloseCallback()
                             close()
                             sendTab.submitPayment()
                         }

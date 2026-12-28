@@ -7,6 +7,7 @@ import FontAwesome 1.0
 import neroshop.Enums 1.0
 
 import "." as NeroshopComponents
+import "ListingImage.js" as ListingImage
 
 Item {
     id: table
@@ -231,7 +232,7 @@ Item {
                                 running: true
                                 repeat: false
                                 onTriggered: {
-                                    productImage.source = "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)
+                                    productImage.source = ListingImage.source(modelData)
                                 }
                             }
                         }

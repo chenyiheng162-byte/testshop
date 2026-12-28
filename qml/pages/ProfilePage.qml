@@ -10,6 +10,7 @@ import neroshop.CurrencyExchangeRates 1.0
 import neroshop.ListingsModel 1.0
 
 import "../components" as NeroshopComponents
+import "../components/ListingImage.js" as ListingImage
 
 Page {
     id: profilePage
@@ -1112,7 +1113,7 @@ Page {
                              
                             Image {
                                 id: productImage
-                                source: modelData.product_images && modelData.product_images.length ? "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name) : ""
+                                source: ListingImage.source(modelData)
                                 anchors.fill: parent
                                 fillMode: Image.PreserveAspectFit
                                 mipmap: true
@@ -1250,14 +1251,16 @@ Page {
                 Flickable {
                     anchors.fill: parent
                     contentWidth: parent.width
-                    contentHeight: userInfoTabItemColumn.contentHeight + (userInfoTabItemColumn.margins * 2) // to fill the top + bottom padding
+                    contentHeight: userInfoTabItemColumn.implicitHeight + 2 * userInfoTabItemColumn.anchors.margins
                     clip: true
                     ScrollBar.vertical: ScrollBar {
                         policy: ScrollBar.AlwaysOn//sNeeded
                     }
                     Column {
                         id: userInfoTabItemColumn
-                        anchors.fill: parent
+                        anchors.top: parent.top
+                        anchors.left: parent.left
+                        anchors.right: parent.right
                         anchors.margins: 15//20
                         spacing: 10//15
                         // TODO: Display user info (e.g i2p sessions, last seen, # of trades, account age, etc.)

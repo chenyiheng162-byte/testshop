@@ -9,6 +9,7 @@ import FontAwesome 1.0
 import neroshop.CurrencyExchangeRates 1.0
 
 import "." as NeroshopComponents
+import "ListingImage.js" as ListingImage
 
 GridView {
     id: catalogGrid
@@ -63,9 +64,9 @@ GridView {
                              
             Image {
                 id: productImage
-                readonly property string photo: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)
+                readonly property string photo: ListingImage.source(modelData)
                 property string failedPhoto: ""
-                source: photo === failedPhoto ? "image://listing?id=%1&image_id=thumbnail.jpg".arg(modelData.key) : photo
+                source: photo && photo === failedPhoto ? "image://listing?id=%1&image_id=thumbnail.jpg".arg(modelData.key) : photo
                 anchors.centerIn: parent
                 width: 192; height: width
                 fillMode: Image.PreserveAspectFit//Image.Stretch
@@ -330,7 +331,7 @@ GridView {
                         visible: !settingsDialog.hideProductDetails
                         anchors.verticalCenter: parent.children[0].verticalCenter
                         text: qsTr(" %1").arg((starsRect.star_ratings_count <= 0) ? "" : starsRect.star_ratings_count)
-                        color: "#4169e1"//(NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
+                        color: NeroshopComponents.Style.darkTheme ? "#8fa4ff" : "#001677"
                         font.pointSize: 10
                     }
                 }

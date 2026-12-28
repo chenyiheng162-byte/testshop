@@ -1,6 +1,7 @@
 #include "timestamp.hpp"
 
 #include <chrono>
+#include <regex>
 #include <iomanip>
 #include <sstream>
 #include <boost/date_time.hpp> // only 'cause monero uses boost
@@ -155,14 +156,31 @@ std::tm unix_timestamp_to_utc(time_t unix_timestamp) {
 
 // Convert UTC time to Unix timestamp
 time_t utc_to_unix_timestamp(const std::string& utc_time_str) {
+    static const std::regex format(
+        R"(^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|([+-])([01][0-9]|2[0-3]):?([0-5][0-9]))?$)");
+    std::smatch match;
+    if(!std::regex_match(utc_time_str, match, format)) return -1;
     std::tm utc_time = {};
     std::istringstream ss(utc_time_str);
-    ss >> std::get_time(&utc_time, "%Y-%m-%dT%H:%M:%SZ");
+    ss >> std::get_time(&utc_time, "%Y-%m-%dT%H:%M:%S");
+    if(ss.fail()) return -1;
+    const auto original = utc_time;
 #if defined(_WIN32)
-    return _mkgmtime(&utc_time);
+    const auto seconds = _mkgmtime(&utc_time);
 #else
-    return timegm(&utc_time);
+    const auto seconds = timegm(&utc_time);
 #endif
+    if(seconds == -1 || original.tm_mon != utc_time.tm_mon || original.tm_mday != utc_time.tm_mday) return -1;
+    if(!match[1].matched) return seconds;
+    const auto offset = std::stoi(match[2].str()) * 3600 + std::stoi(match[3].str()) * 60;
+    return match[1] == "+" ? seconds - offset : seconds + offset;
+}
+
+int age_in_days(const std::string& created_at) {
+    const auto created = utc_to_unix_timestamp(created_at);
+    if(created == -1) return -1;
+    const auto elapsed = std::difftime(std::time(nullptr), created);
+    return elapsed > 0 ? static_cast<int>(elapsed / 86400) : 0;
 }
 
 }

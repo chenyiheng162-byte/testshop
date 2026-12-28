@@ -438,10 +438,7 @@ void User::upload_avatar(const std::string& filename) {
     
     // Construct image object
     Image image;
-    std::string image_name = filename.substr(filename.find_last_of("\\/") + 1);
-    std::string image_name_without_ext = image_name.substr(0, image_name.find_last_of(".")); // remove extension
-    std::string image_ext = filename.substr(filename.find_last_of(".") + 1);
-    image.name = neroshop::crypto::sha3_256(image_name_without_ext) + "." + image_ext;
+    image.name = image_cache_name(filename);
     image.size = size;
     image.source = filename;
     
@@ -679,7 +676,6 @@ std::vector<std::string> User::get_favorites() const {
 }
 ////////////////////
 ////////////////////
-// This function returns incorrect results...
 int User::get_account_age(const std::string& user_id) {
     db::Sqlite3 * database = neroshop::get_database();
     std::string key = database->get_text_params("SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'user' LIMIT 1", { user_id });
@@ -700,41 +696,7 @@ int User::get_account_age(const std::string& user_id) {
     if(!value_obj.contains("created_at")) { return -1; }
     if(!value_obj["created_at"].is_string()) { return -1; }
     iso8601 = value_obj["created_at"].get<std::string>();
-    //------------------------------------------------------
-    std::tm t = {};
-    std::istringstream ss(iso8601);
-    ss >> std::get_time(&t, "%Y-%m-%dT%H:%M:%S");
-    
-    // Handling optional fractional seconds and timezone offset
-    if (ss.fail()) {
-        ss.clear();
-        ss.str(iso8601);
-        ss >> std::get_time(&t, "%Y-%m-%dT%H:%M:%S.%f");
-    }
-    
-    if (ss.fail()) {
-        ss.clear();
-        ss.str(iso8601);
-        ss >> std::get_time(&t, "%Y-%m-%dT%H:%M:%SZ");
-    }
-
-    if (ss.fail()) {
-        throw std::runtime_error("Failed to parse ISO 8601 timestamp");
-    }
-    //------------------------------------------------------
-    auto account_creation_time = std::chrono::system_clock::from_time_t(std::mktime(&t));
-    auto now = std::chrono::system_clock::now();
-
-    auto duration = now - account_creation_time;
-
-    using std_chrono_days = std::chrono::duration<int, std::ratio<86400>>;
-    auto days = std::chrono::duration_cast<std_chrono_days>(duration).count();
-    auto years = days / 365;
-    days %= 365;
-    auto months = days / 30;
-    days %= 30;
-
-    return days;
+    return timestamp::age_in_days(iso8601);
 }
 ////////////////////
 int User::get_account_age() const {

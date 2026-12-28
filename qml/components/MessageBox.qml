@@ -28,14 +28,24 @@ Window {
     property alias textScroller: messageBoxTextScrollView
     property alias buttonRow: buttonsRow
     property alias editColumn: textEditsColumn
-    visible: messageBox.visible
+    onClosing: {
+        // Keep the window open until the popup finishes closing.
+        if (messageBox.visible) {
+            close.accepted = false
+            messageBox.close()
+        }
+    }
     modality: Qt.ApplicationModal//Qt.WindowModal // A modal window prevents other windows from receiving input events (ESC closes window when modality is set)
     flags: Qt.FramelessWindowHint | Qt.Dialog
     color: "transparent"////"blue"
 	
 	Popup {
     	id: messageBox
-    	visible: false
+        focus: true
+        onClosed: {
+            if (onCloseCallback) onCloseCallback()
+            messageBoxWindow.hide()
+        }
     	anchors.centerIn: parent
     	property string title: "message"
     	property string text: ""
@@ -88,38 +98,17 @@ Window {
                     color: parent.hovered ? "#ff4d4d" : "#ff4444"
                     radius: 100
                 }
-                onClicked: {
-                    if(onCloseCallback != null) onCloseCallback()
-                    messageBoxWindow.close()////messageBox.close()
-                }
+                onClicked: messageBox.close()
             }
         }
         // message box text
         ScrollView {
             id: messageBoxTextScrollView
-            states: [
-                State {
-                    name: "hasEdit"
-                    AnchorChanges {
-                        target: messageBoxTextScrollView
-                        anchors.top: titleBar.bottom
-                    }          
-                    PropertyChanges {
-                        target: messageBoxTextScrollView.anchors
-                        topMargin: 20
-                    }
-                },
-                State {
-                    name: "noEdit"
-                    AnchorChanges {
-                        target: messageBoxTextScrollView
-                        anchors.verticalCenter: parent.verticalCenter
-                    }          
-                }                                                        
-            ]
-            state: (textEditRepeater.count > 0) ? "hasEdit" : "noEdit"
+            anchors.top: titleBar.bottom
+            anchors.topMargin: 10
             width: parent.width
-            height: messageBoxTextArea.height//120
+            height: Math.max(0, buttonsRow.y - y - textEditsColumn.implicitHeight - textEditsColumn.anchors.topMargin - 10)
+            contentWidth: availableWidth
             clip: true
             ScrollBar.vertical.policy: ScrollBar.AsNeeded
             ScrollBar.horizontal.policy: ScrollBar.AsNeeded

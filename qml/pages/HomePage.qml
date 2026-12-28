@@ -9,6 +9,7 @@ import neroshop.Enums 1.0
 import neroshop.ListingsModel 1.0
 
 import "../components" as NeroshopComponents // Tooltip
+import "../components/ListingImage.js" as ListingImage
 
 Page {
     id: homePage
@@ -135,7 +136,7 @@ Page {
                             anchors.horizontalCenter: parent.horizontalCenter
                             implicitWidth: 75
                             implicitHeight: 25
-                            color: parent.color//"#000000"
+                            color: NeroshopComponents.Style.darkTheme ? parent.color : NeroshopComponents.Style.neroshopPurpleShadedColor
                             radius: 5
                             border.color: "#ffffff"
                             Text {
@@ -207,9 +208,9 @@ Page {
                                 color: NeroshopComponents.Style.getColorsFromTheme()[1]
                                 radius: 3
                                 Image {
-                                    readonly property string photo: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)
+                                    readonly property string photo: ListingImage.source(modelData)
                                     property string failedPhoto: ""
-                                    source: photo === failedPhoto ? "image://listing?id=%1&image_id=thumbnail.jpg".arg(modelData.key) : photo
+                                    source: photo && photo === failedPhoto ? "image://listing?id=%1&image_id=thumbnail.jpg".arg(modelData.key) : photo
                                     anchors.centerIn: parent
                                     width: parent.width - 10; height: parent.height - 10//width: 128; height: 128
                                     fillMode: Image.PreserveAspectFit

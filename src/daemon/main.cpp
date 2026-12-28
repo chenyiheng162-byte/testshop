@@ -123,17 +123,7 @@ void ipc_session(Node& node, Client& client) {
 
 //-----------------------------------------------------------------------------
 
-void ipc_server(Node& node) {
-    // Prevent seed node from being accepted by IPC server 
-    // since its only meant to act as an initial contact point for new nodes joining the network
-    if (node.is_hardcoded()) {
-        neroshop::log_info("Seed node is not allowed to use the local IPC server. Please start another daemon instance to interact with the GUI or CLI");
-        return;
-    }
-    
-    Server server("127.0.0.1", NEROSHOP_IPC_DEFAULT_PORT);
-    server.listen();
-    
+void ipc_server(Node& node, Server& server) {
     // Each connection has its own thread, so a slow "get" only holds up the connection that asked for it
     std::atomic<int> connections(0);
     bool had_client = false;
@@ -255,7 +245,22 @@ int main(int argc, char** argv)
     if (daemon_shutdown::requested) return 0;
     neroshop::Node node(network_type, tor_manager);
     
-    std::thread ipc_thread([&node]() { ipc_server(node); }); // For IPC communication between the local GUI client and the local daemon server
+    // Bind before starting any threads so a competing listener is a startup
+    // error, not an uncaught exception in the IPC thread.
+    std::unique_ptr<Server> ipc;
+    std::thread ipc_thread;
+    if (!node.is_hardcoded()) {
+        try {
+            ipc = std::make_unique<Server>("127.0.0.1", NEROSHOP_IPC_DEFAULT_PORT);
+            if (!ipc->listen()) return 1;
+        } catch (const std::exception& error) {
+            std::cerr << "Cannot start local IPC server: " << error.what() << "\n";
+            return 1;
+        }
+        ipc_thread = std::thread(ipc_server, std::ref(node), std::ref(*ipc));
+    } else {
+        neroshop::log_info("Seed node is not allowed to use the local IPC server. Please start another daemon instance to interact with the GUI or CLI");
+    }
     std::thread dht_thread([&node]() { dht_server(node); }); // DHT communication for peer discovery and data storage
     std::thread rpc_thread;  // Declare the thread object // RPC communication for processing requests from outside clients (disabled by default)
     
@@ -274,7 +279,7 @@ int main(int argc, char** argv)
     if (rpc_thread.joinable()) {
         rpc_thread.join();
     }
-    ipc_thread.join();
+    if (ipc_thread.joinable()) ipc_thread.join();
     dht_thread.join();
     tor_manager->stop_tor(); // Only stops a process we started ourselves.
     

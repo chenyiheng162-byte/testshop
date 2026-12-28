@@ -9,7 +9,7 @@
 #include <iphlpapi.h> // header for IP helper functions
 #endif
 
-#if defined(__gnu_linux__)
+#if !defined(_WIN32)
 #include <sys/socket.h> // for sockaddr_storage, AF_INET, AF_INET6
 #include <netinet/in.h>
 #include <arpa/inet.h> // for inet_pton
@@ -29,6 +29,7 @@
 #include <uv.h>
 #endif
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <iostream>
@@ -59,6 +60,10 @@ inline size_t get_message_size(const std::vector<uint8_t>& data) {
     return (data.size() > 4) ? SIZE_MAX : 0;
 }
 
+// Transport failures in priority order between GUI updates. An error reply
+// still counts as a reply. The caller decides how to handle its contents.
+enum class RequestFailure { None, ReadFailed, WriteNotSent, WriteUnconfirmed };
+
 class Client {
 public:
     Client();
@@ -69,7 +74,7 @@ public:
 	bool connect(uint16_t port, std::string address = "0.0.0.0");
 	void write(const std::string& text);
 	std::string read();
-	void send(const std::vector<uint8_t>& message); // tcp
+	bool send(const std::vector<uint8_t>& message); // true only after sending the entire frame
 	void send_to(const std::vector<uint8_t>& message, const struct sockaddr_in& addr); // udp
     ssize_t receive(std::vector<uint8_t>& message, int timeout_ms = 5000); // tcp // one whole message
     ssize_t receive_from(std::vector<uint8_t>& message, const struct sockaddr_in& addr); // udp
@@ -87,6 +92,14 @@ public:
     bool reconnect(uint16_t port, std::string address = "0.0.0.0"); // closes socket then connects again
     static Client * get_main_client();
     bool is_connected() const;
+    bool check_connection(); // Check an idle connection without consuming a reply
+    bool ping();
+    // Send one serialized request and match its answer. Never retry on another socket.
+    RequestFailure exchange(const std::string& method, const std::vector<uint8_t>& query,
+                            const std::string& tid, std::vector<uint8_t>& reply,
+                            int busy_timeout_ms, int timeout_ms);
+    void take_connection(Client& verified);
+    RequestFailure take_request_failure() { return pending_failure.exchange(RequestFailure::None); }
     
     int get_socket() const;
     int get_max_buffer_recv_size() const;
@@ -98,11 +111,18 @@ private:
 	SocketType socket_type;
 	std::mutex mutex; // one request and its answer at a time
 	std::vector<uint8_t> inbox; // received bytes that are not yet a whole message
-	uint64_t last_tid = 0;
+	std::atomic<uint64_t> last_tid{0};
 	bool awaiting_reply = false; // a request timed out and its answer is still to come
-	bool connection_lost = false;
+	std::atomic<bool> connection_lost{true};
+    std::atomic<RequestFailure> pending_failure{RequestFailure::None};
+    std::atomic<uint64_t> generation{0};
+    mutable std::mutex descriptor_mutex; // shutdown can interrupt a blocked request
+    void close_locked();
 	// Sends a query and waits for the answer to that query; reply is left empty otherwise
-	void request(const std::string& method, const std::vector<std::pair<std::string, std::string>>& args, std::vector<uint8_t>& reply, int busy_timeout_ms, int timeout_ms = 5000);
+    RequestFailure request(const std::string& method,
+                           const std::vector<std::pair<std::string, std::string>>& args,
+                           std::vector<uint8_t>& reply, int busy_timeout_ms, int timeout_ms = 5000);
+    RequestFailure fail_request(const std::string& method, bool sent);
 	friend class Server;
 };
 }

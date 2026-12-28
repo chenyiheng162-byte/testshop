@@ -7,9 +7,12 @@ def daemon(label):
     return p, out
 
 
+held = []  # neroshopd exits once its last client has gone, so the connection stays open
+
+
 def listening():
     try:
-        socket.create_connection(('127.0.0.1', 50880), timeout=1).close()
+        held.append(socket.create_connection(('127.0.0.1', 50880), timeout=1))
         return True
     except OSError:
         return False
@@ -17,9 +20,11 @@ def listening():
 
 def outcome(p, out, seconds=90):
     began = time.time()
-    while time.time() - began < seconds and p.poll() is None and not listening():
-        time.sleep(1)
-    up = p.poll() is None and listening()
+    up = False
+    while time.time() - began < seconds and p.poll() is None and not up:
+        up = listening()
+        if not up:
+            time.sleep(1)
     took = round(time.time() - began, 1)
     time.sleep(5)
     text = out.read_text(errors='replace')
@@ -38,6 +43,7 @@ def restart_run(number):
         sp.run(['taskkill', '/f', '/pid', str(first.pid)], capture_output=True, check=True)
         first.wait(30)
         row['tor_left'] = [name for name, _ in processes(r'^tor\.exe')]
+        held.clear()
         second, out = daemon(row['label'] + '-second')
         row['second'] = outcome(second, out)
         row['processes'] = processes()

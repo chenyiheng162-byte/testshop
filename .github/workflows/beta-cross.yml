@@ -1,0 +1,218 @@
+name: Beta package acceptance
+
+"on":
+  push:
+    branches: [ci/beta-cross]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      pair: ${{ steps.resolve.outputs.pair }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: ci/cross
+      - run: python3 -B -m unittest discover -s ci/cross -v
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/cross/packages.py resolve
+
+  linux-driver:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: ci/cross
+      - name: Build only the Qt observer
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qtbase5-dev qtdeclarative5-dev g++ pkg-config
+          timeout 110 bash ci/cross/driver/build.sh plugin
+          rm plugin/cross.moc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: driver-linux
+          path: plugin/
+          if-no-files-found: error
+          retention-days: 2
+
+  windows-driver:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: ci/cross
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          pacboy: gcc:p pkgconf:p qt5-base:p qt5-declarative:p
+      - name: Build only the Qt observer
+        shell: msys2 {0}
+        run: |
+          set -eu
+          timeout 110 bash ci/cross/driver/build.sh plugin
+          rm plugin/cross.moc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: driver-windows
+          path: plugin/
+          if-no-files-found: error
+          retention-days: 2
+
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: ci/cross
+      - name: Prepare disposable userland for WSL2
+        run: |
+          docker build --build-arg FLAVOR=pair --build-arg RELEASE=24.04 -t guest ci/cross
+          docker export -o guest.tar "$(docker create guest)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wsl-guest
+          path: guest.tar
+          if-no-files-found: error
+          retention-days: 2
+
+  exercise:
+    needs: [resolve, linux-driver, windows-driver, guest]
+    if: always() && !cancelled() && needs.resolve.result == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { case: ubuntu-22.04, runner: ubuntu-22.04, release: '22.04', linux: true }
+          - { case: ubuntu-24.04, runner: ubuntu-24.04, release: '24.04', linux: true }
+          - { case: windows-2022, runner: windows-2022, windows: true }
+          - { case: native-linux, runner: windows-2022, windows: true, linux: true, wsl: true }
+          - { case: native-windows, runner: windows-2022, windows: true, linux: true, wsl: true }
+          - { case: wine-linux, runner: ubuntu-24.04, windows: true, linux: true, release: '24.04' }
+          - { case: wine-windows, runner: ubuntu-24.04, windows: true, linux: true, release: '24.04' }
+          - { case: native-linux-direct, runner: windows-2022, windows: true, linux: true, wsl: true }
+          - { case: native-windows-direct, runner: windows-2022, windows: true, linux: true, wsl: true }
+          - { case: wine-linux-direct, runner: ubuntu-24.04, windows: true, linux: true, release: '24.04' }
+          - { case: wine-windows-direct, runner: ubuntu-24.04, windows: true, linux: true, release: '24.04' }
+          - { case: native-linux-arbitration, runner: windows-2022, windows: true, linux: true, wsl: true }
+          - { case: native-windows-arbitration, runner: windows-2022, windows: true, linux: true, wsl: true }
+          - { case: wine-linux-arbitration, runner: ubuntu-24.04, windows: true, linux: true, release: '24.04' }
+          - { case: wine-windows-arbitration, runner: ubuntu-24.04, windows: true, linux: true, release: '24.04' }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: ci/cross
+      - if: matrix.linux
+        uses: actions/download-artifact@v4
+        with:
+          name: neroshop-linux-x86_64
+          path: lab/linux
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          run-id: ${{ fromJSON(needs.resolve.outputs.pair).linux.run }}
+      - if: matrix.windows
+        uses: actions/download-artifact@v4
+        with:
+          name: neroshop-windows-x86_64
+          path: lab/windows
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          run-id: ${{ fromJSON(needs.resolve.outputs.pair).windows.run }}
+      - if: matrix.linux
+        uses: actions/download-artifact@v4
+        with:
+          name: driver-linux
+          path: lab/driver-linux
+      - if: matrix.windows
+        uses: actions/download-artifact@v4
+        with:
+          name: driver-windows
+          path: lab/driver-windows
+      - if: matrix.wsl
+        uses: actions/download-artifact@v4
+        with:
+          name: wsl-guest
+          path: lab/guest
+      - if: runner.os == 'Linux'
+        name: Prepare fresh Ubuntu guests without the compiler or system Qt
+        env:
+          RELEASE: ${{ matrix.release }}
+          CASE_NAME: ${{ matrix.case }}
+        run: |
+          if [[ $CASE_NAME == wine-* ]]; then
+            docker build --build-arg FLAVOR=wine --build-arg RELEASE="$RELEASE" -t cross-windows ci/cross
+            docker build --build-arg FLAVOR=pair --build-arg RELEASE="$RELEASE" -t cross-linux ci/cross
+          else
+            docker build --build-arg RELEASE="$RELEASE" -t cross-linux ci/cross
+          fi
+      - name: Record preparation outcome even if a download failed
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p lab/evidence
+          echo '${{ job.status }}' > 'lab/evidence/${{ matrix.case }}-setup.txt'
+      - if: runner.os == 'Linux'
+        timeout-minutes: 28
+        run: bash ci/cross/linux.sh "${{ matrix.case }}"
+      - if: runner.os == 'Windows'
+        timeout-minutes: 28
+        run: ./ci/cross/windows.ps1 -Case '${{ matrix.case }}'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-${{ matrix.case }}
+          path: |
+            lab/evidence/**/result.json
+            lab/evidence/**/*.png
+            lab/evidence/*-failure.txt
+            lab/evidence/*-setup.txt
+          retention-days: 7
+          if-no-files-found: warn
+
+  report:
+    if: always()
+    needs: [resolve, exercise, linux-driver, windows-driver, guest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: ci/cross
+      - run: mkdir evidence
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: evidence-*
+          merge-multiple: true
+          path: evidence
+      - if: always()
+        name: Summarize and reject incomplete acceptance
+        env:
+          PAIR: ${{ needs.resolve.outputs.pair }}
+          DEPENDENCIES: ${{ toJSON(needs) }}
+        run: python3 ci/cross/results.py evidence
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: beta-cross-report
+          path: evidence/summary.*
+          retention-days: 14
+          if-no-files-found: error

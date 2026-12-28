@@ -612,6 +612,16 @@ if(Qt5_FOUND)
     target_link_libraries(price_source_test Qt5::Qml Qt5::Concurrent ${fmt_src})
     add_test(NAME price_source_test COMMAND price_source_test)
     set_tests_properties(price_source_test PROPERTIES TIMEOUT 10)
+
+    add_executable(price_exit_test price_exit_test.cpp ${neroshop_price_src}
+        ${NEROSHOP_GUI_SRC_DIR}/settings_manager.cpp
+        ${NEROSHOP_GUI_SRC_DIR}/currency_rate_provider.cpp)
+    target_compile_definitions(price_exit_test PRIVATE NEROSHOP_USE_QT)
+    target_link_libraries(price_exit_test Qt5::Qml Qt5::Concurrent Qt5::Network ${fmt_src})
+    foreach(mode destroy quit answer)
+        add_test(NAME price_exit_${mode}_test COMMAND price_exit_test ${mode})
+        set_tests_properties(price_exit_${mode}_test PROPERTIES TIMEOUT 20)
+    endforeach()
 endif()
 endif()
 # refer to https://doc.qt.io/qt-5/cmake-get-started.html

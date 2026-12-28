@@ -29,6 +29,8 @@ public:
     
     static std::unique_ptr<PriceApi> make_price_source(PriceSource source);
     static void set_preferred_source(const std::string& name);
+    // Ends pending price requests for good. Only for application exit
+    static void cancel_requests();
     // getters
     static double convert_to_xmr(double amount, const std::string& currency);
     static std::vector<std::string> get_currency_list();

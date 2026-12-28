@@ -1,13 +1,12 @@
 #include "haveno.hpp"
 
 #if defined(NEROSHOP_USE_QT)
-#include <QEventLoop>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QString>
-#include <QTimer>
 #include <QUrl>
+#include "../reply_wait.hpp"
 #endif
 
 #include <nlohmann/json.hpp>
@@ -128,12 +127,7 @@ std::optional<double> HavenoApi::parse_trades(const std::string& response, const
 #if defined(NEROSHOP_USE_QT)
 std::optional<double> HavenoApi::price_from_reply(QNetworkReply* reply, const std::string& currency, int timeout_ms)
 {
-    if (!reply->isFinished()) {
-        QEventLoop loop;
-        QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-        QTimer::singleShot(timeout_ms, reply, &QNetworkReply::abort);
-        loop.exec();
-    }
+    neroshop::wait_for_reply(reply, timeout_ms);
     if (!reply->isFinished() || reply->error() != QNetworkReply::NoError)
         return std::nullopt;
 

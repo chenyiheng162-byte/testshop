@@ -9,6 +9,9 @@
 #include "fawazahmed0/fawazahmed0.hpp"
 #include "haveno/haveno.hpp"
 #include "kraken/kraken.hpp"
+#if defined(NEROSHOP_USE_QT)
+#include "reply_wait.hpp"
+#endif
 
 #include <atomic>
 #include <cmath>
@@ -68,6 +71,12 @@ void Converter::set_preferred_source(const std::string& name) {
     prefer_haveno = (name == "Haveno");
 }
 //-------------------------------------------------------
+void Converter::cancel_requests() {
+#if defined(NEROSHOP_USE_QT)
+    price_requests_cancelled = true;
+#endif
+}
+//-------------------------------------------------------
 double Converter::get_price(neroshop::Currency from, neroshop::Currency to) {
     std::vector<neroshop::PriceSource> sources{
         neroshop::PriceSource::CoinMarketCap,
@@ -83,6 +92,9 @@ double Converter::get_price(neroshop::Currency from, neroshop::Currency to) {
     sources.insert(prefer_haveno ? sources.begin() : sources.end(), PriceSource::Haveno);
 
     for (const auto source : sources) {
+#if defined(NEROSHOP_USE_QT)
+        if (price_requests_cancelled) break;
+#endif
         const auto price = make_price_source(source)->price(from, to);
         if (price && *price > 0.0 && std::isfinite(*price)) {
             return *price;

@@ -2,6 +2,7 @@
 #include "settings_manager.hpp"
 
 #include <cmath>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QFuture>
 #include <QMutexLocker>
@@ -76,11 +77,16 @@ CurrencyExchangeRatesProvider::CurrencyExchangeRatesProvider()
                 setRates(mUpdateFutureWatcher.result());
             });
 
+    // Qt waits for the worker before this object is destroyed, so cancel on the way out
+    connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this,
+            &neroshop::Converter::cancel_requests);
+
     startUpdate(); // start first update asynchronously
 }
 
 CurrencyExchangeRatesProvider::~CurrencyExchangeRatesProvider()
 {
+    neroshop::Converter::cancel_requests();
     mUpdateFutureWatcher.waitForFinished();
 }
 

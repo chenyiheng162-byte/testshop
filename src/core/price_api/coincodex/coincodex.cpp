@@ -1,7 +1,6 @@
 #include "coincodex.hpp"
 
 #if defined(NEROSHOP_USE_QT)
-#include <QEventLoop>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -10,6 +9,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QString>
+#include "../reply_wait.hpp"
 #else
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
@@ -47,12 +47,10 @@ std::optional<double> CoinCodexApi::price(neroshop::Currency from, neroshop::Cur
     #if defined(NEROSHOP_USE_QT)
     const QString BASE_URL{QStringLiteral("https://coincodex.com/api/coincodex/get_coin/%1")};
     QNetworkAccessManager manager;
-    QEventLoop loop;
-    QObject::connect(&manager, &QNetworkAccessManager::finished, &loop, &QEventLoop::quit);
 
     const QUrl url(BASE_URL.arg(QString::fromStdString(idFrom)));
     auto reply = manager.get(QNetworkRequest(url));
-    loop.exec();
+    neroshop::wait_for_reply(reply);
     QJsonParseError error;
     const auto json_doc = QJsonDocument::fromJson(reply->readAll(), &error);
     if (error.error != QJsonParseError::NoError) {

@@ -135,8 +135,13 @@ void ipc_server(Node& node, Server& server) {
             // Republish data before exiting. That can take minutes, and an app that is opened again
             // in the meantime uses this daemon instead of starting another one, so then keep running
             const auto is_app_back = [&server]() {
+#ifdef _WIN32
+                WSAPOLLFD pfd{static_cast<SOCKET>(server.get_socket()), POLLIN, 0};
+                return ::WSAPoll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN);
+#else
                 struct pollfd pfd = { server.get_socket(), POLLIN, 0 };
                 return ::poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN);
+#endif
             };
             node.republish_once(is_app_back);
             if (is_app_back()) {

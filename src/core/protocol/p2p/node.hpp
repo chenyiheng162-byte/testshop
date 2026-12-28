@@ -71,6 +71,7 @@ public:
     int send_put(const std::string& key, const std::string& value);
     int send_store(const std::string& key, const std::string& value);
     std::string send_get(const std::string& key);
+    std::future<bool> send_query_detached(const std::string& destination, uint16_t port, const std::vector<uint8_t>& payload);
     std::string get_from_providers(const std::string& key, const std::deque<Peer>& candidates);
     std::string send_find_value(const std::string& key);
     void send_remove(const std::string& key);
@@ -186,7 +187,7 @@ private:
     std::unordered_map<std::string, std::deque<Peer>> providers; // maps a data's hash (key) to a vector of Peers who have the data
     mutable std::shared_mutex providers_mutex;
     std::unique_ptr<SamClient> sam_client;
-    std::atomic<int> sends_in_flight{0}; // Threads started by get_from_providers() that are still sending
+    std::atomic<int> sends_in_flight{0}; // Threads started by send_query_detached() that are still sending
     std::unique_ptr<Socks5Client> socks5_client;
     /*std::unique_ptr<Reticulum> reticulum_client;
     std::unique_ptr<LXMFRouter> lxmf_router;*/

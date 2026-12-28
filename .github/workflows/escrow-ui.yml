@@ -1,0 +1,37 @@
+name: escrow-ui
+
+# Renders the escrow pages offscreen with a fake backend (no Monero, no daemon,
+# a few minutes) and uploads the screenshots.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['ci/escrow*']
+    paths: ['qml/**', 'tests/escrow_ui/**', '.github/workflows/escrow-ui.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 3 }
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq python3-pyqt5 pyqt5-dev-tools python3-pyqt5.qtquick qml-module-qtquick2 qml-module-qtquick-window2 \
+            qml-module-qtquick-controls2 qml-module-qtquick-templates2 qml-module-qtquick-layouts \
+            qml-module-qtgraphicaleffects fonts-dejavu-core
+      - run: |
+          fail=0; export QT_QPA_PLATFORM=offscreen
+          (/usr/bin/python3 tests/escrow_ui/render.py --out screenshots > r1.log 2>&1; echo "render $?" > r1.rc) &
+          (/usr/bin/python3 tests/escrow_ui/render.py --large-fonts --out screenshots/large > r2.log 2>&1; echo "large $?" > r2.rc) & wait
+          for l in r1 r2; do tail -n 15 $l.log; done; cat r1.rc r2.rc; grep -q ' 0$' r1.rc && grep -q ' 0$' r2.rc || fail=1
+          cd tests/escrow_ui; for t in checkout clicks keyboard orders settings; do echo "== $t"; /usr/bin/python3 ${t}_test.py || fail=1; done
+          cd ../..; git show HEAD~2:qml/pages/subpages/OrdersPage.qml > qml/pages/subpages/OrdersPage.qml
+          if /usr/bin/python3 tests/escrow_ui/orders_test.py > old.log 2>&1; then echo 'the old page passed too'; fail=1; else echo 'old page fails, as it should:'; tail -3 old.log; fi
+          exit $fail
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: escrow-ui-screenshots, path: screenshots, if-no-files-found: error }

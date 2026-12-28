@@ -22,6 +22,18 @@ jobs:
           for mode in destroy quit answer; do timeout 20 new/price_exit_test $mode; echo "pass $mode"; done
           timeout 20 new/price_source_test
           timeout 20 new/haveno_price_test
+      - name: Cancelling without waiting is not enough
+        run: |
+          python3 - <<'PY'
+          p = 'src/gui/currency_rate_provider.cpp'
+          s = open(p, 'rb').read()
+          start = s.index(b'[this] {')
+          line = s.index(b'mUpdateFutureWatcher.waitForFinished();', start)
+          open(p, 'wb').write(s[:line] + s[line + len(b'mUpdateFutureWatcher.waitForFinished();'):])
+          PY
+          cmake --build new -j4 --target price_exit_test
+          if timeout 20 new/price_exit_test quit; then echo "unexpected pass"; exit 1; fi
+          echo "cancel only fails quit"
       - name: The same test fails without the fix
         run: |
           git checkout e19d2f3a -- src && rm -f src/core/price_api/reply_wait.hpp

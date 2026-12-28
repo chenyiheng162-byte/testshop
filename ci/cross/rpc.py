@@ -171,6 +171,8 @@ class Upstream:
     def __init__(self, row, save):
         self.connections = row["connections"] = []
         self.broadcasts = row["broadcasts"] = {"linux": [], "windows": []}
+        # path: [calls, failures, reply bytes, seconds, slowest]
+        self.stats = row["rpc"] = {}
         pins = decode(os.environ.pop("CROSS_RPC_PINS", "{}"))
         if set(pins) - set(NODES):
             raise Rejected("Unknown stagenet host")
@@ -225,7 +227,20 @@ class Upstream:
                         blob = bytes.fromhex(decode(body)["tx_as_hex"])
                         self.broadcasts[source].append(hashlib.sha256(blob).hexdigest())
                     sent = True
-                    return request(conn, path, body, f"{name}:{address[1]}")
+                    entry = self.stats.setdefault(source + " " + path, [0, 0, 0, 0.0, 0.0])
+                    entry[0] += 1
+                    began = time.monotonic()
+                    try:
+                        data = request(conn, path, body, f"{name}:{address[1]}")
+                        entry[2] += len(data)
+                        return data
+                    except ERRORS:
+                        entry[1] += 1
+                        raise
+                    finally:
+                        spent = time.monotonic() - began
+                        entry[3] = round(entry[3] + spent, 1)
+                        entry[4] = round(max(entry[4], spent), 1)
                 except ERRORS as exc:
                     failure = exc
                     if conn is not None:

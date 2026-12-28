@@ -587,9 +587,10 @@ int main() {
         seller.delist_item(k_delist);
         check(has_mapping(k_delist), "2.6 no peers: Seller::delist_item does not delete when get fails before ownership check");
 #ifdef HAS_GET_VALUE_HPP
-        const auto msg_key = make_key('m');
         const std::string message = R"({"metadata":"message","recipient_id":"bob","content":"ciphertext"})";
+        const auto msg_key = crypto::sha3_256(message);
         send_remote_map(*node, msg_key, message);
+        check(has_mapping(msg_key), "2.7 setup: message mapped under its content hash");
         std::string value;
         check(!get_dht_value(*Client::get_main_client(), msg_key, value, true) && has_mapping(msg_key),
               "2.7 unavailable message remains indexed");

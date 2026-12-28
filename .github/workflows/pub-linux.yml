@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flow: [release-nocut]
+        flow: [release-nocut, release]
         sample: [1]
     runs-on: ubuntu-24.04
     timeout-minutes: 80

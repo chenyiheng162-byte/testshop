@@ -168,7 +168,7 @@ def hard_kill(p):
         if proc and proc.poll() is None: os.killpg(proc.pid, signal.SIGKILL); proc.wait(30)
     p.sock.close(); p.app = p.daemon = None
     if p.ipc: p.ipc.kill(); p.ipc.wait(30); p.ipc = None
-    time.sleep(5)
+    time.sleep(75) # until the killed daemon's ports are free again, so that no start fails and leaves a Tor behind
     try: p.start_daemon()
     except RuntimeError as e:
         fact(f'{p.name}.restart_at_once', str(e)[-500:]); time.sleep(70); p.start_daemon()

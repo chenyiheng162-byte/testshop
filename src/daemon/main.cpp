@@ -53,20 +53,19 @@ std::string extract_json_payload(const std::string& request) {
 
 //-----------------------------------------------------------------------------
 
-void rpc_server(const std::string& address) {
+void rpc_server(Node& node, const std::string& address) {
     Server server(address, NEROSHOP_RPC_DEFAULT_PORT);
     server.set_nonblocking(true);
     server.listen();
     
-    while (running) {
+    // Ctrl+C stops the node (Node::signal_handler replaces ours once it runs), so check both
+    while (running && node.is_running()) {
         // Accept incoming connections and handle clients concurrently
         if(server.accept()) {            
-            std::thread request_thread([&]() {
-                // Lock the server mutex
-                std::lock_guard<std::mutex> lock(server_mutex);
-
+            // The thread owns its connection, so it never touches "server", which may be gone by then
+            std::thread request_thread([client = server.take_client()]() {
                 // Read json-rpc request object from client
-                std::string request_object = server.read();
+                std::string request_object = client->read();
 
                 // Extract JSON payload from request
                 const std::string json_payload = extract_json_payload(request_object);
@@ -76,6 +75,8 @@ void rpc_server(const std::string& address) {
                 // Process JSON-RPC request
                 std::string response_object = "";
                 if(neroshop::rpc::is_json_rpc(json_payload)) {
+                    // Lock the server mutex only here, so a client that sends nothing holds up no one else
+                    std::lock_guard<std::mutex> lock(server_mutex);
                     response_object = neroshop::rpc::json_process(json_payload);
                     http_response << "HTTP/1.1 200 OK\r\n";
                 } else {
@@ -93,21 +94,20 @@ void rpc_server(const std::string& address) {
 
                 // Build HTTP response string
                 http_response << "Content-Type: application/json\r\n";
+                http_response << "Connection: close\r\n";
                 http_response << "Content-Length: " << response_object.length() << "\r\n";
                 http_response << "\r\n";
                 http_response << response_object;
 
                 // Send HTTP response to client
-                server.write(http_response.str());
+                client->write(http_response.str());
             });
 
             request_thread.detach();
+        } else {
+            // The socket is non-blocking: wait a little instead of spinning
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
-        
-        if (!running) {
-            // Stop accepting new connections and exit the loop
-            break;
-        }        
     }
     // Close the server socket before exiting
     neroshop::log_info("[rpc_server] Closing RPC server");
@@ -327,7 +327,7 @@ int main(int argc, char** argv)
     
     if(result.count("rpc")) {
         neroshop::log_info("RPC enabled, listening on port {} using JSON-RPC 2.0", NEROSHOP_RPC_DEFAULT_PORT);
-        rpc_thread = std::thread(rpc_server, std::cref(ip_address));  // Initialize the thread object 
+        rpc_thread = std::thread(rpc_server, std::ref(node), std::cref(ip_address));  // Initialize the thread object 
     }
     
     // Wait for all threads to finish

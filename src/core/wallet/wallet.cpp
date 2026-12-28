@@ -9,14 +9,26 @@
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <nlohmann/json.hpp>
+
+#ifdef NEROSHOP_USE_QT
+#include <QAuthenticator>
+#include <QEventLoop>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QTimer>
+#include <QUrl>
+#endif
 
 namespace neroshop {
 
+static_assert(static_cast<monero::monero_network_type>(WalletNetworkType::Stagenet) ==
+              monero::monero_network_type::STAGENET, "Unexpected Monero network mapping");
+//-------------------------------------------------------
 Wallet::Wallet(WalletType wallet_type) : wallet_type(wallet_type), monero_wallet_obj(nullptr),
     /*process(nullptr),*/ percentage(0.0)
 {}
-//-------------------------------------------------------
-neroshop::WalletNetworkType Wallet::network_type(WalletNetworkType::Stagenet);
 //-------------------------------------------------------
 Wallet::~Wallet() {
     if (!monero_wallet_obj) return;
@@ -35,6 +47,10 @@ int Wallet::init_keys(const std::string& password, bool require_seed) {
     if (!monero_wallet_obj) return static_cast<int>(WalletError::IsNotOpened);
     try {
         auto& full = *monero_wallet_obj;
+        if (full.get_network_type() != static_cast<monero::monero_network_type>(network_type)) {
+            monero_wallet_obj.reset();
+            return static_cast<int>(WalletError::BadNetworkType);
+        }
         monero::monero_wallet_config config;
         config.m_network_type = full.get_network_type();
         const auto address = full.get_primary_address();
@@ -47,7 +63,8 @@ int Wallet::init_keys(const std::string& password, bool require_seed) {
         }
         std::unique_ptr<monero::monero_wallet_keys> local(
             monero::monero_wallet_keys::create_wallet_from_keys(config));
-        if (!local || address.empty() || local->get_primary_address() != address ||
+        if (!local || local->get_network_type() != full.get_network_type() ||
+            address.empty() || local->get_primary_address() != address ||
             local->is_view_only() != spend_key.empty())
             throw std::runtime_error("Wallet address mismatch");
         if (!local->is_view_only()) {
@@ -155,6 +172,7 @@ int Wallet::create_from_keys(const std::string& primary_address, const std::stri
         return static_cast<int>(WalletError::AlreadyExists);
     }
     
+    if (!is_valid_address(primary_address)) return static_cast<int>(WalletError::InvalidAddress);
     monero::monero_wallet_config wallet_config_obj;
     wallet_config_obj.m_path = path;
     wallet_config_obj.m_password = password;
@@ -486,32 +504,14 @@ void Wallet::set_wallet_type(WalletType wallet_type) {
     this->wallet_type = wallet_type;
 }
 //-------------------------------------------------------
-// NOTE: It is IMPOSSIBLE to change the network type of a pre-existing monero wallet, but it can be set before its creation
-void Wallet::set_network_type(WalletNetworkType network_type) {
-    auto current_network_type = get_wallet_network_type();
-    if(current_network_type == network_type) {
-        return;
-    }
-    auto network_type_str = get_wallet_network_type_as_string();
-    switch(wallet_type) {
-        case WalletType::Monero:
-            if(monero_wallet_obj.get()) throw std::runtime_error("cannot change " + network_type_str + " wallet network type");
-            break;
-        case WalletType::Wownero:
-            break;
-        default:
-            break;
-    }
-    Wallet::network_type = network_type;
+// Keep the existing caller interface without allowing process-wide network changes.
+void Wallet::set_network_type(WalletNetworkType requested) {
+    if (requested != network_type) std::cerr << "Only stagenet is supported in this build.\n";
 }
-//-------------------------------------------------------
-void Wallet::set_network_type_by_string(const std::string& network_type) {
-    if(network_type == "mainnet") set_network_type(WalletNetworkType::Mainnet);
-    if(network_type == "testnet") set_network_type(WalletNetworkType::Testnet);
-    if(network_type == "stagenet") set_network_type(WalletNetworkType::Stagenet);
-    std::cout << "Monero network type has been set to: " << network_type << std::endl;
+
+void Wallet::set_network_type_by_string(const std::string& requested) {
+    if (requested != get_network_type_as_string()) std::cerr << "Only stagenet is supported in this build.\n";
 }
-//-------------------------------------------------------
 //-------------------------------------------------------
 std::string Wallet::address_new() const {
     if(!monero_wallet_obj.get()) throw std::runtime_error("monero_wallet_full is not opened");
@@ -796,11 +796,61 @@ void Wallet::daemon_open(const std::string& daemon_dir, bool confirm_external_bi
     std::cout << "\033[1;90;49m" << "started monerod (ID:" << monerod << ")\033[0m" << std::endl;*/
 }
 //-------------------------------------------------------
-// These single probes run on the session worker. Only a successful probe can start sync.
+// Check the candidate on the session worker before giving it to wallet2 or escrow.
+static std::string daemon_info(const std::string& uri, const std::string& username, const std::string& password) {
+#ifdef NEROSHOP_USE_QT
+    const QUrl url(QString::fromStdString(uri + "/get_info"), QUrl::StrictMode);
+    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty() ||
+        url.path() != "/get_info" || url.hasQuery() || url.hasFragment()) return {};
+    QEventLoop loop;
+    QNetworkAccessManager manager;
+    QNetworkRequest request(url);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    bool tried = false;
+    QObject::connect(&manager, &QNetworkAccessManager::authenticationRequired, &loop,
+        [&](QNetworkReply* reply, QAuthenticator* auth) {
+            if (tried || reply->url() != url || (username.empty() && password.empty())) return;
+            // monerod uses Digest. Do not send cleartext Basic credentials over HTTP.
+            if (url.scheme() != "https" &&
+                !reply->rawHeader("WWW-Authenticate").trimmed().toLower().startsWith("digest ")) return;
+            tried = true;
+            auth->setUser(QString::fromStdString(username));
+            auth->setPassword(QString::fromStdString(password));
+        });
+    auto* reply = manager.post(request, QByteArray("{}"));
+    constexpr qint64 limit = 65536;
+    reply->setReadBufferSize(limit + 1);
+    QObject::connect(reply, &QNetworkReply::readyRead, &loop, [reply] {
+        if (reply->bytesAvailable() > limit) reply->abort();
+    });
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    QTimer::singleShot(8000, reply, &QNetworkReply::abort);
+    if (!reply->isFinished()) loop.exec();
+    if (!reply->isFinished() || reply->error() != QNetworkReply::NoError ||
+        reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200 ||
+        reply->bytesAvailable() > limit) return {};
+    return reply->readAll().toStdString();
+#else
+    // The console has no node connection command. Never accept an unchecked endpoint.
+    return {};
+#endif
+}
+
+static bool stagenet_daemon(const std::string& uri, const std::string& username, const std::string& password) {
+    const auto info = nlohmann::json::parse(daemon_info(uri, username, password), nullptr, false);
+    return info.is_object() && info.contains("status") && info["status"] == "OK" &&
+           info.contains("nettype") && info["nettype"] == "stagenet" &&
+           info.contains("stagenet") && info["stagenet"] == true &&
+           info.contains("mainnet") && info["mainnet"] == false &&
+           info.contains("testnet") && info["testnet"] == false;
+}
+
 bool Wallet::daemon_connect_local(const std::string& username, const std::string& password) {
     if (!monero_wallet_obj) return false;
     const auto port = WalletNetworkPortMap.at(get_wallet_network_type()).at(0);
     const auto uri = "http://127.0.0.1:" + port;
+    if (!stagenet_daemon(uri, username, password)) return false;
     monero_wallet_obj->set_daemon_connection(std::make_shared<monero::monero_rpc_connection>(uri, username, password));
     return monero_wallet_obj->is_connected_to_daemon();
 }
@@ -822,7 +872,10 @@ bool Wallet::daemon_connect_remote(const std::string& ip, const std::string& por
         (name.find(':') != std::string::npos && (name.front() != '[' || name.back() != ']')) ||
         port.empty() || port.size() > 5 || port.find_first_not_of("0123456789") != std::string::npos ||
         std::stoi(port) < 1 || std::stoi(port) > 65535) throw std::invalid_argument("Invalid node address");
+    // Reject known wrong-network ports before even sending the metadata request.
+    if (port == "18081" || port == "18089" || port == "28081" || port == "28089") return false;
     const auto node_uri = host + ":" + port;
+    if (!stagenet_daemon(node_uri, username, password)) return false;
     auto connection = username.empty() && password.empty()
         ? std::make_shared<monero::monero_rpc_connection>(node_uri)
         : std::make_shared<monero::monero_rpc_connection>(node_uri, username, password);
@@ -893,24 +946,12 @@ neroshop::WalletNetworkType Wallet::get_network_type() {
 }
 //-------------------------------------------------------
 std::string Wallet::get_wallet_network_type_as_string() const {
-    auto wallet_network_type = get_wallet_network_type();
-    switch(wallet_network_type) {
-        case WalletNetworkType::Mainnet: return "mainnet"; // 0
-        case WalletNetworkType::Testnet: return "testnet"; // 1
-        case WalletNetworkType::Stagenet: return "stagenet"; // 2
-        default: return "mainnet";
-    }
+    return get_wallet_network_type() == network_type ? get_network_type_as_string() : std::string{};
 }
-//-------------------------------------------------------
+
 std::string Wallet::get_network_type_as_string() {
-    switch(network_type) {
-        case WalletNetworkType::Mainnet: return "mainnet"; // 0
-        case WalletNetworkType::Testnet: return "testnet"; // 1
-        case WalletNetworkType::Stagenet: return "stagenet"; // 2
-        default: return "mainnet";
-    }
+    return "stagenet";
 }
-//-------------------------------------------------------
 //-------------------------------------------------------
 std::string Wallet::get_network_port() const {
     auto wallet_network_type = get_wallet_network_type();

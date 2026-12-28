@@ -353,18 +353,6 @@ std::string MoneroWallet::make_uri(const std::string& payment_address, double am
 //-------------------------------------------------------
 //-------------------------------------------------------
 //-------------------------------------------------------
-void MoneroWallet::set_network_type(WalletNetworkType network_type) {
-    auto current_network_type = get_wallet_network_type();
-    if(current_network_type == network_type) {
-        return;
-    }
-    auto network_type_str = get_wallet_network_type_as_string();
-    if(monero_wallet_obj.get()) throw std::runtime_error("cannot change " + network_type_str + " wallet network type");
-    Wallet::network_type = network_type;
-}
-//-------------------------------------------------------
-//-------------------------------------------------------
-//-------------------------------------------------------
 neroshop::WalletNetworkType MoneroWallet::get_wallet_network_type() const {
     if(!monero_wallet_obj.get()) return Wallet::network_type;
     return static_cast<WalletNetworkType>(monero_wallet_obj->get_network_type());

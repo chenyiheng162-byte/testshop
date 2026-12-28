@@ -324,8 +324,9 @@ QVariantList neroshop::UserManager::getOrders() const {
             const std::string payment_option = order.at("payment_option").get<std::string>();
             object.insert("payment_option", QString::fromStdString(payment_option));
             if(payment_option == "Finalize" && signature == order_seal::Status::Signed) {
-                // Direct payment. The seller's id is their Monero address, createOrder() checked that they signed
-                // the listing with it, and the buyer's signature protects it since
+                // Checkout verified the signed listing. On reload the buyer's signature
+                // covers the saved address, so check its network again before display.
+                if (!Wallet::is_valid_monero_address(seller_id)) return;
                 object.insert("pay_amount", total);
                 if(role == "buyer") object.insert("pay_address", QString::fromStdString(seller_id));
             }

@@ -4,7 +4,7 @@ static_assert(PICONERO < WOWOSHI);
 void Wallet::on_sync_progress(uint64_t,uint64_t,uint64_t,double,const std::string&) { assert(false); }
 void Wallet::on_output_received(const monero_output_wallet&) { assert(false); }
 void Wallet::on_balances_changed(uint64_t,uint64_t) { assert(false); }
-std::string Wallet::get_network_port() const { return "38081"; }
+
 
 std::vector<QString> messages;
 std::vector<bool> connections;
@@ -577,7 +577,45 @@ void lifecycle() {
         }
     }
 }
+void stagenetOnly() {
+    WalletManager m;
+    auto* wallet = m.getWallet();
+    for (auto type : {WalletNetworkType::Mainnet, WalletNetworkType::Testnet, static_cast<WalletNetworkType>(255)}) {
+        wallet->set_network_type(type);
+        assert(Wallet::get_network_type() == WalletNetworkType::Stagenet);
+    }
+    for (auto name : {"mainnet", "testnet", "unknown", "", "stagenet"}) {
+        wallet->set_network_type_by_string(name);
+        assert(Wallet::get_network_type_as_string() == "stagenet");
+        assert(wallet->get_wallet_network_type_as_string() == "stagenet" && wallet->get_network_port() == "38081");
+    }
+    current = std::make_shared<Trace>();
+    current->fault = "wrong network";
+    assert(m.open("fake", "correct") == static_cast<int>(WalletError::BadNetworkType) && !m.isOpened());
+    for (auto address : {"mainnet", "testnet"}) {
+        assert(m.restoreFromKeys(address, "view", "spend") == static_cast<int>(WalletError::InvalidAddress));
+        assert(wallet->create_from_keys(address, "view", "spend", "", "", "new") == static_cast<int>(WalletError::InvalidAddress));
+    }
+    auto t = openWallet(m, "wrong daemon");
+    m.daemonConnect();
+    until([] { return !connections.empty(); });
+    assert(!connections.back() && !m.isSynced() && !t->probes && t->uri.empty());
+    finish(m);
+    t = openWallet(m);
+    online(m);
+    m.transfer("mainnet", 1);
+    until([&] { return !m.paymentPending(); });
+    auto batch = recipients(1);
+    batch.back().fields->at("address").text = "testnet";
+    m.transfer(batch);
+    until([&] { return !m.paymentPending(); });
+    assert(!t->builds && !t->broadcasts && messages.size() == 2);
+    finish(m);
+}
+
 int main() {
+    stagenetOnly();
+    messages.clear();
     {
         WalletManager m;
         for (int i=0;i<5;++i) {

@@ -210,7 +210,7 @@ public:
     friend class WalletManager;
 protected:
     WalletType wallet_type; // can switch between different wallets
-    static WalletNetworkType network_type;
+    static constexpr WalletNetworkType network_type = WalletNetworkType::Stagenet;
     std::unique_ptr<monero::monero_wallet_full> monero_wallet_obj;
     //std::unique_ptr<wownero::wownero_wallet_full> wownero_wallet_obj;
     ////std::unique_ptr<Process> process; // monerod process - every wallet will have its own process

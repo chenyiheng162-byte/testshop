@@ -150,6 +150,9 @@ EscrowArbiter configured_escrow_arbiter() {
         if(entry.contains("id") && entry["id"].is_string()) arbiter.id = entry["id"].get<std::string>();
         if(entry.contains("fee_address") && entry["fee_address"].is_string()) arbiter.fee_address = entry["fee_address"].get<std::string>();
     }
+    // A hand-edited file must meet the same address rules as the settings form.
+    if (arbiter.id.size() != 95 || arbiter.id.front() != '5' || arbiter.fee_address.size() != 95 ||
+        !Wallet::is_valid_monero_address(arbiter.id) || !Wallet::is_valid_monero_address(arbiter.fee_address)) return {};
     return arbiter;
 }
 

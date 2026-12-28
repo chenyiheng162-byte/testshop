@@ -7,10 +7,11 @@ from tempfile import TemporaryDirectory
 root = Path(__file__).resolve().parents[1]
 source = (root / 'src/core/wallet/wallet.cpp').read_text()
 manager = (root / 'src/gui/wallet_manager.cpp').read_text()
-probes = source[source.index('bool Wallet::daemon_connect_local('):source.index('void Wallet::daemon_close(')]
+probes = source[source.index('static bool stagenet_daemon('):source.index('void Wallet::daemon_close(')]
 requests = manager[manager.index('void neroshop::WalletManager::nodeConnect('):
                    manager.index('void neroshop::WalletManager::requestConnection(')]
 code = r'''
+#include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cassert>
 #include <cctype>
@@ -20,6 +21,18 @@ code = r'''
 #include <stdexcept>
 #include <string>
 #include <vector>
+const nlohmann::json stage = {{"status","OK"}, {"nettype","stagenet"},
+                              {"stagenet",true}, {"testnet",false}, {"mainnet",false}};
+std::string reply = stage.dump();
+int checks = 0;
+std::string checkedUri, checkedUser, checkedPassword;
+std::string daemon_info(std::string uri, std::string user, std::string password) {
+    ++checks;
+    checkedUri = uri;
+    checkedUser = user;
+    checkedPassword = password;
+    return reply;
+}
 namespace monero {
 struct monero_rpc_connection {
     std::string uri, user, password;
@@ -32,7 +45,10 @@ struct RPC {
     std::shared_ptr<monero::monero_rpc_connection> last;
     bool online = false, throws = false;
     int probes = 0;
-    void set_daemon_connection(decltype(last) c) { last = c; }
+    void set_daemon_connection(decltype(last) c) {
+        assert(checkedUri == c->uri && checkedUser == c->user && checkedPassword == c->password);
+        last = c;
+    }
     bool is_connected_to_daemon() {
         if (++probes > 12) throw 1;
         if (throws) throw 42;
@@ -67,6 +83,37 @@ struct WalletManager {
 int main() {
     neroshop::WalletManager m;
     auto& rpc = *m.wallet.monero_wallet_obj;
+    rpc.online = true;
+    for (auto port : {"18081", "18089", "28081", "28089"}) {
+        m.nodeConnect("127.0.0.1", port, "", "");
+        assert(!m.connected && !rpc.last && !checks);
+    }
+    auto reject = [&](std::string body) {
+        reply = body;
+        m.daemonConnect("", "");
+        assert(!m.connected && !rpc.last && !rpc.probes);
+        m.nodeConnect("127.0.0.1", "38081", "", "");
+        assert(!m.connected && !rpc.last && !rpc.probes);
+        m.nodeConnect("https://127.0.0.1", "443", "user", "password");
+        assert(!m.connected && !rpc.last && !rpc.probes);
+    };
+    for (auto body : {"", "{", "null", "[]", "{}"}) reject(body);
+    for (auto field : {"nettype", "status", "mainnet", "testnet", "stagenet"}) {
+        auto info = stage;
+        info.erase(field);
+        reject(info.dump());
+        info[field] = "true";
+        reject(info.dump());
+    }
+    for (auto network : {"mainnet", "testnet"}) {
+        auto info = stage;
+        info[network] = true;
+        reject(info.dump());
+        info["nettype"] = network;
+        info["stagenet"] = false;
+        reject(info.dump());
+    }
+    reply = stage.dump();
     for (bool online : {false, true}) {
         rpc.online = online;
         int n = rpc.probes;
@@ -98,7 +145,7 @@ int main() {
 '''
 with TemporaryDirectory() as tmp:
     exe = Path(tmp) / 'connect'
-    subprocess.run(['perl', '-e', 'alarm 90; exec @ARGV', '--', 'c++', '-std=c++17',
+    subprocess.run(['perl', '-e', 'alarm 90; exec @ARGV', '--', 'c++', '-std=c++17', '-I', root / 'external/json/single_include',
                     *os.getenv('CXXFLAGS', '').split(), '-x', 'c++', '-', '-o', exe],
                    input=code, text=True, check=True)
     subprocess.run(['perl', '-e', 'alarm 5; exec @ARGV', '--', exe], cwd=tmp, check=True, timeout=5)

@@ -33,8 +33,6 @@ public:
     
     std::string make_uri(const std::string& payment_address, double amount = 0.000000000000, const std::string& description = "", const std::string& recipient = "") const override;
     
-    void set_network_type(WalletNetworkType network_type) override;
-    
     WalletNetworkType get_wallet_network_type() const override;
     std::string get_network_port() const override;
     

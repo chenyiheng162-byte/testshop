@@ -31,7 +31,8 @@ for (const name of ['showWalletMessage','onRemoteConnectionFinished','onLocalCon
 method(login, 'startWalletSync')
 for (const [host, port, expected] of [
     ['127.0.0.1', '', '127.0.0.1:38081'],
-    ['http://127.0.0.1:18081', '', 'http://127.0.0.1:18081'],
+    ['http://127.0.0.1:18081', '', ''], ['127.0.0.1', '18089', ''],
+    ['127.0.0.1', '28081', ''], ['127.0.0.1:28089', '', ''],
     ['HTTPS://127.0.0.1/', '443', 'https://127.0.0.1:443'],
     ['https://127.0.0.1:443', '38081', ''],
     ['127.0.0.1', '65536', ''], ['127.0.0.1', '0', ''],
@@ -124,3 +125,22 @@ assert.match(ctx.messageBox.text, /remote node/)
 assert.doesNotMatch(ctx.messageBox.text, /example/)
 assert.equal(calls.length, 0)
 console.log('Address, credential isolation, local and remote result handlers passed')
+
+// Exercise the transaction link without opening a real browser.
+const page = read('qml/pages/subpages/WalletPage.qml')
+const handler = page.split('qsTr("Open in browser")')[1].match(/^( +)onClicked: [{]([^]*?)\n\1}/m)[2]
+const tx = 'abcdef12'.repeat(8)
+ctx.Qt = {openUrlExternally: url => calls.push(url)}
+for (const network of ['stagenet', 'mainnet', 'testnet', '']) {
+    ctx.Wallet.getNetworkTypeString = () => network
+    for (const host of ['xmrchain.net', 'localmonero.co/blocks', 'monerohash.com/explorer', '', 'unexpected.invalid']) {
+        ctx.blockExplorer = host
+        for (const id of [tx, undefined, 'bad', tx + '&extra']) {
+            ctx.modelData = {tx_id: id}
+            vm.runInContext('(function () {' + handler + '})()', ctx)
+            const allowed = network === 'stagenet' && host === 'xmrchain.net' && id === tx
+            assert.deepEqual(calls.splice(0), allowed ? ['https://stagenet.xmrchain.net/search?value=' + tx] : [])
+        }
+    }
+}
+console.log('Only stagenet transaction links opened')

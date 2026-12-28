@@ -68,6 +68,7 @@ Popup {
         if (port && match[3] && port !== match[3]) return ""
         port = port || match[3] || Wallet.getNetworkPort()
         if (!/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535) return ""
+        if ([18081, 18089, 28081, 28089].indexOf(Number(port)) >= 0) return ""
         return (match[1] ? match[1].toLowerCase() + "://" : "") + match[2] + ":" + Number(port)
     }
 

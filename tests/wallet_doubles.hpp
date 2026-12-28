@@ -190,7 +190,10 @@ struct monero_tx_config {
 };
 std::atomic<int> freed{0};
 struct monero_utils {
-    static bool is_valid_address(std::string a, int) { return !a.empty(); }
+    static bool is_valid_address(std::string a, int network) {
+        assert(network == 2);
+        return !a.empty() && a != "mainnet" && a != "testnet";
+    }
     static void free(std::shared_ptr<monero_tx_wallet>) { ++freed; }
 };
 struct Trace {
@@ -331,7 +334,7 @@ struct monero_wallet_full {
     }
     std::shared_ptr<Trace> trace = current;
     monero_wallet_listener* listener = nullptr;
-    int get_network_type() { return 2; }
+    int get_network_type() { return trace->fault == "wrong network" ? 0 : 2; }
     uint64_t get_unlocked_balance(unsigned = 0, unsigned = 0) { trace->touch(); return 2000000000000ULL; }
     uint64_t get_balance(unsigned = 0, unsigned = 0) { trace->touch(); return 2000000000000ULL; }
     std::string get_primary_address() { trace->touch(); return "address"; }
@@ -437,3 +440,8 @@ struct monero_wallet_full {
 }
 using monero::monero_wallet_full;
 using monero::monero_subaddress;
+
+
+bool stagenet_daemon(const std::string&, const std::string&, const std::string&) {
+    return current->fault != "wrong daemon";
+}

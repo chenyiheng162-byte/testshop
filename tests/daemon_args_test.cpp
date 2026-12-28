@@ -52,6 +52,9 @@ int main() {
     check({"--", "seed1"}, 1);
     check({"--network"}, 1);
     check({"--network=bad"}, 1);
+    check({"--network=mainnet"}, 1, "Expected --network");
+    check({"--network-type=stagenet"}, 1, "Expected --network");
+    check({"--mainnet"}, 1);
     check({"--network=Reticulum"}, 1, "not supported");
     check({"--network=i2p", "--socks-port=9052"}, 1, "--tor");
     check({"--network=i2p", "--tor=false", "--socks-port=9052"}, 1);

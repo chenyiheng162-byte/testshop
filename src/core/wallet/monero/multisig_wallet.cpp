@@ -83,6 +83,9 @@ MoneroMultisigWallet::~MoneroMultisigWallet() {
 }
 //-----------------------------------------------------------------------------
 static std::unique_ptr<MultisigFile> lock_file(const MultisigWalletConfig& config) {
+    // The offline regtest harness needs mainnet prefixes, never a live mainnet wallet.
+    const auto expected = config.regtest ? monero::monero_network_type::MAINNET : monero::monero_network_type::STAGENET;
+    if (config.network != expected) throw MultisigError("wrong_network");
     if(!config.accept_experimental_multisig) throw MultisigError("experimental_multisig_not_accepted");
     if(config.password.empty()) throw MultisigError("password_missing");
     if(config.path.empty()) throw MultisigError("path_missing");

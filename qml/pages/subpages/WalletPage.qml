@@ -229,23 +229,11 @@ Page {
                                                 radius: 3
                                             }
                                             onClicked: {
-                                                let network_type = Wallet.getNetworkTypeString()
-                                                let url = "https://" + settingsDialog.blockExplorer
-                                                if(network_type != "mainnet") {
-                                                    if(settingsDialog.blockExplorer == "xmrchain.net") {
-                                                        url = "https://" + network_type + "." + settingsDialog.blockExplorer + "/search?value=%1".arg(modelData.tx_id)
-                                                    }
-                                                    Qt.openUrlExternally(url)
-                                                    return
-                                                }
-                                                
-                                                if(settingsDialog.blockExplorer == "xmrchain.net" ||
-                                                   settingsDialog.blockExplorer == "monerohash.com/explorer" ||
-                                                   settingsDialog.blockExplorer == "localmonero.co/blocks") {
-                                                    url = url + "/tx/%1".arg(modelData.tx_id)
-                                                }
-                                                
-                                                Qt.openUrlExternally(url)
+                                                // Only this configured explorer has a stagenet route.
+                                                if (Wallet.getNetworkTypeString() !== "stagenet" ||
+                                                    settingsDialog.blockExplorer !== "xmrchain.net" ||
+                                                    !/^[0-9a-fA-F]{64}$/.test(modelData.tx_id)) return
+                                                Qt.openUrlExternally("https://stagenet.xmrchain.net/search?value=" + modelData.tx_id)
                                             }
                                             MouseArea { 
                                                 anchors.fill: parent

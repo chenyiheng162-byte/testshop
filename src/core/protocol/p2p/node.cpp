@@ -2107,23 +2107,25 @@ bool Node::validate_fields(const std::string& value) {
     std::string metadata = json["metadata"].get<std::string>();
 
     if(metadata == "user") {
-        if (!json.contains("created_at") && !json["created_at"].is_string()) { return false; }
-        if (!json.contains("monero_address") && !json["monero_address"].is_string()) { return false; }
-        if (!json.contains("public_key") && !json["public_key"].is_string()) { return false; }
-        if (!json.contains("signature") && !json["signature"].is_string()) { return false; }
+        for (const char * field : { "created_at", "monero_address", "public_key", "signature" }) {
+            if (!json.contains(field) || !json[field].is_string()) { return false; }
+        }
         // Optional fields
         if (json.contains("avatar")) {
-            if(!json["avatar"].is_object()) { return false; }
             const auto& avatar = json["avatar"];
-            if(!avatar.contains("name") && !avatar["name"].is_string()) { return false; }
-            if(!avatar.contains("size") && !avatar["size"].is_number_integer()) { return false; }
-            int size = avatar["size"].get<int>();
-            if(size > NEROSHOP_MAX_IMAGE_SIZE) {
+            if(!avatar.is_object()) { return false; }
+            // Reading a missing key of a const object is undefined, so check that each one is there first
+            if(!avatar.contains("name") || !avatar["name"].is_string()) { return false; }
+            if(!avatar.contains("size") || !avatar["size"].is_number_unsigned()) { return false; }
+            if(avatar["size"].get<std::uint64_t>() > NEROSHOP_MAX_IMAGE_SIZE) {
                 log_warn("validate_fields: Invalid avatar image size (> 2MB)");
                 return false;
             }
-            if(!avatar.contains("pieces") && !avatar["pieces"].is_array()) { return false; }
-            if(!avatar.contains("piece_size") && !avatar["piece_size"].is_number_integer()) { return false; }
+            if(!avatar.contains("pieces") || !avatar["pieces"].is_array()) { return false; }
+            for(const auto& piece : avatar["pieces"]) {
+                if(!piece.is_string()) { return false; }
+            }
+            if(!avatar.contains("piece_size") || !avatar["piece_size"].is_number_unsigned()) { return false; }
         }
         if (json.contains("display_name")) {
             if(!json["display_name"].is_string()) { return false; }

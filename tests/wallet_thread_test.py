@@ -71,6 +71,8 @@ def build():
         section((gui / 'main.cpp').read_text(), '    app.setQuitOnLastWindowClosed(false);',
                 '    #endif\n    return 0;'),
         '}',
+        'void neroshop::WalletManager::walletAboutToChange() {}'
+        if 'walletAboutToChange()' in (gui / 'wallet_manager.hpp').read_text() else '',
         (root / 'tests/wallet_scenarios.cpp').read_text()
     ])
 

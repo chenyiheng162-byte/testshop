@@ -3,7 +3,7 @@ name: Linux AppImage
 "on":
   workflow_dispatch:
   push:
-    tags: ['v*']
+    branches: ['ci/beta']
 
 permissions:
   contents: read

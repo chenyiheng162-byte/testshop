@@ -620,6 +620,9 @@ Page {
                 	            } else if(loginError == Enum.LoginError.DaemonIsNotConnected) {
                 	                messageBox.text = qsTr("Daemon (neroshopd) is not connected")
                 	                messageBox.open()
+                                    } else if(loginError == Enum.LoginError.MissingPrivateKey) {
+                                        messageBox.text = qsTr("Can't read the account's .key file. Restore it from your original device and try again.")
+                                        messageBox.open()
                 	            } else if(loginError == Enum.LoginError.UserNotFound) {
                 	                messageBox.text = qsTr("User not found. Please try again or register")
                 	                messageBox.open()
@@ -662,6 +665,9 @@ Page {
                 	            } else if(loginError == Enum.LoginError.DaemonIsNotConnected) {
                 	                messageBox.text = qsTr("Daemon (neroshopd) is not connected")
                 	                messageBox.open()
+                                    } else if(loginError == Enum.LoginError.MissingPrivateKey) {
+                                        messageBox.text = qsTr("Can't read the account's .key file. Restore it from your original device and try again.")
+                                        messageBox.open()
                 	            } else if(loginError == Enum.LoginError.UserNotFound) {
                 	                messageBox.text = qsTr("User not found. Please try again or register")
                 	                messageBox.open()

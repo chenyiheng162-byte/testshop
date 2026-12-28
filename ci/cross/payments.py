@@ -67,10 +67,10 @@ class Purchase(Trade):
                 state = wallet(w)
                 seen.update({k: state[k] for k in ("synced", "connected", "daemon_synced", "pending")})
                 return ready(w)
-            initial = wait(synced, "new wallet sync before funding", 480, 4)
+            initial = wait(synced, "new wallet sync before funding", 1500, 4)
             check(initial["unlocked"] == 0 and not initial["transfers"], "Expected an empty fresh wallet")
             self.local = initial["address"]
-            remote = self.sync.exchange("address", self.local, seconds=750)
+            remote = self.sync.exchange("address", self.local, seconds=1800)
             check(re.fullmatch("5[1-9A-HJ-NP-Za-km-z]{94}", remote) and remote != self.local,
                   "Missing or repeated counterparty address")
             self.buyer_id, self.seller_id = ((self.local, remote) if self.buyer else (remote, self.local))

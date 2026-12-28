@@ -44,6 +44,8 @@ METHODS = frozenset((
 ))
 REQUEST_LIMIT = 2 << 20
 RESPONSE_LIMIT = 32 << 20
+# A fresh wallet downloads the whole chain and public nodes can take most of a minute.
+WAIT = 90
 ERRORS = (Rejected, ValueError, OSError, http.client.HTTPException)
 
 
@@ -196,7 +198,7 @@ class Upstream:
         if not allow(path, body) or not self.nodes:
             raise Rejected("Unsupported wallet RPC")
         try:
-            index, conn = self.slots.get(timeout=timeout)
+            index, conn = self.slots.get(timeout=WAIT)
         except queue.Empty:
             raise Rejected("Stagenet RPC queue is full") from None
         try:
@@ -281,7 +283,7 @@ def via_bus(folder, path, body):
     file = folder / (secrets.token_hex(16) + ".req")
     write(file, path.encode("ascii") + b"\n" + body)
     answer = file.with_suffix(".res")
-    deadline = time.monotonic() + 23
+    deadline = time.monotonic() + WAIT
     while not answer.is_file() and time.monotonic() < deadline:
         time.sleep(.025)
     if answer.is_file() and not answer.is_symlink() and answer.stat().st_size <= RESPONSE_LIMIT:
@@ -367,11 +369,23 @@ def adapter(folder, linux, row, save=lambda: None):
             upstream = Upstream(row, save)
             server.relay = upstream.post
 
+            def forward(item, busy):
+                try:
+                    process(item, lambda path, body: upstream.post(path, body, "linux"))
+                except Exception:
+                    errors.append("Wallet RPC bridge stopped unexpectedly")
+                finally:
+                    busy.discard(item)
+
             def work():
+                # One slow reply must not hold back the other wallet's requests.
+                busy = set()
                 try:
                     while not stopped.wait(.025):
                         for item in folder.glob("*.req"):
-                            process(item, lambda path, body: upstream.post(path, body, "linux"))
+                            if item not in busy and item.exists():
+                                busy.add(item)
+                                threading.Thread(target=forward, args=(item, busy), daemon=True).start()
                 except Exception:
                     errors.append("Wallet RPC bridge stopped unexpectedly")
 

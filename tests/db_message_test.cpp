@@ -7,6 +7,7 @@
 #include "protocol/p2p/dht_rescode.hpp"
 #include "protocol/p2p/key_mapper.hpp"
 #include "protocol/transport/client.hpp"
+#include "protocol/transport/put_result.hpp"
 #include "version.hpp"
 #include <deque>
 #include <future>

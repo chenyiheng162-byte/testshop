@@ -63,7 +63,7 @@ ApplicationWindow {
             onClicked: { 
                 navBar.uncheckAllButtons()
                 searchBar.children[0].text = ""
-                pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)//pageStack.push(Qt.createComponent("qrc:/qml/pages/HomePage.qml"))//pageLoader.source = "qrc:/qml/pages/HomePage.qml" 
+                pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)
                 console.log("Number of items in StackView: " + pageStack.depth)
             }
             MouseArea {
@@ -93,70 +93,77 @@ ApplicationWindow {
         id: pageStack
         anchors.fill: parent
         initialItem: MainPage {}
-        property bool canGoBack: (depth > 1)
-        property var lastPushedSource: ""
-        property var lastPushedProperties: {}
-        
-        function pushPage(pageUrl, operation = StackView.Transition) {            
-            if (lastPushedSource === pageUrl) {
-                console.log("Same page with same properties as the last pushed one. Not pushing.");
-                return;
-            }
-            
-            let pageComponent = Qt.createComponent(pageUrl);
-            if (pageComponent.status !== Component.Ready) {
-                console.log("Component creation error:", pageComponent.errorString());
-                return;
-            }    
-            
-            lastPushedSource = pageUrl;
-            lastPushedProperties = null;
-            
-            pageStack.push(pageComponent, null, operation);
+        property bool canGoBack: depth > 2
+        property string lastPushedSource: ""
+        property var lastPushedProperties: null
+        property var draftPages: ({})
+
+        function pushPage(pageUrl, operation = StackView.PushTransition) {
+            pushPageWithProperties(pageUrl, null, operation)
         }
-        
-        function pushPageWithProperties(pageUrl, properties, operation = StackView.Transition) {
-            // Check if the new page is the same as the last pushed one
-            if (lastPushedSource === pageUrl && JSON.stringify(lastPushedProperties) === JSON.stringify(properties)) {
-                console.log("Same page with same properties as the last pushed one. Not pushing.");
-                return;
+
+        function pushPageWithProperties(pageUrl, properties, operation = StackView.PushTransition) {
+            if (lastPushedSource === pageUrl && JSON.stringify(lastPushedProperties) === JSON.stringify(properties))
+                return
+
+            const detail = pageUrl === "qrc:/qml/pages/ProductPage.qml"
+                        || pageUrl === "qrc:/qml/pages/ProfilePage.qml"
+                        || pageUrl === "qrc:/qml/pages/OrderCheckoutPage.qml"
+            let page = draftPages[pageUrl]
+            if (!page) {
+                const component = Qt.createComponent(pageUrl)
+                if (component.status !== Component.Ready) {
+                    console.log("Component creation error:", component.errorString())
+                    return
+                }
+                // StackView owns pages pushed as components. Keep only the two
+                // editable forms as session-owned items so their drafts survive.
+                if (pageUrl === "qrc:/qml/pages/subpages/WalletPage.qml"
+                        || pageUrl === "qrc:/qml/pages/subpages/StorePage.qml") {
+                    page = component.createObject(pageStack, {visible: false})
+                    if (!page) return
+                    draftPages[pageUrl] = page
+                } else {
+                    page = component
+                }
             }
-        
-            let component = Qt.createComponent(pageUrl);
-            if (component.status !== Component.Ready) {
-                console.log("Component creation error:", component.errorString());
-                return;
+
+            // Keep MainPage at index 0. A new top-level destination replaces
+            // the entire old branch, even when a product or seller is open.
+            const item = detail || pageStack.depth === 1
+                ? pageStack.push(page, properties, operation)
+                : pageStack.replace(pageStack.get(1), page, properties, operation)
+            if (item) {
+                lastPushedSource = pageUrl
+                lastPushedProperties = properties
             }
-            
-            lastPushedSource = pageUrl;
-            lastPushedProperties = properties;
-        
-            pageStack.push(component, properties, operation);
         }
 
         function goBack() {
-            if(!pageStack.canGoBack) return;
-            pageStack.pop();
-            if(pageStack.currentItem instanceof HomePage) {
-                console.log("Current page is Home (on back clicked)")
+            if (!pageStack.canGoBack) return
+            pageStack.pop()
+            lastPushedProperties = null
+            if (pageStack.currentItem instanceof HomePage) {
                 lastPushedSource = "qrc:/qml/pages/HomePage.qml"
-                lastPushedProperties = null
-            } else if(pageStack.currentItem instanceof CatalogPage) {
-                console.log("Current page is Catalog (on back clicked)")
+            } else if (pageStack.currentItem instanceof CatalogPage) {
                 lastPushedSource = "qrc:/qml/pages/CatalogPage.qml"
-                lastPushedProperties = null
-            } else if(pageStack.currentItem instanceof MessagesPage) {
-                console.log("Current page is Messages (on back clicked)")
+            } else if (pageStack.currentItem instanceof MessagesPage) {
                 navBar.checkButtonByIndex(2)
                 lastPushedSource = "qrc:/qml/pages/subpages/MessagesPage.qml"
             } else {
                 lastPushedSource = ""
-                lastPushedProperties = null
             }
         }
-        
+
         function goToMain() {
-            pageStack.pop(null); // unwinding
+            if (pageStack.depth > 1) pageStack.pop(null, StackView.Immediate)
+            navBar.uncheckAllButtons()
+            searchBar.children[0].text = ""
+            searchBar.searchTerm = "" // Stop the suggestion model as well.
+            for (const url in draftPages) draftPages[url].destroy()
+            draftPages = {}
+            lastPushedSource = ""
+            lastPushedProperties = null
         }
     }
     

@@ -10,6 +10,107 @@ Page {
         color: "transparent"
     }
     
+    property int request: 0
+    property bool failed: false
+    property var threads: ({})
+    property string selected: ""
+
+    ListModel { id: contacts }
+    Component { id: conversation; ListModel {} }
+
+    function stopLoading() {
+        if (request) User.stopMessages(request)
+        request = 0
+        messageList.model = null
+        contacts.clear()
+        for (let key in threads) threads[key].destroy()
+        threads = {}
+        selected = ""
+        failed = false
+    }
+
+    function startLoading() {
+        stopLoading()
+        if (StackView.status === StackView.Active && User.logged && Wallet.opened)
+            request = User.startMessages()
+    }
+
+    StackView.onActivated: startLoading()
+    StackView.onDeactivating: stopLoading()
+    Component.onDestruction: stopLoading()
+    Connections {
+        target: User
+        function onUserChanged() { messagesPage.startLoading() }
+    }
+    Connections {
+        target: Wallet
+        function onWalletChanged() { messagesPage.stopLoading() }
+    }
+
+    // Later batches can contain newer messages. Keep the chosen conversation
+    // open as senders move, even when two people have the same display name.
+    function position(list, stamp, end) {
+        let low = 0
+        while (low < end) {
+            let mid = Math.floor((low + end) / 2)
+            if (list.get(mid).stamp >= stamp) low = mid + 1
+            else end = mid
+        }
+        return low
+    }
+
+    function selectSender(index, manual) {
+        let sender = contacts.get(index).sender_id
+        if (manual) selected = sender
+        senderList.currentIndex = index
+        let chat = threads["_" + sender]
+        if (messageList.model !== chat) messageList.model = chat
+    }
+
+    function appendBatch(rows) {
+        for (let i = 0; i < rows.length; ++i) {
+            let row = rows[i]
+            let key = "_" + row.sender_id
+            let chat = threads[key]
+            if (!chat) {
+                chat = conversation.createObject(messagesPage)
+                threads[key] = chat
+                contacts.insert(position(contacts, row.stamp, contacts.count), {
+                    sender_id: row.sender_id, display_name: row.display_name, stamp: row.stamp
+                })
+            } else if (row.stamp > chat.get(0).stamp) {
+                let old = 0
+                while (contacts.get(old).sender_id !== row.sender_id) ++old
+                let next = position(contacts, row.stamp, old)
+                contacts.setProperty(old, "stamp", row.stamp)
+                if (next !== old) contacts.move(old, next, 1)
+            }
+            chat.insert(position(chat, row.stamp, chat.count), row)
+        }
+        if (!rows.length) return
+        let index = 0
+        if (selected) {
+            while (index < contacts.count && contacts.get(index).sender_id !== selected) ++index
+        }
+        selectSender(index < contacts.count ? index : 0, false)
+    }
+
+    Timer {
+        running: messagesPage.request !== 0
+        repeat: true
+        interval: 16
+        onTriggered: {
+            const batch = User.takeMessages(messagesPage.request)
+            if (batch.discard) {
+                messagesPage.stopLoading()
+                return
+            }
+            messagesPage.appendBatch(batch.rows)
+            messagesPage.failed = batch.failed
+            if (batch.done) messagesPage.request = 0
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.leftMargin: 20; anchors.rightMargin: 40
@@ -35,19 +136,7 @@ Page {
                     width: 280
                     height: parent.height
                     spacing: 3
-                    property var messages_model: User.getMessages()
-                    model: ListModel {
-                        Component.onCompleted: {
-                            var uniqueSenderIds = [];
-                            for (var i = 0; i < senderList.messages_model.length; i++) {
-                                var senderId = senderList.messages_model[i].sender_id;
-                                if (uniqueSenderIds.indexOf(senderId) === -1) {
-                                    uniqueSenderIds.push(senderId);
-                                    append({ sender_id: senderId });
-                                }
-                            }
-                        }
-                    }//50
+                    model: contacts
                     delegate: Rectangle {
                         width: senderList.width
                         height: 60//40
@@ -74,7 +163,7 @@ Page {
                                     border.color: parent.parent.parent.ListView.isCurrentItem ? "#7d6b9a" : "transparent"
                                     radius: 5
                                     Image {
-                                        source: "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(modelData)
+                                        source: "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(model.sender_id)
                                         anchors.centerIn: parent
                                         width: (parent.width - 8) - (senderAvatarRect.border.width * 2); height: width
                                         fillMode: Image.PreserveAspectFit
@@ -85,11 +174,10 @@ Page {
                                 Text {
                                     id: senderNameIdText
                                     Layout.preferredWidth: parent.parent.parent.width - (parent.anchors.leftMargin + senderAvatarRect.width + parent.spacing + parent.anchors.rightMargin)
-                                    text: Backend.getDisplayNameByUserId(modelData)//"Item " + (index + 1)
+                                    text: model.display_name
                                     elide: Text.ElideRight
                                     color: parent.parent.parent.ListView.isCurrentItem ? "#7d6b9a" : ((NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000")
                                     font.bold: parent.parent.parent.ListView.isCurrentItem ? true : false
-                                    property string senderId: modelData
                                 }
                             }
                         }
@@ -119,7 +207,7 @@ Page {
                                 // Handle item selection
                                 //console.log("Selected Item " + (index + 1))
                                 // Set current item
-                                senderList.currentIndex = index
+                                messagesPage.selectSender(index, true)
                                 senderList.positionViewAtIndex(index, ListView.Contain)
                             }
                         }
@@ -141,7 +229,8 @@ Page {
                     Accessible.name: text
                     visible: (senderList.count < 1)
                     anchors.centerIn: parent
-                    text: "No messages found"
+                    text: messagesPage.request ? qsTr("Loading messages…")
+                         : messagesPage.failed ? qsTr("Could not load messages") : qsTr("No messages found")
                     color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                 }
             
@@ -154,7 +243,6 @@ Page {
                     anchors.topMargin: 20; anchors.bottomMargin: anchors.topMargin
                     anchors.leftMargin: 20; anchors.rightMargin: anchors.leftMargin
                     spacing: 5
-                    model: senderList.currentItem ? User.getMessages(senderList.currentItem.children[1].children[0].children[1].senderId, senderList.messages_model) : null
                     delegate: Rectangle {
                         width: ListView.view.width
                         height: 250 // Adjust the height as needed
@@ -169,9 +257,9 @@ Page {
                                 spacing: 3
                                 Text {
                                     id: senderNameText
-                                    visible: (text !== modelData.sender_id)
+                                    visible: (text !== model.sender_id)
                                     wrapMode: Text.WordWrap
-                                    text: Backend.getDisplayNameByUserId(modelData.sender_id)
+                                    text: model.display_name
                                     color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                                 }
                                 Text {
@@ -179,13 +267,13 @@ Page {
                                     Layout.fillWidth: true // Fill the remaining available width
                                     wrapMode: Text.WordWrap
                                     elide: Text.ElideRight
-                                    text: senderNameText.visible ? ("(" + modelData.sender_id + ")") : modelData.sender_id
+                                    text: senderNameText.visible ? ("(" + model.sender_id + ")") : model.sender_id
                                     color: "#4169e1"
                             
                                     MouseArea {
                                         Accessible.role: Accessible.Button
                                         Accessible.name: qsTr("View profile of %1").arg(senderNameText.text)
-                                        Accessible.description: modelData.sender_id // names can repeat
+                                        Accessible.description: model.sender_id // names can repeat
                                         Accessible.onPressAction: clicked(null)
                                         activeFocusOnTab: true
                                         onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
@@ -196,7 +284,7 @@ Page {
                                         hoverEnabled: true
                                         onClicked: {
                                             navBar.uncheckAllButtons()
-                                            pageStack.pushPageWithProperties("qrc:/qml/pages/ProfilePage.qml", { "messagesModel": {"sender_id": modelData.sender_id} })
+                                            pageStack.pushPageWithProperties("qrc:/qml/pages/ProfilePage.qml", { "messagesModel": {"sender_id": model.sender_id} })
                                         }
                                         onEntered: parent.color = "blue"
                                         onExited: parent.color = "#4169e1"
@@ -210,7 +298,7 @@ Page {
                                 Accessible.name: qsTr("Message from %1").arg(senderNameText.text) + (contentText.text ? ": " + contentText.text : "")
                                 Layout.preferredWidth: parent.width//Layout.fillWidth: true
                                 Layout.fillHeight: true
-                                text: modelData.content
+                                text: model.content
                                 wrapMode: Text.Wrap
                                 readOnly: true
                                 selectByMouse: true

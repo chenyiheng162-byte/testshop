@@ -2,31 +2,37 @@ name: price exit test
 
 "on":
   push:
-    branches: [ci/win-close]
+    branches: [ci/win-diag]
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    runs-on: ubuntu-24.04
+  windows:
+    runs-on: windows-2022
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
         with:
-          fetch-depth: 0
-      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends qtbase5-dev qtdeclarative5-dev
-      - name: Fixed code
+          msystem: UCRT64
+          pacboy: gcc:p cmake:p ninja:p qt5-base:p qt5-declarative:p
+      - name: Build
+        shell: msys2 {0}
         run: |
-          cmake -S .github/price-exit -B new && cmake --build new -j4
-          for mode in destroy quit answer; do timeout 20 new/price_exit_test $mode; echo "pass $mode"; done
-          timeout 20 new/price_source_test
-          timeout 20 new/haveno_price_test
-      - name: The same test fails without the fix
+          cmake -G Ninja -S .github/price-exit -B new && cmake --build new -j4
+      - name: Silent proxy
+        shell: msys2 {0}
         run: |
-          git checkout e19d2f3a -- src && rm -f src/core/price_api/reply_wait.hpp
-          cmake -S .github/price-exit -B old && cmake --build old -j4 --target price_exit_test
-          for mode in destroy quit; do
-            if timeout 20 old/price_exit_test $mode; then echo "unexpected pass $mode"; exit 1; fi
-            echo "old code fails $mode"
-          done
+          for mode in destroy quit; do timeout 40 new/price_exit_test $mode; echo "$mode $?"; done
+        continue-on-error: true
+      - name: Name lookup blocked
+        shell: pwsh
+        run: |
+          New-NetFirewallRule -DisplayName diag-dns -Action Block -Direction Outbound -Service Dnscache | Out-Null
+          Clear-DnsClientCache
+          $env:PATH = "$env:RUNNER_TEMP\msys64\ucrt64\bin;D:\a\_temp\msys64\ucrt64\bin;$env:PATH"
+          $p = Start-Process new\price_exit_test.exe -ArgumentList dns -NoNewWindow -PassThru -RedirectStandardError err.txt
+          if (-not $p.WaitForExit(120000)) { "still running after 120 s"; $p.Kill() }
+          Remove-NetFirewallRule -DisplayName diag-dns
+          Get-Content err.txt -TotalCount 150

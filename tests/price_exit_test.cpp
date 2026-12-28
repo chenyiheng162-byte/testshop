@@ -63,6 +63,23 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    if (mode == "dns") {
+        // Run with name lookup blocked, as the packaged application is in acceptance
+        auto* provider = new CurrencyExchangeRatesProvider;
+        Q_UNUSED(provider)
+        idle(2000);
+        const auto began = std::chrono::steady_clock::now();
+        auto seconds = [began] {
+            return std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        };
+        QTimer::singleShot(0, &app, &QCoreApplication::quit);
+        app.exec();
+        std::cerr << "quit returned " << seconds() << "\n";
+        const bool done = QThreadPool::globalInstance()->waitForDone(60000);
+        std::cerr << "pool done=" << done << " after " << seconds() << " s\n";
+        std::_Exit(done ? 0 : 1);
+    }
+
     // A proxy which accepts the connection and then says nothing
     QTcpServer silent;
     if (!silent.listen(QHostAddress::LocalHost)) return 1;

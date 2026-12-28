@@ -62,7 +62,12 @@ class Purchase(Trade):
             if not first:
                 w.open()
                 w.register(extra=True)
-            initial = wait(lambda: ready(w), "new wallet sync before funding", 480, 4)
+            seen = row["wallet_state"] = {}
+            def synced():
+                state = wallet(w)
+                seen.update({k: state[k] for k in ("synced", "connected", "daemon_synced", "pending")})
+                return ready(w)
+            initial = wait(synced, "new wallet sync before funding", 480, 4)
             check(initial["unlocked"] == 0 and not initial["transfers"], "Expected an empty fresh wallet")
             self.local = initial["address"]
             remote = self.sync.exchange("address", self.local, seconds=750)

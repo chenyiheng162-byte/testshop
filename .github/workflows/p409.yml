@@ -1,0 +1,12 @@
+name: p409 tests
+on: {push: {branches: [ci/p409]}}
+permissions: {contents: read}
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -yqq protobuf-compiler libprotobuf-dev nlohmann-json3-dev libssl-dev pkg-config
+      - run: for t in protobuf_replies send_put save_before_send frame_log; do python3 tests/${t}_test.py || { echo "FAIL $t"; f=1; }; done; exit ${f:-0}
+        shell: bash

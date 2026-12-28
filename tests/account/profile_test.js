@@ -14,6 +14,11 @@ let ratingsModel = []
 const Backend = {
     getSellerRatings: id => id === 'seller' ? [1] : []
 }
+// The fake seller must not hide a method that QML cannot call.
+const header = fs.readFileSync(__dirname + '/../../src/gui/listings_model.hpp', 'utf8')
+const model = header.split('class SellerProfile :')[1].split('\n};')[0]
+const api = model.split('public:')[1].split(/^\s*(?:signals|private|protected)\s*:/m)[0]
+check(/^\s*Q_INVOKABLE\s+void\s+reload\(\);/m.test(api), 'SellerProfile.reload must be public and invokable')
 const seller = {reload() { ratingsModel = Backend.getSellerRatings(userModel.monero_address) }}
 const User = {rateSeller: () => false}
 const messageBox = {open() { this.opened = true }}

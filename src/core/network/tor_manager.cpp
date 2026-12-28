@@ -104,8 +104,22 @@ void TorManager::create_torrc(const std::string& torrc_path, const std::string& 
 //-----------------------------------------------------------------------------
 
 void TorManager::start_tor(const std::atomic<bool>* stopping) {
-    // If external tor is running, don't start tor again
-    if(is_external_tor_running()) {
+    // A previous child may still be waiting for Tor's next owner check.
+    // Its PID file is only a hint to wait, never authority to signal a PID.
+    const auto pid_file = data_dir / "neroshopd-tor.pid";
+    bool listening = is_external_tor_running();
+    if (listening && std::filesystem::exists(pid_file)) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(16);
+        do {
+            if (stopping && *stopping) return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        } while (std::filesystem::exists(pid_file) && std::chrono::steady_clock::now() < deadline);
+        // A stale file must not cause us to take over an external listener.
+        listening = is_external_tor_running();
+    }
+    if (stopping && *stopping) return;
+
+    if (listening) {
         std::cout << "[TorManager]: External Tor detected on port " << socks_port << "\n";
         // Cannot set 'is_running' to true since we don't own this process
         external_tor = true;
@@ -164,7 +178,7 @@ void TorManager::start_tor(const std::atomic<bool>* stopping) {
     // Create torrc
     create_torrc(torrc_path, hs_dir.string(), TOR_HIDDEN_SERVICE_PORT);
     
-    // Start Tor
+    // Only our child monitors this daemon. Never adopt an existing listener.
     #ifdef _WIN32
     // Pass torrc on stdin because Tor cannot open a non-ASCII path given to -f.
     std::ifstream torrc_input(torrc_path);
@@ -172,7 +186,10 @@ void TorManager::start_tor(const std::atomic<bool>* stopping) {
     if (torrc.empty() || torrc_input.bad()) throw std::runtime_error("Cannot read torrc");
     // Ask Tor to exit even when neroshopd is killed without running its destructor.
     const std::string owner_pid = std::to_string(GetCurrentProcessId());
-    const char* command[] = {tor_binary.c_str(), "-f", "-", "__OwningControllerProcess", owner_pid.c_str(), nullptr};
+    const auto pid_path = torrc_dir_path(pid_file);
+    const char* command[] = {tor_binary.c_str(), "-f", "-",
+                             "__OwningControllerProcess", owner_pid.c_str(),
+                             "--PidFile", pid_path.c_str(), nullptr};
     // subprocess.h inherits the current directory. Launch before the daemon starts its worker threads.
     const auto current_dir = std::filesystem::current_path();
     std::filesystem::current_path(neroshop::get_default_tor_path());
@@ -189,7 +206,11 @@ void TorManager::start_tor(const std::atomic<bool>* stopping) {
         throw std::system_error(restore_error, "Cannot restore working directory");
     }
     #else
-    const char* command[] = {tor_binary.c_str(), "-f", torrc_path.c_str(), nullptr};
+    const auto owner_pid = std::to_string(getpid());
+    const auto pid_path = pid_file.string();
+    const char* command[] = {tor_binary.c_str(), "-f", torrc_path.c_str(),
+                             "__OwningControllerProcess", owner_pid.c_str(),
+                             "--PidFile", pid_path.c_str(), nullptr};
     const int create_result = subprocess_create(command,
             subprocess_option_no_window | subprocess_option_enable_async |
             subprocess_option_combined_stdout_stderr, &tor_proc);

@@ -9,7 +9,6 @@ import FontAwesome 1.0
 import neroshop.CurrencyExchangeRates 1.0
 
 import "." as NeroshopComponents
-import "ListingImage.js" as ListingImage
 
 GridView {
     id: catalogGrid
@@ -62,23 +61,11 @@ GridView {
             color: "#ffffff"//"transparent"//(NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
             radius: parent.radius
                              
-            Image {
+            NeroshopComponents.ListingPhoto {
+                listing: modelData
                 id: productImage
-                readonly property string photo: ListingImage.source(modelData)
-                property string failedPhoto: ""
-                source: photo && photo === failedPhoto ? "image://listing?id=%1&image_id=thumbnail.jpg".arg(modelData.key) : photo
                 anchors.centerIn: parent
                 width: 192; height: width
-                fillMode: Image.PreserveAspectFit//Image.Stretch
-                mipmap: true
-                asynchronous: true
-                onStatusChanged: {
-                    if (productImage.status === Image.Error) {
-                        // Handle the error by displaying a fallback or placeholder image
-                        failedPhoto = photo
-                    }
-                }
-                    
                 MouseArea {
                     Accessible.role: Accessible.Button
                     Accessible.name: modelData.product_name

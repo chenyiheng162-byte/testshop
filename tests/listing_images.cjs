@@ -12,10 +12,12 @@ for (const file of ['pages/HomePage', 'components/CatalogGrid', 'pages/ProductPa
                     'components/CatalogList', 'pages/ProfilePage']) {
     const qml = fs.readFileSync('qml/' + file + '.qml', 'utf8')
     const gallery = qml.includes('NeroshopComponents.ProductGallery {')
-    const source = gallery ? null : qml.match(/(?:source: |photo: |productImage.source = )((?:"image:\/\/listing|ListingImage\.).+)/)[1]
+    if (!gallery) assert.match(qml, /NeroshopComponents\.ListingPhoto \{/)
+    const source = gallery ? null : fs.readFileSync('qml/components/ListingPhoto.qml', 'utf8')
+        .match(/source = (ListingImage\.source\(listing\))/)[1]
     for (const product_images of [undefined, null, [], [null], [{}], [{name: ''}], [{name: 'old.jpg'}], [{name: 'hash.png'}, {name: 'b.jpg'}]]) {
         const modelData = {key: 'key', product_images}
-        const context = vm.createContext({ListingImage, modelData, productPage: {model: modelData}})
+        const context = vm.createContext({ListingImage, modelData, listing: modelData, productPage: {model: modelData}})
         vm.runInContext('String.prototype.arg = function (v) { return this.replace(/%[12]/, v) }', context)
         const expected = product_images?.[0]?.name || 'thumbnail.jpg'
         if (gallery) {

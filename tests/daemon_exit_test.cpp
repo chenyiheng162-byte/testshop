@@ -14,7 +14,15 @@ namespace stop = neroshop::daemon_shutdown;
 
 static int exercise(int signal) {
     alarm(4);
+    // A launcher may have disabled zombies. Our child must remain waitable
+    // until we reap it, otherwise its PID could be reused before shutdown.
+    std::signal(SIGCHLD, SIG_IGN);
     stop::install();
+    const auto child = fork();
+    if (child < 0) return 1;
+    if (!child) _exit(0);
+    if (waitpid(child, nullptr, 0) != child) return 1;
+
     int fds[2];
     if (pipe(fds) < 0) return 1;
     if (write(fds[1], "x", 1) != 1 || !stop::wait_for_input(fds[0])) return 1;

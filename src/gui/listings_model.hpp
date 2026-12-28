@@ -225,6 +225,8 @@ public:
     QVariant data(const QModelIndex& index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
+    Q_INVOKABLE void reload();
+
 signals:
     void sellerIdChanged();
     void filtersChanged();
@@ -239,7 +241,6 @@ private:
         int position;
     };
 
-    Q_INVOKABLE void reload();
     void cancel();
     void request(const std::string& key, Kind kind, int position);
     void onLoaded(quint64 token, const QString& key, const QByteArray& value, bool lost);

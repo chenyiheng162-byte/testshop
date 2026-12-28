@@ -5,7 +5,6 @@ import QtQuick.Layouts 1.12
 import FontAwesome 1.0
 
 import "." as NeroshopComponents
-import "ListingImage.js" as ListingImage
 
 Item {
     id: table
@@ -195,28 +194,16 @@ Item {
                         width: productImageColumn.width; height: parent.height
                         color: "transparent"
                         //border.color: "royalblue"
-                        Image {
+                        NeroshopComponents.ListingPhoto {
+                            listing: imageTimer.running ? null : modelData
                             id: productImage
                             anchors.verticalCenter: parent.verticalCenter
                             width: parent.width; height: parent.height - 10
-                            fillMode: Image.PreserveAspectFit
-                            mipmap: true
-                            asynchronous: true
-                            onStatusChanged: {
-                                if (productImage.status === Image.Error) {
-                                    // Handle the error by displaying a fallback or placeholder image
-                                    source = "image://listing?id=%1&image_id=%2".arg(modelData.key).arg("thumbnail.jpg")
-                                }
-                            }
-                            // Wait for a short delay before attempting to load the actual image (which is created after its source is loaded :X)
+                            // Allow newly published images to reach the local store.
                             Timer {
                                 id: imageTimer
                                 interval: 200
                                 running: true
-                                repeat: false
-                                onTriggered: {
-                                    productImage.source = ListingImage.source(modelData)
-                                }
                             }
                         }
                     }     

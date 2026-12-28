@@ -10,7 +10,6 @@ import neroshop.CurrencyExchangeRates 1.0
 import neroshop.ListingsModel 1.0
 
 import "../components" as NeroshopComponents
-import "../components/ListingImage.js" as ListingImage
 
 Page {
     id: profilePage
@@ -1119,13 +1118,10 @@ Page {
                             color: "#ffffff"
                             radius: parent.radius
                              
-                            Image {
+                            NeroshopComponents.ListingPhoto {
+                                listing: modelData
                                 id: productImage
-                                source: ListingImage.source(modelData)
                                 anchors.fill: parent
-                                fillMode: Image.PreserveAspectFit
-                                mipmap: true
-                                asynchronous: true                    
                             }
                             
                             MouseArea {

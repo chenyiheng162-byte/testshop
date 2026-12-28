@@ -22,6 +22,7 @@
         <file>qml/components/InventoryTable.qml</file>
         <file>qml/components/ListingThumbnail.qml</file>
         <file>qml/components/ListingImage.js</file>
+        <file>qml/components/ListingPhoto.qml</file>
         <file>qml/components/MessageBox.qml</file>
         <file>qml/components/NavigationalBar.qml</file>
         <file>qml/components/NodeList.qml</file>

@@ -21,10 +21,17 @@ struct Client {
     std::string listing, sent, updated;
     static Client* get_main_client() { static Client client; return &client; }
     void get(std::string, Bytes& out) { out.assign(listing.begin(), listing.end()); }
-    void put(std::string key, std::string value, Bytes&) { assert(key == "recipient"); sent = value; }
+    void put(std::string key, std::string value, Bytes& reply) { assert(key == "recipient"); sent = value; reply = {1}; }
     void set(std::string key, std::string value, Bytes&) { assert(key == "listing"); updated = value; }
     void remove(std::string, Bytes&) { assert(false); }
 };
+inline bool get_dht_value(Client& client, const std::string& key, std::string& value) {
+    Bytes reply;
+    client.get(key, reply);
+    value.assign(reply.begin(), reply.end());
+    return !value.empty();
+}
+inline bool write_confirmed(const Bytes& reply) { return !reply.empty(); }
 struct DhtMessage {
     std::map<std::string,std::string> fields;
     bool ParseFromArray(const uint8_t* data, int size) {

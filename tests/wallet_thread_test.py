@@ -28,6 +28,7 @@ def build():
     ownership = section(user_header, '    std::shared_ptr<const Wallet> wallet_owner;', 'private:')
     seller = (root / 'src/core/market/seller.cpp').read_text()
     serializer = (root / 'src/core/protocol/p2p/serializer.cpp').read_text()
+    result = 'bool' if 'bool User::send_message(' in user else 'void'
     # Don't link unrelated virtual methods. Keep the declared session overrides.
     return '\n'.join([
         (root / 'tests/wallet_doubles.hpp').read_text(),
@@ -51,9 +52,9 @@ def build():
         (root / 'tests/wallet_market.hpp').read_text(),
         'struct User {', ownership, 'std::string id = "address";',
         'void set_wallet(const Wallet*); Wallet* get_wallet() const; bool has_wallet() const;',
-        'bool has_wallet_synced() const; void send_message(const std::string&, const std::string&, const std::string&); };',
+        'bool has_wallet_synced() const; ' + result + ' send_message(const std::string&, const std::string&, const std::string&); };',
         'struct Seller : User { void set_stock_quantity(const std::string&, int); void on_order_received(std::string&); };',
-        section(user, 'void User::send_message(', '\n}'), '}',
+        section(user, result + ' User::send_message(', '\n}'), '}',
         section(seller, 'void Seller::set_stock_quantity(', '\n}'), '}',
         section(seller, 'void Seller::on_order_received(', '\n}'), '}',
         section(serializer, 'std::pair<std::string, std::string> Serializer::sign(', '\n}'), '}',

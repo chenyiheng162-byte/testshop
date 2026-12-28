@@ -475,10 +475,7 @@ void User::upload_avatar(const std::string& filename) {
     
     // Construct image object
     Image image;
-    std::string image_name = filename.substr(filename.find_last_of("\\/") + 1);
-    std::string image_name_without_ext = image_name.substr(0, image_name.find_last_of(".")); // remove extension
-    std::string image_ext = filename.substr(filename.find_last_of(".") + 1);
-    image.name = neroshop::crypto::sha3_256(image_name_without_ext) + "." + image_ext;
+    image.name = image_cache_name(filename);
     image.size = size;
     image.source = filename;
     

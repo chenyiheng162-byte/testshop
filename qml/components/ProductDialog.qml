@@ -1630,7 +1630,15 @@ Popup {
                                                 fileMode: FileDialog.OpenFile
                                                 folder: (isWindows) ? StandardPaths.writableLocation(StandardPaths.DocumentsLocation) + "/neroshop" : StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/neroshop"
                                                 nameFilters: ["Image files (*.bmp *.gif *.jpeg *.jpg *.png *.tif *.tiff)"]
-                                                onAccepted: productImageRepeater.itemAt(index).children[0].children[0].source = currentFile
+                                                onAccepted: {
+                                                    const info = Backend.imageFileInfo(Backend.urlToLocalFile(currentFile))
+                                                    if(info.error) {
+                                                        messageBox.text = info.error
+                                                        messageBox.open()
+                                                        return
+                                                    }
+                                                    productImageRepeater.itemAt(index).children[0].children[0].source = currentFile
+                                                }
                                             }
                                         }         
                                     }                       
@@ -1819,16 +1827,10 @@ Popup {
                                     let productImage = productImageRepeater.itemAt(i).children[0].children[0]
                                     if(productImage.status == Image.Ready) { // If image loaded
                                         let image = Backend.uploadImageToObject(Backend.urlToLocalFile(productImage.source), i)
-                                        if(Object.keys(image).length === 0) { return }
-                                        if(!Backend.isSupportedImageDimension(image.width, image.height)) {
-                                            messageBox.text = "Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600"
+                                        if(image.error || !image.name) {
+                                            messageBox.text = image.error || qsTr("Couldn't read the selected image.")
                                             messageBox.open()
-                                            return; // exit function
-                                        }
-                                        if(!Backend.isSupportedImageSizeBytes(image.size)) {
-                                            messageBox.text = "Image size must not exceed 2 MB"
-                                            messageBox.open()
-                                            return; // exit function
+                                            return
                                         }
                                         productImages.push(image);
                                     }

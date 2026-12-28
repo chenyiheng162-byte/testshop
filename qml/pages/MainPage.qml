@@ -146,16 +146,10 @@ Page {
         let avatar = {}
         if(avatarImage.status === Image.Ready) {
             avatar = Backend.uploadImageToObject(Backend.urlToLocalFile(avatarImage.source), 0)
-            if(Object.keys(avatar).length === 0) { return }
-            if(!Backend.isSupportedImageDimension(avatar.width, avatar.height)) {
-                messageBox.text = "Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600"
+            if(avatar.error || !avatar.name) {
+                messageBox.text = avatar.error || qsTr("Couldn't read the selected image.")
                 messageBox.open()
-                return; // exit function
-            }
-            if(!Backend.isSupportedImageSizeBytes(avatar.size)) {
-                messageBox.text = "Image size must not exceed 2 MB"
-                messageBox.open()
-                return; // exit function
+                return
             }
         }
         // Register the wallet primary key to the database
@@ -1342,7 +1336,15 @@ Page {
                         fileMode: FileDialog.OpenFile
                         folder: (isWindows) ? StandardPaths.writableLocation(StandardPaths.DocumentsLocation) + "/neroshop" : StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/neroshop"//StandardPaths.writableLocation(StandardPaths.AppDataLocation) // refer to https://doc.qt.io/qt-5/qstandardpaths.html#StandardLocation-enum
                         nameFilters: ["Image files (*.bmp *.gif *.jpeg *.jpg *.png *.tif *.tiff *.svg)"]
-                        onAccepted: avatarImage.source = currentFile
+                        onAccepted: {
+                            const info = Backend.imageFileInfo(Backend.urlToLocalFile(currentFile))
+                            if(info.error) {
+                                messageBox.text = info.error
+                                messageBox.open()
+                                return
+                            }
+                            avatarImage.source = currentFile
+                        }
                     }
                     // Position the close button
                     Button {

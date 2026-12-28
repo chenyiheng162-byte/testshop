@@ -94,6 +94,7 @@ QImage neroshop::Backend::base64ToImage(const QString& base64Data) {
 bool neroshop::Backend::isSupportedImageDimension(int width, int height) {
     // App will crash if images are the following dimensions or larger: 1700×1700, 1800×1800, 1920×1440, 1920x1920, 2048x2048
     // Image dimensions that have been tested and won't crash the app: 1200x1200, 1920x1080, 1920x1200, 1200×1920, 1920×1280, 1280×1920, 1280×1280, 1440×1440, 1500×1500, 1600×1600
+    if(width <= 0 || height <= 0) return false;
     int maxWidth = 1920;
     int maxHeight = 1280;
     int maxDimensionsRange = 1600; // Support images with dimensions up to the ranges [1600, 1600] since they won't crash the app
@@ -107,8 +108,22 @@ bool neroshop::Backend::isSupportedImageDimension(int width, int height) {
     return false;
 }
 //----------------------------------------------------------------
-bool neroshop::Backend::isSupportedImageSizeBytes(int sizeBytes) {
-    return (sizeBytes <= NEROSHOP_MAX_IMAGE_SIZE);
+bool neroshop::Backend::isSupportedImageSizeBytes(qint64 sizeBytes) {
+    return sizeBytes > 0 && sizeBytes <= static_cast<qint64>(NEROSHOP_MAX_IMAGE_SIZE);
+}
+//----------------------------------------------------------------
+QVariantMap neroshop::Backend::imageFileInfo(const QString& fileName) {
+    const QFileInfo file(fileName);
+    const qint64 size = file.size();
+    if(!file.isFile() || size <= 0) return {{"error", tr("Couldn't read the image file.")}};
+    if(!isSupportedImageSizeBytes(size)) return {{"error", tr("Image size must not exceed 2 MB.")}};
+    QImageReader reader(fileName);
+    const QSize dimensions = reader.size();
+    if(!dimensions.isValid()) return {{"error", tr("Couldn't read the image dimensions.")}};
+    if(!isSupportedImageDimension(dimensions.width(), dimensions.height())) {
+        return {{"error", tr("Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600.")}};
+    }
+    return {{"size", size}, {"width", dimensions.width()}, {"height", dimensions.height()}};
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
@@ -314,12 +329,7 @@ bool neroshop::Backend::saveAvatarImage(const QString& fileName, const QString& 
     std::string data_folder = config_path + "/" + NEROSHOP_DATA_FOLDER_NAME;
     std::string avatars_folder = data_folder + "/" + NEROSHOP_AVATAR_FOLDER_NAME;
     //----------------------------------------
-    std::string image_file = fileName.toStdString(); // Full path with file name
-    std::string image_name = image_file.substr(image_file.find_last_of("\\/") + 1);// get filename from path (complete base name)
-    image_name = image_name.substr(0, image_name.find_last_of(".")); // remove ext
-    std::string image_name_hash = neroshop::crypto::sha3_256(image_name);
-    std::string image_ext = image_file.substr(image_file.find_last_of(".") + 1);
-    //----------------------------------------
+    if(imageFileInfo(fileName).contains("error")) return false;
     // datastore/avatars/<account_key>
     std::string key_folder = avatars_folder + "/" + userAccountKey.toStdString();
     if (!neroshop_filesystem::is_directory(key_folder)) {
@@ -331,29 +341,13 @@ bool neroshop::Backend::saveAvatarImage(const QString& fileName, const QString& 
     }
     //----------------------------------------
     // Generate the final destination path
-    std::string destinationPath = key_folder + "/" + (image_name_hash + "." + image_ext);
-    // Check if image already exists in cache so that we do not export the same image more than once
-    if(!neroshop_filesystem::is_file(destinationPath)) {
-        QImage sourceImage;
-        sourceImage.load(fileName);
-        QSize imageSize = sourceImage.size();
-        
-        if(isSupportedImageDimension(imageSize.width(), imageSize.height())) {
-            QFile sourceFile(fileName);
-            if(sourceFile.copy(QString::fromStdString(destinationPath))) {
-                neroshop::log_info("copied \"" + fileName.toStdString() + "\" to \"" + key_folder + "\"");
-                sourceFile.close();
-                return true;
-            }
-            sourceFile.close();
-        }
-    }
-    
-    return false;
+    const std::string destinationPath = key_folder + "/" + image_cache_name(fileName.toStdString());
+    return QFile::copy(fileName, QString::fromStdString(destinationPath));
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
 bool neroshop::Backend::saveProductThumbnail(const QString& fileName, const QString& listingKey) {
+    if(imageFileInfo(fileName).contains("error")) return false;
     std::string config_path = neroshop::get_default_config_path();
     std::string data_folder = config_path + "/" + NEROSHOP_DATA_FOLDER_NAME;
     std::string listings_folder = data_folder + "/" + NEROSHOP_CATALOG_FOLDER_NAME;
@@ -419,12 +413,7 @@ bool neroshop::Backend::saveProductImage(const QString& fileName, const QString&
     std::string data_folder = config_path + "/" + NEROSHOP_DATA_FOLDER_NAME;
     std::string listings_folder = data_folder + "/" + NEROSHOP_CATALOG_FOLDER_NAME;
     //----------------------------------------
-    std::string image_file = fileName.toStdString(); // Full path with file name
-    std::string image_name = image_file.substr(image_file.find_last_of("\\/") + 1);// get filename from path (complete base name)
-    image_name = image_name.substr(0, image_name.find_last_of(".")); // remove ext
-    std::string image_name_hash = neroshop::crypto::sha3_256(image_name);
-    std::string image_ext = image_file.substr(image_file.find_last_of(".") + 1);
-    //----------------------------------------    
+    if(imageFileInfo(fileName).contains("error")) return false;
     // datastore/listings/<listing_key>
     std::string key_folder = listings_folder + "/" + listingKey.toStdString();
     if (!neroshop_filesystem::is_directory(key_folder)) {
@@ -436,36 +425,15 @@ bool neroshop::Backend::saveProductImage(const QString& fileName, const QString&
     }
     //----------------------------------------
     // Generate the final destination path
-    std::string destinationPath = key_folder + "/" + (image_name_hash + "." + image_ext);
-    // Check if image already exists in cache so that we do not export the same image more than once
-    if(!neroshop_filesystem::is_file(destinationPath)) {
-        QImage sourceImage;
-        sourceImage.load(fileName);
-        QSize imageSize = sourceImage.size();
-        
-        if(isSupportedImageDimension(imageSize.width(), imageSize.height())) {
-            QFile sourceFile(fileName);
-            if(sourceFile.copy(QString::fromStdString(destinationPath))) {
-                neroshop::log_info("copied \"" + fileName.toStdString() + "\" to \"" + key_folder + "\"");
-                sourceFile.close();
-                return true;
-            }
-            sourceFile.close();
-        }
-    }
-    
-    return false;
+    const std::string destinationPath = key_folder + "/" + image_cache_name(fileName.toStdString());
+    return QFile::copy(fileName, QString::fromStdString(destinationPath));
 }
 //----------------------------------------------------------------
 QVariantMap neroshop::Backend::uploadImageToObject(const QString& fileName, int imageId) {
-    QVariantMap image;
-    
-    // Determine piece length
-    QImage imageFile(fileName);
-    QFileInfo fileInfo(fileName);
-    qint64 size = fileInfo.size();
-    QSize dimensions = imageFile.size();
-    
+    QVariantMap image = imageFileInfo(fileName);
+    if(image.contains("error")) return image;
+    const qint64 size = image.value("size").toLongLong();
+
     size_t piece_size = 16384; // each file piece will be 16 KB
     const size_t MEGABYTE = (NEROSHOP_MAX_IMAGE_SIZE / 2);
     if(size >= NEROSHOP_MAX_IMAGE_SIZE) { piece_size = MEGABYTE; } // If image is 2 MB or more, piece length = 1 MB
@@ -486,31 +454,16 @@ QVariantMap neroshop::Backend::uploadImageToObject(const QString& fileName, int 
     
     size_t file_size = 0;
     QStringList piecesList;
-    QByteArray imageData;
-    for (size_t i = 0; i < file_pieces.size(); ++i) {
-        file_size += file_pieces[i].bytes;
-        piecesList.append(QString::fromStdString(file_pieces[i].hash));
-        imageData.append(reinterpret_cast<const char*>(file_pieces[i].data.data()), static_cast<int>(file_pieces[i].data.size()));
+    for(const auto& piece : file_pieces) {
+        file_size += piece.bytes;
+        piecesList.append(QString::fromStdString(piece.hash));
     }
-    
-    // Create the image VariantMap (object)
-    assert(file_size == size);
-    std::string image_file = fileName.toStdString(); // Full path with file name
-    std::string image_name = image_file.substr(image_file.find_last_of("\\/") + 1);
-    image_name = image_name.substr(0, image_name.find_last_of(".")); // Remove ext
-    std::string image_name_hash = neroshop::crypto::sha3_256(image_name);
-    std::string image_ext = image_file.substr(image_file.find_last_of(".") + 1);
-    image["name"] = QString::fromStdString(image_name_hash + "." + image_ext);//fileName;
-    image["size"] = QVariant::fromValue(static_cast<qint64>(file_size));
+    if(file_size != static_cast<size_t>(size)) return {{"error", tr("The image changed. Please select it again.")}};
+    image["name"] = QString::fromStdString(image_cache_name(fileName.toStdString()));
     image["id"] = imageId;
     image["source"] = fileName;
     image["piece_size"] = QVariant::fromValue(static_cast<qint64>(piece_size));
     image["pieces"] = piecesList;
-    image["data"] = imageData;
-    // Extra parameters - will only be used for checking dimensions
-    image["width"] = dimensions.width();
-    image["height"] = dimensions.height();
-    
     return image;
 }
 //----------------------------------------------------------------

@@ -26,12 +26,21 @@ const context = vm.createContext({
     index: 1,
     nodeAddressLabel: { text: "first.example" }
 });
-const restore = handler("function onNodesUpdated\\(\\)");
+const modelRefresh = source.includes("onModelChanged: root.restoreSelection()")
+if (modelRefresh) {
+    context.root = context
+    context.settingsDialog.nodeKey = address => address
+    context.settingsDialog.lastSelectedNode = saved
+    context.settingsDialog.clearCustomNode = () => {}
+    context.modelData = {address: "first.example"}
+}
+const restore = modelRefresh ? handler("function restoreSelection\\(\\)") : handler("function onNodesUpdated\\(\\)");
 context.saveSelectedNode = handler("function saveSelectedNode\\(\\)");
 listView.currentItem = { saveSelectedNode: context.saveSelectedNode };
 
 for (const [nodes, expected] of [[provider.nodes, 1], [[saved, "first.example"], 0]]) {
     provider.nodes = nodes;
+    listView.model = nodes.map(node => typeof node === "string" ? {address: node} : node);
     restore();
     assert.equal(listView.currentIndex, expected);
     assert.equal(listView.position, listView.currentIndex);

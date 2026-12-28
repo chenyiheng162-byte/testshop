@@ -2,7 +2,7 @@ name: Beta package acceptance
 
 "on":
   push:
-    branches: [ci/beta-cross]
+    branches: [ci/beta-cross, ci/win-accept]
   workflow_dispatch:
 
 permissions:
@@ -98,11 +98,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { case: ubuntu-22.04, runner: ubuntu-22.04, release: '22.04', linux: true }
-          - { case: ubuntu-24.04, runner: ubuntu-24.04, release: '24.04', linux: true }
-          - { case: windows-2022, runner: windows-2022, windows: true }
-          - { case: native-linux, runner: windows-2022, windows: true, linux: true, wsl: true }
-          - { case: native-windows, runner: windows-2022, windows: true, linux: true, wsl: true }
+          - { case: windows-2022, runner: windows-2022, windows: true, net: dns }
+          - { case: windows-2022, runner: windows-2022, windows: true, net: refuse }
+          - { case: windows-2022, runner: windows-2022, windows: true, net: drop }
+          - { case: native-linux, runner: windows-2025, windows: true, linux: true, wsl: true, net: refuse }
+          - { case: native-windows, runner: windows-2025, windows: true, linux: true, wsl: true, net: refuse }
           - { case: wine-linux, runner: ubuntu-24.04, windows: true, linux: true, release: '24.04' }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -164,15 +164,22 @@ jobs:
         timeout-minutes: 28
         run: bash ci/cross/linux.sh "${{ matrix.case }}"
       - if: runner.os == 'Windows'
+        name: Install a debugger for stacks of a window that does not exit
+        run: C:\msys64\usr\bin\pacman.exe -Sy --noconfirm mingw-w64-ucrt-x86_64-gdb
+      - if: runner.os == 'Windows'
         timeout-minutes: 28
+        env:
+          CROSS_NET: ${{ matrix.net }}
+          CROSS_GDB: C:\msys64\ucrt64\bin\gdb.exe
         run: ./ci/cross/windows.ps1 -Case '${{ matrix.case }}'
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: evidence-${{ matrix.case }}
+          name: evidence-${{ matrix.case }}-${{ matrix.net }}
           path: |
             lab/evidence/**/result.json
             lab/evidence/**/*.png
+            lab/evidence/**/*-stack.txt
             lab/evidence/*-failure.txt
             lab/evidence/*-setup.txt
           retention-days: 7

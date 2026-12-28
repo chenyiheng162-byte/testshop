@@ -84,6 +84,7 @@ def run(case, side, root):
         finally:
             if bridge:
                 ev.data["traffic"] = bridge.stats()
+                ev.data["frames"] = bridge.frames
                 bridge.stop()
             ev.save()
     return int(any(row["status"] == "fail" for row in ev.rows.values()))

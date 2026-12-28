@@ -30,6 +30,16 @@ try {
             'bash','/opt/check/wsl.sh',$Case,$mount)
         $guest = Start-Process wsl.exe -ArgumentList $arguments -NoNewWindow -PassThru
     }
+    # Price sites can fail at once (refuse), stall in name lookup (dns) or lose packets (drop).
+    $net = if ($env:CROSS_NET) { $env:CROSS_NET } else { 'dns' }
+    if ($net -notin 'dns','refuse','drop') { throw 'Unknown CROSS_NET' }
+    if ($net -ne 'dns') {
+        $names = 'api.coingecko.com','api.coinmarketcap.com','api.cryptorank.io','api.kraken.com',
+            'billboard.service.cryptowat.ch','cdn.jsdelivr.net','coincodex.com','haveno.markets',
+            'ticker-api.cointelegraph.com'
+        # A documentation address: blocked by the firewall, or unanswered on the network.
+        Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" ($names | ForEach-Object { "203.0.113.1 $_" })
+    }
     $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
     if ((Get-Service MpsSvc).Status -ne 'Running' -or $profiles.Count -ne 3 -or
         @($profiles | Where-Object Enabled -ne 'True').Count) {
@@ -37,6 +47,7 @@ try {
     }
     foreach ($program in $targets) {
         foreach ($direction in 'Inbound','Outbound') {
+            if ($net -eq 'drop' -and $direction -eq 'Outbound' -and $program -eq $targets[0]) { continue }
             New-NetFirewallRule -DisplayName "$group-$direction-$program" -Group $group `
                 -Action Block -Profile Any -Direction $direction -Program $program -Enabled True | Out-Null
         }
@@ -45,13 +56,14 @@ try {
     New-NetFirewallRule -DisplayName "$group-DNS" -Group $group -Action Block -Profile Any `
         -Direction Outbound -Service Dnscache -Enabled True | Out-Null
     $rules = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group $group)
-    if ($rules.Count -ne 7 -or @($rules | Where-Object {
+    if ($rules.Count -ne $(if ($net -eq 'drop') { 6 } else { 7 }) -or @($rules | Where-Object {
         $_.Enabled -ne 'True' -or $_.Action -ne 'Block'
     }).Count) { throw 'Missing active firewall rules' }
     foreach ($program in $targets) {
         foreach ($direction in 'Inbound','Outbound') {
             $filters = @($rules | Where-Object Direction -eq $direction |
                 Get-NetFirewallApplicationFilter | Where-Object Program -eq $program)
+            if ($net -eq 'drop' -and $direction -eq 'Outbound' -and $program -eq $targets[0]) { continue }
             if ($filters.Count -ne 1) { throw 'Missing executable firewall filter' }
         }
     }

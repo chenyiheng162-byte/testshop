@@ -153,6 +153,7 @@ class Peer:
         self.outbox, self.inbox = shared / side, shared / other
         self.epoch = None
         self.lock = threading.RLock()
+        self.frames = []
         self.counts = dict(sent=0, received=0, denied=0, dropped=0,
                            seed_replies=0, roundtrips=0)
         self.requests = collections.Counter()
@@ -162,6 +163,13 @@ class Peer:
         self.listener = self.sink = self.port = None
         self.streams = set()
         self.done = threading.Event()
+
+    def _note(self, event, header=None):
+        """Frame order without any content: kind, method and a short transaction id."""
+        if len(self.frames) < 200:
+            kind, method, tid = header or ("", b"", b"")
+            self.frames.append([round(time.time(), 3), event, kind,
+                                method.decode("ascii", "replace"), tid.hex()[:12]])
 
     def stats(self):
         with self.lock:
@@ -279,6 +287,8 @@ class Peer:
                 port, header = _parse(frame, self.host)
                 with self.lock:
                     if seed:
+                        if self.port is None:
+                            self._note("local daemon greeted seed", header)
                         self.port = port
                         if not self.epoch:
                             self.counts["dropped"] += 1
@@ -311,7 +321,9 @@ class Peer:
             self.probe_state = "sent" if remote and self.epoch else "dropped"
         if not remote or not self.epoch:
             self.counts["dropped"] += 1
+            self._note("drop: publish while offline", header)
             return
+        self._note("publish", header)
         seq = self.counts["sent"] + 1
         name = f"{seq:016d}.{self.epoch}.{remote}"
         temp = self.outbox / (name + ".tmp")
@@ -339,6 +351,7 @@ class Peer:
                 parts = packet.name.split(".")
                 if not remote or not self.epoch or parts[1:] != [remote, self.epoch, "pkt"]:
                     self.counts["dropped"] += 1
+                    self._note("drop: stale packet")
                 else:
                     if packet.is_symlink() or not packet.is_file():
                         raise ValueError("invalid packet file")
@@ -347,9 +360,11 @@ class Peer:
                 packet.unlink()
 
     def _deliver(self, frame):
-        _, (kind, _, tid) = _parse(frame, self.other)
+        _, header = _parse(frame, self.other)
+        kind, _, tid = header
         if self.port is None:
             self.counts["dropped"] += 1
+            self._note("drop: local daemon not up", header)
             return
         try:
             if self.sink is None:
@@ -359,15 +374,18 @@ class Peer:
                 self.sink = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 self.sink.settimeout(2)
                 self.sink.connect((IP, self.port))
+                self._note("new inbound connection")
                 self._watch(self.sink, True)
             self.sink.sendall(frame)
         except OSError:
             self.counts["dropped"] += 1
+            self._note("drop: delivery failed", header)
             if self.sink:
                 self.sink.close()
                 self.sink = None
             return
         self.counts["received"] += 1
+        self._note("deliver", header)
         if kind == "response" and tid and tid in self.pending:
             if time.monotonic() - self.pending.pop(tid) <= 5:
                 self.counts["roundtrips"] += 1

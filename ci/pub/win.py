@@ -184,6 +184,7 @@ class Window:
         self.log = OUT / (label + '.out')
         env = dict(os.environ)
         env.pop('CROSS_TOKEN', None)
+        env['QT_QUICK_BACKEND'] = 'software'  # the runner has no OpenGL 2, without this nothing is ever drawn
         command = [str(APP / 'neroshop.exe')]
         if plugin:
             with socket.socket() as s:

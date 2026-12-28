@@ -12,12 +12,13 @@ jobs:
       matrix:
         include:
           - { mode: start, net: regtest }
+          - { mode: close, net: regtest }
     runs-on: windows-2022
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: windows-apps, path: apps, github-token: "${{ github.token }}", run-id: 52336755257}
+        with: {name: windows-apps, path: apps, github-token: "${{ github.token }}", run-id: 52363540064}
       - name: observer
         shell: C:\msys64\usr\bin\bash.exe -e {0}
         env: {MSYSTEM: UCRT64}

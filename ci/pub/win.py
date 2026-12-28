@@ -253,15 +253,12 @@ def register(w, password):
                 time.sleep(.6)
                 item = w.one(id=step[1])
             positions.append((item['x'], item['y']))
-            reply = w.ask('click', id=step[1])
-            w.replies = getattr(w, 'replies', []) + [[step[1], item.get('whole'), reply.get('ok'), reply.get('error')]]
-            time.sleep(.8)
+            # the same posted messages as in the runs without the plugin, which only says where the controls are
+            click_at(w.main(), item['x'], item['y'])
             if step[0] == 'type':
-                w.ask('reveal', id=step[1])
-                time.sleep(.3)
-                reply = w.ask('type', id=step[1], value=step[2] or password)
-                w.replies.append(['type ' + step[1], reply.get('ok'), reply.get('error')])
-                time.sleep(.5)
+                type_text(w.main(), step[2] or password)
+            time.sleep(4 if step[1] in ('generateKeysButton', 'walletPageNextButton') else 1)
+            w.replies = getattr(w, 'replies', []) + [[step[1], item.get('whole')]]
         w.at = 'walletButton'
         w.one(id='walletButton', seconds=180)
     else:

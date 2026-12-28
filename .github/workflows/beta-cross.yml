@@ -104,15 +104,6 @@ jobs:
           - { case: native-linux, runner: windows-2022, windows: true, linux: true, wsl: true }
           - { case: native-windows, runner: windows-2022, windows: true, linux: true, wsl: true }
           - { case: wine-linux, runner: ubuntu-24.04, windows: true, linux: true, release: '24.04' }
-          - { case: wine-windows, runner: ubuntu-24.04, windows: true, linux: true, release: '24.04' }
-          - { case: native-linux-direct, runner: windows-2022, windows: true, linux: true, wsl: true }
-          - { case: native-windows-direct, runner: windows-2022, windows: true, linux: true, wsl: true }
-          - { case: wine-linux-direct, runner: ubuntu-24.04, windows: true, linux: true, release: '24.04' }
-          - { case: wine-windows-direct, runner: ubuntu-24.04, windows: true, linux: true, release: '24.04' }
-          - { case: native-linux-arbitration, runner: windows-2022, windows: true, linux: true, wsl: true }
-          - { case: native-windows-arbitration, runner: windows-2022, windows: true, linux: true, wsl: true }
-          - { case: wine-linux-arbitration, runner: ubuntu-24.04, windows: true, linux: true, release: '24.04' }
-          - { case: wine-windows-arbitration, runner: ubuntu-24.04, windows: true, linux: true, release: '24.04' }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:

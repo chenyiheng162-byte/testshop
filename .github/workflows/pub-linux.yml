@@ -18,7 +18,6 @@ jobs:
     timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
-        with: {persist-credentials: false}
       - uses: actions/download-artifact@v4
         with: {name: linux-apps, path: /tmp/dl, github-token: "${{ github.token }}", run-id: BUILD_RUN}
       - name: prepare

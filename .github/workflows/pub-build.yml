@@ -13,7 +13,6 @@ jobs:
     timeout-minutes: 200
     steps:
       - uses: actions/checkout@v4
-        with: {persist-credentials: false}
       - uses: actions/cache/restore@v4
         with: {path: /tmp/ccache, key: "pub-linux-${{ github.run_id }}", restore-keys: pub-linux-}
       - run: sudo GITHUB_WORKSPACE="$GITHUB_WORKSPACE" bash ci/pub/build_linux.sh && sudo chmod -R a+rX /tmp/apps && sudo chmod -R a+rwX /tmp/ccache

@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: windows-apps, path: apps, github-token: "${{ github.token }}", run-id: BUILD_RUN}
+        with: {name: windows-apps, path: apps, github-token: "${{ github.token }}", run-id: 52336755257}
       - name: observer
         shell: C:\msys64\usr\bin\bash.exe -e {0}
         env: {MSYSTEM: UCRT64}

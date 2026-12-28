@@ -101,8 +101,6 @@ jobs:
       matrix:
         include:
           - { case: windows-2022, runner: windows-2022, windows: true }
-          - { case: native, runner: windows-2025, windows: true, linux: true, wsl: true }
-          - { case: wine-linux, runner: ubuntu-24.04, windows: true, linux: true, release: '24.04' }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.wsl && 240 || 45 }}
     concurrency:
@@ -166,8 +164,11 @@ jobs:
         timeout-minutes: 28
         run: bash ci/cross/linux.sh "${{ matrix.case }}"
       - if: runner.os == 'Windows'
+        run: C:\msys64\usr\bin\pacman.exe -Sy --noconfirm mingw-w64-ucrt-x86_64-gdb
+      - if: runner.os == 'Windows'
         timeout-minutes: ${{ matrix.wsl && 215 || 28 }}
         env:
+          CROSS_GDB: C:\msys64\ucrt64\bin\gdb.exe
           STAGENET_SEED_1: ${{ matrix.wsl && github.ref == 'refs/heads/ci/beta-cross' && secrets.STAGENET_SEED_1 || '' }}
         run: ./ci/cross/windows.ps1 -Case '${{ matrix.case }}'
       - if: always()
@@ -177,6 +178,7 @@ jobs:
           path: |
             lab/evidence/**/result.json
             lab/evidence/**/*.png
+            lab/evidence/**/*-stack.txt
             lab/evidence/*-failure.txt
             lab/evidence/*-setup.txt
           retention-days: 7

@@ -274,9 +274,28 @@ class Window:
         else:
             self.ask("close")
         self.disconnect()
-        rc = self.process.wait(timeout=40)
+        try:
+            rc = self.process.wait(timeout=40)
+        except sp.TimeoutExpired:
+            self.stacks()
+            raise
         check((rc != 0) if force else (rc == 0), f"Unexpected window exit ({rc})")
         return rc
+
+    def stacks(self):
+        gdb = os.environ.get("CROSS_GDB")
+        if not WIN or not gdb:
+            return
+        began = time.monotonic()
+        with (self.ev.root / "close-stack.txt").open("wb") as out:
+            sp.run([gdb, "-p", str(self.process.pid), "-batch", "-ex", "set pagination off",
+                    "-ex", "info sharedlibrary", "-ex", "thread apply all bt 40", "-ex", "detach"],
+                   stdin=sp.DEVNULL, stdout=out, stderr=out, timeout=120)
+        try:
+            self.process.wait(timeout=300)
+            self.ev.data["exit_after_seconds"] = round(40 + time.monotonic() - began, 1)
+        except sp.TimeoutExpired:
+            self.ev.data["exit_after_seconds"] = "over 340"
 
     def daemon_log(self):
         """Network lines of the application's own log, with addresses and ids removed."""

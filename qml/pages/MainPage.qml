@@ -561,6 +561,7 @@ Page {
                 // confirm button
                 Button {
                     id: loginButton
+                    enabled: DaemonManager.daemonConnected
                     Layout.fillWidth: true
                     Layout.preferredWidth: 500
                     Layout.preferredHeight: 50
@@ -584,6 +585,7 @@ Page {
                 	}               
                 	
                 	function activate() {
+                        if (!enabled) return // Enter can call activate() directly.
                 	    // restore from file
                 	    if(walletRestoreStack.currentIndex == 0) {
                 	    // Todo: place this in a seperate function

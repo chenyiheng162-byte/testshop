@@ -16,6 +16,11 @@ inline void request(int) {
 }
 
 inline void install() {
+#ifndef _WIN32
+    // Keep our child PID reserved until subprocess_join, even if the launcher
+    // ignored SIGCHLD. No other thread reaps the Tor child.
+    std::signal(SIGCHLD, SIG_DFL);
+#endif
     std::signal(SIGINT, request);
     std::signal(SIGTERM, request);
 }

@@ -62,6 +62,26 @@ class ChainTests(unittest.TestCase):
             node.post("/send_raw_transaction", tx)
         self.assertEqual(client.request.call_count, 2)
 
+    @patch("rpc.http.client.HTTPConnection")
+    @patch.dict(os.environ, {"CROSS_RPC_PINS": json.dumps(
+        {"node.monerodevs.org": "1.2.3.4", "node2.monerodevs.org": "1.2.3.5"})})
+    def test_reuses_connections_and_leaves_a_refusing_node(self, connect):
+        def client(ip, port, timeout):
+            conn = unittest.mock.MagicMock()
+            conn.sock.getpeername.return_value = (ip, port)
+            conn.getresponse.return_value.status = 200
+            conn.getresponse.return_value.read.return_value = json.dumps(self.info).encode()
+            if ip == "1.2.3.4":
+                conn.connect.side_effect = ConnectionRefusedError()
+            return conn
+        connect.side_effect = client
+        row = {}
+        node = rpc.Upstream(row, lambda: None)
+        for _ in range(5):
+            node.post("/get_info", b"{}")
+        self.assertEqual(row["selected"], "node2.monerodevs.org")
+        self.assertEqual([c.args[0] for c in connect.call_args_list], ["1.2.3.4", "1.2.3.5"])
+
     @patch("rpc.query")
     def test_confirmation_and_fee_bound_to_hash(self, query):
         txid = "ab" * 32

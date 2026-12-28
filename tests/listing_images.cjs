@@ -11,10 +11,12 @@ if (fs.existsSync(helper)) {
 for (const file of ['pages/HomePage', 'components/CatalogGrid', 'pages/ProductPage', 'components/InventoryTable',
                     'components/CatalogList', 'pages/ProfilePage']) {
     const qml = fs.readFileSync('qml/' + file + '.qml', 'utf8')
-    const source = qml.match(/(?:source: |productImage.source = )((?:"image:\/\/listing|ListingImage\.).+)/)[1]
+    const card = qml.includes('NeroshopComponents.ListingPhoto {')
+    const source = card ? fs.readFileSync('qml/components/ListingPhoto.qml', 'utf8')
+        .match(/source = (ListingImage\.source\(listing\))/)[1] : qml.match(/(?:source: |productImage.source = )((?:"image:\/\/listing|ListingImage\.).+)/)[1]
     for (const product_images of [undefined, null, [], [null], [{}], [{name: ''}], [{name: 'old.jpg'}], [{name: 'hash.png'}, {name: 'b.jpg'}]]) {
         const modelData = {key: 'key', product_images}
-        const context = vm.createContext({ListingImage, modelData, productPage: {model: modelData}})
+        const context = vm.createContext({ListingImage, modelData, listing: modelData, productPage: {model: modelData}})
         vm.runInContext('String.prototype.arg = function (v) { return this.replace(/%[12]/, v) }', context)
         const expected = product_images?.[0]?.name || 'thumbnail.jpg'
         assert.equal(vm.runInContext(source, context), 'image://listing?id=key&image_id=' + expected)

@@ -5,7 +5,6 @@ import QtQuick.Layouts 1.12
 
 import FontAwesome 1.0
 import "." as NeroshopComponents
-import "ListingImage.js" as ListingImage
 
 ListView {
     id: catalogList
@@ -44,21 +43,11 @@ ListView {
             color: "#ffffff"//"transparent"
             radius: parent.radius
                              
-            Image {
+            NeroshopComponents.ListingPhoto {
+                listing: modelData
                 id: productImage
-                source: ListingImage.source(modelData)
                 anchors.centerIn: parent
                 width: 192; height: 192
-                fillMode: Image.PreserveAspectFit
-                mipmap: true
-                asynchronous: true
-                onStatusChanged: {
-                    if (productImage.status === Image.Error) {
-                        // Handle the error by displaying a fallback or placeholder image
-                        source = "image://listing?id=%1&image_id=%2".arg(modelData.key).arg("thumbnail.jpg")
-                    }
-                }
-                    
                 MouseArea {
                     Accessible.role: Accessible.Button
                     Accessible.name: modelData.product_name

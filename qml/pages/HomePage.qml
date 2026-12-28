@@ -9,7 +9,6 @@ import neroshop.Enums 1.0
 import neroshop.ListingsModel 1.0
 
 import "../components" as NeroshopComponents // Tooltip
-import "../components/ListingImage.js" as ListingImage
 
 Page {
     id: homePage
@@ -202,19 +201,10 @@ Page {
                                 implicitHeight: implicitWidth
                                 color: NeroshopComponents.Style.getColorsFromTheme()[1]
                                 radius: 3
-                                Image {
-                                    source: ListingImage.source(modelData)
+                                NeroshopComponents.ListingPhoto {
+                                    listing: modelData
                                     anchors.centerIn: parent
                                     width: parent.width - 10; height: parent.height - 10//width: 128; height: 128
-                                    fillMode: Image.PreserveAspectFit
-                                    mipmap: true
-                                    //asynchronous: true
-                                    onStatusChanged: {
-                                        if (status === Image.Error) {
-                                            // Handle the error by displaying a fallback or placeholder image
-                                            source = "image://listing?id=%1&image_id=%2".arg(modelData.key).arg("thumbnail.jpg")
-                                        }
-                                    }
                                     MouseArea {
                                         Accessible.role: Accessible.Button
                                         Accessible.name: modelData.product_name

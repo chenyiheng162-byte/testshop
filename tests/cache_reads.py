@@ -18,6 +18,9 @@ methods = "\n".join(re.findall(
 startup = daemon[daemon.index("    db::Sqlite3 * database = neroshop::get_database();"):daemon.index("    // Start TorManager")]
 start = rpc.index("\n", rpc.index('if (!ipc_mode || args_map.count("local")'))
 lookup = rpc[start:rpc.index("if (value.empty())", start)]
+# Only the lookup cost is under test. The fixture values never expire.
+if "node.prune_if_stale(" in lookup:
+    methods += "\nbool Node::prune_if_stale(const std::string&, const std::string&) { return false; }\n"
 source = r'''
 #include "src/core/tools/logger.hpp"
 #include <filesystem>

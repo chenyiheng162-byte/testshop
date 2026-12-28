@@ -57,6 +57,7 @@ def run(case, side, root):
                     native(w, bridge, sync, stack, seed, wallet_link)
                 else:
                     trial.market(False)
+                    trial.outage()
                 sync.exchange("done", seconds=480)
             check(not bridge.stats()["error"], "Transport error")
             if not funded:

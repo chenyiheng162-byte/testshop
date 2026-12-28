@@ -23,7 +23,7 @@ def matrix(case, side):
     if case in PAIRS:
         names += ["link"]
     if case == "wine-linux":
-        names += ["listing", "message"]
+        names += ["listing", "message", "outage.action", "outage.records"]
         if side == "linux":
             names.append("checkout")
     if case == "native":
@@ -40,7 +40,8 @@ def matrix(case, side):
             if flow != "direct":
                 steps += ["escrow", "decision"]
             if flow == "release":
-                steps += [fault + "." + part for fault in FAULTS for part in ("action", "records")]
+                steps += [fault + "." + part for fault in FAULTS + ("outage",)
+                          for part in ("action", "records")]
             names += [flow + "." + step for step in steps]
     return names
 

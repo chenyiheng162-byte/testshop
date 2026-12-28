@@ -18,7 +18,7 @@ function submitProduct(statuses, pending = -1, key = 'a'.repeat(64)) {
         productCodeField: field, productCategoryBox: field, quantityPerOrderField: field,
         productTagsField: { tags: () => [], clearTags() {} }, subCategoryRepeater: { count: 0 },
         productLocationBox: { currentText: 'Paris', contentItem: { text: 'Paris' }, model: ['Paris'], find: () => 0 },
-        variationsPopup: { buildVariantsForCpp: () => [] },
+        variationsPopup: { buildVariantsForCpp: () => [], reset() {} },
         deliveryOptionsRepeater: { itemAt: () => ({ checked: false }) },
         shippingCostsItem: { getShippingCosts: () => [] }, customRatesItem: { getCustomRates: () => [] },
         Image: { Null: 0, Ready: 1, Loading: 2, Error: 3 },

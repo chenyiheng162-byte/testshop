@@ -80,9 +80,11 @@ def main() -> int:
     (WORK / "node_real.inc").write_text(node_body)
 
     # Exercise the production date parser without pulling in the Boost duration writer.
-    (WORK / "timestamp_real.inc").write_text(extract_functions(
-        REPO / "src/core/tools/timestamp.cpp", ["bool is_expired("]
-    ))
+    timestamp = REPO / "src/core/tools/timestamp.cpp"
+    dates = ["bool is_expired("]
+    if "int age_in_days(" in timestamp.read_text():
+        dates.extend(["time_t utc_to_unix_timestamp(", "int age_in_days("])
+    (WORK / "timestamp_real.inc").write_text(extract_functions(timestamp, dates))
 
     # 2. Extract real Seller::delist_item and Seller::set_stock_quantity from seller.cpp
     seller_cpp = REPO / "src/core/market/seller.cpp"

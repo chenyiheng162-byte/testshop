@@ -13,9 +13,11 @@ def serve(sock, handle):
     while True:
         c, _ = sock.accept(); threading.Thread(target=handle, args=(c,), daemon=True).start()
 RATE = LOOP / 'rate' # bytes per second and direction of one connection, while this file exists
+CUT = LOOP / 'cut' # no traffic between the daemons while this file exists
 def pump(a, b):
     try:
         while d := a.recv(4096):
+            if CUT.exists(): break
             if RATE.exists(): time.sleep(len(d) / int(RATE.read_text()))
             b.sendall(d)
     except OSError: pass
@@ -44,7 +46,7 @@ def proxy(c):
         host = read(c, read(c, 1)[0]).decode() if kind == 3 else (read(c, 4 if kind == 1 else 16), '')[1]
         port = int.from_bytes(read(c, 2), 'big'); u = socket.socket(socket.AF_UNIX)
         try:
-            if not host.endswith('.onion') and (host, port) != (PRICES, 443): raise OSError('refused')
+            if CUT.exists() or (not host.endswith('.onion') and (host, port) != (PRICES, 443)): raise OSError('refused')
             u.connect(str(LOOP / f'{host[:16]}-{port}'))
         except OSError: c.sendall(b'\5\4\0\1' + bytes(6)); c.close(); return
         c.sendall(b'\5\0\0\1' + bytes(6)); join(c, u)

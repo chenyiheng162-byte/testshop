@@ -5,7 +5,7 @@ S=$GITHUB_WORKSPACE O=/tmp/buildlog J=$(nproc); mkdir -p $O /tmp/apps; export DE
 apt-get update -q >/dev/null 2>&1
 apt-get install -yq build-essential cmake git ccache curl libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev libprotobuf-dev protobuf-compiler libudev-dev libboost-{chrono,date-time,filesystem,locale,program-options,regex,serialization,system,thread}-dev python3 bison flex qtbase5-dev qtdeclarative5-dev qttools5-dev qttools5-dev-tools > $O/apt.log 2>&1
 git config --global --add safe.directory '*'
-cd $S; git submodule update --init --recursive -- external/monero-cpp > $O/sub.log 2>&1
+cd $S; { git submodule update --init external/monero-cpp && git -C external/monero-cpp submodule update --init external/monero-project && git -C external/monero-cpp/external/monero-project submodule update --init --recursive; } > $O/sub.log 2>&1 || { tail -20 $O/sub.log; exit 1; }
 export PATH=/usr/lib/ccache:$PATH CCACHE_DIR=/tmp/ccache CCACHE_MAXSIZE=2G
 M=external/monero-cpp/external/monero-project
 (cd $M && cmake -S . -B build/release -DSTATIC=ON -DARCH=x86-64 -DBUILD_64=ON -DCMAKE_BUILD_TYPE=Release -DUSE_DEVICE_TREZOR=OFF && cmake --build build/release -j$J --target wallet cryptonote_protocol) > $O/monero.log 2>&1 || { grep -m20 -B2 -A4 'error' $O/monero.log; tail -20 $O/monero.log; exit 1; }

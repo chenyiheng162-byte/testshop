@@ -24,6 +24,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: linux-apps, path: /tmp/apps.tgz, retention-days: 3}
   windows:
+    if: false # built by an earlier run
     runs-on: windows-2022
     timeout-minutes: 240
     defaults:

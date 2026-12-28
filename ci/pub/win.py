@@ -238,6 +238,8 @@ positions = []  # Screen positions of each step, recorded with the plugin and re
 def register(w, password):
     hwnd = w.main()
     place(hwnd)
+    # without the focus the observer cannot type: a key event of our own allows the switch
+    u.keybd_event(0x12, 0, 0, 0); u.keybd_event(0x12, 0, 2, 0); u.SetForegroundWindow(wt.HWND(hwnd))
     time.sleep(2)
     if w.plugin:
         positions.clear()

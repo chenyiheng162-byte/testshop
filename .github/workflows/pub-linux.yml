@@ -13,7 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flow: [release, arbiter]
+        flow: [release, release-nocut]
+        sample: [1, 2]
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     steps:
@@ -41,4 +42,4 @@ jobs:
           bash ci/pub/seal.sh /tmp/out /tmp/evidence.bin
       - if: always()
         uses: actions/upload-artifact@v4
-        with: {name: "linux-${{ matrix.flow }}", path: /tmp/evidence.bin, retention-days: 3}
+        with: {name: "linux-${{ matrix.flow }}-${{ matrix.sample }}", path: /tmp/evidence.bin, retention-days: 3}

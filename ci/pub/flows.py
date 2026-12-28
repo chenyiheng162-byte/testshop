@@ -5,7 +5,7 @@ a stand-in for Tor, and two private regtest monerod. Only lines starting with ST
 import pathlib, sys, urllib.request, statistics
 HERE = pathlib.Path(__file__).resolve().parent
 exec(compile((HERE / 'lablib.py').read_text(), 'lablib', 'exec'))
-NAME = MODE; NODEIP = '10.199.0.1'; XMR = 10**12
+NAME = MODE.split('-')[0]; NOCUT = MODE.endswith('-nocut'); NODEIP = '10.199.0.1'; XMR = 10**12
 def sh(c, check=True): return sp.run(c, shell=True, check=check, capture_output=True, text=True).stdout
 def ms(): return int(time.time() * 1000)
 exec(compile((HERE / 'nodes.py').read_text(), 'nodes', 'exec'))
@@ -27,6 +27,9 @@ def step(name, f):
                 if p.app and p.app.poll() is None: p.shot(f'FAIL-{name}-{p.name}'); say(p.name, 'screen', [t[:200] for t in p.texts() if not re.match(r'\d+\.   ', t)][:60])
                 else: say(p.name, 'window gone', p.app and p.app.poll())
             except BaseException as x: say('no screen', x)
+        for p in people + ([seed] if 'seed' in globals() else []):
+            try: fact(f'{p.name}.sockets', sp.run(p.ns('ss', '-tanp'), capture_output=True, text=True).stdout[-2500:])
+            except BaseException as x: say('no sockets', x)
         save(); raise
     print('STEP', name, 'ok', file=sys.__stderr__, flush=True); save()
 
@@ -208,7 +211,7 @@ def escrow_flow():
         step('kill-after-deposit', killed)
     step('funded', lambda: (mine(12), level(), seller.orders() if NAME != 'release' else None, funded_for_seller()))
     if NAME == 'release':
-        step('network-cut', lambda: (cut_network(), funded_for_seller()))
+        if not NOCUT: step('network-cut', lambda: (cut_network(), funded_for_seller()))
         def restarted():
             for p in (seller, buyer): p.reopen(A)
             funded_for_seller()

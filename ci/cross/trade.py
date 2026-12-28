@@ -3,15 +3,14 @@ from contextlib import closing
 from decimal import Decimal
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
-import signal
 import sqlite3
 import time
 
-from results import FAULTS, check, put
+from results import check, put
+from send import select
 from window import Window, wait, photo
 
 
@@ -49,11 +48,13 @@ def escrow_snapshot(card, mode="2-of-2"):
 
 
 class Rendezvous:
-    def __init__(self, folder, side):
+    def __init__(self, folder, side, prefix=""):
+        self.prefix = prefix
         self.folder, self.side = folder, side
         self.other = "windows" if side == "linux" else "linux"
 
     def exchange(self, name, value=True, seconds=210):
+        name = self.prefix + name
         path = self.folder / (name + "-" + self.side + ".json")
         check(not path.exists(), "Reused barrier")
         put(path, value)
@@ -74,16 +75,20 @@ class Trade:
     title = "CobaltNotebook"
     note = "ConfirmCobaltDelivery"
 
-    def __init__(self, w, peer, barrier, buyer):
+    def __init__(self, w, peer, barrier, buyer, flow=""):
         self.w, self.ev, self.peer, self.sync = w, w.ev, peer, barrier
         self.buyer = w.side == buyer
         self.role = "buyer" if self.buyer else "seller"
         self.order = self.escrow = None
-        case = self.ev.data["case"]
-        self.method = ("Escrow" if case.endswith("-arbitration") else
-                       "Finalize" if case.endswith("-direct") else "Multisig")
+        self.flow = flow
+        self.title += flow.capitalize()
+        self.note += flow.capitalize()
+        self.method = {"arbitration": "Escrow", "direct": "Finalize"}.get(flow, "Multisig")
         self.mode = "2-of-3" if self.method == "Escrow" else "2-of-2"
         self.arbiter = None
+
+    def step(self, name, capture=None):
+        return self.ev.step(self.sync.prefix + name, capture or self.w.shot)
 
     def configure_arbiter(self, stack):
         # A second packaged GUI on Linux has a distinct wallet and RSA identity.
@@ -97,19 +102,20 @@ class Trade:
             arb.wallet = w.wallet.parent / (arb.name + ".keys")
             arb.log = Path("arbiter.raw").absolute()
             stack.callback(arb.cleanup)
-            with self.ev.step("arbiter-account", arb.shot):
+            with self.step("arbiter-account", arb.shot):
                 before = set((w.cfg / "keys").glob("*.pub"))
                 arb.open()
-                arb.register(arbiter=True)
+                arb.register(extra=True)
                 added = set((w.cfg / "keys").glob("*.pub")) - before
                 check(len(added) == 1, "Missing distinct arbiter account")
                 address = added.pop().stem
-        with self.ev.step("arbiter-config", w.shot):
+        with self.step("arbiter-config", w.shot):
             remote = self.sync.exchange("arbiter", address)
             if w.side == "windows":
                 address = remote
             check(isinstance(address, str) and re.fullmatch("5[1-9A-HJ-NP-Za-km-z]{94}", address),
                   "Missing stagenet arbiter address")
+            self.arbiter_id = address
             w.close()
             if self.arbiter:
                 self.arbiter.close()
@@ -172,8 +178,12 @@ class Trade:
             except (ValueError, TypeError):
                 continue
             if isinstance(record, dict) and record.get("metadata") == kind:
-                if kind != "listing" or record["product"]["name"] == self.title:
-                    matches.append(fingerprint(k))
+                if kind == "listing" and record["product"]["name"] != self.title:
+                    continue
+                if kind == "message" and ("escrow" in record or
+                        (self.flow and record.get("recipient_id") != self.seller_id)):
+                    continue
+                matches.append(fingerprint(k))
         check(len(matches) == 1, "Missing or duplicate local " + kind)
         return matches[0]
 
@@ -234,22 +244,29 @@ class Trade:
                 w.fill("editor", value, nth=i)
         w.control(text="Order total")
         if live:
-            choice = {"Escrow": "payment0", "Multisig": "payment1", "Finalize": "payment2"}[self.method]
-            # Never retry a submission. Only refresh the read-only choice before submitting.
-            for _ in range(6):
-                if any(x["enabled"] for x in w.find(id=choice)):
+            choice, title = {
+                "Escrow": ("payment0", "Escrow with an arbiter"),
+                "Multisig": ("payment1", "Escrow without an arbiter"),
+                "Finalize": ("payment2", "Pay the seller directly"),
+            }[self.method]
+            # Only the read-only choice may be refreshed. Submit the order once.
+            for attempt in range(6):
+                option = select(w, title, dict(id=choice), dict(type="RadioButton", text=title), optional=True)
+                if option:
                     break
-                time.sleep(3)
-                w.click("cartButton")
-                w.click(text="Proceed to Checkout")
-            if w.find(id=choice) and w.find(id=choice)[0]["enabled"]:
-                w.click(choice)
-                if choice != "payment0":
-                    w.click("riskAccepted")
-                    check(w.find(id="riskAccepted")[0]["checked"], "Required risk acknowledgement missing")
-                check(w.find(id=choice)[0]["checked"], "Unexpected checkout selection")
-                w.control("placeOrder")
-                return True
+                if attempt < 5:
+                    time.sleep(3)
+                    w.click("cartButton")
+                    w.click(text="Proceed to Checkout")
+            check(option, "Missing or disabled payment choice " + choice + " / " + title)
+            w.click(**option)
+            if self.method != "Escrow":
+                w.click("riskAccepted")
+                check(w.find(id="riskAccepted")[0]["checked"], "Required risk acknowledgement missing")
+            check(w.find(**option)[0]["checked"], "Unexpected checkout selection")
+            self.place = select(w, "placeOrder / Place order", dict(id="placeOrder"),
+                                dict(type="Button", text="Place order"))
+            return True
         wait(lambda: w.find(has="Connect your wallet to a node first")
              or w.find(has="Wait for your wallet to finish syncing"), "wallet readiness explanation")
         check(not any(x["enabled"] for x in w.find(id="placeOrder")), "Unsafe unready checkout")
@@ -264,29 +281,33 @@ class Trade:
         w.click(text="Refresh")
 
         def fetch():
-            if self.cards():
+            if any(c["signed"] for c in self.cards()):
                 return True
             w.click(text="Refresh")
         wait(fetch, "order card", 90, 4)
         cards = self.cards()
         current = order_snapshot(cards, self.role, self.method)
+        check(cards[0]["seller_id"] == self.seller_id and cards[0]["customer_id"] == self.buyer_id,
+              "Order parties differ from registered wallets")
         if self.buyer:
-            rows = read(w.cfg, "client.sqlite3", "SELECT order_id FROM my_order")
+            rows = read(w.cfg, "client.sqlite3", "SELECT order_id FROM my_order WHERE user_id=?",
+                        (self.buyer_id,))
             check(rows == [(cards[0]["id"],)], "Purchase not uniquely persisted")
         if self.order:
             check(current == self.order, "Order changed across recovery")
         self.sync.agree(name, current)
+        self.order_id = cards[0]["id"]
         self.order = current
         return current
 
     def inspect_escrow(self, name, initial=False):
         w = self.w
         if initial:
-            w.click(text="Open escrow (experimental)" if self.buyer else "Accept", seconds=100)
+            w.click(text="Open escrow (experimental)" if self.buyer else "Accept", type="Button", seconds=120)
             w.click(text="Yes, do it")
             if self.arbiter:
                 arb = self.arbiter
-                with self.ev.step("arbiter-accept", arb.shot):
+                with self.step("arbiter-accept", arb.shot):
                     arb.click("ordersButton")
                     arb.click(text="Accept", seconds=105)
                     arb.click(text="Yes, do it")
@@ -297,7 +318,7 @@ class Trade:
         def stable():
             cards = self.cards()
             return (len(cards) == 1 and cards[0]["phase"] == "awaiting_deposit"
-                    and not cards[0]["pending"])
+                    and cards[0]["address"] and not cards[0]["pending"])
         wait(stable, "unfunded shared wallet", 105, 2)
         cards = self.cards()
         check(order_snapshot(cards, self.role, self.method) == self.order, "Escrow bound to wrong order")
@@ -305,126 +326,95 @@ class Trade:
         if self.arbiter:
             def arbiter_ready():
                 seen = self.arbiter.ask("orders")["cards"]
-                if len(seen) == 1 and seen[0]["phase"] == "awaiting_deposit" and not seen[0]["pending"]:
+                if (len(seen) == 1 and seen[0]["phase"] == "awaiting_deposit" and seen[0]["address"]
+                        and not seen[0]["pending"]):
                     return seen[0]
             other = wait(arbiter_ready, "arbiter shared wallet", 90)
-            check(other["role"] == "arbiter" and other["id"] == cards[0]["id"] and
+            check(other["role"] == "arbiter" and other["id"] == cards[0]["id"]
+                  and other["address"] == cards[0]["address"] and
                   escrow_snapshot(other, self.mode) == current, "Arbiter disagreement")
-            self.arbiter.shot(name + "-arbiter")
+            self.arbiter.shot(self.sync.prefix + name + "-arbiter")
         rows = read(w.cfg, "escrow.db",
-                    "SELECT order_id,stage,phase,address FROM escrow_session WHERE done=0")
+                    "SELECT order_id,stage,phase,address FROM escrow_session "
+                    "WHERE done=0 AND order_id=? AND buyer_id=?", (self.order_id, self.buyer_id))
         check(len(rows) == (2 if self.arbiter else 1) and len(set(rows)) == 1 and
               rows[0][:3] == (cards[0]["id"], current["stage"], current["phase"])
               and rows[0][3], "Missing persisted escrow address or phase")
-        current["address_digest"] = fingerprint(rows[0][3])
+        self.destination = rows[0][3]
+        check(cards[0]["address"] == self.destination,
+              "Wallet and persisted escrow address disagree")
+        current["address_digest"] = fingerprint(self.destination)
         if self.escrow:
             check(self.escrow == current, "Escrow changed across recovery")
         self.sync.agree(name, current)
         self.escrow = current
         return current
 
-    def kill_daemon(self):
-        # The Linux side owns an isolated PID namespace. Never kill by name.
-        def pid():
-            matches = []
-            for file in Path("/proc").glob("[0-9]*/exe"):
-                try:
-                    if file.samefile(self.w.daemon):
-                        matches.append(int(file.parent.name))
-                except (FileNotFoundError, PermissionError, ProcessLookupError):
-                    continue
-            check(len(matches) <= 1, "Ambiguous daemon identity")
-            return matches[0] if matches else None
-        old = pid()
-        check(old and self.w.ask("ping")["connected"] is True, "No live packaged daemon")
-        os.kill(old, signal.SIGKILL)
-        wait(lambda: pid() not in (None, old) and self.w.ask("ping")["connected"] is True,
-             "daemon relaunch and IPC reconnect", 100)
-
     def fault(self, fault):
         w = self.w
-        with self.ev.step(fault + ".action", w.shot) as row:
+        with self.step(fault + ".action", w.shot) as row:
             self.sync.exchange(fault + "-start")
             if fault == "partition":
                 self.peer.offline(True)
+                link = self.wallet_link
+                link.blocked.set()
                 try:
                     self.sync.exchange("blocked")
                     check(self.peer.probe(False), "No observed dropped peer request")
+                    check(link.dropped.wait(35), "No actual wallet traffic during partition")
+                    row["wallet_rpc_dropped"] = True
                     w.shot("offline")
                     self.sync.exchange("lost")
                 finally:
+                    link.blocked.clear()
                     self.peer.offline(False)
+                check(link.recovered.wait(100), "Wallet RPC did not resume")
+                check(not link.broadcast_blocked.is_set(), "Unexpected broadcast during partition")
+                row["wallet_rpc_recovered"] = True
+                w.recover_wallet()
             elif fault == "restart" or fault == "kill-" + self.role:
                 row["exit"] = w.close(force=fault != "restart")
                 w.open()
                 w.login()
-            elif fault == "kill-daemon" and w.side == "linux":
-                self.kill_daemon()
             self.sync.exchange(fault + "-recover")
             row["traffic"] = self.link(recovering=True)
             self.sync.exchange(fault + "-online", seconds=365)
-        with self.ev.step(fault + ".records", w.shot):
+        with self.step(fault + ".records", w.shot) as row:
             if self.buyer:
                 check(self.mapped("listing", self.listing_key) and self.mapped("message", self.message_key),
                       "Lost listing or sent message")
-                if not self.order:
-                    check(self.cart(), "Lost or changed cart")
-                    w.click("cartButton")
-                    w.control(text="Proceed to Checkout")
             else:
                 check(self.local_key("listing") == self.listing_key and self.mapped("message", self.message_key),
                       "Lost listing or received message")
                 self.inbox()
             self.sync.agree(fault + "-records", [self.listing_key, self.message_key])
-        if self.order:
-            with self.ev.step(fault + ".order", w.shot) as row:
-                row.update(self.inspect_order(fault + "-order"))
-        if self.escrow:
-            with self.ev.step(fault + ".escrow", w.shot) as row:
-                row.update(self.inspect_escrow(fault + "-escrow"))
+            self.inspect_order(fault + "-order")
+            self.check_recovery(fault, row)
 
-    def run(self, live, stack):
+    def market(self, live):
         w = self.w
-        if self.method == "Escrow":
-            self.configure_arbiter(stack)
-        with self.ev.step("link", w.shot) as row:
-            self.sync.exchange("login")
-            row["traffic"] = self.link()
-            self.sync.exchange("linked")
-        with self.ev.step("listing", w.shot):
+        with self.step("listing"):
             self.listing()
             self.sync.exchange("cart")
-        with self.ev.step("message", w.shot):
+        with self.step("message"):
             self.message()
             self.sync.exchange("mail")
         if self.buyer:
-            with self.ev.step("checkout", w.shot) as row:
-                ready = self.checkout(live)
-                row["buyer_ready"] = ready
-            if live:
-                with self.ev.step("wallet-ready", w.shot) as row:
-                    if not ready:
-                        row["failure"] = "Wallet not ready on isolated genesis"
-            else:
-                self.ev.skip("wallet-ready", "No verified private node")
+            with self.step("checkout") as row:
+                row["buyer_ready"] = ready = self.checkout(live)
+                check(ready == live, "Unexpected checkout readiness")
             self.sync.exchange("checkout", ready)
         else:
             ready = self.sync.exchange("checkout", None)
+            check(ready == live, "Buyer checkout readiness mismatch")
         if ready:
-            with self.ev.step("order", w.shot) as row:
+            with self.step("order") as row:
                 if self.buyer:
-                    w.click("placeOrder")
+                    w.click(**self.place)
                     w.control(text="View orders", seconds=105)
                 row.update(self.inspect_order("order"))
             if self.method != "Finalize":
-                with self.ev.step("escrow", w.shot) as row:
+                with self.step("escrow") as row:
                     row.update(self.inspect_escrow("escrow", initial=True))
-        else:
-            for key in ("order", "escrow", "arbiter-accept"):
-                if key in self.ev.rows:
-                    self.ev.skip(key, "No connected and synchronized buyer wallet")
-        for fault in FAULTS:
-            self.fault(fault)
-        self.sync.exchange("done")
-        if self.arbiter:
-            self.arbiter.close()
+            else:
+                self.destination = self.seller_id

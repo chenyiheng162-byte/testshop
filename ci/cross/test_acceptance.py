@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 import zipfile
 
 import packages
+import payments
 import results
 import rpc
 import trade
@@ -81,7 +82,7 @@ class PackageTests(Fixture):
 
 
 class RelayTests(Fixture):
-    def test_read_only(self):
+    def test_rejected_wallet_rpc_never_connects(self):
         self.assertTrue(rpc.allow("/json_rpc", b'{"method":"get_version"}'))
         for target, data in [("/json_rpc", b'{"method":"unknown"}'),
                              ("/json_rpc", b'{"method":"bad","method":"get_info"}'),
@@ -122,13 +123,11 @@ class EvidenceTests(Fixture):
         self.assertTrue(all(row["status"] == "not_run" for row in report["results"]))
         keys = [(row["case"], row["side"], row["step"]) for row in report["results"]]
         self.assertEqual(len(keys), len(set(keys)))
-        for engine in ("wine", "native"):
-            for buyer in results.SIDES:
-                prefix = engine + "-" + buyer
-                for flow, suffix in (("release", ""), ("refund", ""), ("direct", "-direct"),
-                                     ("arbitration", "-arbitration")):
-                    for item in results.FUNDED + results.FAULTS:
-                        self.assertIn((prefix + suffix, "both", flow + "." + item), keys)
+        for flow, buyer in results.BUYERS.items():
+            for side in results.SIDES:
+                self.assertIn(("native", side, flow + ".settlement"), keys)
+                self.assertEqual(("native", side, flow + ".checkout") in keys, buyer == side)
+                self.assertEqual(("native", side, flow + ".partition.action") in keys, flow == "release")
 
     def test_transitions_and_missing_shots(self):
         ev = results.Evidence(self.root, "windows-2022", "windows")
@@ -212,23 +211,16 @@ class WindowTests(Fixture):
         with self.assertRaises(results.Observation):
             gui.authenticated()
 
-    def test_unready_wallet_stops_orders_but_exercises_faults(self):
-        for live in (False, True):
-            ev = results.Evidence(self.root / str(live), "wine-linux", "linux")
-            gui = MagicMock(side="linux")
-            gui.ev = ev
-            gui.shot.side_effect = lambda n: (ev.root / (n + ".png")).write_bytes(window.photo())
-            trial = trade.Trade(gui, MagicMock(), MagicMock(), "linux")
-            trial.link = MagicMock(return_value={"roundtrips": 1})
-            trial.listing = trial.message = MagicMock()
-            trial.checkout = MagicMock(return_value=False)
-            trial.fault = MagicMock()
-            trial.run(live, None)
-            self.assertEqual(trial.fault.call_count, len(results.FAULTS))
-            gui.click.assert_not_called()
-            for name in ("order", "escrow"):
-                self.assertEqual(ev.rows[name]["status"], "not_run")
-            self.assertEqual(ev.rows["wallet-ready"]["status"], "fail" if live else "not_run")
+    def test_offline_wine_stops_before_purchase(self):
+        ev = results.Evidence(self.root, "wine-linux", "linux")
+        gui = MagicMock(side="linux", ev=ev)
+        gui.shot.side_effect = lambda n: (ev.root / (n + ".png")).write_bytes(window.photo())
+        trial = trade.Trade(gui, MagicMock(), MagicMock(prefix=""), "linux")
+        trial.listing = trial.message = MagicMock()
+        trial.checkout = MagicMock(return_value=False)
+        trial.market(False)
+        gui.click.assert_not_called()
+        self.assertFalse(ev.rows["checkout"]["buyer_ready"])
 
 
 class OrderTests(Fixture):
@@ -264,7 +256,7 @@ class OrderTests(Fixture):
         with self.assertRaises(sqlite3.OperationalError):
             trade.read(self.root, file.name, "DELETE FROM cart_item")
         gui = MagicMock(cfg=self.root, side="linux")
-        gui.ev.data = {"case": "native-linux"}
+        gui.ev.data = {"case": "native"}
         test = trade.Trade(gui, None, None, "linux")
         test.listing_key = trade.fingerprint("sample")
         self.assertTrue(test.cart())
@@ -272,23 +264,27 @@ class OrderTests(Fixture):
     def test_fault_selection(self):
         for side in results.SIDES:
             gui = MagicMock(side=side)
-            gui.ev.data = {"case": "native-linux"}
+            gui.ev.data = {"case": "native"}
             peer = MagicMock()
-            trial = trade.Trade(gui, peer, MagicMock(), "linux")
+            trial = payments.Purchase(gui, peer, MagicMock(prefix="release."), "linux", "release")
             trial.listing_key, trial.message_key = "a", "b"
-            trial.kill_daemon = MagicMock()
+            trial.wallet_link = MagicMock()
+            trial.wallet_link.broadcast_blocked.is_set.return_value = False
+            trial.inspect_order = trial.check_recovery = MagicMock()
             trial.link = MagicMock()
             trial.mapped = trial.cart = MagicMock(return_value=True)
             trial.local_key = MagicMock(return_value="a")
             trial.inbox = MagicMock()
             for fault in results.FAULTS:
                 trial.fault(fault)
-            self.assertEqual(gui.close.call_count, 2)
-            self.assertEqual([c.kwargs["force"] for c in gui.close.call_args_list], [False, True])
-            self.assertEqual(gui.login.call_count, 2)
-            self.assertEqual(trial.kill_daemon.call_count, int(side == "linux"))
+            expected = [False, True] if side == "linux" else [False]
+            self.assertEqual([c.kwargs["force"] for c in gui.close.call_args_list], expected)
+            self.assertEqual(gui.login.call_count, len(expected))
             self.assertEqual([c.args for c in peer.offline.call_args_list], [(True,), (False,)])
-            self.assertEqual(trial.link.call_count, 5)
+            self.assertEqual(trial.link.call_count, 3)
+            trial.wallet_link.blocked.set.assert_called_once()
+            trial.wallet_link.blocked.clear.assert_called_once()
+            gui.recover_wallet.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -7,8 +7,9 @@ import sys
 
 import chain
 import rpc
+from payments import native
 from peer import Peer
-from results import Evidence, PAIRS, SIDES, SINGLES, check
+from results import Evidence, Observation, PAIRS, SIDES, SINGLES, check
 from trade import Rendezvous, Trade
 from window import Window, WIN
 
@@ -16,6 +17,11 @@ from window import Window, WIN
 def run(case, side, root):
     pair = case in PAIRS
     shared = root / "bus"
+    funded = case == "native"
+    seed = ""
+    if funded and side == "linux":
+        seed = sys.stdin.buffer.readline(512).decode("utf8", errors="replace").strip()
+        sys.stdin.close()
     ev = Evidence(root / "evidence", case, side)
     w = Window(side, ev)
     bridge = None
@@ -31,49 +37,37 @@ def run(case, side, root):
                 row["scope"] = "loopback only"
         w.prepare(root / side, root / ("driver-" + side))
         with ExitStack() as stack:
-            live = False
-            binary = Path("/usr/bin/monerod")
             sync = Rendezvous(shared, side)
-            if pair:
-                linux = side == "linux"
-                if linux and binary.is_file():
-                    try:
-                        with ev.step("genesis") as row:
-                            stack.enter_context(chain.genesis(binary))
-                            stack.enter_context(rpc.adapter(shared, True))
-                            live = True
-                            row["height"] = 1
-                    except chain.Rejected as exc:
-                        ev.rows["genesis"]["reason"] = str(exc)
-                        ev.save()
-                elif linux:
-                    ev.skip("genesis", "No distribution monerod in this guest")
-                remote = sync.exchange("node", live)
-                if not linux:
-                    if remote is True:
-                        with ev.step("genesis") as row:
-                            stack.enter_context(rpc.adapter(shared, False))
-                            live = True
-                            row["height"] = 1
-                    else:
-                        ev.skip("genesis", "No checked RPC on the Linux side")
-            w.configure(pair, live)
+            if funded:
+                with ev.step("stagenet") as row:
+                    wallet_link = stack.enter_context(rpc.adapter(shared, side == "linux", row, save=ev.save))
+            w.configure(pair, funded)
             bridge = Peer(w.cfg, shared, side)
             bridge.start()
             if pair:
                 sync.exchange("socks")
             w.account()
             if pair:
-                Trade(w, bridge, sync, case.split("-")[1]).run(live, stack)
+                trial = Trade(w, bridge, sync, "linux")
+                with ev.step("link", w.shot) as row:
+                    sync.exchange("login")
+                    row["traffic"] = trial.link()
+                    sync.exchange("linked")
+                if funded:
+                    native(w, bridge, sync, stack, seed, wallet_link)
+                else:
+                    trial.market(False)
+                sync.exchange("done", seconds=480)
             check(not bridge.stats()["error"], "Transport error")
-            ev.data["final_exit"] = w.close()
+            if not funded:
+                ev.data["final_exit"] = w.close()
         ev.rows["environment"].update(status="pass", reason="Session completed")
     except Exception as exc:
         ev.data["aborted"] = type(exc).__name__
-        if isinstance(exc, chain.Rejected) and pair and ev.rows["genesis"]["status"] == "pass":
-            ev.rows["genesis"].update(status="fail", reason=str(exc))
+        if isinstance(exc, chain.Rejected) and funded:
+            ev.rows["stagenet"].update(status="fail", reason=str(exc))
         if not any(v["status"] == "fail" for v in ev.rows.values()):
-            ev.rows["environment"].update(status="fail", reason=type(exc).__name__)
+            ev.rows["environment"].update(status="fail", reason=str(exc) if isinstance(exc, Observation) else type(exc).__name__)
         if pair:
             (shared / ("abort-" + side)).touch()
         ev.save()

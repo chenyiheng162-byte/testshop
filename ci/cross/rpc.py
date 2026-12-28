@@ -1,20 +1,30 @@
-"""Read-only wallet synchronization through the same private job directory.
-
-Only the Linux guest starts monerod. The second guest exposes a loopback
-adapter with no configurable destination. Pass successful responses verbatim.
-"""
-from contextlib import contextmanager
+"""Wallet RPC only. Both clients see loopback, only the Windows relay dials out."""
+from contextlib import closing, contextmanager
+import hashlib
 import http.client
 import http.server
+import ipaddress
 import json
+import os
 import re
 import secrets
+import socket
 import socketserver
+import sys
 import threading
 import time
 
-from chain import HOST, RPC, check_info, Rejected
+from chain import HOST, RPC, check_info, decode, Rejected
 
+
+# Resolve before the Windows DNS block. Neither peer frames, HTTP headers nor
+# wallet requests can select the upstream, protocol, address or port.
+NODES = {
+    "node.monerodevs.org": 38089,
+    "node2.monerodevs.org": 38089,
+    "stagenet.xmr-tw.org": 38081,
+}
+BROADCAST = ("/sendrawtransaction", "/send_raw_transaction")
 PATHS = frozenset((
     "/get_info", "/getinfo", "/get_height", "/getheight", "/get_version",
     "/get_blocks.bin", "/getblocks.bin", "/getblocks_by_height.bin", "/get_hashes.bin",
@@ -29,10 +39,32 @@ METHODS = frozenset((
     "get_last_block_header", "get_block_header_by_height", "get_block_headers_range",
     "get_block_header_by_hash", "get_block", "get_fee_estimate", "hard_fork_info",
     "get_output_histogram", "get_output_distribution", "get_transaction_pool_backlog",
-    "get_rpc_version", "get_output_blacklist",
+    "get_rpc_version", "get_output_blacklist", "get_txpool_backlog",
 ))
 REQUEST_LIMIT = 2 << 20
-RESPONSE_LIMIT = 8 << 20
+RESPONSE_LIMIT = 32 << 20
+ERRORS = (Rejected, ValueError, OSError, http.client.HTTPException)
+
+
+def public(ip):
+    addr = ipaddress.IPv4Address(ip)
+    return addr.is_global and not addr.is_multicast and str(addr) == ip
+
+
+def resolve():
+    pins = {}
+    for host, port in NODES.items():
+        try:
+            ips = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+        except OSError:
+            continue
+        for _, _, _, _, (ip, _) in ips:
+            if public(ip):
+                pins[host] = ip
+                break
+    if not pins:
+        raise Rejected("No public stagenet IPv4 address resolved")
+    return pins
 
 
 def allow(path, body):
@@ -40,40 +72,137 @@ def allow(path, body):
         return False
     if path in PATHS:
         return True
-    if path != "/json_rpc":
-        return False
-    def unique(fields):
-        obj = dict(fields)
-        if len(obj) != len(fields):
-            raise ValueError("Duplicate RPC field")
-        return obj
-
     try:
-        obj = json.loads(body, object_pairs_hook=unique)
-        return isinstance(obj, dict) and obj.get("method") in METHODS
-    except (ValueError, TypeError, RecursionError):
-        return False
-
-
-def query(path, body):
-    if not allow(path, body):
-        raise Rejected("Unsupported wallet RPC")
-    conn = http.client.HTTPConnection(HOST, RPC, timeout=5)
-    try:
-        conn.request("POST", path, body, {"Content-Type": content_type(path)})
-        response = conn.getresponse()
-        data = response.read(RESPONSE_LIMIT + 1)
-        if response.status != 200 or len(data) > RESPONSE_LIMIT:
-            raise Rejected("Unexpected private RPC reply")
-        if path in ("/get_info", "/getinfo"):
-            check_info(response.status, data)
-        return data
-    finally:
-        conn.close()
+        if path == "/json_rpc":
+            return decode(body).get("method") in METHODS
+        if path in BROADCAST:
+            obj = decode(body)
+            blob = obj.get("tx_as_hex")
+            return (isinstance(blob, str) and len(blob) % 2 == 0
+                    and re.fullmatch("[0-9a-fA-F]+", blob) is not None
+                    and obj.get("do_not_relay", False) is False
+                    and set(obj) <= {"tx_as_hex", "do_not_relay", "do_sanity_checks", "client"})
+    except (Rejected, TypeError):
+        pass
+    return False
 
 
 def content_type(path):
     return "application/octet-stream" if path.endswith(".bin") else "application/json"
+
+
+def request(conn, path, body, host=None):
+    headers = {"Content-Type": content_type(path)}
+    if host:
+        headers["Host"] = host
+    conn.request("POST", path, body, headers)
+    response = conn.getresponse()
+    data = response.read(RESPONSE_LIMIT + 1)
+    if response.status != 200 or len(data) > RESPONSE_LIMIT:
+        raise Rejected("Unexpected wallet RPC reply")
+    if path in ("/get_info", "/getinfo"):
+        check_info(response.status, data)
+    if path == "/json_rpc" and decode(body)["method"] == "get_info":
+        check_info(response.status, data, wrapped=True)
+    return data
+
+
+class Unavailable(Rejected):
+    """The loopback adapter failed to return a usable HTTP response."""
+
+
+def query(path, body, timeout=5):
+    """Local callers never bypass the same policy as the packaged wallets."""
+    if not allow(path, body):
+        raise Rejected("Unsupported wallet RPC")
+    try:
+        with closing(http.client.HTTPConnection(HOST, RPC, timeout=timeout)) as conn:
+            return request(conn, path, body)
+    except ERRORS:
+        raise Unavailable("Local stagenet RPC failed") from None
+
+
+def height():
+    return check_info(200, query("/get_info", b"{}", timeout=25))
+
+
+def transaction(txid, details=False):
+    if not isinstance(txid, str) or not re.fullmatch("[a-fA-F0-9]{64}", txid):
+        raise Rejected("Invalid transaction hash")
+    body = json.dumps({"txs_hashes": [txid], "decode_as_json": details}).encode()
+    result = decode(query("/get_transactions", body, timeout=25))
+    if result.get("status") != "OK":
+        raise Rejected("Transaction lookup failed")
+    rows = result.get("txs", [])
+    if rows == [] and result.get("missed_tx") == [txid]:
+        return None
+    if not (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
+            and rows[0].get("tx_hash") == txid):
+        raise Rejected("Missing, duplicate or mismatched transaction")
+    tx = rows[0]
+    if tx.get("in_pool") is True:
+        return None
+    if tx.get("in_pool") is not False or type(tx.get("block_height")) is not int or tx["block_height"] <= 0:
+        raise Rejected("No verified block height")
+    return tx
+
+
+def confirmations(txid):
+    tx = transaction(txid)
+    return max(0, height() - tx["block_height"]) if tx else 0
+
+
+def fee(txid):
+    tx = transaction(txid, details=True)
+    if not tx or not isinstance(tx.get("as_json"), str):
+        raise Rejected("Missing confirmed transaction details")
+    rct = decode(tx["as_json"]).get("rct_signatures")
+    if not isinstance(rct, dict) or type(rct.get("txnFee")) is not int or rct["txnFee"] <= 0:
+        raise Rejected("Missing transaction fee")
+    return rct["txnFee"]
+
+
+class Upstream:
+    def __init__(self, row, save):
+        self.connections = row["connections"] = []
+        self.broadcasts = row["broadcasts"] = {"linux": [], "windows": []}
+        pins = decode(os.environ.pop("CROSS_RPC_PINS", "{}"))
+        if set(pins) - set(NODES):
+            raise Rejected("Unknown stagenet host")
+        for name, port in NODES.items():
+            if name not in pins:
+                continue
+            ip = pins[name]
+            if not public(ip):
+                raise Rejected("Invalid public stagenet address")
+            self.name, self.address = name, (ip, port)
+            try:
+                self.post("/get_info", b"{}", timeout=6)
+            except ERRORS:
+                continue
+            finally:
+                save()
+            row["selected"] = name
+            return
+        raise Rejected("No synchronized stagenet RPC available")
+
+    def post(self, path, body, source="windows", timeout=18):
+        if not allow(path, body):
+            raise Rejected("Unsupported wallet RPC")
+        # Pin a single checked node for the life of this job. Never replay
+        # a broadcast even if the response is lost after submission.
+        with closing(http.client.HTTPConnection(*self.address, timeout=timeout)) as conn:
+            conn.connect()
+            ip, port = conn.sock.getpeername()
+            peer = dict(host=self.name, ip=ip, port=port)
+            if peer not in self.connections:
+                self.connections.append(peer)
+            if (ip, port) != self.address:
+                raise Rejected("Stagenet peer mismatch")
+            if path in BROADCAST:
+                blob = bytes.fromhex(decode(body)["tx_as_hex"])
+                self.broadcasts[source].append(hashlib.sha256(blob).hexdigest())
+            return request(conn, path, body, f"{self.name}:{port}")
 
 
 def write(target, packet):
@@ -83,21 +212,58 @@ def write(target, packet):
     tmp.rename(target)
 
 
-def process(request):
-    if not re.fullmatch(r"[0-9a-f]{32}\.req", request.name) or request.is_symlink():
+def process(request_file, relay=query):
+    if not re.fullmatch(r"[0-9a-f]{32}\.req", request_file.name) or request_file.is_symlink():
         raise Rejected("Unexpected request file")
     try:
-        with request.open("rb") as src:
+        with request_file.open("rb") as src:
             path = src.readline(90).rstrip(b"\n").decode("ascii")
-            reply = query(path, src.read(REQUEST_LIMIT + 1))
-    except (Rejected, ValueError, OSError, http.client.HTTPException):
+            reply = relay(path, src.read(REQUEST_LIMIT + 1))
+    except ERRORS:
         reply = b""
-    request.unlink()
-    write(request.with_suffix(".res"), reply)
+    request_file.unlink()
+    write(request_file.with_suffix(".res"), reply)
+
+
+def via_bus(folder, path, body):
+    file = folder / (secrets.token_hex(16) + ".req")
+    write(file, path.encode("ascii") + b"\n" + body)
+    answer = file.with_suffix(".res")
+    deadline = time.monotonic() + 23
+    while not answer.is_file() and time.monotonic() < deadline:
+        time.sleep(.025)
+    if answer.is_file() and not answer.is_symlink() and answer.stat().st_size <= RESPONSE_LIMIT:
+        data = answer.read_bytes()
+        answer.unlink()
+        return data
+    raise Rejected("No wallet RPC response on private bus")
+
+
+class WalletLink:
+    """Pause new requests on the local wallet listener during the one outage."""
+    def __init__(self, relay):
+        self.relay = relay
+        self.blocked = threading.Event()
+        self.dropped = threading.Event()
+        self.recovered = threading.Event()
+        self.broadcast_blocked = threading.Event()
+
+    def __call__(self, path, body):
+        if self.blocked.is_set():
+            if path in BROADCAST:
+                self.broadcast_blocked.set()
+            self.dropped.set()
+            raise Rejected("Wallet link offline")
+        resuming = self.dropped.is_set()
+        data = self.relay(path, body)
+        if data and resuming and not self.blocked.is_set():
+            self.recovered.set()
+        return data
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    timeout = 8
+    timeout = 30
+    protocol_version = "HTTP/1.1"
 
     def log_message(self, *_):
         pass
@@ -106,22 +272,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         data = b""
         try:
             n = int(self.headers.get("Content-Length", "-1"))
-            if 0 <= n <= REQUEST_LIMIT and "Transfer-Encoding" not in self.headers:
+            if (0 <= n <= REQUEST_LIMIT and "Transfer-Encoding" not in self.headers
+                    and len(self.headers.get_all("Content-Length")) == 1):
                 body = self.rfile.read(n)
                 if len(body) == n and allow(self.path, body):
-                    key = secrets.token_hex(16)
-                    file = self.server.folder / (key + ".req")
-                    write(file, self.path.encode("ascii") + b"\n" + body)
-                    answer = file.with_suffix(".res")
-                    deadline = time.monotonic() + 6
-                    while not answer.is_file() and time.monotonic() < deadline:
-                        time.sleep(.025)
-                    if answer.is_file() and not answer.is_symlink() and answer.stat().st_size <= RESPONSE_LIMIT:
-                        data = answer.read_bytes()
-                        answer.unlink()
-        except (OSError, ValueError):
+                    data = self.server.relay(self.path, body)
+        except ERRORS:
             pass
         self.send_response(200 if data else 503)
+        if not data:
+            self.send_header("Connection", "close")
         self.send_header("Content-Type", content_type(self.path))
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -137,32 +297,56 @@ class Server(socketserver.ThreadingTCPServer):
 
 
 @contextmanager
-def adapter(folder, linux):
+def adapter(folder, linux, row, save=lambda: None):
+    ready = folder / "rpc.ready"
     stopped = threading.Event()
     errors = []
-    if linux:
-        def work():
-            try:
-                while not stopped.wait(.025):
-                    for request in folder.glob("*.req"):
-                        process(request)
-            except Exception:
-                errors.append("Wallet RPC adapter failed")
-    else:
-        server = Server((HOST, RPC), Handler)
-        server.folder = folder
-        work = server.serve_forever
-    thread = threading.Thread(target=work, daemon=True)
-    thread.start()
-    try:
-        if not linux:
-            query("/get_info", b"{}")
-        yield
-    finally:
-        stopped.set()
-        if not linux:
+    with Server((HOST, RPC), Handler) as server:
+        if linux:
+            deadline = time.monotonic() + 120
+            while not ready.is_file():
+                if (folder / "abort-windows").exists() or time.monotonic() > deadline:
+                    raise Rejected("Windows wallet RPC relay not ready")
+                time.sleep(.25)
+            server.relay = lambda path, body: via_bus(folder, path, body)
+        else:
+            if os.name != "nt" or os.environ.get("CROSS_FIREWALL") != "active":
+                raise Rejected("Windows firewall required for public stagenet relay")
+            upstream = Upstream(row, save)
+            server.relay = upstream.post
+
+            def work():
+                try:
+                    while not stopped.wait(.025):
+                        for item in folder.glob("*.req"):
+                            process(item, lambda path, body: upstream.post(path, body, "linux"))
+                except Exception:
+                    errors.append("Wallet RPC bridge stopped unexpectedly")
+
+            bridge = threading.Thread(target=work, daemon=True)
+            bridge.start()
+        server.relay = WalletLink(server.relay)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            row["height"] = height()
+            save()
+            if not linux:
+                ready.touch(exist_ok=False)
+            yield server.relay
+        finally:
+            stopped.set()
             server.shutdown()
-            server.server_close()
-        thread.join(7)
-    if errors or thread.is_alive():
-        raise Rejected("Wallet RPC adapter stopped unexpectedly")
+            thread.join(5)
+            if not linux:
+                bridge.join(22)
+                ready.unlink(missing_ok=True)
+            save()
+        if errors or thread.is_alive() or (not linux and bridge.is_alive()):
+            raise Rejected("Wallet RPC adapter stopped unexpectedly")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--resolve"]:
+        raise SystemExit("Expected --resolve")
+    print(json.dumps(resolve()))

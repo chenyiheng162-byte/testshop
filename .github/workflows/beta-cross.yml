@@ -7,6 +7,7 @@ name: Beta package acceptance
 
 permissions:
   actions: read
+  contents: read
 
 jobs:
   resolve:
@@ -101,11 +102,13 @@ jobs:
           - { case: ubuntu-22.04, runner: ubuntu-22.04, release: '22.04', linux: true }
           - { case: ubuntu-24.04, runner: ubuntu-24.04, release: '24.04', linux: true }
           - { case: windows-2022, runner: windows-2022, windows: true }
-          - { case: native-linux, runner: windows-2022, windows: true, linux: true, wsl: true }
-          - { case: native-windows, runner: windows-2022, windows: true, linux: true, wsl: true }
+          - { case: native, runner: windows-2022, windows: true, linux: true, wsl: true }
           - { case: wine-linux, runner: ubuntu-24.04, windows: true, linux: true, release: '24.04' }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ matrix.wsl && 240 || 45 }}
+    concurrency:
+      group: beta-cross-${{ matrix.case }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
@@ -150,7 +153,7 @@ jobs:
         run: |
           if [[ $CASE_NAME == wine-* ]]; then
             docker build --build-arg FLAVOR=wine --build-arg RELEASE="$RELEASE" -t cross-windows ci/cross
-            docker build --build-arg FLAVOR=pair --build-arg RELEASE="$RELEASE" -t cross-linux ci/cross
+            docker build --build-arg RELEASE="$RELEASE" -t cross-linux ci/cross
           else
             docker build --build-arg RELEASE="$RELEASE" -t cross-linux ci/cross
           fi
@@ -164,7 +167,9 @@ jobs:
         timeout-minutes: 28
         run: bash ci/cross/linux.sh "${{ matrix.case }}"
       - if: runner.os == 'Windows'
-        timeout-minutes: 28
+        timeout-minutes: ${{ matrix.wsl && 215 || 28 }}
+        env:
+          STAGENET_SEED_1: ${{ matrix.wsl && github.ref == 'refs/heads/ci/beta-cross' && secrets.STAGENET_SEED_1 || '' }}
         run: ./ci/cross/windows.ps1 -Case '${{ matrix.case }}'
       - if: always()
         uses: actions/upload-artifact@v4

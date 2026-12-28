@@ -37,13 +37,14 @@ def main():
         shell(file.read_text())
     assert json.loads((HERE / "driver/cross.json").read_text()) == {"Keys": ["cross"]}
     doc = yaml.load(WORKFLOW.read_text(), Loader=Unique)
-    assert doc["permissions"] == {"actions": "read"}
+    assert doc["permissions"] == {"actions": "read", "contents": "read"}
     assert doc["on"]["push"]["branches"] == ["ci/beta-cross"]
     jobs = doc["jobs"]
     done = set()
     for key, job in jobs.items():
         assert set(job.get("needs", [])) <= done
-        assert 0 < job["timeout-minutes"] <= 90
+        if key != "exercise":
+            assert 0 < job["timeout-minutes"] <= 90
         assert "permissions" not in job
         for step in job["steps"]:
             assert ("run" in step) != ("uses" in step)
@@ -59,13 +60,17 @@ def main():
     assert sorted(row["case"] for row in cases) == sorted(SINGLES + PAIRS)
     for item in cases:
         case = item["case"]
-        assert bool(item.get("wsl")) == case.startswith("native-")
+        assert bool(item.get("wsl")) == (case == "native")
         if case in SINGLES:
             assert item["runner"] == case
         else:
             assert item["linux"] and item["windows"]
-            assert item["runner"] == ("windows-2022" if case.startswith("native-") else "ubuntu-24.04")
+            assert item["runner"] == ("windows-2022" if (case == "native") else "ubuntu-24.04")
     steps = suite["steps"]
+    assert suite["timeout-minutes"] == "${{ matrix.wsl && 240 || 45 }}"
+    windows, = [s for s in steps if "windows.ps1" in s.get("run", "")]
+    assert windows["timeout-minutes"] == "${{ matrix.wsl && 215 || 28 }}"
+    assert "matrix.wsl && github.ref == 'refs/heads/ci/beta-cross'" in windows["env"]["STAGENET_SEED_1"]
     for side, name in ARTIFACTS.items():
         download, = [s for s in steps if s.get("with", {}).get("name") == name]
         assert download["if"] == "matrix." + side
@@ -83,6 +88,8 @@ def main():
     selectors = set()
     for file in ("trade.py", "window.py"):
         selectors.update(re.findall(r'\.(?:click|control|fill)\("([A-Za-z0-9]+)"', (HERE / file).read_text()))
+    selectors.update(("placeOrder", "addressField", "amountField", "sendButton", "paymentAddress",
+                      "orderAmount", "backupText", "removeRecipientButton"))
     missing = [name for name in selectors if not re.search(r'\b(?:id:\s*|objectName:\s*")' + name + r"\b", qml)]
     assert not missing, missing
     assert "QQmlExpression" not in driver and "safe.save(" in driver and "grab.save(" not in driver

@@ -10,8 +10,8 @@ RUN apt-get update -qq && apt-get install -yq --no-install-recommends \
     libxcb-xkb1 libxcb-shape0 libxcb-randr0 libxcb-sync1 libxcb-xfixes0 \
     fonts-dejavu-core ca-certificates util-linux iproute2 && \
     if [ "$FLAVOR" = wine ]; then apt-get install -yq --no-install-recommends wine64; fi && \
-    if [ "$FLAVOR" = pair ] && apt-cache show monero >/dev/null 2>&1; then \
-        apt-get install -yq --no-install-recommends monero; fi && \
+    if [ "$FLAVOR" = pair ]; then \
+        apt-get install -yq --no-install-recommends monero && test -x /usr/bin/monero-wallet-rpc; fi && \
     useradd -m -s /bin/bash beta && rm -rf /var/lib/apt/lists/*
 COPY . /opt/check/
 USER beta

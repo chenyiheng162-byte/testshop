@@ -1,21 +1,21 @@
-"""Exercise the stagenet gate without invoking a daemon or making a connection."""
+"""Exercise wallet isolation and stagenet relay policy without network access."""
 
 import json
+import os
 import unittest
 from unittest.mock import call, patch
 
 import chain
+import rpc
 
 
 class ChainTests(unittest.TestCase):
     info = dict(status="OK", nettype="stagenet", stagenet=True, mainnet=False,
-                testnet=False, offline=True, untrusted=False, height=1,
-                was_bootstrap_ever_used=False, bootstrap_daemon_address="",
-                incoming_connections_count=0, outgoing_connections_count=0)
+                testnet=False, synchronized=True, height=2281134)
 
     def test_metadata(self):
         body = json.dumps(self.info).encode()
-        chain.check_info(200, body)
+        self.assertEqual(chain.check_info(200, body), self.info["height"])
         for status, data in ((302, body), (200, body + b" " * 65536), (200, b"[]")):
             with self.assertRaises(chain.Rejected):
                 chain.check_info(status, data)
@@ -23,89 +23,77 @@ class ChainTests(unittest.TestCase):
             with self.subTest(missing=key), self.assertRaises(chain.Rejected):
                 chain.check_info(200, json.dumps({k: v for k, v in self.info.items() if k != key}))
         for key, value in dict(mainnet=True, stagenet=1, testnet=True, status="BUSY",
-                               nettype="fakechain", offline=False, untrusted=True, height=True,
-                               incoming_connections_count=1, outgoing_connections_count=1,
-                               was_bootstrap_ever_used=True, bootstrap_daemon_address="upstream").items():
+                               nettype="fakechain", offline=True, synchronized=False, height=True).items():
             with self.subTest(conflict=key), self.assertRaises(chain.Rejected):
                 chain.check_info(200, json.dumps({**self.info, key: value}))
 
-    @patch("chain.genesis")
-    def test_zero_generation_regardless_of_rpc(self, probe):
-        absent = chain.preflight()
-        probe.assert_not_called()
-        accepted = chain.preflight("dummy")
-        probe.side_effect = OSError("sensitive")
-        rejected = chain.preflight("dummy")
-        self.assertNotIn("sensitive", json.dumps(rejected))
-        for state, result in (("not_run", absent), ("pass", accepted), ("fail", rejected)):
-            self.assertEqual(result["probe"]["status"], state)
-            self.assertEqual(result["status"], "not_run")
-            self.assertEqual(result["blocks_generated"], 0)
-            self.assertGreaterEqual(result["coinbase_maturity"], 60)
-
-    @patch("chain.os.sched_getaffinity", return_value={1, 3}, create=True)
-    @patch("chain._check_isolation")
-    @patch("chain.os.access", return_value=True)
-    @patch("chain._owns_rpc", return_value=True)
-    @patch("chain.http.client.HTTPConnection")
-    @patch("chain.subprocess.Popen")
-    def test_only_read_local_metadata_and_close(self, popen, connect, _owns, _access, _net, _affinity):
-        # The executable is intercepted. No wallet or daemon is required.
-        daemon = popen.return_value
-        daemon.poll.return_value = None
+    @patch("rpc.http.client.HTTPConnection")
+    @patch("rpc.socket.getaddrinfo")
+    @patch.dict(os.environ)
+    def test_checked_peer_and_single_broadcast_attempt(self, resolve, connect):
+        resolve.side_effect = [[(0, 0, 0, "", (addr, 38089))]
+                               for addr in ("127.0.0.1", "1.2.3.4", "10.0.0.2")]
+        pins = rpc.resolve()
+        self.assertEqual(pins, {"node2.monerodevs.org": "1.2.3.4"})
+        os.environ["CROSS_RPC_PINS"] = json.dumps(pins)
         client = connect.return_value
-        reply = client.getresponse.return_value
-        reply.status = 200
-        reply.read.return_value = json.dumps(self.info).encode()
-        with chain.genesis(__file__) as url:
-            self.assertEqual(url, "http://127.0.0.1:38081")
-            daemon.terminate.assert_not_called()
-        args = popen.call_args.args[0]
-        self.assertEqual(args[:3], ["/usr/bin/taskset", "-c", "1"])
-        for flag in ("--stagenet", "--offline", "--no-igd", "--no-zmq", "--restricted-rpc"):
-            self.assertIn(flag, args)
-        for flag in ("--rpc-bind-ip", "--p2p-bind-ip"):
-            self.assertEqual(args[args.index(flag) + 1], "127.0.0.1")
-        self.assertNotIn("--regtest", args)
-        self.assertEqual(connect.call_args_list, [call("127.0.0.1", 38081, timeout=4)] * 2)
-        request = call("POST", "/get_info", b"{}", {"Content-Type": "application/json"})
-        self.assertEqual(client.request.call_args_list, [request] * 2)
-        self.assertEqual(client.close.call_count, 2)
-        daemon.terminate.assert_called_once()
-        reply.status = 302
-        self.assertEqual(chain.preflight(__file__)["probe"]["status"], "fail")
-        self.assertEqual(daemon.terminate.call_count, 2)
-        self.assertEqual(client.request.call_count, 3)
-        reply.status = 200
-        with self.assertRaisesRegex(chain.Rejected, "genesis"):
-            with chain.genesis(__file__):
-                reply.read.return_value = json.dumps({**self.info, "height": 2}).encode()
-        self.assertEqual(daemon.terminate.call_count, 3)
+        client.sock.getpeername.return_value = ("1.2.3.4", 38089)
+        response = client.getresponse.return_value
+        response.status = 200
+        response.read.return_value = json.dumps(self.info).encode()
+        row = {}
+        node = rpc.Upstream(row, lambda: None)
+        self.assertEqual(row["connections"], [dict(host="node2.monerodevs.org", ip="1.2.3.4", port=38089)])
+        for path, data in (("/start_mining", b"{}"), ("/json_rpc", b'{"method":"generateblocks"}'),
+                           ("/sendrawtransaction", b'{"tx_as_hex":"0g"}'),
+                           ("/get_info?url=other", b"{}")):
+            with self.assertRaises(chain.Rejected):
+                node.post(path, data)
+        tx = b'{"tx_as_hex":"0102","do_not_relay":false}'
+        client.getresponse.side_effect = TimeoutError()
+        with self.assertRaises(TimeoutError):
+            node.post("/sendrawtransaction", tx, "linux")
+        self.assertEqual(client.request.call_count, 2)
+        self.assertEqual(connect.call_args_list, [call("1.2.3.4", 38089, timeout=t) for t in (6, 18)])
+        self.assertEqual(len(row["broadcasts"]["linux"]), 1)
+        self.assertNotIn("tx_as_hex", json.dumps(row))
+        client.sock.getpeername.return_value = ("1.2.3.4", 18081)
+        with self.assertRaises(chain.Rejected):
+            node.post("/send_raw_transaction", tx)
+        self.assertEqual(client.request.call_count, 2)
+
+    @patch("rpc.query")
+    def test_confirmation_and_fee_bound_to_hash(self, query):
+        txid = "ab" * 32
+        tx = dict(tx_hash=txid, in_pool=False, block_height=self.info["height"] - 10,
+                  as_json=json.dumps({"rct_signatures": {"txnFee": 7010000}}))
+        confirmed = json.dumps(dict(status="OK", txs=[tx]))
+        query.side_effect = [json.dumps(dict(status="OK", txs=[{**tx, "in_pool": True}])),
+                             confirmed, json.dumps(self.info), confirmed, confirmed]
+        self.assertEqual(rpc.confirmations(txid), 0)
+        self.assertEqual(rpc.confirmations(txid), 10)
+        self.assertEqual(rpc.fee(txid), 7010000)
+        with self.assertRaises(chain.Rejected):
+            rpc.fee("cd" * 32)
 
     @patch("chain.Path.is_file", return_value=True)
     @patch("chain.os.path.samefile", return_value=True)
     @patch("chain.socket.if_nameindex", return_value=[(1, "lo")])
     @patch("chain.os.geteuid", return_value=1000, create=True)
     @patch("chain.sys.platform", "linux")
-    def test_loopback_only_container(self, uid, _interfaces, _same, marker):
+    def test_loopback_only_container(self, uid, interfaces, _same, marker):
         chain._check_isolation()
         marker.return_value = False
         with self.assertRaises(chain.Rejected):
             chain._check_isolation()
         marker.return_value = True
+        interfaces.return_value.append((2, "eth0"))
+        with self.assertRaises(chain.Rejected):
+            chain._check_isolation()
+        interfaces.return_value.pop()
         uid.return_value = 0
         with self.assertRaises(chain.Rejected):
             chain._check_isolation()
-
-    @patch("chain.subprocess.Popen")
-    @patch("chain.socket.if_nameindex", return_value=[(1, "lo"), (2, "eth0")])
-    @patch("chain.os.path.samefile", return_value=False)
-    @patch("chain.os.geteuid", return_value=1000, create=True)
-    @patch("chain.sys.platform", "linux")
-    def test_refuse_other_interfaces(self, _uid, _same, _interfaces, popen):
-        result = chain.preflight("dummy")
-        popen.assert_not_called()
-        self.assertIn("namespace", result["probe"]["reason"])
 
 
 if __name__ == "__main__":

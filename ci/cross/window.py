@@ -82,7 +82,7 @@ class Window:
         self.name = "Beta" + side
         self.log = Path("session.raw").absolute()
         self.env = {k: v for k, v in os.environ.items()
-                    if not k.upper().startswith(("GITHUB_", "ACTIONS_", "RUNNER_", "GH_", "QT_", "QML"))
+                    if not k.upper().startswith(("STAGENET_", "CROSS_RPC_", "GITHUB_", "ACTIONS_", "RUNNER_", "GH_", "QT_", "QML"))
                     and not k.upper().endswith("_PROXY")}
         self.env.update(QT_DEBUG_PLUGINS="1", QSG_RENDER_LOOP="basic",
                         QT_QUICK_BACKEND="software", QT_OPENGL="software", LANG="C.UTF-8")
@@ -172,6 +172,21 @@ class Window:
         d = self.ask("dialog")
         check(not d["visible"], "Dialog: " + d["reason"])
 
+    def recover_wallet(self):
+        # The wallet retries sync by itself. Only dismiss the expected
+        # network warning, never a payment or signing dialog.
+        def recovered():
+            dialog = self.ask("dialog")
+            if dialog["visible"]:
+                check(dialog["reason"] in ("Wallet sync failed.", "Still waiting for the node."),
+                      "Unexpected wallet dialog during recovery")
+                self.ask("click", type="Button", text="Close")
+                wait(lambda: not self.ask("dialog")["visible"], "dismiss sync warning", 10)
+                return False
+            state = self.ask("wallet")
+            return state["connected"] and state["synced"] and state["daemon_synced"]
+        wait(recovered, "wallet resync after outage", 150, 2)
+
     def shot(self, name):
         time.sleep(.35)
         data = base64.b64decode(self.ask("shot")["png"], validate=True)
@@ -190,7 +205,11 @@ class Window:
             items = self.find(**q)
             if len(items) > nth and (not enabled or items[nth]["enabled"]):
                 return items[nth]
-        item = wait(locate, target or "control", seconds)
+        # Report only fixed selector names and short labels, never field contents.
+        label = q.get("id") or q.get("placeholder") or q.get("type") or "control"
+        if "text" in q and len(q["text"]) < 60:
+            label += " " + q["text"]
+        item = wait(locate, "missing or disabled " + label, seconds)
         if not item["whole"]:
             self.ask("reveal", nth=nth, **q)
             wait(lambda: (locate() or {}).get("whole"), "scroll to control", 6)
@@ -296,9 +315,9 @@ class Window:
         with self.ev.step("login", self.shot):
             self.login()
 
-    def register(self, arbiter=False):
+    def register(self, extra=False):
         def stage(name):
-            return nullcontext({}) if arbiter else self.ev.step(name, self.shot)
+            return nullcontext({}) if extra else self.ev.step(name, self.shot)
         with stage("create"):
             self.click("newUserButton")
             self.fill("walletNameField", self.name)
@@ -312,8 +331,6 @@ class Window:
             meta = self.ask("seed")
             check(meta["count"] == meta["shown"] == 25, "Unexpected seed layout")
             row["visible_words"] = meta["shown"]
-            if arbiter:
-                self.shot("arbiter-seed")
             check(self.wallet.is_file(), "No new wallet file")
         with stage("register"):
             self.click("walletPageNextButton")

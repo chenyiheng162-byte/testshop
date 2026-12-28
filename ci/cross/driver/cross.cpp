@@ -1,5 +1,5 @@
 // Qt 5 generic plugin for the isolated test runner. Adapted from the GUI
-// harness. No backend calls, expression evaluator, clipboard or raw text dump.
+// harness. Read-only wallet getters. No evaluator, clipboard or raw text dump.
 #include <QApplication>
 #include <QBuffer>
 #include <QDialogButtonBox>
@@ -26,6 +26,7 @@
 #include <QRegion>
 #include <QRegularExpression>
 #include <QTransform>
+#include <QtMath>
 #include <QSet>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -57,6 +58,20 @@ void walk(QList<Control> &out, QQuickItem *item, QQuickWindow *window, QRectF cl
 }
 
 bool matches(const Control &c, const Json &q) {
+    if (q.contains("placeholder") && c.item->property("placeholderText").toString()
+            != q["placeholder"].toString()) return false;
+    if (q.contains("password") && (c.item->property("echoMode").toInt() != QLineEdit::Password
+            || c.item->property("editIndex").toInt() != 1 || c.window != QGuiApplication::modalWindow()))
+        return false;
+    if (q.contains("xmr")) {
+        // Compare decimal values exactly, allowing only extra trailing zeros.
+        auto value = c.text();
+        if (value.contains('.')) {
+            while (value.endsWith('0')) value.chop(1);
+            if (value.endsWith('.')) value.chop(1);
+        }
+        if (value != q["xmr"].toString()) return false;
+    }
     return (!q.contains("id") || c.id == q["id"].toString() || c.item->objectName() == q["id"].toString())
         && (!q.contains("type") || QString::fromLatin1(c.item->metaObject()->className()).contains(q["type"].toString()))
         && (!q.contains("text") || c.text() == q["text"].toString())
@@ -92,7 +107,10 @@ QString classify(const QString &text) {
         "Account saved, but", "Invalid password", "Bad network type",
         "Invalid mnemonic", "User not found", "Can't read the account",
         "Could not connect to the remote node", "Could not connect to the local node",
-        "No reply from neroshopd", "Changes couldn't be saved locally"
+        "No reply from neroshopd", "Changes couldn't be saved locally",
+        "Wallet sync failed.", "Still waiting for the node.",
+        "Please enter your wallet password", "Payment not sent.", "Payment sent.",
+        "The payment may have been sent.", "wallet must be fully synced with daemon"
     }) {
         if (text.contains(QLatin1String(prefix))) return QLatin1String(prefix);
     }
@@ -150,6 +168,7 @@ Json screenshot(QQuickWindow *window, const QList<Control> &controls) {
     const qreal sy = qreal(grab.height()) / window->height();
     QRegion keep, exclude;
     for (const auto &c : controls) {
+        if (c.id == "backupText") return error("Escrow backup still open");
         if (c.window != window || !c.shown()) continue;
         const QRect area = QTransform::fromScale(sx, sy).mapRect(c.visible).toAlignedRect();
         if (publicIds.contains(c.id) || publicIds.contains(c.item->objectName())) keep |= area;
@@ -235,8 +254,44 @@ void reveal(const Control &c) {
     }
 }
 
+// Only call fixed, read-only getters. Never invoke a payment or expose seeds.
+// Public addresses stay inside the endpoint controller for exact comparisons.
+Json walletStatus(QQuickWindow *main) {
+    auto *context = main ? qmlContext(main) : nullptr;
+    auto *wallet = context ? context->contextProperty("Wallet").value<QObject *>() : nullptr;
+    if (!wallet || !wallet->property("opened").toBool()) return error("Wallet not open");
+    QString network, address;
+    bool synced = false, connected = false, daemonSynced = false;
+    if (!QMetaObject::invokeMethod(wallet, "getNetworkTypeString", Q_RETURN_ARG(QString, network))
+            || network != "stagenet") return error("Expected a stagenet wallet");
+    if (!QMetaObject::invokeMethod(wallet, "getPrimaryAddress", Q_RETURN_ARG(QString, address))
+            || !QMetaObject::invokeMethod(wallet, "isSynced", Q_RETURN_ARG(bool, synced))
+            || !QMetaObject::invokeMethod(wallet, "isConnectedToDaemon", Q_RETURN_ARG(bool, connected))
+            || !QMetaObject::invokeMethod(wallet, "isDaemonSynced", Q_RETURN_ARG(bool, daemonSynced)))
+        return error("Missing wallet status getters");
+    const auto history = wallet->property("transfers");
+    const auto balance = wallet->property("balanceUnlocked");
+    const auto pending = wallet->property("paymentPending");
+    if (!history.canConvert<QVariantList>() || !balance.isValid() || !pending.isValid())
+        return error("Missing wallet history, balance or payment state");
+    QJsonArray transfers;
+    for (const auto &item : history.toList()) {
+        const auto row = item.toMap();
+        if (!row.contains("amount") || !row.contains("is_incoming") || !row.contains("is_outgoing")
+                || row.value("is_incoming").toBool() == row.value("is_outgoing").toBool())
+            return error("Incomplete wallet history");
+        transfers.append(Json{{"txid", row.value("tx_id").toString()},
+                              {"incoming", row.value("is_incoming").toBool()},
+                              {"amount", QString::number(row.value("amount").toDouble(), 'f', 12)},
+                              {"fee", row.value("fee").toString()}});
+    }
+    return {{"ok", true}, {"address", address}, {"synced", synced}, {"connected", connected},
+            {"daemon_synced", daemonSynced}, {"pending", pending.toBool()}, {"transfers", transfers},
+            {"unlocked", qIsFinite(balance.toDouble()) ? QString::number(balance.toDouble(), 'f', 12) : QString()}};
+}
+
 // Inspect the list the page actually bound to, including off-screen cards.
-// Never serialize payment addresses, shipping details or free-form errors.
+// Do not serialize shipping details or free-form messages.
 QVariant unpack(const QVariant &value) {
     return value.userType() == qMetaTypeId<QJSValue>() ? value.value<QJSValue>().toVariant() : value;
 }
@@ -264,11 +319,20 @@ Json orders(const QList<Control> &controls) {
             const auto address = order.value("pay_address").toString();
             card["directMatch"] = !address.isEmpty() && address == order.value("seller_id").toString()
                 && order.value("pay_amount").toString() == order.value("total").toString();
-            for (const auto *field : {"total", "payment_option", "status"})
+            for (const auto *field : {"total", "payment_option", "status", "customer_id", "seller_id", "pay_address"})
                 card[field] = order.value(field).toString();
-            for (const auto *field : {"amount", "stage", "phase"})
+            for (const auto *field : {"amount", "stage", "phase", "address", "hint", "arbiter_id",
+                                      "arbiter_fee", "release_amount", "refund_amount", "ruling_amount"})
                 card[field] = escrow.value(field).toString();
-            for (const auto *field : {"pending", "finished"})
+            card["actions"] = QJsonArray::fromVariantList(unpack(escrow.value("actions")).toList());
+            const auto state = escrow.value("state").toString();
+            QString outcome;
+            if (state.endsWith(" (Release to the seller)")) outcome = "release";
+            else if (state.endsWith(" (Refund to the buyer)")) outcome = "refund";
+            else if (state.endsWith(" (Ruling for the seller)")) outcome = "ruling:seller";
+            else if (state.endsWith(" (Ruling for the buyer)")) outcome = "ruling:buyer";
+            card["outcome"] = outcome;
+            for (const auto *field : {"pending", "finished", "needs_confirmation"})
                 card[field] = escrow.value(field).toBool();
             for (const auto *field : {"alarm", "error"})
                 card[field] = !escrow.value(field).toString().isEmpty();
@@ -288,7 +352,7 @@ Json answer(const Json &q) {
         auto *window = qobject_cast<QQuickWindow *>(w);
         if (!window || !window->isVisible()) continue;
         if (window->title().startsWith("neroshop v")) main = window;
-        if (op != "ping") walk(controls, window->contentItem(), window, QRectF(QPointF(), window->size()));
+        if (op != "ping" && op != "wallet") walk(controls, window->contentItem(), window, QRectF(QPointF(), window->size()));
     }
     if (op == "ping") {
         Json result = ok();
@@ -305,6 +369,7 @@ Json answer(const Json &q) {
         }
         return result;
     }
+    if (op == "wallet") return walletStatus(main);
     if (op == "dialog") return dialog(controls);
     if (op == "seed") return seed(controls);
     if (op == "orders") return orders(controls);

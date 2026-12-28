@@ -1,5 +1,9 @@
-param([Parameter(Mandatory)][ValidatePattern('^(windows-2022|native-(linux|windows)(-direct|-arbitration)?)$')][string]$Case)
+param([Parameter(Mandatory)][ValidatePattern('^(windows-2022|native)$')][string]$Case)
 $ErrorActionPreference = 'Stop'
+# Only the controller in WSL receives this value, over stdin. Never pass it
+# to a child environment, command line, shared folder or PowerShell output.
+$seed = [string]$env:STAGENET_SEED_1
+Remove-Item Env:STAGENET_SEED_1 -ErrorAction SilentlyContinue
 $root = (Resolve-Path lab).Path
 $script = (Resolve-Path ci/cross/run.py).Path
 $env:CROSS_DOCS = [Environment]::GetFolderPath('MyDocuments')
@@ -28,7 +32,8 @@ try {
         $mount = '/mnt/' + $Matches[1].ToLower() + '/' + $Matches[2].Replace('\','/')
         $arguments = @('-d',$group,'-u','root','--exec','unshare','--net','--',
             'bash','/opt/check/wsl.sh',$Case,$mount)
-        $guest = Start-Process wsl.exe -ArgumentList $arguments -NoNewWindow -PassThru
+        $env:CROSS_RPC_PINS = python -B ci/cross/rpc.py --resolve
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve approved stagenet nodes' }
     }
     $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
     if ((Get-Service MpsSvc).Status -ne 'Running' -or $profiles.Count -ne 3 -or
@@ -56,6 +61,20 @@ try {
         }
     }
     $env:CROSS_FIREWALL = 'active'
+    if ($created) {
+        $start = [Diagnostics.ProcessStartInfo]::new('wsl.exe')
+        $start.UseShellExecute = $false
+        $start.RedirectStandardInput = $true
+        $start.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
+        foreach ($arg in $arguments) { $start.ArgumentList.Add($arg) }
+        $guest = [Diagnostics.Process]::Start($start)
+        try {
+            $guest.StandardInput.WriteLine(($seed.Trim() -replace '\s+', ' '))
+        } finally {
+            $guest.StandardInput.Close()
+            $seed = $null
+        }
+    }
     Push-Location $work
     try {
         python $script $Case windows $root

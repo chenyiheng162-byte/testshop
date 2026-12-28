@@ -4,7 +4,7 @@ name: windows
 on:
   workflow_dispatch:
   push:
-    tags: ['v*']
+    branches: ['ci/win-close']
 
 permissions:
   contents: read

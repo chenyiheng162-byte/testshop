@@ -1,0 +1,20 @@
+cmake_minimum_required(VERSION 3.16)
+project(price_exit CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt5 REQUIRED COMPONENTS Core Network Qml Concurrent)
+set(root ${CMAKE_CURRENT_SOURCE_DIR}/../..)
+add_subdirectory(${root}/external/fmt fmt)
+include_directories(${root}/external/json/single_include ${root}/external/lua/src)
+file(GLOB_RECURSE price ${root}/src/core/price_api/*.cpp)
+set(gui ${root}/src/gui/settings_manager.cpp ${root}/src/gui/settings_manager.hpp
+    ${root}/src/gui/currency_rate_provider.cpp ${root}/src/gui/currency_rate_provider.hpp)
+add_executable(price_exit_test ${root}/tests/price_exit_test.cpp ${price} ${gui})
+add_executable(price_source_test ${root}/tests/price_source_test.cpp
+    ${root}/src/core/price_api/currency_converter.cpp ${gui})
+add_executable(haveno_price_test ${root}/tests/haveno_price_test.cpp
+    ${root}/src/core/price_api/haveno/haveno.cpp)
+foreach(name price_exit_test price_source_test haveno_price_test)
+    target_compile_definitions(${name} PRIVATE NEROSHOP_USE_QT)
+    target_link_libraries(${name} Qt5::Network Qt5::Qml Qt5::Concurrent fmt::fmt)
+endforeach()

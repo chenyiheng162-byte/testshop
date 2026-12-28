@@ -1,0 +1,32 @@
+name: price exit test
+
+"on":
+  push:
+    branches: [ci/win-close]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends qtbase5-dev qtdeclarative5-dev
+      - name: Fixed code
+        run: |
+          cmake -S .github/price-exit -B new && cmake --build new -j4
+          for mode in destroy quit answer; do timeout 20 new/price_exit_test $mode; echo "pass $mode"; done
+          timeout 20 new/price_source_test
+          timeout 20 new/haveno_price_test
+      - name: The same test fails without the fix
+        run: |
+          git checkout e19d2f3a -- src && rm -f src/core/price_api/reply_wait.hpp
+          cmake -S .github/price-exit -B old && cmake --build old -j4 --target price_exit_test
+          for mode in destroy quit; do
+            if timeout 20 old/price_exit_test $mode; then echo "unexpected pass $mode"; exit 1; fi
+            echo "old code fails $mode"
+          done

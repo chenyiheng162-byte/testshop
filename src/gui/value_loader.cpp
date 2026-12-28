@@ -155,6 +155,26 @@ void ValueLoader::run(bool is_first) {
         // check the queue until we release the lock after requeuing the key.
         if (!sent && !is_first) cv.notify_all();
 
+        // Ignore cancelled replies before they change the miss cooldown.
+        if (item.ticket) {
+            if (sent) {
+                connected = true;
+                cv.notify_all();
+            }
+            if (!fresh.count(item.ticket)) continue;
+        } else {
+            // A failed catalog read must not put the network workers to sleep
+            // with tickets still awaiting their final (possibly NoReply) answer.
+            connected = sent || network_queue.hasFresh();
+            // The last page may have gone away while request() held no lock.
+            // Drop the reply before caching it, retrying it or queuing a GUI signal.
+            if (!wanted.count(key)) {
+                pending.erase(key);
+                cv.notify_all();
+                continue;
+            }
+        }
+
         // Both catalog subscriptions and seller pages try the local store first.
         // A silent daemon is not evidence that a previously shown row is gone.
         const auto now = std::chrono::steady_clock::now();
@@ -174,12 +194,7 @@ void ValueLoader::run(bool is_first) {
         }
 
         if (item.ticket) {
-            if (sent) {
-                connected = true;
-                cv.notify_all();
-            }
             auto waiting = fresh.find(item.ticket);
-            if (waiting == fresh.end()) continue; // Cancelled while waiting for the daemon
             if (sent && local && !cooldown && result != Result::Found) {
                 network_queue.push(std::move(item));
                 continue;
@@ -192,16 +207,6 @@ void ValueLoader::run(bool is_first) {
             continue;
         }
 
-        // A failed catalog read must not put the network workers to sleep
-        // with tickets still awaiting their final (possibly NoReply) answer.
-        connected = sent || network_queue.hasFresh();
-        // The last page may have gone away while request() held no lock.
-        // Drop the reply before caching it, retrying it or queuing a GUI signal.
-        if (!wanted.count(key)) {
-            pending.erase(key);
-            cv.notify_all();
-            continue;
-        }
         auto& state = pending.at(key);
         item.background = state.background; // A page may have asked for it in the meantime
         if (!sent) { // The daemon is not running yet, so try again later

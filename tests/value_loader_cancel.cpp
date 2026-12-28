@@ -11,6 +11,7 @@ std::mutex gate;
 std::condition_variable changed;
 std::set<std::string> started, finished, delivered;
 bool release = false;
+int homeRequests = 0;
 }
 
 namespace neroshop {
@@ -21,6 +22,7 @@ void Client::shutdown() {}
 void Client::get_local(const std::string&, std::vector<uint8_t>&) {}
 void Client::get(const std::string& key, std::vector<uint8_t>&, int) {
     std::unique_lock lock(gate);
+    if (key == "home") ++homeRequests;
     started.insert(key);
     changed.notify_all();
     changed.wait(lock, [] { return release; });
@@ -52,6 +54,17 @@ int main() {
             return 1;
         }
         changed.wait_for(lock, 100ms, [] { return delivered.count("home"); });
+        lock.unlock();
+        loader.loadFresh("home", [](auto, const auto&, const auto&, auto) {
+            std::lock_guard lock(gate);
+            delivered.insert("reopened");
+            changed.notify_all();
+        });
+        lock.lock();
+        if (!changed.wait_for(lock, 5s, [] { return delivered.count("reopened"); }) || homeRequests != 2) {
+            std::cerr << "Cancelled reply suppressed the next network read\n";
+            return 1;
+        }
     }
     if (delivered.count("home")) {
         std::cerr << "Delivered a reply after the last page unsubscribed\n";

@@ -35,6 +35,7 @@ inline constexpr size_t NEROSHOP_RECV_BUFFER_SIZE      = 4096;//8192// no IP pac
 
 // DHT constants - timeouts
 inline constexpr int NEROSHOP_DHT_RECV_TIMEOUT            = 5000; // Measured in milliseconds
+inline constexpr int NEROSHOP_DHT_HEDGE_DELAY             = 1000; // Measured in milliseconds. A "get" asks the next provider after this long, without giving up on the earlier one
 inline constexpr int NEROSHOP_DHT_PING_TIMEOUT            = 5000; // Measured in milliseconds (I2P should use 800-1000ms and Tor should use 5000-10000ms)
 
 // DHT constants

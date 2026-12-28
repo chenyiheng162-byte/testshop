@@ -1374,22 +1374,6 @@ int Node::send_store(const std::string& key, const std::string& value) {
 //-----------------------------------------------------------------------------
 
 std::string Node::send_get(const std::string& key) {
-    //-----------------------------------------------------------
-    // Transition from nlohmann-json to msgpack-c
-    //-----------------------------------------------------------
-
-    //-----------------------------------------------------------
-    // Transition from nlohmann-json to Protobuf
-    //-----------------------------------------------------------
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::Query query;
-    query.set_query("get");
-    query.set_version(NEROSHOP_DHT_VERSION);
-    auto* args_map = query.mutable_args();
-    (*args_map)["id"] = this->get_id();
-    (*args_map)["key"] = key;
-    #endif
-
     // First, check to see if we have the key before performing any other operations
     if(has_key(key)) { return get(key); }
 
@@ -1401,83 +1385,8 @@ std::string Node::send_get(const std::string& key) {
     auto our_providers = get_providers(key);
     if(!our_providers.empty()) {
         log_info("Found {} providers for key ({})", our_providers.size(), key);
-        // Now contact each provider for the value to the key
-        for(auto const& peer : our_providers) {
-            // Construct the get query (request)
-            std::string transaction_id = generate_transaction_id();
-            query.set_tid(transaction_id);
-            // Wrap Query in top-level DhtMessage
-            neroshop::DhtMessage req_msg;
-            *req_msg.mutable_query() = query;
-            // Serialize to std::vector<uint8_t>
-            std::vector<uint8_t> get_request(req_msg.ByteSizeLong());
-            req_msg.SerializeToArray(get_request.data(), get_request.size());
-
-            // Promise/Future Setup
-            std::promise<std::vector<uint8_t>> promise;
-            std::future<std::vector<uint8_t>> future = promise.get_future();
-            {
-                std::scoped_lock lock(pending_mutex);
-                pending_requests[transaction_id] = std::move(promise);
-            }
-
-            // Send a get request to provider
-            log_debug("send_get: Sending GET request to {}{}{}", "\033[36m", peer.address, color_reset);
-            try {
-                send_query(peer.address, peer.port, get_request);
-            } catch (const std::exception& e) {
-                log_error("send_query: {}", e.what());
-                std::scoped_lock lock(pending_mutex);
-                pending_requests.erase(transaction_id);
-                continue;
-            }
-
-            if (future.wait_for(std::chrono::milliseconds(NEROSHOP_DHT_RECV_TIMEOUT)) != std::future_status::ready) {
-                log_warn("send_get: Timeout occurred. No response received for transaction ID: {}", transaction_id);
-                std::scoped_lock lock(pending_mutex);
-                pending_requests.erase(transaction_id);
-                std::cerr << "Provider \033[91m" << peer.address << "\033[0m did not respond" << std::endl;
-                remove_provider(key, peer.address, peer.port); // Remove this peer from providers
-                continue; // Skip to next provider if this one is unresponsive
-            }
-
-            // Process the response
-            std::vector<uint8_t> get_response;
-            try {
-                get_response = future.get();
-            } catch (const std::exception& e) {
-                std::cerr << "[ERROR] Failed to parse future result for node: " << peer.address << "\n";
-                continue;
-            }
-
-            // Deserialize and check if valid response
-            neroshop::DhtMessage res_msg;
-            if (!res_msg.ParseFromArray(get_response.data(), get_response.size())) {
-                log_error("Failed to parse protobuf message");
-                continue;
-            }
-            // Handle error or response
-            if (res_msg.has_error()) {
-                if (res_msg.error().code() == static_cast<int>(DhtResultCode::RetrieveFailed)) {
-                    remove_provider(key, peer.address, peer.port);
-                }
-                continue;
-            }
-            else if (res_msg.has_response()) {
-                const auto& payload = res_msg.response().response();
-                const auto& data_map = payload.data();
-                auto it = data_map.find("value");
-                if (it != data_map.end()) {
-                    const std::string& value = it->second;
-                    if (validate(key, value)) {
-                        // TODO: download file from provider's hardware then only return the value afterwards
-                        return value;
-                    }
-                } else {
-                    // key "value" not found
-                }
-            }
-        }
+        std::string value = get_from_providers(key, our_providers);
+        if(!value.empty()) return value;
     }
     //-----------------------------------------------
     // Third option is to send a get_providers request to the nodes in our routing table that are closest to the key
@@ -1485,14 +1394,42 @@ std::string Node::send_get(const std::string& key) {
     auto providers = send_get_providers(key);
     if(!providers.empty()) {
         log_info("Found {} providers for key ({})", providers.size(), key);
-        for(auto const& peer : providers) {
-            // Construct the get query (request)
-            std::string transaction_id = generate_transaction_id();
-            query.set_tid(transaction_id);
-            // Wrap Query in top-level DhtMessage
+        std::string value = get_from_providers(key, providers);
+        if(!value.empty()) return value;
+    }
+    //-----------------------------------------------
+    return "";
+}
+
+//-----------------------------------------------------------------------------
+
+// Asks the providers in order and returns the first valid value. A provider that has not answered after
+// NEROSHOP_DHT_HEDGE_DELAY does not hold up the next one: it is asked too, and both are waited for.
+std::string Node::get_from_providers(const std::string& key, const std::deque<Peer>& candidates) {
+    struct Request {
+        Peer peer;
+        std::string transaction_id;
+        std::future<std::vector<uint8_t>> future;
+        std::chrono::steady_clock::time_point deadline;
+    };
+    std::vector<Request> waiting;
+    auto next = candidates.begin();
+    auto next_at = std::chrono::steady_clock::now();
+    std::string value;
+
+    while (value.empty() && (next != candidates.end() || !waiting.empty())) {
+        // Ask the next provider if it's time, or if there is nobody left to wait for
+        if (next != candidates.end() && (waiting.empty() || std::chrono::steady_clock::now() >= next_at)) {
+            const Peer peer = *next++;
+
             neroshop::DhtMessage req_msg;
-            *req_msg.mutable_query() = query;
-            // Serialize to std::vector<uint8_t>
+            auto* query = req_msg.mutable_query();
+            query->set_query("get");
+            query->set_version(NEROSHOP_DHT_VERSION);
+            (*query->mutable_args())["id"] = this->get_id();
+            (*query->mutable_args())["key"] = key;
+            std::string transaction_id = generate_transaction_id();
+            query->set_tid(transaction_id);
             std::vector<uint8_t> get_request(req_msg.ByteSizeLong());
             req_msg.SerializeToArray(get_request.data(), get_request.size());
 
@@ -1504,7 +1441,6 @@ std::string Node::send_get(const std::string& key) {
                 pending_requests[transaction_id] = std::move(promise);
             }
 
-            // Send a get request to provider
             log_debug("send_get: Sending GET request to {}{}{}", "\033[36m", peer.address, color_reset);
             try {
                 send_query(peer.address, peer.port, get_request);
@@ -1515,21 +1451,32 @@ std::string Node::send_get(const std::string& key) {
                 continue;
             }
 
-            if (future.wait_for(std::chrono::milliseconds(NEROSHOP_DHT_RECV_TIMEOUT)) != std::future_status::ready) {
-                log_warn("send_get: Timeout occurred. No response received for transaction ID: {}", transaction_id);
-                std::scoped_lock lock(pending_mutex);
-                pending_requests.erase(transaction_id);
-                std::cerr << "Provider \033[91m" << peer.address << "\033[0m did not respond" << std::endl;
-                remove_provider(key, peer.address, peer.port); // Remove this peer from providers
-                continue; // Skip to next provider if this one is unresponsive
+            const auto now = std::chrono::steady_clock::now();
+            waiting.push_back({ peer, transaction_id, std::move(future), now + std::chrono::milliseconds(NEROSHOP_DHT_RECV_TIMEOUT) });
+            next_at = now + std::chrono::milliseconds(NEROSHOP_DHT_HEDGE_DELAY);
+        }
+
+        for (auto it = waiting.begin(); it != waiting.end() && value.empty();) {
+            if (it->future.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
+                if (std::chrono::steady_clock::now() < it->deadline) { ++it; continue; }
+                log_warn("send_get: Timeout occurred. No response received for transaction ID: {}", it->transaction_id);
+                {
+                    std::scoped_lock lock(pending_mutex);
+                    pending_requests.erase(it->transaction_id);
+                }
+                std::cerr << "Provider \033[91m" << it->peer.address << "\033[0m did not respond" << std::endl;
+                remove_provider(key, it->peer.address, it->peer.port); // Remove this peer from providers
+                it = waiting.erase(it);
+                continue;
             }
 
             // Process the response
             std::vector<uint8_t> get_response;
             try {
-                get_response = future.get();
+                get_response = it->future.get();
             } catch (const std::exception& e) {
-                std::cerr << "[ERROR] Failed to parse future result for node: " << peer.address << "\n";
+                std::cerr << "[ERROR] Failed to parse future result for node: " << it->peer.address << "\n";
+                it = waiting.erase(it);
                 continue;
             }
 
@@ -1537,31 +1484,41 @@ std::string Node::send_get(const std::string& key) {
             neroshop::DhtMessage res_msg;
             if (!res_msg.ParseFromArray(get_response.data(), get_response.size())) {
                 log_error("Failed to parse protobuf message");
-                continue;
-            }
-            // Handle error or response
-            if (res_msg.has_error()) {
-                if (res_msg.error().code() == static_cast<int>(DhtResultCode::RetrieveFailed)) {
-                    remove_provider(key, peer.address, peer.port);
+            } else if (res_msg.has_error()) {
+                if (res_msg.error().code() == static_cast<int>(DhtResultCode::RetrieveFailed)) { // "Key not found"
+                    remove_provider(key, it->peer.address, it->peer.port); // Data is lost, remove peer from providers
                 }
-                continue;
-            }
-            else if (res_msg.has_response()) {
-                const auto& payload = res_msg.response().response();
-                if (auto it = payload.data().find("value"); it != payload.data().end()) {
-                    const std::string& value = it->second;
-                    if (validate(key, value)) {
-                        // TODO: download file from provider's hardware then only return the value afterwards
-                        return value;
-                    }
-                } else {
-                    // key "value" not found
+            } else if (res_msg.has_response()) {
+                const auto& data_map = res_msg.response().response().data();
+                auto found = data_map.find("value");
+                if (found != data_map.end() && validate(key, found->second)) {
+                    // TODO: download file from provider's hardware then only return the value afterwards
+                    value = found->second;
                 }
             }
+            it = waiting.erase(it);
         }
     }
-    //-----------------------------------------------
-    return "";
+
+    // Providers still being asked have not had their full time, so they stay in the list. Those that
+    // were too slow go to the back of it, so the next "get" asks the others first
+    const auto now = std::chrono::steady_clock::now();
+    for (const auto& request : waiting) {
+        {
+            std::scoped_lock lock(pending_mutex);
+            pending_requests.erase(request.transaction_id);
+        }
+        const auto asked_at = request.deadline - std::chrono::milliseconds(NEROSHOP_DHT_RECV_TIMEOUT);
+        if (now - asked_at < std::chrono::milliseconds(NEROSHOP_DHT_HEDGE_DELAY)) continue;
+        std::unique_lock<std::shared_mutex> lock(providers_mutex);
+        auto it = providers.find(key);
+        if (it == providers.end()) continue;
+        auto slow = std::find_if(it->second.begin(), it->second.end(), [&request](const Peer& peer) {
+            return peer.address == request.peer.address && peer.port == request.peer.port;
+        });
+        if (slow != it->second.end()) std::rotate(slow, slow + 1, it->second.end());
+    }
+    return value;
 }
 
 //-----------------------------------------------------------------------------

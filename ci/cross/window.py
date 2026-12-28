@@ -258,6 +258,7 @@ class Window:
         self.control("newUserButton")
         self.ask("resize", w=1400, h=1050)
         self.control("loginButton", seconds=95)
+        time.sleep(2)  # Clicks sent right after the window appears can get lost
 
     def disconnect(self):
         if self.stream:
@@ -303,7 +304,11 @@ class Window:
     def login(self):
         check(self.wallet.is_file(), "Wallet keys missing after restart")
         self.click("walletFileBrowseButton")
-        self.file(self.wallet)
+        try:
+            self.file(self.wallet)
+        except Observation:
+            self.click("walletFileBrowseButton")
+            self.file(self.wallet)
         wait(lambda: self.find(id="walletFileField", has=self.wallet.name), "selected wallet file")
         self.fill("walletPasswordRestoreField", self.password)
         self.click("loginButton")

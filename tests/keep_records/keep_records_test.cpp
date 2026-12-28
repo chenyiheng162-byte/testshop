@@ -199,7 +199,9 @@ static std::string generate_transaction_id() {
 }
 
 NetworkType Node::network_type_ = NetworkType::Tor;
+#ifdef HAS_NODE_INSTANCE
 Node* Node::instance = nullptr;
+#endif
 
 Node::Node(NetworkType network_type, std::shared_ptr<TorManager>)
     : check_counter(0), start_time(std::chrono::steady_clock::now()), running(true) {

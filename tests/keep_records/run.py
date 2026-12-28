@@ -140,6 +140,8 @@ def main() -> int:
         f"-include",
         str(HERE / "proto_shim.hpp"),
     ]
+    if "static Node* instance;" in node_cpp.with_suffix(".hpp").read_text():
+        common_flags.append("-DHAS_NODE_INSTANCE")
     if has_get_value:
         common_flags.append("-DHAS_GET_VALUE_HPP")
 

@@ -1,0 +1,28 @@
+name: escrow-ui
+
+# Renders the escrow pages offscreen with a fake backend (no Monero, no daemon,
+# a few minutes) and uploads the screenshots.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['ci/escrow*', ci/ten-ui]
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq python3-pyqt5 pyqt5-dev-tools python3-pyqt5.qtquick qml-module-qtquick2 qml-module-qtquick-window2 \
+            qml-module-qtquick-controls2 qml-module-qtquick-templates2 qml-module-qtquick-layouts \
+            qml-module-qtgraphicaleffects fonts-dejavu-core
+      - run: /usr/bin/python3 tests/escrow_ui/render.py --out screenshots
+      - run: cd tests/escrow_ui && QT_QPA_PLATFORM=offscreen /usr/bin/python3 settings_test.py && QT_QPA_PLATFORM=offscreen /usr/bin/python3 clicks_test.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: escrow-ui-screenshots, path: screenshots, if-no-files-found: error }

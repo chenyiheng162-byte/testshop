@@ -9,6 +9,8 @@
 #include "../database/database.hpp"
 #include "../wallet/wallet.hpp"
 #include "../protocol/transport/client.hpp"
+#include "../protocol/transport/get_value.hpp"
+#include "../database/write_status.hpp"
 #include "../protocol/p2p/serializer.hpp"
 #include "../protocol/p2p/signed_text.hpp"
 #include "../tools/base64.hpp"
@@ -98,7 +100,9 @@ std::string Seller::list_item(
     
     // Send put request to neighboring nodes (and your node too JIC)
     std::vector<uint8_t> response;
+    db::WriteStatus saved;
     client->put(key, value, response);
+    if (saved.code != SQLITE_OK) return "";
     #if defined(NEROSHOP_USE_PROTOBUF)
     neroshop::DhtMessage resp_msg;
     if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
@@ -121,38 +125,12 @@ void Seller::delist_item(const std::string& listing_key) {
     Client * client = Client::get_main_client();
     // TODO: remove product from table cart_item, table images, table products, and table product_ratings as well
     // Get the value of the corresponding key from the DHT
-    std::vector<uint8_t> response;
-    client->get(listing_key, response);
-    // Skip empty and invalid responses
-    if(response.empty()) return;
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return; // Parsing error, return
-    }
-    if (resp_msg.has_error()) {
-        log_trace("Received error (get): {}", resp_msg.error().DebugString());
-        // Remove obsolete key from local storage
-        std::vector<uint8_t> response2;
-        client->remove(listing_key, response2);
-        neroshop::DhtMessage resp_msg2;
-        if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-            if(resp_msg2.has_response()) log_info("Removed key {}", listing_key);//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-        }
-        return; // Key is lost or missing from DHT, return
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (get): {}", resp_msg.response().DebugString());
-    }
-    
-    const auto& payload = resp_msg.response().response();
-    const auto& data_map = payload.data();
-    if (data_map.find("value") != data_map.end()) {
-        std::string value = data_map.at("value");
-    #endif
-        nlohmann::json value_obj = nlohmann::json::parse(value);
-        assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
-        std::string metadata = value_obj["metadata"].get<std::string>();
-        if (metadata != "listing") { std::cerr << "Invalid metadata. \"listing\" expected, got \"" << metadata << "\" instead\n"; return; }
+    std::string value;
+    if (!get_dht_value(*client, listing_key, value)) return;
+    {
+        auto value_obj = nlohmann::json::parse(value, nullptr, false);
+        if (!value_obj.is_object() || value_obj["metadata"] != "listing" ||
+            !value_obj["seller_id"].is_string()) return;
         // Verify ownership
         std::string seller_id = value_obj["seller_id"].get<std::string>();
         if(seller_id != wallet->get_primary_address()) {
@@ -160,6 +138,7 @@ void Seller::delist_item(const std::string& listing_key) {
             return;
         }
         // Remove listing from database
+        std::vector<uint8_t> response;
         client->remove(listing_key, response);
         #if defined(NEROSHOP_USE_PROTOBUF)
         neroshop::DhtMessage resp_msg;
@@ -345,38 +324,12 @@ void Seller::set_stock_quantity(const std::string& listing_key, int quantity) {
     Client * client = Client::get_main_client();
 
     // Get the value of the corresponding key from the DHT
-    std::vector<uint8_t> response;
-    client->get(listing_key, response);
-    // Skip empty and invalid responses
-    if(response.empty()) return;
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return; // Parsing error, return empty object
-    }
-    if (resp_msg.has_error()) {
-        log_trace("Received error (get): {}", resp_msg.error().DebugString());
-        // Remove obsolete key from local storage
-        std::vector<uint8_t> response2;
-        client->remove(listing_key, response2);
-        neroshop::DhtMessage resp_msg2;
-        if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-            if(resp_msg2.has_response()) log_info("Removed key {}", listing_key);//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-        }
-        return; // Key is lost or missing from DHT, return empty object
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (get): {}", resp_msg.response().DebugString());
-    }
-    
-    const auto& payload = resp_msg.response().response();
-    const auto& data_map = payload.data();
-    if (data_map.find("value") != data_map.end()) {
-        std::string value = data_map.at("value");
-    #endif
-        nlohmann::json value_obj = nlohmann::json::parse(value);
-        assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
-        std::string metadata = value_obj["metadata"].get<std::string>();
-        if (metadata != "listing") { std::cerr << "Invalid metadata. \"listing\" expected, got \"" << metadata << "\" instead\n"; return; }
+    std::string value;
+    if (!get_dht_value(*client, listing_key, value)) return;
+    {
+        auto value_obj = nlohmann::json::parse(value, nullptr, false);
+        if (!value_obj.is_object() || value_obj["metadata"] != "listing" ||
+            !value_obj["seller_id"].is_string()) return;
         // Verify ownership of the data (listing)
         std::string seller_id = value_obj["seller_id"].get<std::string>();
         if(seller_id != wallet->get_primary_address()) {
@@ -384,6 +337,7 @@ void Seller::set_stock_quantity(const std::string& listing_key, int quantity) {
             return;
         }
         // Verify the signature
+        if (!value_obj["signature"].is_string()) return;
         std::string old_signature = value_obj["signature"].get<std::string>();
         bool self_verified = wallet->verify_message(get_signed_text(value), old_signature);
         if(!self_verified) { neroshop::log_error("This listing is not signed as a whole. Delist it and list it again"); return; }

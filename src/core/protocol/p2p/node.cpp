@@ -1402,18 +1402,21 @@ std::string Node::send_get(const std::string& key) {
     #endif
 
     // First, check to see if we have the key before performing any other operations
-    if(const std::string value = get(key); !value.empty() && !is_misplaced(key, value)) { return value; }
+    if(const std::string value = get(key); !value.empty() && !prune_if_stale(key, value) && !is_misplaced(key, value)) { return value; }
 
-    if(const std::string value = has_key_cached(key) ? get_cached(key) : ""; !value.empty() && !is_misplaced(key, value)) {
-        return value; // Validate is slow so don't validate our cached hash table (for now)
+    if(const std::string value = has_key_cached(key) ? get_cached(key) : ""; !value.empty() && !prune_if_stale(key, value) && !is_misplaced(key, value)) {
+        return value;
     }
     //-----------------------------------------------
-    // Second option is to check our providers to see if any holds the key we are looking for
-    auto our_providers = get_providers(key);
-    if(!our_providers.empty()) {
-        log_info("Found {} providers for key ({})", our_providers.size(), key);
-        // Now contact each provider for the value to the key
-        for(auto const& peer : our_providers) {
+    bool saw_invalid = false;
+    bool had_transient_error = false;
+    // Try known providers before discovery. A timeout must not make an
+    // invalid peer the only source on the next read. Try each endpoint once.
+    std::set<std::pair<std::string, uint16_t>> tried;
+    for (int pass = 0; pass < 2; ++pass) {
+        const auto peers = pass == 0 ? get_providers(key) : send_get_providers(key, had_transient_error);
+        for (const auto& peer : peers) {
+            if (!tried.emplace(peer.address, peer.port).second) continue;
             // Construct the get query (request)
             std::string transaction_id = generate_transaction_id();
             query.set_tid(transaction_id);
@@ -1440,6 +1443,7 @@ std::string Node::send_get(const std::string& key) {
                 log_error("send_query: {}", e.what());
                 std::scoped_lock lock(pending_mutex);
                 pending_requests.erase(transaction_id);
+                had_transient_error = true;
                 continue;
             }
 
@@ -1448,7 +1452,7 @@ std::string Node::send_get(const std::string& key) {
                 std::scoped_lock lock(pending_mutex);
                 pending_requests.erase(transaction_id);
                 std::cerr << "Provider \033[91m" << peer.address << "\033[0m did not respond" << std::endl;
-                remove_provider(key, peer.address, peer.port); // Remove this peer from providers
+                had_transient_error = true;
                 continue; // Skip to next provider if this one is unresponsive
             }
 
@@ -1458,6 +1462,7 @@ std::string Node::send_get(const std::string& key) {
                 get_response = future.get();
             } catch (const std::exception& e) {
                 std::cerr << "[ERROR] Failed to parse future result for node: " << peer.address << "\n";
+                had_transient_error = true;
                 continue;
             }
 
@@ -1465,109 +1470,27 @@ std::string Node::send_get(const std::string& key) {
             neroshop::DhtMessage res_msg;
             if (!res_msg.ParseFromArray(get_response.data(), get_response.size())) {
                 log_error("Failed to parse protobuf message");
+                had_transient_error = true;
                 continue;
             }
-            // Handle error or response
-            if(res_msg.has_error()) { // "Key not found"
-                remove_provider(key, peer.address, peer.port); // Data is lost, remove peer from providers
+            if (!res_msg.has_response()) {
+                had_transient_error = true;
                 continue;
             }
-            else if (res_msg.has_response()) {
-                const auto& payload = res_msg.response().response();
-                const auto& data_map = payload.data();
-                auto it = data_map.find("value");
-                if (it != data_map.end()) {
-                    const std::string& value = it->second;
-                    if (validate(key, value)) {
-                        // TODO: download file from provider's hardware then only return the value afterwards
-                        return value;
-                    }
-                } else {
-                    // key "value" not found
-                }
+            const auto& payload = res_msg.response().response().data();
+            auto it = payload.find("value");
+            if (it == payload.end() || it->second.empty()) {
+                had_transient_error = true;
+                continue;
             }
+            if (validate(key, it->second, &had_transient_error)) return it->second;
+            saw_invalid = true;
         }
     }
-    //-----------------------------------------------
-    // Third option is to send a get_providers request to the nodes in our routing table that are closest to the key
-    // Then get the value for the given key from the received providers
-    auto providers = send_get_providers(key);
-    if(!providers.empty()) {
-        log_info("Found {} providers for key ({})", providers.size(), key);
-        for(auto const& peer : providers) {
-            // Construct the get query (request)
-            std::string transaction_id = generate_transaction_id();
-            query.set_tid(transaction_id);
-            // Wrap Query in top-level DhtMessage
-            neroshop::DhtMessage req_msg;
-            *req_msg.mutable_query() = query;
-            // Serialize to std::vector<uint8_t>
-            std::vector<uint8_t> get_request(req_msg.ByteSizeLong());
-            req_msg.SerializeToArray(get_request.data(), get_request.size());
-
-            // Promise/Future Setup
-            std::promise<std::vector<uint8_t>> promise;
-            std::future<std::vector<uint8_t>> future = promise.get_future();
-            {
-                std::scoped_lock lock(pending_mutex);
-                pending_requests[transaction_id] = std::move(promise);
-            }
-
-            // Send a get request to provider
-            log_debug("send_get: Sending GET request to {}{}{}", "\033[36m", peer.address, color_reset);
-            try {
-                send_query(peer.address, peer.port, get_request);
-            } catch (const std::exception& e) {
-                log_error("send_query: {}", e.what());
-                std::scoped_lock lock(pending_mutex);
-                pending_requests.erase(transaction_id);
-                continue;
-            }
-
-            if (future.wait_for(std::chrono::milliseconds(NEROSHOP_DHT_RECV_TIMEOUT)) != std::future_status::ready) {
-                log_warn("send_get: Timeout occurred. No response received for transaction ID: {}", transaction_id);
-                std::scoped_lock lock(pending_mutex);
-                pending_requests.erase(transaction_id);
-                std::cerr << "Provider \033[91m" << peer.address << "\033[0m did not respond" << std::endl;
-                remove_provider(key, peer.address, peer.port); // Remove this peer from providers
-                continue; // Skip to next provider if this one is unresponsive
-            }
-
-            // Process the response
-            std::vector<uint8_t> get_response;
-            try {
-                get_response = future.get();
-            } catch (const std::exception& e) {
-                std::cerr << "[ERROR] Failed to parse future result for node: " << peer.address << "\n";
-                continue;
-            }
-
-            // Deserialize and check if valid response
-            neroshop::DhtMessage res_msg;
-            if (!res_msg.ParseFromArray(get_response.data(), get_response.size())) {
-                log_error("Failed to parse protobuf message");
-                continue;
-            }
-            // Handle error or response
-            if(res_msg.has_error()) { // "Key not found"
-                remove_provider(key, peer.address, peer.port); // Data is lost, remove peer from providers
-                continue;
-            }
-            else if (res_msg.has_response()) {
-                const auto& payload = res_msg.response().response();
-                if (auto it = payload.data().find("value"); it != payload.data().end()) {
-                    const std::string& value = it->second;
-                    if (validate(key, value)) {
-                        // TODO: download file from provider's hardware then only return the value afterwards
-                        return value;
-                    }
-                } else {
-                    // key "value" not found
-                }
-            }
-        }
+    // Drop an orphaned mapping only after a complete lookup with exclusively invalid values.
+    if (saw_invalid && !had_transient_error) {
+        erase_local(key, {});
     }
-    //-----------------------------------------------
     return "";
 }
 
@@ -1845,7 +1768,7 @@ std::future<std::vector<uint8_t>> Node::send_map_v2(const std::string& destinati
 
 //-----------------------------------------------------------------------------
 
-std::deque<Peer> Node::send_get_providers(const std::string& key) {
+std::deque<Peer> Node::send_get_providers(const std::string& key, bool& had_transient_error) {
     std::deque<Peer> peers = {};
     std::set<std::pair<std::string, uint16_t>> unique_peers; // Set to store unique IP-port pairs
 
@@ -1904,6 +1827,7 @@ std::deque<Peer> Node::send_get_providers(const std::string& key) {
             log_error("send_query: {}", e.what());
             std::scoped_lock lock(pending_mutex);
             pending_requests.erase(transaction_id);
+            had_transient_error = true;
             continue;
         }
 
@@ -1911,6 +1835,7 @@ std::deque<Peer> Node::send_get_providers(const std::string& key) {
             log_warn("send_get_providers: Timeout occurred. No response received for transaction ID: {}", transaction_id);
             std::scoped_lock lock(pending_mutex);
             pending_requests.erase(transaction_id);
+            had_transient_error = true;
             std::cerr << "Node \033[91m" << node_dest << "\033[0m did not respond" << std::endl;
             node->check_counter.fetch_add(1);
             continue; // Continue with the next node if this one fails
@@ -1922,11 +1847,14 @@ std::deque<Peer> Node::send_get_providers(const std::string& key) {
             providers_response = future.get();
         } catch (const std::exception& e) {
             log_error("send_get_providers: Failed to parse future result for node: {}", node_dest);
+            had_transient_error = true;
+            continue;
         }
 
         DhtMessage resp_msg;
         if (!resp_msg.ParseFromArray(providers_response.data(), static_cast<int>(providers_response.size()))) {
             log_error("send_get_providers: Failed to parse DhtMessage from response");
+            had_transient_error = true;
             continue;
         }
 
@@ -1942,9 +1870,8 @@ std::deque<Peer> Node::send_get_providers(const std::string& key) {
                     peers.push_back(provider);
                 }
             }
-        } else if (resp_msg.has_error()) {
-            // Handle error...
-            continue;
+        } else {
+            had_transient_error = true;
         }
     }
     #endif
@@ -2073,7 +2000,7 @@ void Node::republish() {
 
 //-----------------------------------------------------------------------------
 
-bool Node::validate(const std::string& key, const std::string& value) {
+bool Node::validate(const std::string& key, const std::string& value, bool* had_transient_error) {
     if(key.length() != 64) {
         log_error("validate: Invalid key length");
         return false;
@@ -2084,7 +2011,7 @@ bool Node::validate(const std::string& key, const std::string& value) {
     nlohmann::json json;
     try {
         json = nlohmann::json::parse(value);
-    } catch (const nlohmann::json::parse_error& e) {
+    } catch (const nlohmann::json::exception& e) {
         log_error("validate: JSON parsing error: {}", e.what());
         return false;
     }
@@ -2115,34 +2042,66 @@ bool Node::validate(const std::string& key, const std::string& value) {
         return false;
     }
 
-    // Verify the value using the signature field
-    if(!verify(value)) {
+    try {
+        if (!verify(value)) return false;
+    } catch (...) {
+        // A local verifier failure says nothing about the provider's record.
+        if (had_transient_error) *had_transient_error = true;
+        log_error("Could not verify the record");
         return false;
     }
 
-    // Reject expired data and remove if previously stored
-    db::Sqlite3 * database = neroshop::get_database();
+    // Reject this copy only. Another provider or a local update may have a newer one.
     if(json.contains("expiration_date")) {
         if(!json["expiration_date"].is_string()) { return false; }
         std::string expiration_date = json["expiration_date"].get<std::string>();
         if(neroshop::timestamp::is_expired(expiration_date)) {
             log_warn("validate: Data has expired");
-            {
-                std::unique_lock<std::shared_mutex> lock(data_mutex); // read and write (exclusive)
-                if((data.count(key) > 0)) {
-                    data.erase(key); bool removed = (data.count(key) == 0);
-                }
-            }
-            if(database->get_integer_params("SELECT EXISTS(SELECT key FROM hash_table WHERE key = ?1)", { key }) == 1) {
-                database->execute_params("DELETE FROM hash_table WHERE key = ?1", { key });
-            }
-            if(database->get_integer_params("SELECT EXISTS(SELECT key FROM mappings WHERE key = ?1)", { key }) == 1) {
-                database->execute_params("DELETE FROM mappings WHERE key = ?1", { key });
-            }
             return false;
         }
     }
 
+    return true;
+}
+
+//-----------------------------------------------------------------------------
+
+void Node::erase_local(const std::string& key, const std::string& stale_value) {
+    // A lookup can finish after a new version was stored. Remote failures
+    // (no local stale value) can only drop an otherwise orphaned mapping.
+    std::unique_lock lock(data_mutex);
+    auto it = data.find(key);
+    if (it != data.end()) {
+        if (it->second != stale_value) return;
+        data.erase(it);
+    }
+    auto* database = neroshop::get_database();
+    if (!database) return;
+    std::string remove_mapping = "DELETE FROM mappings WHERE key = ?1";
+    if (database->table_exists("hash_table")) {
+        if (!stale_value.empty() && database->execute_params(
+                "DELETE FROM hash_table WHERE key = ?1 AND value = ?2", {key, stale_value}) != SQLITE_OK) return;
+        remove_mapping += " AND NOT EXISTS (SELECT 1 FROM hash_table WHERE key = ?1)";
+    }
+    if (database->table_exists("mappings")) {
+        database->execute_params(remove_mapping, {key});
+    }
+}
+
+//-----------------------------------------------------------------------------
+
+bool Node::prune_if_stale(const std::string& key, const std::string& value) {
+    const auto json = nlohmann::json::parse(value, nullptr, false);
+    if (json.is_object()) {
+        // Older signatures cannot be verified as whole records. Only interpret
+        // expiration dates on record types for which the serializer writes one.
+        const auto date = json.find("expiration_date");
+        const auto type = json.find("metadata");
+        if (date == json.end() || !date->is_string() || type == json.end() ||
+            (*type != "listing" && *type != "product_rating" && *type != "message" && *type != "order") ||
+            !neroshop::timestamp::is_expired(date->get<std::string>())) return false;
+    }
+    erase_local(key, value);
     return true;
 }
 
@@ -2153,23 +2112,22 @@ bool Node::validate_fields(const std::string& value) {
     std::string metadata = json["metadata"].get<std::string>();
 
     if(metadata == "user") {
-        if (!json.contains("created_at") && !json["created_at"].is_string()) { return false; }
-        if (!json.contains("monero_address") && !json["monero_address"].is_string()) { return false; }
-        if (!json.contains("public_key") && !json["public_key"].is_string()) { return false; }
-        if (!json.contains("signature") && !json["signature"].is_string()) { return false; }
+        if (!json.contains("created_at") || !json["created_at"].is_string()) { return false; }
+        if (!json.contains("monero_address") || !json["monero_address"].is_string()) { return false; }
+        if (!json.contains("public_key") || !json["public_key"].is_string()) { return false; }
+        if (!json.contains("signature") || !json["signature"].is_string()) { return false; }
         // Optional fields
         if (json.contains("avatar")) {
             if(!json["avatar"].is_object()) { return false; }
             const auto& avatar = json["avatar"];
-            if(!avatar.contains("name") && !avatar["name"].is_string()) { return false; }
-            if(!avatar.contains("size") && !avatar["size"].is_number_integer()) { return false; }
-            int size = avatar["size"].get<int>();
-            if(size > NEROSHOP_MAX_IMAGE_SIZE) {
+            if(!avatar.contains("name") || !avatar["name"].is_string()) { return false; }
+            if(!avatar.contains("size") || !avatar["size"].is_number_unsigned()) { return false; }
+            if(avatar["size"].get<uint64_t>() > NEROSHOP_MAX_IMAGE_SIZE) {
                 log_warn("validate_fields: Invalid avatar image size (> 2MB)");
                 return false;
             }
-            if(!avatar.contains("pieces") && !avatar["pieces"].is_array()) { return false; }
-            if(!avatar.contains("piece_size") && !avatar["piece_size"].is_number_integer()) { return false; }
+            if(!avatar.contains("pieces") || !avatar["pieces"].is_array()) { return false; }
+            if(!avatar.contains("piece_size") || !avatar["piece_size"].is_number_unsigned()) { return false; }
         }
         if (json.contains("display_name")) {
             if(!json["display_name"].is_string()) { return false; }
@@ -2200,7 +2158,9 @@ static const monero::monero_wallet_full& signature_wallet() {
         wallet_config_obj.m_path = "";
         wallet_config_obj.m_password = "";
         wallet_config_obj.m_network_type = monero_network_type::STAGENET;
-        return monero::monero_wallet_full::create_wallet(wallet_config_obj, nullptr);
+        auto* verifier = monero::monero_wallet_full::create_wallet(wallet_config_obj, nullptr);
+        if (!verifier) throw std::runtime_error("Could not create verification wallet");
+        return verifier;
     }();
     return *wallet;
 }
@@ -2271,57 +2231,27 @@ bool Node::verify(const std::string& value) const {
 //-----------------------------------------------------------------------------
 
 void Node::expire(const std::string& key, const std::string& value) {
-    db::Sqlite3 * database = neroshop::get_database();
-
-    nlohmann::json json;
-    try {
-        json = nlohmann::json::parse(value);
-    } catch (const nlohmann::json::parse_error& e) {
-        std::cerr << "JSON parsing error: " << e.what() << std::endl;
-        return; // Invalid value, exit function
-    }
-
-    if(json.contains("expiration_date")) {
-        if(!json["expiration_date"].is_string()) {
-            if(remove(key) == true) {
-                int error = database->execute_params("DELETE FROM mappings WHERE key = ?1", { key });
-                error = database->execute_params("DELETE FROM hash_table WHERE key = ?1", { key });
-            }
-            return; // Invalid expiration_date, exit function
-        }
-        std::string expiration_date = json["expiration_date"].get<std::string>();
-        if(neroshop::timestamp::is_expired(expiration_date)) {
-            // Remove the data from hash table if it was previously stored
-            if((data.count(key) > 0)) {
-                log_debug("expire: Data with key ({}) has expired. Removing from hash table ...", key);
-                if(remove(key) == true) {
-                    int error = database->execute_params("DELETE FROM mappings WHERE key = ?1", { key });
-                    error = database->execute_params("DELETE FROM hash_table WHERE key = ?1", { key });
-                }
-            }
-        }
-    }
+    prune_if_stale(key, value);
 }
 
 //-----------------------------------------------------------------------------
 
 int Node::cache(const std::string& key, const std::string& value) {
     db::Sqlite3 * database = neroshop::get_database();
-    int rescode = SQLITE_OK;
-
     // A UNIQUE INDEX is automatically created for "key" in the database: https://sqlite.org/lang_createtable.html#unique_constraints
-    database->execute("CREATE TABLE IF NOT EXISTS hash_table("
-        "key TEXT, value TEXT, UNIQUE(key));");
+    if (database->execute("CREATE TABLE IF NOT EXISTS hash_table("
+        "key TEXT, value TEXT, UNIQUE(key));") != SQLITE_OK) return false;
 
     // To prevent SQLite from throwing a UNIQUE constraint failed error
     // If the key already exists, just update the value to the one we tried to insert (excluded.value): https://sqlite.org/lang_upsert.html#examples
-    rescode = database->execute_params("INSERT INTO hash_table (key, value) VALUES (?1, ?2) "
+    const int rescode = database->execute_params("INSERT INTO hash_table (key, value) VALUES (?1, ?2) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value;", { key, value });
+    if (rescode != SQLITE_OK) return false;
     {
         std::scoped_lock lock(announce_mutex);
         announce_log.push_back(key); // announce() tells our peers about it
     }
-    return (rescode == SQLITE_OK);
+    return true;
 }
 
 //-----------------------------------------------------------------------------
@@ -2332,9 +2262,8 @@ void Node::purge() {
         cv.wait_for(lock, NEROSHOP_DHT_DATA_REMOVAL_INTERVAL, [this] { return !running; });
         if (!running) break; // Exit if not running during wait
         //------------------------------------------------------------
-        if(!data.empty()) { log_info("Performing periodic data removal"); }
-
-        for (const auto& [key, value] : data) {
+        // Expiring a value may erase the element being visited.
+        for (const auto& [key, value] : get_data()) {
             expire(key, value);
         }
     }

@@ -58,7 +58,8 @@ public:
     void join_until_connected(); // Repeats join() until the routing table has peers, and again when all are lost. Returns when the node is stopped
     void run(); // Main loop that listens for incoming messages
     void republish_once(const std::function<bool()>& is_cancelled = nullptr); // Checked before each key, since a put can take seconds over Tor or I2P
-    bool validate(const std::string& key, const std::string& value); // Validates data before storing it
+    bool validate(const std::string& key, const std::string& value, bool* had_transient_error = nullptr);
+    bool prune_if_stale(const std::string& key, const std::string& value); // Removes locally stored data that is corrupt or expired
     int cache(const std::string& key, const std::string& value); // Cache data created by local client
     //---------------------------------------------------
     void persist_routing_table(const std::string& address, uint16_t port); // JIC bootstrap node faces outage and needs to recover
@@ -75,7 +76,7 @@ public:
     void send_remove(const std::string& key);
     void send_map(const std::string& destination, uint16_t port); // Distributes indexing data to a single node
     std::future<std::vector<uint8_t>> send_map_v2(const std::string& destination, uint16_t port, const std::string& key, std::string& transaction_id);
-    std::deque<Peer> send_get_providers(const std::string& data_hash);
+    std::deque<Peer> send_get_providers(const std::string& data_hash, bool& had_transient_error);
 
     // DHT Query Types
     bool ping(const std::string& destination, uint16_t port); // A simple query to check if a node is online and responsive.
@@ -169,6 +170,7 @@ private:
     //---------------------------------------------------
     bool set(const std::string& key, const std::string& value); // Updates the value without changing the key. set cannot be accessed directly but only through put
     bool verify(const std::string& value) const;
+    void erase_local(const std::string& key, const std::string& stale_value);
     void expire(const std::string& key, const std::string& value); // Removes any expired data from hash table
     bool validate_fields(const std::string& value);
     

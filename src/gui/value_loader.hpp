@@ -53,6 +53,11 @@ private:
         std::chrono::steady_clock::time_point time;
         bool local; // It came from our own node
     };
+    struct Miss {
+        int count = 0;
+        Result result = Result::NoReply;
+        std::chrono::steady_clock::time_point retry_at;
+    };
 
     void run(bool is_first);
     bool request(std::unique_ptr<Client>& client, const std::string& key, bool local, std::string& value, Result& result);
@@ -96,6 +101,7 @@ private:
     int background_requests = 0; // To other nodes
     int unread = 0; // Callbacks that were not acknowledged yet
     std::unordered_map<std::string, Value> values;
+    std::unordered_map<std::string, Miss> misses;
     std::set<Client *> clients;
     bool connected = false;
     bool stopped = false;

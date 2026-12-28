@@ -55,7 +55,7 @@ Page {
             onAccepted: {
                 console.log("Ok clicked")
                 if(commentTextArea.text.length > 0 && rateButtonGroup.checkedButton != null) {
-                    User.rateSeller(userModel.monero_address, rateButtonGroup.checkedButton.buttonValue, commentTextArea.text)
+                    if (!User.rateSeller(userModel.monero_address, rateButtonGroup.checkedButton.buttonValue, commentTextArea.text)) return
                     commentTextArea.text = "" // clear message after sending it
                     rateButtonGroup.checkedButton = null
                 }
@@ -290,13 +290,7 @@ Page {
             closePolicy: Popup.NoAutoClose | Popup.CloseOnEscape
             focus: true // The Popup will receive focus when it is shown
             
-            onAccepted: {
-                console.log("Ok clicked")
-                if(messageTextArea.text.length > 0) {
-                    User.sendMessage(userModel.monero_address, messageTextArea.text, userModel.public_key)
-                    messageTextArea.text = "" // clear message after sending it
-                }
-            }
+            onAccepted: console.log("Ok clicked")
             onRejected: {
                 console.log("Cancel clicked")
                 messageTextArea.text = ""
@@ -407,6 +401,14 @@ Page {
                             cursorShape: Qt.PointingHandCursor
                         }
                         onClicked: {
+                            if (messageTextArea.text.length > 0) {
+                                if (!User.sendMessage(userModel.monero_address, messageTextArea.text, userModel.public_key)) {
+                                    messageBox.text = qsTr("Could not confirm the message was saved. Check disk space and permissions. Sending again may create a duplicate.")
+                                    messageBox.open()
+                                    return
+                                }
+                                messageTextArea.text = ""
+                            }
                             messageDialog.accept()
                         }
                     }

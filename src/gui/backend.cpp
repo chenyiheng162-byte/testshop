@@ -35,11 +35,13 @@
 #include "daemon_manager.hpp"
 //#include "../core/market/cart.hpp"
 #include "../core/protocol/transport/client.hpp"
+#include "../core/protocol/transport/get_value.hpp"
 #include "../core/price_api/currency_converter.hpp" // neroshop::Converter::is_supported_currency
 #include "../core/price_api/currency_map.hpp"
 #include "../core/crypto/sha3.hpp"
 #include "../core/crypto/sha256.hpp" // sha256
 #include "../core/database/database.hpp"
+#include "../core/database/write_status.hpp"
 #include "../core/tools/script.hpp"
 #include "../core/settings.hpp"
 #include "settings_manager.hpp" // neroshop::Script::get_table_string
@@ -201,11 +203,15 @@ QString neroshop::Backend::getDurationFromNow(const QString& timestamp) const {
 //----------------------------------------------------------------
 void neroshop::Backend::initializeDatabase() {
     db::Sqlite3 * database = neroshop::get_client_database();
-    database->execute("BEGIN;");
+    db::WriteStatus writes;
+    auto run = [&](const char* sql) {
+        if (writes.code == SQLITE_OK) database->execute(sql);
+    };
+    run("BEGIN;");
     
     // favorites (wishlists)
     if(!database->table_exists("favorites")) {
-        database->execute("CREATE TABLE favorites("
+        run("CREATE TABLE favorites("
         "user_id TEXT, "
         "listing_key TEXT, "
         "UNIQUE(user_id, listing_key)"
@@ -214,21 +220,25 @@ void neroshop::Backend::initializeDatabase() {
     
     // cart
     if(!database->table_exists("cart")) {
-        database->execute("CREATE TABLE cart(uuid TEXT NOT NULL PRIMARY KEY, "
+        run("CREATE TABLE cart(uuid TEXT NOT NULL PRIMARY KEY, "
         "user_id TEXT"
         ");");
         // cart_items
-        database->execute("CREATE TABLE cart_item(id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "
+        run("CREATE TABLE cart_item(id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "
         "cart_id TEXT REFERENCES cart(uuid) ON DELETE CASCADE"
         ");");
-        database->execute("ALTER TABLE cart_item ADD COLUMN listing_key TEXT;");
-        database->execute("ALTER TABLE cart_item ADD COLUMN quantity INTEGER;");
-        database->execute("ALTER TABLE cart_item ADD COLUMN seller_id TEXT;"); // for a multi-vendor cart, specifying the seller_id is important!//database->execute("ALTER TABLE cart_item ADD COLUMN item_weight REAL;");
-        database->execute("CREATE UNIQUE INDEX index_cart_item ON cart_item (cart_id, listing_key);"); // cart_id and listing_key duo MUST be unique for each row
+        run("ALTER TABLE cart_item ADD COLUMN listing_key TEXT;");
+        run("ALTER TABLE cart_item ADD COLUMN quantity INTEGER;");
+        run("ALTER TABLE cart_item ADD COLUMN seller_id TEXT;");
+        run("CREATE UNIQUE INDEX index_cart_item ON cart_item (cart_id, listing_key);"); // cart_id and listing_key duo MUST be unique for each row
     }
     
     //-------------------------
-    database->execute("COMMIT;");
+    run("COMMIT;");
+    if (writes.code != SQLITE_OK) {
+        if (!sqlite3_get_autocommit(database->get_handle())) database->execute("ROLLBACK;");
+        throw std::runtime_error(sqlite3_errstr(writes.code));
+    }
 }
 //----------------------------------------------------------------
 std::string neroshop::Backend::getDatabaseHash() {
@@ -517,7 +527,6 @@ float neroshop::Backend::getProductAverageStars(const QString& product_id) {
 }
 //----------------------------------------------------------------
 QVariantList neroshop::Backend::getProductRatings(const QString& product_id) {
-    Client * client = Client::get_main_client();
     //----------------------------------
     std::string command = "SELECT DISTINCT key FROM mappings WHERE search_term = $1 AND content = 'product_rating'";
     db::Sqlite3 * database = neroshop::get_database();
@@ -535,6 +544,7 @@ QVariantList neroshop::Backend::getProductRatings(const QString& product_id) {
         return {};
     }
     //----------------------------------
+    DhtScan scan;
     QVariantList product_ratings;
     // Get all table values row by row
     while(sqlite3_step(stmt) == SQLITE_ROW) {
@@ -546,38 +556,12 @@ QVariantList neroshop::Backend::getProductRatings(const QString& product_id) {
             QString key = QString::fromStdString(column_value);//std::cout << key.toStdString() << "\n";
             
             // Get the value of the corresponding key from the DHT
-            std::vector<uint8_t> response;
-            client->get(key.toStdString(), response);
-            // Skip empty and invalid responses
-            if(response.empty()) continue;
-            #if defined(NEROSHOP_USE_PROTOBUF)
-            neroshop::DhtMessage resp_msg;
-            if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-                continue; // Parsing error, skip to next iteration
-            }
-            if (resp_msg.has_error()) {
-                log_trace("Received error (get): {}", resp_msg.error().DebugString());
-                // Remove obsolete keys from our datastore
-                std::vector<uint8_t> response2;
-                client->remove(key.toStdString(), response2);
-                neroshop::DhtMessage resp_msg2;
-                if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-                    if(resp_msg2.has_response()) log_info("Removed key {}", key.toStdString());//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-                }
-                //emit productRatingsChanged();
-                continue; // Key is lost or missing from DHT, skip to next iteration
-            } else if(resp_msg.has_response()) {
-                log_trace("Received response (get): {}", resp_msg.response().DebugString());
-            }
-            
-            const auto& payload = resp_msg.response().response();
-            const auto& data_map = payload.data();
-            if (data_map.find("value") != data_map.end()) {
-                std::string value = data_map.at("value");
-            #endif    
+            std::string value;
+            if (!scan.get(key.toStdString(), value)) continue;
+            {
                 try {
                     nlohmann::json value_obj = nlohmann::json::parse(value);
-                    assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
+                    if (!value_obj.is_object()) continue;
                     std::string metadata = value_obj["metadata"].get<std::string>();
                     if (metadata != "product_rating") { std::cerr << "Invalid metadata. \"product_rating\" expected, got \"" << metadata << "\" instead\n"; continue; }
                     product_rating_obj.insert("key", key);
@@ -588,7 +572,7 @@ QVariantList neroshop::Backend::getProductRatings(const QString& product_id) {
                     if(value_obj.contains("expiration_date") && value_obj["expiration_date"].is_string()) {
                         product_rating_obj.insert("expiration_date", QString::fromStdString(value_obj["expiration_date"].get<std::string>()));
                     }
-                } catch (const nlohmann::json::parse_error& e) {
+                } catch (const nlohmann::json::exception& e) {
                     std::cerr << "Failed to parse JSON value: " << e.what() << std::endl;
                     continue;
                 }
@@ -747,43 +731,12 @@ int neroshop::Backend::getStockAvailable(const QString& product_id) {
     if(key.empty()) return 0;
     
     // Get the value of the corresponding key from the DHT
-    std::vector<uint8_t> response;
-    client->get(key, response);
-    // Skip empty and invalid responses
-    if(response.empty()) return 0;
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return 0; // Parsing error, return zero
-    }
-    if (resp_msg.has_error()) {
-        log_trace("Received error (get): {}", resp_msg.error().DebugString());
-        // Remove obsolete keys from our datastore
-        std::vector<uint8_t> response2;
-        client->remove(key, response2);
-        neroshop::DhtMessage resp_msg2;
-        if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-            if(resp_msg2.has_response()) log_info("Removed key {}", key);//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-        }
-        return 0; // Key is lost or missing from DHT, return zero
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (get): {}", resp_msg.response().DebugString());
-    }
-    
-    const auto& payload = resp_msg.response().response();
-    const auto& data_map = payload.data();
-    if (data_map.find("value") != data_map.end()) {
-        std::string value = data_map.at("value");
-    #endif
-        nlohmann::json value_obj = nlohmann::json::parse(value);
-        assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
-        std::string metadata = value_obj["metadata"].get<std::string>();
-        if (metadata != "listing") { std::cerr << "Invalid metadata. \"listing\" expected, got \"" << metadata << "\" instead\n"; return 0; }
-        int quantity = value_obj["quantity"].get<int>();
-        return quantity;
-    }
-    
-    return 0;
+    std::string value;
+    if (!get_dht_value(*client, key, value)) return 0;
+    auto value_obj = nlohmann::json::parse(value, nullptr, false);
+    if (!value_obj.is_object() || value_obj["metadata"] != "listing" ||
+        !value_obj["quantity"].is_number_integer()) return 0;
+    return value_obj["quantity"].get<int>();
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
@@ -988,7 +941,12 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     
     // Send put and receive response
     std::vector<uint8_t> response;
+    db::WriteStatus saved;
     client->put(key, value, response);
+    if (saved.code != SQLITE_OK) {
+        user_manager->_user.reset();
+        return { false, "Couldn't save your account locally. Check your disk space." };
+    }
     #if defined(NEROSHOP_USE_PROTOBUF)
     neroshop::DhtMessage resp_msg;
     if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
@@ -1005,7 +963,11 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     // Create cart for user
     QString cart_uuid = QUuid::createUuid().toString();
     cart_uuid = cart_uuid.remove("{").remove("}"); // remove brackets
-    database->execute_params("INSERT INTO cart (uuid, user_id) VALUES ($1, $2)", { cart_uuid.toStdString(), user_manager->_user->get_id() });
+    if (database->execute_params("INSERT INTO cart (uuid, user_id) VALUES ($1, $2)",
+                                 { cart_uuid.toStdString(), user_manager->_user->get_id() }) != SQLITE_OK) {
+        user_manager->_user.reset();
+        return { false, "Couldn't save the cart. Check your disk space and sign in again." };
+    }
     // Set cart id
     user_manager->_user->get_cart()->set_id(cart_uuid.toStdString());
     //---------------------------------------------

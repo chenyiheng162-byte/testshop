@@ -165,7 +165,9 @@ try:
 
     newbie.variant = BUILD; newbie.up(login=False); newbie.ask('resize', w=1100, h=1000)
     password = secrets.token_hex(12)
-    newbie.click(id='newUserButton'); newbie.type(newbie.name, id='walletNameField')
+    newbie.click(id='newUserButton'); time.sleep(3)
+    if not newbie.find(id='walletNameField'): newbie.click(id='newUserButton')
+    newbie.type(newbie.name, id='walletNameField')
     newbie.type(password, id='walletPasswordField'); newbie.type(password, id='walletPasswordConfirmField'); newbie.click(id='generateKeysButton')
     words = until(lambda: [m[2] for f in newbie.find(texts=True) if (m := re.match(r'(\d+)\.   ([a-z]+)$', f['text']))], 60, 'no seed words')
     newbie.words = ' '.join(words)
@@ -196,6 +198,8 @@ try:
 
     def lost(row):
         (LOOP / 'hole').touch(); quick(row)
+    # the restarted daemon holds no listings yet: a new one reaches it
+    seller.sell('Twobox two', photo(0, (120, 60, 60), 'two')); time.sleep(15)
     buyer.ask('resize', w=1100, h=1000); buyer.to_checkout()
     case('order-lost-then-close', buyer, [], lost, close=True)
 except BaseException:

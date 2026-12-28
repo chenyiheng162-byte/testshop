@@ -107,7 +107,7 @@ struct UserManager {
     bool sendMessage(const QString&, const QString&, const QString&);
 };
 
-Client::Client() = default;
+Client::Client() { connection_lost = false; }
 Client::~Client() = default;
 Client* Client::get_main_client() { static Client client; return &client; }
 }
@@ -116,11 +116,18 @@ Client* Client::get_main_client() { static Client client; return &client; }
 namespace neroshop {
 static std::future<std::vector<uint8_t>> pending;
 static bool damage_reply = false;
+#ifdef CHECKED_SEND
+bool Client::send(const std::vector<uint8_t>& bytes) {
+#else
 void Client::send(const std::vector<uint8_t>& bytes) {
+#endif
     assert(!pending.valid());
     pending = std::async(std::launch::async, [bytes] {
         return rpc::protobuf_process(bytes, node, true);
     });
+#ifdef CHECKED_SEND
+    return true;
+#endif
 }
 ssize_t Client::receive(std::vector<uint8_t>& response, int timeout_ms) {
     if (pending.wait_for(std::chrono::milliseconds(timeout_ms)) != std::future_status::ready)

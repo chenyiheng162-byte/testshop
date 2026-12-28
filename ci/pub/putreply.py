@@ -57,6 +57,18 @@ class P(Person):
         s.click(id='cartButton'); time.sleep(3); s.click(text='checkout'); time.sleep(3); s.wait(text='Place order')
 
 
+def quantities(p):
+    out = []
+    for path in p.home.glob('**/data.sqlite3'):
+        db = sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=30)
+        for key, value in db.execute('SELECT key, value FROM hash_table'):
+            try: v = json.loads(value)
+            except (ValueError, TypeError): continue
+            if isinstance(v, dict) and v.get('metadata') == 'listing': out.append((key, v.get('quantity')))
+        db.close()
+    return out
+
+
 def messages(p):
     return [t for t in p.texts() if re.search(r'confirm|Could not|Failed|failed|not connected|daemon|disk', t)]
 
@@ -64,6 +76,8 @@ def messages(p):
 def timed(p, row, done, **button):
     """click once; how long the window does not answer, and how long until the page shows the result"""
     p.wait(**button); p.reveal(**button)
+    later = threading.Timer(3, lambda: p.grab(OUT / 'shots' / f'{BUILD}-{p.name}-3s-after-click-{len(R["results"])}.png'))
+    later.start()
     began = time.time()
     r = p.ask('click', **button)
     row['window_blocked_s'] = round(time.time() - began, 2)
@@ -74,6 +88,7 @@ def timed(p, row, done, **button):
         if messages(p): got = 'error'; break
         time.sleep(0.2)
     row['result_s'] = round(time.time() - began, 2); row['result'] = got or 'nothing within 90 s'; row['messages'] = messages(p)
+    later.join()
 
 
 def freeze(*people_):
@@ -115,7 +130,8 @@ def case(name, actor, others, action, close=False):
             try: actor.daemon.wait(120); row['daemon_ended_s'] = round(time.time() - began, 1)
             except sp.TimeoutExpired: row['daemon_ended_s'] = None
         thaw(*others); frozen = []
-        peer = others[0]
+        peer = others[0] if others else seller
+        (LOOP / 'hole').unlink(missing_ok=True)
         if close:
             row['on_peer_before_reopen_s'] = delivered(peer, new, 30) if new else None
             if actor.daemon.poll() is not None: actor.start_daemon()
@@ -141,12 +157,13 @@ try:
     seller, buyer = P('seller', ':11', '1100x1000'), P('buyer', ':12', '1100x1000')
     newbie = P('newbie', ':13', '1100x1000')
     for p in (seller, buyer):
-        p.variant = BUILD; p.up(login=False); p.register(); p.ask('resize', w=1100, h=1000); p.holder()
+        p.variant = BUILD; p.up(login=False); p.register(); p.ask('resize', w=1100, h=1000)
+    seller.holder()
     public('setup', 'two accounts')
     seller.sell('Twobox', photo(0, (60, 120, 60), 'Twobox'))
     public('setup', 'listed')
 
-    newbie.variant = BUILD; newbie.up(login=False); newbie.ask('resize', w=1100, h=1000); newbie.holder()
+    newbie.variant = BUILD; newbie.up(login=False); newbie.ask('resize', w=1100, h=1000)
     password = secrets.token_hex(12)
     newbie.click(id='newUserButton'); newbie.type(newbie.name, id='walletNameField')
     newbie.type(password, id='walletPasswordField'); newbie.type(password, id='walletPasswordConfirmField'); newbie.click(id='generateKeysButton')
@@ -161,6 +178,7 @@ try:
         seller.click(id='editIcon'); time.sleep(1)
         seller.type('7', id='quantityField')
         timed(seller, row, lambda: not seller.find(id='saveQuantityButton'), id='saveQuantityButton')
+        time.sleep(2); row['quantity_in_own_daemon'] = [v[1] for v in quantities(seller)]
     seller.click(id='shopButton'); seller.click(text='Inventory', type='Button'); time.sleep(5)
     case('stock', seller, [buyer, seed], stock)
 
@@ -175,6 +193,11 @@ try:
         need(r.get('ok'), str(r)); row['messages'] = messages(buyer)
     buyer.close_window(); buyer.open(); buyer.login(); buyer.ask('resize', w=1100, h=1000); buyer.to_checkout()
     case('order-then-close', buyer, [seller, seed], quick, close=True)
+
+    def lost(row):
+        (LOOP / 'hole').touch(); quick(row)
+    buyer.ask('resize', w=1100, h=1000); buyer.to_checkout()
+    case('order-lost-then-close', buyer, [], lost, close=True)
 except BaseException:
     failed = True
     R['setup_error'] = traceback.format_exc()[-3000:]

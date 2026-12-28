@@ -18,6 +18,7 @@ def pump(a, b):
     try:
         while d := a.recv(4096):
             if CUT.exists(): break
+            if (LOOP / 'hole').exists(): continue # swallowed: the connection stays open
             if RATE.exists(): time.sleep(len(d) / int(RATE.read_text()))
             b.sendall(d)
     except OSError: pass

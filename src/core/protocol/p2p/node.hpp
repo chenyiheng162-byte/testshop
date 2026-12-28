@@ -182,6 +182,7 @@ private:
     std::unordered_map<std::string, std::deque<Peer>> providers; // maps a data's hash (key) to a vector of Peers who have the data
     mutable std::shared_mutex providers_mutex;
     std::unique_ptr<SamClient> sam_client;
+    std::atomic<int> sends_in_flight{0}; // Threads started by get_from_providers() that are still sending
     std::unique_ptr<Socks5Client> socks5_client;
     /*std::unique_ptr<Reticulum> reticulum_client;
     std::unique_ptr<LXMFRouter> lxmf_router;*/

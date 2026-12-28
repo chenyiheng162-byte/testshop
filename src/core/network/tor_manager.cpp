@@ -97,6 +97,13 @@ void TorManager::create_torrc(const std::string& torrc_path, const std::string& 
 //-----------------------------------------------------------------------------
 
 void TorManager::start_tor() {
+    // A killed neroshopd can leave its Tor on the port, with no neroshopd behind it. That Tor exits within some
+    // seconds (__OwningControllerProcess), so wait for it instead of using it. A second neroshopd still shares
+    // the Tor of a running first one
+    if(!is_external_tor_running(TOR_HIDDEN_SERVICE_PORT)) {
+        for(int i = 0; i < 60 && is_external_tor_running(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    }
+
     // If external tor is running, don't start tor again
     if(is_external_tor_running()) {
         std::cout << "[TorManager]: External Tor detected on port " << socks_port << "\n";
@@ -372,7 +379,7 @@ bool TorManager::is_socks_port_same_as_torrc(uint16_t socks_port) {
 
 //-----------------------------------------------------------------------------
 
-bool TorManager::is_external_tor_running() const {
+bool TorManager::is_external_tor_running(uint16_t port) const {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return false;
 
@@ -381,7 +388,7 @@ bool TorManager::is_external_tor_running() const {
 
     sockaddr_in addr = {};
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(socks_port);
+    addr.sin_port = htons(port ? port : socks_port);
     addr.sin_addr.s_addr = inet_addr("127.0.0.1");
 
     connect(fd, (sockaddr*)&addr, sizeof(addr));

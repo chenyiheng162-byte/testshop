@@ -5,8 +5,10 @@ Starts tor with the command line that TorManager::start_tor() builds, kills the 
 import os, pathlib, re, shutil, signal, subprocess, sys, tempfile, time
 
 source = (pathlib.Path(__file__).resolve().parents[1] / 'src/core/network/tor_manager.cpp').read_text()
+# the lines that build the command line on Linux (there may be a Windows branch next to them)
 body = source[source.index('void TorManager::start_tor()'):]
-block = body[body.index('// Start Tor\n'):body.index('nullptr};')] + 'nullptr};\n'
+block = ''.join(re.findall(r'^.*owner_pid = std::to_string\(getpid\(\)\);\n', body, re.M)[:1]
+                + re.findall(r'^.*const char\* command\[\] = .*torrc_path\.c_str\(\).*\n', body, re.M)[:1])
 
 HARNESS = r'''
 #include <unistd.h>

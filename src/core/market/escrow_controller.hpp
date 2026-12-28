@@ -101,7 +101,8 @@ public:
     // Secret: only ever show it to the user. Not stored, not logged.
     std::string backup_seed(const std::string& ref, std::string& seed);
     // Sends what is due and reads new messages. False if the network or a wallet failed.
-    bool poll(const std::function<bool()>& interrupted = {});
+    bool poll(const std::function<bool()>& interrupted = {},
+        const std::function<void(const std::string&)>& wallet_polled = {});
     // After an action, while this returns true, its messages are only stored. The next start sends them.
     void set_interrupt(std::function<bool()> check) { interrupt = std::move(check); }
     bool has_ongoing(); // anything that is still waiting for somebody

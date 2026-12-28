@@ -63,7 +63,7 @@ public:
             else if(s.outcome == "ruling:buyer") out.state += escrow_text::ruling_buyer;
             else if(s.outcome == "ruling:seller") out.state += escrow_text::ruling_seller;
         }
-        if(s.may_ship && s.outcome.empty()) out.state += (out.state.back() == '.' ? " " : ". ") + std::string("You can ship.");
+        if(s.may_ship && s.outcome.empty()) out.state += (out.state.back() == '.' ? " " : ". ") + std::string(escrow_text::shipping);
         out.address = s.deposit_address;
         if(s.phase == EscrowPhase::Halted) out.alarm = s.text;
         const auto add = [&out](const std::string& note) { if(!note.empty()) out.notice += (out.notice.empty() ? "" : "; ") + note; };

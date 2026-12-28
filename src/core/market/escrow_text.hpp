@@ -9,6 +9,9 @@
 namespace neroshop {
 namespace escrow_text {
 
+inline constexpr char waiting_for_sync[] = "Waiting for the escrow wallet to sync. Do not pay or ship yet.";
+inline constexpr char shipping[] = "You can ship.";
+
 // Closed wallets have no live status. The saved summary is the only outcome available
 // for all three participants, including an observer who never signed the payout.
 inline constexpr char ruling_buyer[] = " (Ruling for the buyer)";

@@ -3,6 +3,7 @@
 // user decisions, status(). advance() is the loop that moves the order forward.
 
 #include "escrow_session.hpp"
+#include "escrow_text.hpp"
 
 #include "../crypto/sha256.hpp"
 
@@ -1422,7 +1423,7 @@ EscrowStatus EscrowSession::status() const {
     }
     if((!balance_current || locked) && (s.phase == EscrowPhase::AwaitingDeposit || s.phase == EscrowPhase::PartlyFunded || s.phase == EscrowPhase::Funded)) {
         s.text = balance_current ? "A payment is awaiting confirmation. Do not pay again or ship yet."
-            : "Waiting for the escrow wallet to sync. Do not pay or ship yet.";
+            : escrow_text::waiting_for_sync;
         s.waiting_on.clear();
         can_stall = false;
     }

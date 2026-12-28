@@ -888,7 +888,8 @@ bool EscrowController::fetch(const std::function<bool()>& interrupted) {
     return ok;
 }
 
-bool EscrowController::poll(const std::function<bool()>& interrupted) {
+bool EscrowController::poll(const std::function<bool()>& interrupted,
+    const std::function<void(const std::string&)>& wallet_polled) {
     if(!factory) return true;
     const std::string now = std::to_string(clock()), old = std::to_string(clock() - limits.message_ttl);
     renew();
@@ -964,6 +965,7 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
             else {
                 drive(ref, [](EscrowSessionPort& s) { return s.poll(); });
                 if(sessions.count(ref)) refreshed.insert(ref);
+                if(wallet_polled) wallet_polled(ref);
             }
         } catch(const std::exception& e) { // e.g. the node is unreachable: keep the wallet open
             refreshed.erase(ref);

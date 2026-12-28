@@ -110,8 +110,14 @@ page.close()
 page = Page(ORDERS, SIZE, **SCENARIOS["09_paid_seller"])
 update(page, hint="ship", state="Updated wording")
 assert page.shows("You can ship the order.") and page.shows("Shipping address")
-update(page, hint="", state="Waiting for the escrow wallet to sync. Do not pay or ship yet.")
-assert page.shows("Waiting for the escrow wallet") and not page.shows("Shipping address")
+waiting = "Waiting for the escrow wallet to sync. Do not pay or ship yet."
+reads = page.user.order_reads
+update(page, hint="", state=waiting, actions=[])
+assert page.shows(waiting) and not page.shows("You can ship") and not page.shows("Shipping address")
+update(page, hint="ship", state="Updated wording")
+assert page.shows("You can ship the order.") and page.shows("Shipping address")
+assert page.user.order_reads == reads and not page.user.refreshes
+update(page, hint="", state=waiting)
 reads = page.user.order_reads
 page.click("Refresh")
 assert page.user.refreshes == 1 and page.user.order_reads == reads + 1

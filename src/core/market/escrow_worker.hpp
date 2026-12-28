@@ -23,6 +23,7 @@ struct EscrowSnapshot {
 
 struct EscrowSchedule {
     std::chrono::milliseconds active{20000}, idle{20000}, retry{1000}, retry_max{60000}, soon{2000};
+    std::chrono::milliseconds stale_after{90000}; // a healthy slow scan can take over 75 seconds
 };
 
 // How long to wait for the next poll. Looking into the mailbox is a local lookup, the daemon is told
@@ -54,6 +55,7 @@ public:
     EscrowSnapshot snapshot() const;
 private:
     void run();
+    void watch();
     void publish(EscrowController& controller);
 
     Build build;
@@ -67,7 +69,9 @@ private:
     EscrowSnapshot current;
     std::string fingerprint;
     std::atomic<bool> stopping{false};
-    std::thread thread; // last member: starts when everything else exists
+    std::chrono::steady_clock::time_point deadline{};
+    std::set<std::string> stale;
+    std::thread watchdog, thread; // last: start when everything else exists
 };
 
 }

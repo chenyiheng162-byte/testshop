@@ -950,6 +950,61 @@ static void lost_payout() {
     slow_blocks = false;
 }
 
+// The page only reads another snapshot on changed(), even if the balance
+// after a long wait is exactly the same as before.
+static void stalled_wallet(bool fail_balance) {
+    using namespace std::chrono_literals;
+    context = "stalled escrow wallet";
+    World world;
+    funded(world, EscrowMode::TwoOfTwo);
+    std::promise<void> slow, stalled, resume, retry, reconnect;
+    auto gate = resume.get_future();
+    auto offline = reconnect.get_future();
+    std::atomic<int> calls{0}, changes{0};
+    world.on_refresh = [&] {
+        if(++calls == 1) {
+            slow.set_value();
+            std::this_thread::sleep_for(600ms);
+        } else if(calls == 2) {
+            stalled.set_value();
+            gate.wait();
+            world.chain.balance_unavailable = fail_balance;
+        } else if(calls == 3 && fail_balance) {
+            retry.set_value();
+            offline.wait();
+            world.chain.balance_unavailable = false;
+        }
+    };
+    std::shared_ptr<EscrowController> seller(std::move(world.seller().escrow));
+    EscrowSchedule schedule{100ms, 100ms, 100ms, 100ms, 100ms};
+    check(schedule.stale_after == 90s, "allow for healthy scans lasting 76 seconds");
+    schedule.stale_after = 900ms; // scale down the wait, leave the wallet call in flight
+    EscrowWorker worker([&] { return seller; }, [&] { ++changes; }, schedule);
+    check(slow.get_future().wait_for(3s) == std::future_status::ready, "slow scan started");
+    const auto status = [&] { return worker.snapshot().records.at(0).status; };
+    check(changes == 1 && status().hint == "ship", "initial shipping instruction");
+    check(stalled.get_future().wait_for(3s) == std::future_status::ready, "slow scan completed naturally");
+    check(changes == 1 && status().hint == "ship", "no flicker or page rebuild during a slow scan");
+    const auto wait_for_change = [&](int count) {
+        for(int i = 0; i < 200 && changes < count; ++i) std::this_thread::sleep_for(10ms);
+        return changes == count;
+    };
+    check(wait_for_change(2), "notify the open page before the stalled call returns");
+    const auto waiting = status();
+    check(waiting.state == "Waiting for the escrow wallet to sync. Do not pay or ship yet."
+        && waiting.hint.empty() && waiting.actions.empty(), "withdraw both shipping instructions");
+    check(calls == 2 && worker.snapshot().pending.empty(), "no parallel scan or synthetic click");
+    resume.set_value();
+    if(fail_balance) {
+        check(retry.get_future().wait_for(3s) == std::future_status::ready, "automatic retry after failure");
+        check(status().hint.empty() && !contains(status().state, "You can ship"), "returning without a balance cannot restore shipping");
+        reconnect.set_value();
+    }
+    check(wait_for_change(fail_balance ? 4 : 3) && status().hint == "ship" && contains(status().state, "You can ship."),
+        "notify the page again on recovery without a click");
+    worker.stop();
+}
+
 // A click during a slow refresh must survive even when that refresh throws.
 static void manual_refresh(bool during_poll) {
     using namespace std::chrono_literals;
@@ -995,6 +1050,8 @@ int main() {
     std::cout << std::unitbuf;
     files = "escrow-adversarial-"; // flow_test may run at the same time
     deposit_in_progress();
+    stalled_wallet(false);
+    stalled_wallet(true);
     manual_refresh(true);
     manual_refresh(false);
     context = "escrow wallet messages";

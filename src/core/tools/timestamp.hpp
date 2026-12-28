@@ -15,6 +15,7 @@ namespace timestamp {
     std::string get_duration_from_now(const std::string& timestamp);
     
     std::tm unix_timestamp_to_utc(time_t unix_timestamp);
+    int age_in_days(const std::string& created_at);
     time_t utc_to_unix_timestamp(const std::string& utc_time_str);
 
 }

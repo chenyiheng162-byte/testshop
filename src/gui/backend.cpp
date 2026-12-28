@@ -730,30 +730,17 @@ QVariantList neroshop::Backend::getSellerRatings(const QString& user_id) {
             if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
                 continue; // Parsing error, skip to next iteration
             }
-            if (resp_msg.has_error()) {
-                log_trace("Received error (get): {}", resp_msg.error().DebugString());
-                // Remove obsolete keys from our datastore
-                std::vector<uint8_t> response2;
-                client->remove(key.toStdString(), response2);
-                neroshop::DhtMessage resp_msg2;
-                if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-                    if(resp_msg2.has_response()) log_info("Removed key {}", key.toStdString());//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-                }
-                //emit sellerRatingsChanged();
-                continue; // Key is lost or missing from DHT, skip to next iteration
-            } else if(resp_msg.has_response()) {
-                log_trace("Received response (get): {}", resp_msg.response().DebugString());
-            }
-            
+            if (!resp_msg.has_response()) continue;
             const auto& payload = resp_msg.response().response();
             const auto& data_map = payload.data();
             if (data_map.find("value") != data_map.end()) {
                 std::string value = data_map.at("value");
             #endif
-                nlohmann::json value_obj = nlohmann::json::parse(value);
-                assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
-                std::string metadata = value_obj["metadata"].get<std::string>();
-                if (metadata != "seller_rating") { std::cerr << "Invalid metadata. \"seller_rating\" expected, got \"" << metadata << "\" instead\n"; continue; }
+                auto value_obj = nlohmann::json::parse(value, nullptr, false);
+                if (!value_obj.is_object() || value_obj["metadata"] != "seller_rating" ||
+                    value_obj["seller_id"] != user_id.toStdString() || !value_obj["score"].is_number_integer() ||
+                    !value_obj["rater_id"].is_string() || !value_obj["comments"].is_string() ||
+                    !value_obj["signature"].is_string()) continue;
                 seller_rating_obj.insert("key", key);
                 seller_rating_obj.insert("rater_id", QString::fromStdString(value_obj["rater_id"].get<std::string>()));
                 seller_rating_obj.insert("comments", QString::fromStdString(value_obj["comments"].get<std::string>()));
@@ -875,47 +862,7 @@ int neroshop::Backend::getAccountAge(const QString& userId) {
 }
 //----------------------------------------------------------------
 int neroshop::Backend::getAccountAge(const QVariantMap& userMap) {
-    if(!userMap.isEmpty()) {
-        if(userMap.contains("created_at")) {
-            std::string iso8601 = userMap.value("created_at").toString().toStdString();
-            //------------------------------------------------------
-            std::tm t = {};
-            std::istringstream ss(iso8601);
-            ss >> std::get_time(&t, "%Y-%m-%dT%H:%M:%S");
-    
-            // Handling optional fractional seconds and timezone offset
-            if (ss.fail()) {
-                ss.clear();
-                ss.str(iso8601);
-                ss >> std::get_time(&t, "%Y-%m-%dT%H:%M:%S.%f");
-            }
-    
-            if (ss.fail()) {
-                ss.clear();
-                ss.str(iso8601);
-                ss >> std::get_time(&t, "%Y-%m-%dT%H:%M:%SZ");
-            }
-
-            if (ss.fail()) {
-                throw std::runtime_error("Failed to parse ISO 8601 timestamp");
-            }
-            //------------------------------------------------------
-            auto account_creation_time = std::chrono::system_clock::from_time_t(std::mktime(&t));
-            auto now = std::chrono::system_clock::now();
-
-            auto duration = now - account_creation_time;
-
-            using std_chrono_days = std::chrono::duration<int, std::ratio<86400>>;
-            auto days = std::chrono::duration_cast<std_chrono_days>(duration).count();
-            auto years = days / 365;
-            days %= 365;
-            auto months = days / 30;
-            days %= 30;
-
-            return days;
-        }
-    }
-    return -1;
+    return timestamp::age_in_days(userMap.value("created_at").toString().toStdString());
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------

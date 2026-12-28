@@ -4,6 +4,7 @@ from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import socket
@@ -276,6 +277,17 @@ class Window:
         rc = self.process.wait(timeout=40)
         check((rc != 0) if force else (rc == 0), f"Unexpected window exit ({rc})")
         return rc
+
+    def daemon_log(self):
+        """Network lines of the application's own log, with addresses and ids removed."""
+        log = getattr(self, "cfg", None) and self.cfg / "neroshop.log"
+        if not log or not log.is_file():
+            return []
+        keep = re.compile(r"RECEIVED|SENT|Accepted incoming|Connection to peer|Recv error|send_query|"
+                          r"send_tor_reply|handle_tor|on_ping|on_map|routing table|add_node|Provider|"
+                          r"No answer|Dead Tor|select\(\)|Listening|heartbeat|is dead|[Ii]nactive")
+        lines = [line for line in log.read_text("utf8", errors="replace").splitlines() if keep.search(line)]
+        return [re.sub(r"[A-Za-z0-9+/=]{24,}", "<id>", line)[:200] for line in lines[-250:]]
 
     def cleanup(self):
         self.disconnect()

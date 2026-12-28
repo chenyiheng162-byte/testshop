@@ -134,7 +134,8 @@ class Trade:
 
     def link(self, recovering=False):
         # One failed lookup makes a node inactive until the 300-second heartbeat.
-        wait(self.peer.probe, "peer DHT lookup", 345 if recovering else 70, 4)
+        # The published packages may also need that heartbeat right after joining.
+        wait(self.peer.probe, "peer DHT lookup", 345, 4)
         metrics = self.peer.stats()
         check(metrics["received"] and metrics["sent"] and metrics["roundtrips"]
               and not metrics["error"], "No genuine peer round trip")

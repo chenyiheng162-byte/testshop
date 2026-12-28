@@ -65,7 +65,7 @@ def main():
             assert item["runner"] == case
         else:
             assert item["linux"] and item["windows"]
-            assert item["runner"] == ("windows-2022" if (case == "native") else "ubuntu-24.04")
+            assert item["runner"] == ("windows-2025" if (case == "native") else "ubuntu-24.04")
     steps = suite["steps"]
     assert suite["timeout-minutes"] == "${{ matrix.wsl && 240 || 45 }}"
     windows, = [s for s in steps if "windows.ps1" in s.get("run", "")]

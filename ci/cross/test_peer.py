@@ -45,10 +45,17 @@ class PeerTests(unittest.TestCase):
             side.outbox.mkdir(parents=True)
             side.offline(False)
             side.port = peer.P2P
+            (side.outbox / "ready").touch()
             side.sink = Wire()
         guard = patch("peer.socket.socket", side_effect=AssertionError("network forbidden"))
         guard.start()
         self.addCleanup(guard.stop)
+
+    def test_seed_waits_for_the_other_daemon(self):
+        (self.right.outbox / "ready").unlink()
+        stream = Wire(handshake(peer.BOOT_LABEL) + query(self.left.host, b"find_node"))
+        self.left._session(stream, False)
+        self.assertNotIn(self.left.other, stream.sent[2])
 
     def test_seed(self):
         a = self.left

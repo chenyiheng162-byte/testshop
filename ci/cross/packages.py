@@ -7,6 +7,7 @@ import re
 import stat
 import subprocess
 import sys
+from urllib.parse import quote
 import zipfile
 
 ARTIFACTS = {"linux": "neroshop-linux-x86_64", "windows": "neroshop-windows-x86_64"}
@@ -18,10 +19,10 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def choose(runs, repo, platform):
-    require(runs, "No successful ci/beta run")
+def choose(runs, repo, platform, branch="ci/beta"):
+    require(runs, "No successful " + branch + " run")
     run = runs[0]  # Do not fall back to a stale run if its artifact has expired.
-    require(run["head_branch"] == "ci/beta" and run["conclusion"] == "success"
+    require(run["head_branch"] == branch and run["conclusion"] == "success"
             and run["status"] == "completed" and run["head_repository"]["full_name"] == repo
             and run["repository"]["full_name"] == repo
             and run["path"] == ".github/workflows/" + platform + ".yml"
@@ -39,8 +40,10 @@ def resolve():
     pair = {}
     for platform in FILES:
         base = f"repos/{repo}/actions"
-        query = f"{base}/workflows/{platform}.yml/runs?branch=ci%2Fbeta&status=success&per_page=1"
-        build = choose(api(query)["workflow_runs"], repo, platform)
+        branch = os.environ.get("CROSS_" + platform.upper() + "_BRANCH") or "ci/beta"
+        query = (f"{base}/workflows/{platform}.yml/runs?branch={quote(branch, safe='')}"
+                 "&status=success&per_page=1")
+        build = choose(api(query)["workflow_runs"], repo, platform, branch)
         arts = api(f"{base}/runs/{build['run']}/artifacts?per_page=100")["artifacts"]
         matches = [a for a in arts if a["name"] == build["artifact"]]
         require(len(matches) == 1 and not matches[0]["expired"], "Missing or expired artifact")

@@ -12,7 +12,7 @@ jobs:
       matrix:
         include:
           - { mode: restart, net: regtest, variant: before, run: 52363540064 }
-          - { mode: restart, net: regtest, variant: after, run: 52382803323 }
+          - { mode: restart, net: regtest, variant: after, run: 52391758734 }
     runs-on: windows-2022
     timeout-minutes: 150
     steps:

@@ -32,6 +32,7 @@ struct Node {
     int send_put(std::string, std::string) { return sent; }
     std::string send_get(std::string) { return {}; }
     std::string get(std::string) { return {}; }
+    std::string get_local(const std::string& key) { return has_key(key) ? get(key) : get_cached(key); }
     std::string get_cached(std::string) { return {}; }
     std::string get_id() { return "node"; }
     std::string get_address() { return {}; }

@@ -77,9 +77,12 @@ CurrencyExchangeRatesProvider::CurrencyExchangeRatesProvider()
                 setRates(mUpdateFutureWatcher.result());
             });
 
-    // Qt waits for the worker before this object is destroyed, so cancel on the way out
-    connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this,
-            &neroshop::Converter::cancel_requests);
+    // ~QCoreApplication waits for the worker, but by then Qt no longer delivers its timers
+    // or network signals. Cancel and wait while the application object still exists.
+    connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this] {
+        neroshop::Converter::cancel_requests();
+        mUpdateFutureWatcher.waitForFinished();
+    });
 
     startUpdate(); // start first update asynchronously
 }

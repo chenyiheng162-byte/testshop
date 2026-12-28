@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -38,7 +39,7 @@ void idle(int ms)
 
 int main(int argc, char** argv)
 {
-    QCoreApplication app(argc, argv);
+    auto app = std::make_unique<QCoreApplication>(argc, argv);
     QStandardPaths::setTestModeEnabled(true);
     const std::string mode = argc > 1 ? argv[1] : "destroy";
 
@@ -83,11 +84,10 @@ int main(int argc, char** argv)
 
     if (mode == "quit") {
         // What closing the window does, before Qt waits for its worker threads
-        QTimer::singleShot(0, &app, &QCoreApplication::quit);
-        app.exec();
-        const bool done = QThreadPool::globalInstance()->waitForDone(3000);
-        if (!done) std::cerr << "FAIL the worker outlived quit\n";
-        std::_Exit(done ? 0 : 1);
+        QTimer::singleShot(0, app.get(), &QCoreApplication::quit);
+        app->exec();
+        app.reset(); // Waits for the global pool, as at the end of main()
+        std::_Exit(0);
     }
     delete rates;
     return 0;

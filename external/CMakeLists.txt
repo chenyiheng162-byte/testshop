@@ -81,7 +81,7 @@ if(Protobuf_FOUND AND PROTOC_EXECUTABLE)
     set(protoc_out_dir "${CMAKE_SOURCE_DIR}/../build/pb")
     file(MAKE_DIRECTORY ${protoc_out_dir})
     add_custom_command(
-        OUTPUT "${proto_out_dir}/message.pb.cc" "${protoc_out_dir}/message.pb.h"
+        OUTPUT "${protoc_out_dir}/message.pb.cc" "${protoc_out_dir}/message.pb.h"
         COMMAND ${PROTOC_EXECUTABLE} --proto_path=${proto_path} --cpp_out=${protoc_out_dir} ${proto_files}
         DEPENDS ${proto_files}
         COMMENT "Running 'protoc' command..."

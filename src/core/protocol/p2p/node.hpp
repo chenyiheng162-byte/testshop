@@ -8,6 +8,7 @@
 #include <functional> // std::function
 #include <shared_mutex>
 #include <deque>
+#include <set>
 #include <mutex>
 #include <future>
 #include <atomic>
@@ -72,12 +73,24 @@ public:
     int send_store(const std::string& key, const std::string& value);
     std::string send_get(const std::string& key);
     std::future<bool> send_query_detached(const std::string& destination, uint16_t port, const std::vector<uint8_t>& payload);
-    std::string get_from_providers(const std::string& key, const std::deque<Peer>& candidates);
+    struct ProviderRequest {
+        std::shared_ptr<Node> node;
+        std::string transaction_id;
+        std::future<std::vector<uint8_t>> future;
+        std::future<bool> sent;
+        std::chrono::steady_clock::time_point deadline; // Counts from when the request has been sent
+    };
+    struct ProviderLookup {
+        std::vector<ProviderRequest> waiting; // Nodes that have not answered get_providers yet
+        std::set<std::pair<std::string, uint16_t>> unique_peers; // Set to store unique IP-port pairs
+    };
+    std::string get_from_providers(const std::string& key, std::deque<Peer> candidates, ProviderLookup* lookup = nullptr);
     std::string send_find_value(const std::string& key);
     void send_remove(const std::string& key);
     void send_map(const std::string& destination, uint16_t port); // Distributes indexing data to a single node
     std::future<std::vector<uint8_t>> send_map_v2(const std::string& destination, uint16_t port, const std::string& key, std::string& transaction_id);
-    std::deque<Peer> send_get_providers(const std::string& data_hash);
+    ProviderLookup send_get_providers(const std::string& data_hash);
+    void read_provider_replies(ProviderLookup& lookup, std::deque<Peer>& peers);
 
     // DHT Query Types
     bool ping(const std::string& destination, uint16_t port); // A simple query to check if a node is online and responsive.

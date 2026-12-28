@@ -171,7 +171,11 @@ Popup {
                             function adjustPriceDecimals() {
                                 productPriceField.text = Number(productPriceField.text).toFixed(Backend.getCurrencyDecimals(currencyBox.currentText))
                             }
-                            onEditingFinished: adjustPriceDecimals() // does not update when switching from crypto to fiat :(
+                            readonly property bool excessDecimals: {
+                                const price = Number(text)
+                                return isFinite(price) && Number(price.toFixed(Backend.getCurrencyDecimals(currencyBox.currentText))) !== price
+                            }
+                            onEditingFinished: if (!excessDecimals) adjustPriceDecimals()
                         }
                         NeroshopComponents.ComboBox {
                             id: currencyBox
@@ -183,7 +187,7 @@ Popup {
                             color: productDialog.inputBaseColor
                             textColor: productDialog.inputTextColor
                             onActivated: {
-                                if(productPriceField.text.length > 0) {
+                                if (productPriceField.text.length > 0 && !productPriceField.excessDecimals) {
                                     productPriceField.adjustPriceDecimals()
                                 }
                             }
@@ -725,8 +729,6 @@ Popup {
                 Layout.preferredWidth: childrenRect.width
                 Layout.preferredHeight: childrenRect.height
                   
-                property var variantsList: []
-                  
                 Column {
                     spacing: productDialog.titleSpacing
                     Row {
@@ -741,7 +743,7 @@ Popup {
                     Row {
                         spacing: 5
                         Button {
-                            width: 500 - parent.children[1].width - parent.spacing; height: 50
+                            width: 500; height: 50
                             text: "Add Variations"
                             background: Rectangle {
                                 color: parent.hovered ? "#698b22" : "#506a1a"
@@ -754,25 +756,6 @@ Popup {
                                 verticalAlignment: Text.AlignVCenter
                             }
                             onClicked: variationsPopup.open()
-                        }
-                    
-                        Button {
-                            width: 200; height: parent.children[0].height // sibling height
-                            text: "Debug"
-                            background: Rectangle {
-                                color: parent.hovered ? "#605185" : "#4d426c"//productDialog.inputBaseColor
-                                radius: productDialog.inputRadius
-                            }
-                            contentItem: Text {
-                                text: parent.text
-                                color: "#ffffff"//productDialog.inputTextColor
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                            }
-                            onClicked: {
-                                variationsItem.variantsList = variationsPopup.buildVariantsForCpp()
-                                console.log("variantsData:\n", JSON.stringify(variationsItem.variantsList/*, null, 4*/))
-                            }
                         }
                     }
                 }
@@ -837,10 +820,6 @@ Popup {
                             currentIndex = find("Unspecified")//find("Worldwide")
                         }
                         editable: true
-                        onAccepted: {
-                            if(find(editText) === -1)
-                                model.append({text: editText})
-                        }
                         radius: productDialog.inputRadius
                         color: productDialog.inputBaseColor
                         textColor: productDialog.inputTextColor
@@ -1620,7 +1599,11 @@ Popup {
                                                 onClicked: {
                                                     if(index != 0) {
                                                         let prevProductImage = productImageRepeater.itemAt(index - 1).children[0].children[0] // get image at previous index
-                                                        if(prevProductImage.status == Image.Null) { console.log("Images must be loaded in order from left to right"); return; } // If image at the previous index has not been loaded then exit this function
+                                                        if (prevProductImage.status !== Image.Ready) {
+                                                            messageBox.text = qsTr("Choose the photos in order, from left to right.")
+                                                            messageBox.open()
+                                                            return
+                                                        }
                                                     }
                                                     productImageFileDialog.open()
                                                 }
@@ -1744,6 +1727,11 @@ Popup {
                                     }
                                 }
                                 //---------------------------------------
+                                if (productPriceField.excessDecimals) {
+                                    messageBox.text = qsTr("The price has too many decimal places for the selected currency.")
+                                    messageBox.open()
+                                    return
+                                }
                                 // Product weight
                                 let weightValue = 0;
                                 if(productWeightField.text.length > 0 && Number(productWeightField.text) > 0.00) {
@@ -1756,7 +1744,8 @@ Popup {
                                 }
                                 //---------------------------------------
                                 // Ship from location must be valid
-                                if(productLocationBox.model.indexOf(productLocationBox.contentItem.text) === -1) {
+                                const location = productLocationBox.contentItem.text
+                                if(productLocationBox.model.indexOf(location) === -1) {
                                     messageBox.text = "Invalid location entered"
                                     messageBox.open()
                                     return; // exit function
@@ -1805,8 +1794,7 @@ Popup {
                                 //---------------------------------------
                                 // Location must not be "Unspecified" if Pickup delivery option is selected
                                 if(deliveryOptionsRepeater.itemAt(1).checked) {
-                                    if(productLocationBox.contentItem.text == "Unspecified" ||
-                                        productLocationBox.contentItem.text.length < 1) {
+                                    if(location == "Unspecified" || location.length < 1) {
                                         messageBox.text = "Pickup location not specified"
                                         messageBox.open()
                                         return
@@ -1850,7 +1838,7 @@ Popup {
                                     productPriceField.text, 
                                     currencyBox.currentText, 
                                     productConditionBox.currentText, 
-                                    productLocationBox.currentText,
+                                    location,
                                     (quantityPerOrderField.text.length > 0) ? Number(quantityPerOrderField.text) : 0,
                                     paymentCoinsItem.getSelectedPaymentCoinsValue(),
                                     paymentOptionsItem.getSelectedPaymentOptionsValue(),
@@ -1859,6 +1847,11 @@ Popup {
                                     shippingCostsItem.getShippingCosts(),
                                     customRatesItem.getCustomRates()
                                 )                       
+                                if (!listing_key) {
+                                    messageBox.text = qsTr("Could not confirm the listing. Your draft is still here.")
+                                    messageBox.open()
+                                    return
+                                }
                                 // Save product thumbnail
                                 Backend.saveProductThumbnail(productImages[0].source, listing_key)
                                 // Save product image(s) to datastore folder
@@ -1874,7 +1867,9 @@ Popup {
                                 productCategoryBox.currentIndex = productCategoryBox.find("Miscellaneous")
                                 productCategoryBox.reset() // resets subcategories
                                 productWeightField.text = ""
-                                productLocationBox.currentIndex = productLocationBox.find("Unspecified")//find("Worldwide")
+                                productLocationBox.currentIndex = productLocationBox.find("Unspecified")
+                                productLocationBox.editText = productLocationBox.currentText
+                                variationsPopup.reset()
                                 productDescriptionEdit.text = ""
                                 productTagsField.clearTags()
                                 quantityPerOrderField.text = ""

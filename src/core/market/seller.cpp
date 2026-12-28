@@ -9,6 +9,7 @@
 #include "../database/database.hpp"
 #include "../wallet/wallet.hpp"
 #include "../protocol/transport/client.hpp"
+#include "../protocol/transport/put_result.hpp"
 #include "../protocol/p2p/serializer.hpp"
 #include "../protocol/p2p/signed_text.hpp"
 #include "../tools/base64.hpp"
@@ -99,21 +100,7 @@ std::string Seller::list_item(
     // Send put request to neighboring nodes (and your node too JIC)
     std::vector<uint8_t> response;
     client->put(key, value, response);
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return "";
-    }
-
-    if (resp_msg.has_error()) {
-        log_trace("Received error (put): {}", resp_msg.error().DebugString());
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (put): {}", resp_msg.response().DebugString());
-    }
-    #endif
-    
-    // Return listing key
-    return key;
+    return write_confirmed(response) ? key : "";
 }
 ////////////////////
 void Seller::delist_item(const std::string& listing_key) {

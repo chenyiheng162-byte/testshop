@@ -2,16 +2,25 @@
 
 #include "../../neroshop_config.hpp"
 
+#include <filesystem>
+
 namespace neroshop {
 
+// Resolve the current user's directory only when opening the connection.
+static std::string database_file() {
+    const auto directory = get_default_database_path();
+    #if !defined(NEROSHOP_BUILD_GUI) && !defined(NEROSHOP_BUILD_CLI)
+    std::filesystem::create_directories(directory);
+    #endif
+    return directory + "/" + NEROSHOP_DATABASE_FILENAME;
+}
+
 db::Sqlite3 * get_database() {
-    std::string database_path = neroshop::get_default_database_path();
-    std::string database_file = NEROSHOP_DATABASE_FILENAME;
     // Clients must NEVER write to the main database at any moment!!
     #if defined(NEROSHOP_BUILD_GUI) || defined(NEROSHOP_BUILD_CLI)
-    static db::Sqlite3 database_obj { database_path + "/" + database_file, SQLITE_OPEN_READONLY };
+    static db::Sqlite3 database_obj { database_file(), SQLITE_OPEN_READONLY };
     #else
-    static db::Sqlite3 database_obj { database_path + "/" + database_file };
+    static db::Sqlite3 database_obj { database_file() };
     #endif
     return &database_obj;
 }

@@ -231,166 +231,35 @@ void KeyMapper::sync() {
         listing_locations_copy = listing_locations;
         seller_ids_copy = seller_ids;
     }
-    // Insert data from 'product_ids'
-    for (const auto& entry : product_ids_copy) {
-        const std::string& search_term = entry.first;
-        const std::vector<std::string>& keys = entry.second;
-        const std::string content = "listing";
-
-        for (const std::string& key : keys) {
-            // Ignore any empty keys
-            if(key.empty() || key.length() != 64) continue;
-            // Check if the record already exists
-            std::string select_query = "SELECT COUNT(*) FROM mappings WHERE search_term = ? AND key = ?;";
-            bool exists = database->get_integer_params(select_query, { search_term, key });
-            
-            // If no duplicate record found, perform insertion
-            if(!exists) {
-                std::string insert_query = "INSERT INTO mappings (search_term, key, content) VALUES (?, ?, ?);";
-                database->execute_params(insert_query, { search_term, key, content });
+    // Check and insert in one statement so two writers cannot both add the same pair.
+    const auto insertListings = [database](const auto& mappings) {
+        for (const auto& [term, keys] : mappings) {
+            for (const auto& key : keys) {
+                if (key.size() != 64) continue;
+                // A hex key is one FTS token. Keep both exact comparisons since MATCH folds case.
+                if (key.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos) {
+                    database->execute_params(
+                        "INSERT INTO mappings (search_term, key, content) SELECT ?1, ?2, 'listing' "
+                        "WHERE NOT EXISTS (SELECT 1 FROM mappings WHERE key MATCH ?3 "
+                        "AND key = ?2 AND search_term = ?1)", { term, key, '"' + key + '"' });
+                } else {
+                    // Older entries can have arbitrary 64-byte keys, even with no searchable tokens.
+                    database->execute_params(
+                        "INSERT INTO mappings (search_term, key, content) SELECT ?1, ?2, 'listing' "
+                        "WHERE NOT EXISTS (SELECT 1 FROM mappings WHERE key = ?2 AND search_term = ?1)",
+                        { term, key });
+                }
             }
         }
-    }
-    // Insert data from 'product_names'
-    for (const auto& entry : product_names_copy) {
-        const std::string& search_term = entry.first;
-        const std::vector<std::string>& keys = entry.second;
-        const std::string content = "listing";
-
-        for (const std::string& key : keys) {
-            // Ignore any empty keys
-            if(key.empty() || key.length() != 64) continue;
-            // Check if the record already exists
-            std::string select_query = "SELECT COUNT(*) FROM mappings WHERE search_term = ? AND key = ?;";
-            bool exists = database->get_integer_params(select_query, { search_term, key });
-            
-            // If no duplicate record found, perform insertion
-            if(!exists) {
-                std::string insert_query = "INSERT INTO mappings (search_term, key, content) VALUES (?, ?, ?);";
-                database->execute_params(insert_query, { search_term, key, content });
-            }
-        }
-    }
-    // Insert data from 'product_categories'
-    for (const auto& entry : product_categories_copy) {
-        const std::string& search_term = entry.first;
-        const std::vector<std::string>& keys = entry.second;
-        const std::string content = "listing";
-
-        for (const std::string& key : keys) {
-            // Ignore any empty keys
-            if(key.empty() || key.length() != 64) continue;
-            // Check if the record already exists
-            std::string select_query = "SELECT COUNT(*) FROM mappings WHERE search_term = ? AND key = ?;";
-            bool exists = database->get_integer_params(select_query, { search_term, key });
-            
-            // If no duplicate record found, perform insertion
-            if(!exists) {
-                std::string insert_query = "INSERT INTO mappings (search_term, key, content) VALUES (?, ?, ?);";
-                database->execute_params(insert_query, { search_term, key, content });
-            }
-        }
-    }
-    // Insert data from 'product_tags'
-    for (const auto& entry : product_tags_copy) {
-        const std::string& search_term = entry.first;
-        const std::vector<std::string>& keys = entry.second;
-        const std::string content = "listing";
-
-        for (const std::string& key : keys) {
-            // Ignore any empty keys
-            if(key.empty() || key.length() != 64) continue;
-            // Check if the record already exists
-            std::string select_query = "SELECT COUNT(*) FROM mappings WHERE search_term = ? AND key = ?;";
-            bool exists = database->get_integer_params(select_query, { search_term, key });
-            
-            // If no duplicate record found, perform insertion
-            if(!exists) {
-                std::string insert_query = "INSERT INTO mappings (search_term, key, content) VALUES (?, ?, ?);";
-                database->execute_params(insert_query, { search_term, key, content });
-            }
-        }
-    }        
-    // Insert data from 'product_codes'
-    for (const auto& entry : product_codes_copy) {
-        const std::string& search_term = entry.first;
-        const std::vector<std::string>& keys = entry.second;
-        const std::string content = "listing";
-
-        for (const std::string& key : keys) {
-            // Ignore any empty keys
-            if(key.empty() || key.length() != 64) continue;
-            // Check if the record already exists
-            std::string select_query = "SELECT COUNT(*) FROM mappings WHERE search_term = ? AND key = ?;";
-            bool exists = database->get_integer_params(select_query, { search_term, key });
-            
-            // If no duplicate record found, perform insertion
-            if(!exists) {
-                std::string insert_query = "INSERT INTO mappings (search_term, key, content) VALUES (?, ?, ?);";
-                database->execute_params(insert_query, { search_term, key, content });
-            }
-        }
-    }
-    // Insert data from 'listing_ids'
-    for (const auto& entry : listing_ids_copy) {
-        const std::string& search_term = entry.first;
-        const std::vector<std::string>& keys = entry.second;
-        const std::string content = "listing";
-
-        for (const std::string& key : keys) {
-            // Ignore any empty keys
-            if(key.empty() || key.length() != 64) continue;
-            // Check if the record already exists
-            std::string select_query = "SELECT COUNT(*) FROM mappings WHERE search_term = ? AND key = ?;";
-            bool exists = database->get_integer_params(select_query, { search_term, key });
-            
-            // If no duplicate record found, perform insertion
-            if(!exists) {
-                std::string insert_query = "INSERT INTO mappings (search_term, key, content) VALUES (?, ?, ?);";
-                database->execute_params(insert_query, { search_term, key, content });
-            }
-        }
-    }    
-    // Insert data from 'listing_locations'
-    for (const auto& entry : listing_locations_copy) {
-        const std::string& search_term = entry.first;
-        const std::vector<std::string>& keys = entry.second;
-        const std::string content = "listing";
-
-        for (const std::string& key : keys) {
-            // Ignore any empty keys
-            if(key.empty() || key.length() != 64) continue;
-            // Check if the record already exists
-            std::string select_query = "SELECT COUNT(*) FROM mappings WHERE search_term = ? AND key = ?;";
-            bool exists = database->get_integer_params(select_query, { search_term, key });
-            
-            // If no duplicate record found, perform insertion
-            if(!exists) {
-                std::string insert_query = "INSERT INTO mappings (search_term, key, content) VALUES (?, ?, ?);";
-                database->execute_params(insert_query, { search_term, key, content });
-            }
-        }
-    }        
-    // Insert data from 'seller_ids`
-    for (const auto& entry : seller_ids_copy) {
-        const std::string& search_term = entry.first;
-        const std::vector<std::string>& keys = entry.second;
-        const std::string content = "listing";
-
-        for (const std::string& key : keys) {
-            // Ignore any empty keys
-            if(key.empty() || key.length() != 64) continue;
-            // Check if the record already exists
-            std::string select_query = "SELECT COUNT(*) FROM mappings WHERE search_term = ? AND key = ?;";
-            bool exists = database->get_integer_params(select_query, { search_term, key });
-            
-            // If no duplicate record found, perform insertion
-            if(!exists) {
-                std::string insert_query = "INSERT INTO mappings (search_term, key, content) VALUES (?, ?, ?);";
-                database->execute_params(insert_query, { search_term, key, content });
-            }
-        }
-    }
+    };
+    insertListings(product_ids_copy);
+    insertListings(product_names_copy);
+    insertListings(product_categories_copy);
+    insertListings(product_tags_copy);
+    insertListings(product_codes_copy);
+    insertListings(listing_ids_copy);
+    insertListings(listing_locations_copy);
+    insertListings(seller_ids_copy);
     //-----------------------------------------------
     // ORDER-related data
     std::unordered_map<std::string, std::vector<std::string>> order_ids_copy;

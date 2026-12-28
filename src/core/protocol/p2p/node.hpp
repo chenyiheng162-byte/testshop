@@ -123,6 +123,7 @@ public:
     std::vector<std::pair<std::string, std::string>> get_data() const;
     int get_data_count() const; // Returns the total number of in-memory hash table data
     int get_data_ram_usage() const;
+    std::string get_local(const std::string& key); // Memory first, then the on-disk cache
     std::string get_cached(const std::string& key);
     KeyMapper * get_key_mapper() const;
     static const std::vector<BootstrapNode>& get_bootstrap_nodes(NetworkType type);

@@ -14,6 +14,7 @@ let ratingsModel = []
 const Backend = {
     getSellerRatings: id => id === 'seller' ? [1] : []
 }
+const seller = {reload() { ratingsModel = Backend.getSellerRatings(userModel.monero_address) }}
 const User = {rateSeller: () => false}
 const messageBox = {open() { this.opened = true }}
 const rateDialog = {accept() { this.closed = true; accepted() }}

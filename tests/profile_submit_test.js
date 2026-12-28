@@ -26,6 +26,7 @@ for (const [dialog, button, field, method] of [
         const calls = []
         const context = vm.createContext({
             qsTr: text => text, messageBox: { open() {} },
+            seller: { reload() {} },
             Backend: { getSellerRatings() { return [] } },
             userModel: { monero_address: "seller", public_key: "key" },
             [field]: draft, rateButtonGroup: group,

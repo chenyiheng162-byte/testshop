@@ -89,7 +89,7 @@ FocusScope {
                     width: 66
                     height: 66
                     listingKey: root.listingKey
-                    imageName: String(modelData.name || "")
+                    imageName: String((modelData || {}).name || "")
                     fallbackToThumbnail: index === 0
                     imagePadding: 4
                     compact: true

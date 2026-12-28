@@ -184,7 +184,7 @@ Page {
                     Layout.minimumHeight: 340
                     listingKey: productPage.listingKey
                     productImages: productPage.productImages
-                    fallbackThumbnail: String(productPage.listing.product_thumbnail || "")
+                    fallbackThumbnail: String(productPage.listing.product_thumbnail || "thumbnail.jpg")
                     currentImageIndex: productPage.currentImageIndex
                     onSelectImage: if (productPage.productImages.length > 0) productPage.currentImageIndex = (idx + productPage.productImages.length) % productPage.productImages.length
                 }

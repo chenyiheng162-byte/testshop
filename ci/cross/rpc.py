@@ -6,6 +6,7 @@ import http.server
 import ipaddress
 import json
 import os
+import queue
 import re
 import secrets
 import socket
@@ -162,6 +163,10 @@ def fee(txid):
     return rct["txnFee"]
 
 
+# monerod allows three RPC connections per public address by default.
+CONNECTIONS = 2
+
+
 class Upstream:
     def __init__(self, row, save):
         self.connections = row["connections"] = []
@@ -169,40 +174,72 @@ class Upstream:
         pins = decode(os.environ.pop("CROSS_RPC_PINS", "{}"))
         if set(pins) - set(NODES):
             raise Rejected("Unknown stagenet host")
-        for name, port in NODES.items():
-            if name not in pins:
-                continue
-            ip = pins[name]
-            if not public(ip):
-                raise Rejected("Invalid public stagenet address")
-            self.name, self.address = name, (ip, port)
-            try:
-                self.post("/get_info", b"{}", timeout=6)
-            except ERRORS:
-                continue
-            finally:
-                save()
-            row["selected"] = name
-            return
-        raise Rejected("No synchronized stagenet RPC available")
+        self.nodes = [(name, (pins[name], port)) for name, port in NODES.items() if name in pins]
+        if not all(public(ip) for _, (ip, _) in self.nodes):
+            raise Rejected("Invalid public stagenet address")
+        # Callers queue for one of these kept-alive connections.
+        self.slots = queue.LifoQueue()
+        for _ in range(CONNECTIONS):
+            self.slots.put((None, None))
+        self.current = 0
+        try:
+            self.post("/get_info", b"{}", timeout=6)
+        except ERRORS:
+            raise Rejected("No synchronized stagenet RPC available") from None
+        finally:
+            save()
+        row["selected"] = self.nodes[self.current][0]
 
     def post(self, path, body, source="windows", timeout=18):
-        if not allow(path, body):
+        if not allow(path, body) or not self.nodes:
             raise Rejected("Unsupported wallet RPC")
-        # Pin a single checked node for the life of this job. Never replay
-        # a broadcast even if the response is lost after submission.
-        with closing(http.client.HTTPConnection(*self.address, timeout=timeout)) as conn:
-            conn.connect()
-            ip, port = conn.sock.getpeername()
-            peer = dict(host=self.name, ip=ip, port=port)
-            if peer not in self.connections:
-                self.connections.append(peer)
-            if (ip, port) != self.address:
-                raise Rejected("Stagenet peer mismatch")
-            if path in BROADCAST:
-                blob = bytes.fromhex(decode(body)["tx_as_hex"])
-                self.broadcasts[source].append(hashlib.sha256(blob).hexdigest())
-            return request(conn, path, body, f"{self.name}:{port}")
+        try:
+            index, conn = self.slots.get(timeout=timeout)
+        except queue.Empty:
+            raise Rejected("Stagenet RPC queue is full") from None
+        try:
+            failure = None
+            for _ in range(len(self.nodes) + 1):
+                current = self.current
+                name, address = self.nodes[current]
+                # Never send a broadcast on a connection that may have gone stale.
+                reused = conn is not None and index == current and path not in BROADCAST
+                sent = False
+                try:
+                    if not reused:
+                        if conn is not None:
+                            conn.close()
+                        index, conn = current, http.client.HTTPConnection(*address, timeout=timeout)
+                        conn.connect()
+                    elif conn.sock is None:
+                        conn.connect()
+                    conn.timeout = timeout
+                    conn.sock.settimeout(timeout)
+                    ip, port = conn.sock.getpeername()
+                    peer = dict(host=name, ip=ip, port=port)
+                    if peer not in self.connections:
+                        self.connections.append(peer)
+                    if (ip, port) != address:
+                        raise Rejected("Stagenet peer mismatch")
+                    if path in BROADCAST:
+                        blob = bytes.fromhex(decode(body)["tx_as_hex"])
+                        self.broadcasts[source].append(hashlib.sha256(blob).hexdigest())
+                    sent = True
+                    return request(conn, path, body, f"{name}:{address[1]}")
+                except ERRORS as exc:
+                    failure = exc
+                    if conn is not None:
+                        conn.close()
+                    conn = None
+                    # Never replay a broadcast, even if only the response was lost.
+                    if sent and path in BROADCAST:
+                        raise
+                    # A stale connection gets a fresh one; a refusal moves on.
+                    if not reused and self.current == current:
+                        self.current = (current + 1) % len(self.nodes)
+            raise failure
+        finally:
+            self.slots.put((index, conn))
 
 
 def write(target, packet):

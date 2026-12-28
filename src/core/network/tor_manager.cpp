@@ -156,7 +156,9 @@ void TorManager::start_tor() {
     create_torrc(torrc_path, hs_dir.string(), TOR_HIDDEN_SERVICE_PORT);
     
     // Start Tor
-    const char* command[] = {tor_binary.c_str(), "-f", torrc_path.c_str(), nullptr};
+    // Ask Tor to exit even when neroshopd is killed without running its destructor.
+    const std::string owner_pid = std::to_string(getpid());
+    const char* command[] = {tor_binary.c_str(), "-f", torrc_path.c_str(), "__OwningControllerProcess", owner_pid.c_str(), nullptr};
     //struct subprocess_s tor_proc;
 
     if (subprocess_create(command,

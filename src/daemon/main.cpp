@@ -312,7 +312,7 @@ int main(int argc, char** argv)
         tor_manager->start_tor();
 
         auto start = std::chrono::steady_clock::now();
-        while (!tor_manager->is_tor_ready() &&
+        while (running && !tor_manager->is_tor_ready() &&
                std::chrono::steady_clock::now() - start < std::chrono::seconds(15)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
             printf("Tor bootstrap progress: %d%%\n", tor_manager->get_bootstrap_progress());
@@ -320,6 +320,11 @@ int main(int argc, char** argv)
     }
     //-------------------------------------------------------
     neroshop::Node node(network_type, tor_manager);
+    
+    // Until Node::run() takes over SIGINT, Ctrl+C only sets our own flag, so honour it before starting any thread
+    if (!running) {
+        return 0;
+    }
     
     std::thread ipc_thread([&node]() { ipc_server(node); }); // For IPC communication between the local GUI client and the local daemon server
     std::thread dht_thread([&node]() { dht_server(node); }); // DHT communication for peer discovery and data storage

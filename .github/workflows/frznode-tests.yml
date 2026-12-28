@@ -1,0 +1,46 @@
+name: frznode tests
+on:
+  push:
+    branches: [ci/frznode]
+    paths: ['.github/workflows/frznode-tests.yml']
+permissions:
+  contents: read
+jobs:
+  ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: sudo apt-get update -q && sudo apt-get install -yq python3-pyqt5 python3-pyqt5.qtquick python3-pyqt5.qtsvg pyqt5-dev-tools qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-layouts qml-module-qtquick-window2 qml-module-qtquick-templates2 qml-module-qtgraphicaleffects qml-module-qtquick-dialogs qml-module-qtquick-shapes qml-module-qt-labs-platform fonts-dejavu-core > /dev/null
+      - run: python3 tests/escrow_wallet/daemon_test.py
+      - name: escrow_ui
+        run: |
+          fail=0
+          for t in tests/escrow_ui/*_test.py tests/escrow_ui/render.py; do
+            args=""; [ "${t##*/}" = render.py ] && args="--out /tmp/render"
+            QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software timeout 600 python3 $t $args > /tmp/t.log 2>&1 && r=PASS || { r=FAIL; fail=1; tail -n 30 /tmp/t.log; }
+            echo "RESULT $t $r"
+          done
+          exit $fail
+  offline:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "gcc", ref: 237d63f8, cxx: g++, flags: "-O1", tests: "-R ." }
+          - { name: "sanitizers, all but flow", ref: 237d63f8, cxx: clang++, flags: "-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined", tests: "-E escrow_flow_test_[0-9]" }
+          - { name: "sanitizers, flow 1-4", ref: 237d63f8, cxx: clang++, flags: "-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined", tests: "-R escrow_flow_test_[1-4]" }
+          - { name: "sanitizers, flow 5-8", ref: 237d63f8, cxx: clang++, flags: "-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined", tests: "-R escrow_flow_test_[5-8]" }
+          - { name: "sanitizers, flow 5-8, parent", ref: 98bc8053, cxx: clang++, flags: "-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined", tests: "-R escrow_flow_test_[5-8]" }
+    name: offline (${{ matrix.name }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 100
+    env:
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, ref: "${{ github.sha }}", fetch-depth: 0}
+      - run: git checkout -q ${{ matrix.ref }} && git log --oneline -1
+      - run: sudo apt-get update -q && sudo apt-get install -yq cmake clang libssl-dev libsqlite3-dev
+      - run: cmake -S tests/escrow -B /dev/shm/build-escrow -D CMAKE_CXX_FLAGS="${{ matrix.flags }}" && cmake --build /dev/shm/build-escrow -j4 && ctest --test-dir /dev/shm/build-escrow -j4 --timeout 5400 --output-on-failure --no-tests=error ${{ matrix.tests }}

@@ -1,0 +1,77 @@
+name: frznode live
+on:
+  push:
+    branches: [ci/frznode]
+    paths: ['.ci/**', '.github/workflows/frznode-live.yml']
+permissions:
+  contents: read
+concurrency:
+  group: frznode-live
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 0}
+      - id: apps
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/apps.tgz
+          key: frz-apps-${{ hashFiles('.ci/build.sh', '.ci/patch.py') }}
+      - if: steps.apps.outputs.cache-hit != 'true'
+        name: build
+        run: |
+          sudo mkdir -p /content/apps
+          sudo GITHUB_WORKSPACE="$GITHUB_WORKSPACE" bash .ci/build.sh
+          sudo tar -C /content -czf /tmp/apps.tgz apps
+          sudo chmod a+r /tmp/apps.tgz
+      - if: steps.apps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/apps.tgz
+          key: frz-apps-${{ hashFiles('.ci/build.sh', '.ci/patch.py') }}
+      - uses: actions/upload-artifact@v4
+        with: {name: apps, path: /tmp/apps.tgz, retention-days: 1}
+  window:
+    needs: build
+    strategy:
+      fail-fast: false
+      max-parallel: 9
+      matrix:
+        v: [before-freeze_stop, after-freeze_stop, before-freeze_drop, after-freeze_drop, after-slow, after-vslow, before-refund, after-refund, before-release, after-release, before-money, after-money, base-phase, before-phase, after-phase]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: apps, path: /tmp/dl}
+      - name: prepare
+        run: |
+          sudo apt-get update -q >/dev/null
+          sudo apt-get install -yq g++ pkg-config qtbase5-dev qtdeclarative5-dev qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtquick-window2 qml-module-qtquick-templates2 qml-module-qtgraphicaleffects xvfb openbox imagemagick x11-utils libgl1-mesa-dri fonts-dejavu-core iproute2 iptables python3-protobuf libunbound8 libzmq5 libhidapi-libusb0 libcurl4 >/dev/null
+          sudo apt-get install -yq libprotobuf-dev protobuf-compiler libsodium-dev libunwind-dev libpgm-dev libboost-{chrono,date-time,filesystem,locale,program-options,regex,serialization,system,thread}-dev >/dev/null
+          sudo systemctl stop tor 2>/dev/null || true
+          sudo mkdir -p /content && sudo tar -C /content -xzf /tmp/dl/apps.tgz
+          sudo cp -r .ci/live /content/gui
+          sudo g++ -std=c++17 -O2 -shared -fPIC -DQT_GUI_LIB -DQT_WIDGETS_LIB .ci/live/driver.cpp -o /content/apps/driver.so $(pkg-config --cflags --libs Qt5Quick Qt5Qml Qt5Widgets Qt5Network Qt5Test) -ldl
+          sudo install -m 755 .ci/live/faketor /usr/bin/tor
+      - name: real window
+        run: |
+          set -o pipefail
+          sudo timeout 6000 python3 -u /content/gui/live.py ${{ matrix.v }} /content/apps /tmp/out 2>&1 | grep --line-buffered -E "===|FACT|ERROR|DONE|shot|setup failed|RESULT|Error|Traceback" | cut -c1-900
+      - if: always()
+        run: sudo chown -R "$USER" /tmp/out || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: win-${{ matrix.v }}
+          retention-days: 3
+          path: |
+            /tmp/out/shots
+            /tmp/out/result.json
+            /tmp/out/seller-gui.log
+            /tmp/out/buyer-gui.log
+            /tmp/out/monerod-*

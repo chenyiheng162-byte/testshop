@@ -22,7 +22,9 @@ namespace rpc {
 
 //-----------------------------------------------------------------------------
 
-std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node& node, bool ipc_mode) {
+std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node& node, bool ipc_mode,
+                                      std::string* publish_key) {
+    if (publish_key) publish_key->clear();
     neroshop::DhtMessage request_msg;
     neroshop::DhtMessage response_msg;
     std::vector<uint8_t> response;
@@ -250,14 +252,18 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
                     code = static_cast<int>(DhtResultCode::StoreFailed);
                 } else {
                     node.map(key, value);
-                    int peers_sent = node.send_put(key, value);
-                    if (peers_sent <= 0) {
-                        code = static_cast<int>(DhtResultCode::StoreToSelf);
-                    } else if (peers_sent < NEROSHOP_DHT_REPLICATION_FACTOR) {
-                        code = static_cast<int>(DhtResultCode::StorePartial);
-                    }
-                    if (!Node::is_value_publishable(value)) {
-                        code = static_cast<int>(DhtResultCode::Success);
+                    const auto ack = args_map.find("ack");
+                    if (publish_key && ack != args_map.end() && ack->second == "local") {
+                        (*data_map)["stored"] = "local";
+                        if (Node::is_value_publishable(value)) *publish_key = key;
+                    } else if (Node::is_value_publishable(value)) {
+                        // Clients that need peer confirmation still get the replication result.
+                        int peers_sent = node.send_put(key, value);
+                        if (peers_sent <= 0) {
+                            code = static_cast<int>(DhtResultCode::StoreToSelf);
+                        } else if (peers_sent < NEROSHOP_DHT_REPLICATION_FACTOR) {
+                            code = static_cast<int>(DhtResultCode::StorePartial);
+                        }
                     }
                 }
 

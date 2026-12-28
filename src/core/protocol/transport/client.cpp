@@ -296,7 +296,8 @@ void Client::request(const std::string& method, const std::vector<std::pair<std:
 //-----------------------------------------------------------------------------
 
 void Client::put(const std::string& key, const std::string& value, std::vector<uint8_t>& reply) {
-    request("put", {{"key", key}, {"value", value}}, reply, 60000);
+    // These writes only need confirmation that the daemon saved the record locally.
+    request("put", {{"key", key}, {"value", value}, {"ack", "local"}}, reply, 60000);
 }
 
 //-----------------------------------------------------------------------------
@@ -320,7 +321,7 @@ void Client::get(const std::string& key, std::vector<uint8_t>& reply, int timeou
 //-----------------------------------------------------------------------------
 
 void Client::set(const std::string& key, const std::string& value, std::vector<uint8_t>& reply) {
-    request("set", {{"key", key}, {"value", value}}, reply, 60000);
+    request("set", {{"key", key}, {"value", value}, {"ack", "local"}}, reply, 60000);
 }
 
 //-----------------------------------------------------------------------------

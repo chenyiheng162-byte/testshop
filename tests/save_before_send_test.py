@@ -11,6 +11,7 @@ end = source.index("if (code == static_cast<int>(DhtResultCode::Success) || code
 
 program = r"""
 #include <cassert>
+#include <map>
 #include <string>
 #include <vector>
 enum class DhtResultCode { Success, StoreFailed, StorePartial, StoreToSelf };
@@ -28,8 +29,13 @@ struct Node {
 };
 DhtResultCode put(Node& node) {
     const std::string key = "key", value = "value";
+    std::map<std::string, std::string> args_map, data;
+    auto* data_map = &data;
+    std::string publish;
+    auto* publish_key = &publish;
     int code = 0;
 """ + source[start:end] + r"""
+    assert(publish.empty() && data.empty());
     return static_cast<DhtResultCode>(code);
 }
 int main() {

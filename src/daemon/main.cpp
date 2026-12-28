@@ -16,6 +16,7 @@
 #include "../core/protocol/rpc/protobuf.hpp"
 #include "../core/database/database.hpp"
 #include "../core/tools/logger.hpp"
+#include "../core/tools/thread_pool.hpp"
 #include "../core/version.hpp"
 #include "../core/tools/filesystem.hpp"
 
@@ -117,22 +118,35 @@ void rpc_server(const std::string& address) {
 
 //-----------------------------------------------------------------------------
 
-void ipc_session(Node& node, Client& client) {
+void ipc_session(Node& node, Client& client, ThreadPool& publisher) {
     while (node.is_running() && client.is_connected()) { // Keep accepting messages from the client until running is false
         std::vector<uint8_t> request;
         // wait for incoming message from client
         if (client.receive(request, 500) < 0) continue; // No data available right now, or connection closed by client
         std::vector<uint8_t> response;
-        // Perform both read and write operations on the node object (Node should be thread-safe internally)
+        std::string publish_key;
         #if defined(NEROSHOP_USE_MSGPACK)
         response = neroshop::rpc::msgpack_process(request, node, true);
         #elif defined(NEROSHOP_USE_PROTOBUF)
-        response = neroshop::rpc::protobuf_process(request, node, true);
+        response = neroshop::rpc::protobuf_process(request, node, true, &publish_key);
         #else
         #error "Serialization backend not defined"
         #endif
         // Send response to client
         client.send(response);
+        if (!publish_key.empty()) {
+            // Keep this connection free for the next request, even if a peer never replies.
+            publisher.enqueue([&node, key = std::move(publish_key)] {
+                if (!node.is_running()) return;
+                try {
+                    // A later write or removal may have overtaken this job.
+                    const auto value = node.get_cached(key);
+                    if (!value.empty() && node.get(key) == value) node.send_put(key, value);
+                } catch (const std::exception& e) {
+                    neroshop::log_error("Failed to publish saved record: {}", e.what());
+                }
+            });
+        }
     }
 }
 
@@ -149,6 +163,7 @@ void ipc_server(Node& node) {
     Server server("127.0.0.1", NEROSHOP_IPC_DEFAULT_PORT);
     server.listen();
     
+    ThreadPool publisher(1); // Shared by all sessions, joined before the node goes away
     // Each connection has its own thread, so a slow "get" only holds up the connection that asked for it
     std::atomic<int> connections(0);
     bool had_client = false;
@@ -172,8 +187,8 @@ void ipc_server(Node& node) {
         if (::poll(&pfd, 1, 500) <= 0 || !server.accept()) continue;
         had_client = true;
         ++connections;
-        std::thread([&node, &connections, client = server.take_client()]() mutable {
-            ipc_session(node, *client);
+        std::thread([&node, &connections, &publisher, client = server.take_client()]() mutable {
+            ipc_session(node, *client, publisher);
             client.reset();
             --connections; // Nothing after this line, since ipc_server() may return now
         }).detach();

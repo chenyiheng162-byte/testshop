@@ -16,7 +16,9 @@ namespace neroshop {
 class Node; // forward declaration
 
 namespace rpc {
-    std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node& node, bool ipc_mode = false);
+    // For local acknowledgements the IPC server publishes this key after sending the reply.
+    std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node& node,
+                                          bool ipc_mode = false, std::string* publish_key = nullptr);
 }
 
 }

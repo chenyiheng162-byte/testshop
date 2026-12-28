@@ -1380,15 +1380,9 @@ std::string Node::send_get(const std::string& key) {
     }
     //-----------------------------------------------
     // Third option is to send a get_providers request to the nodes in our routing table that are closest to the key
-    // Then get the value for the given key from the received providers
-    auto providers = send_get_providers(key);
-    if(!providers.empty()) {
-        log_info("Found {} providers for key ({})", providers.size(), key);
-        std::string value = get_from_providers(key, providers);
-        if(!value.empty()) return value;
-    }
-    //-----------------------------------------------
-    return "";
+    // Then get the value for the given key from the providers, as the nodes name them
+    ProviderLookup lookup = send_get_providers(key);
+    return get_from_providers(key, {}, &lookup);
 }
 
 //-----------------------------------------------------------------------------
@@ -1418,7 +1412,9 @@ std::future<bool> Node::send_query_detached(const std::string& destination, uint
 
 // Asks the providers in order and returns the first valid value. A provider that has not answered after
 // NEROSHOP_DHT_HEDGE_DELAY does not hold up the next one: it is asked too, and both are waited for.
-std::string Node::get_from_providers(const std::string& key, const std::deque<Peer>& candidates) {
+// With a lookup, the providers that the nodes name are added to the list as their replies arrive, and it
+// only gives up once neither a node nor a provider is left to wait for.
+std::string Node::get_from_providers(const std::string& key, std::deque<Peer> candidates, ProviderLookup* lookup) {
     struct Request {
         Peer peer;
         std::string transaction_id;
@@ -1428,14 +1424,16 @@ std::string Node::get_from_providers(const std::string& key, const std::deque<Pe
         std::chrono::steady_clock::time_point deadline; // Counts from when the request has been sent
     };
     std::vector<Request> waiting;
-    auto next = candidates.begin();
+    size_t next = 0;
     auto next_at = std::chrono::steady_clock::now();
     std::string value;
 
-    while (value.empty() && (next != candidates.end() || !waiting.empty())) {
+    while (value.empty() && (next < candidates.size() || !waiting.empty() || (lookup && !lookup->waiting.empty()))) {
+        if (lookup) read_provider_replies(*lookup, candidates);
+
         // Ask the next provider if it's time, or if there is nobody left to wait for
-        if (next != candidates.end() && (waiting.empty() || std::chrono::steady_clock::now() >= next_at)) {
-            const Peer peer = *next++;
+        if (next < candidates.size() && (waiting.empty() || std::chrono::steady_clock::now() >= next_at)) {
+            const Peer peer = candidates[next++];
 
             neroshop::DhtMessage req_msg;
             auto* query = req_msg.mutable_query();
@@ -1514,6 +1512,16 @@ std::string Node::get_from_providers(const std::string& key, const std::deque<Pe
             }
             it = waiting.erase(it);
         }
+
+        // Only the nodes are being waited for
+        if (waiting.empty() && next >= candidates.size()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    // Nodes still being asked have not had their full time, so it isn't held against them
+    if (lookup) {
+        std::scoped_lock lock(pending_mutex);
+        for (const auto& request : lookup->waiting) pending_requests.erase(request.transaction_id);
+        lookup->waiting.clear();
     }
 
     // Providers still being asked have not had their full time, so they stay in the list. Those that
@@ -1810,9 +1818,9 @@ std::future<std::vector<uint8_t>> Node::send_map_v2(const std::string& destinati
 
 //-----------------------------------------------------------------------------
 
-std::deque<Peer> Node::send_get_providers(const std::string& key) {
-    std::deque<Peer> peers = {};
-    std::set<std::pair<std::string, uint16_t>> unique_peers; // Set to store unique IP-port pairs
+// Sends get_providers to the closest nodes and returns at once. read_provider_replies() collects the answers
+Node::ProviderLookup Node::send_get_providers(const std::string& key) {
+    ProviderLookup lookup;
 
     //-----------------------------------------------------------
     // Transition from nlohmann-json to msgpack-c
@@ -1838,14 +1846,6 @@ std::deque<Peer> Node::send_get_providers(const std::string& key) {
 
     #if defined(NEROSHOP_USE_PROTOBUF)
     // The nodes are all asked at once, so that offline ones don't add up their waiting times
-    struct Request {
-        std::shared_ptr<Node> node;
-        std::string transaction_id;
-        std::future<std::vector<uint8_t>> future;
-        std::future<bool> sent;
-        std::chrono::steady_clock::time_point deadline; // Counts from when the request has been sent
-    };
-    std::vector<Request> waiting;
     for (auto const& node : closest_nodes) {
         if (node == nullptr) continue;
         if (node->get_status() != NodeStatus::Active) continue;
@@ -1871,80 +1871,74 @@ std::deque<Peer> Node::send_get_providers(const std::string& key) {
         // Send get_providers query message to each node
         log_debug("send_get_providers: Sending GET_PROVIDERS request to {}{}{}", "\033[36m", node->get_address(), color_reset);
         std::future<bool> sent = send_query_detached(node->get_address(), node->get_port(), providers_request);
-        waiting.push_back({ node, transaction_id, std::move(future), std::move(sent), {} });
+        lookup.waiting.push_back({ node, transaction_id, std::move(future), std::move(sent), {} });
     }
 
-    // Once some providers are known, the other nodes get this much longer to add theirs
-    auto enough_at = std::chrono::steady_clock::time_point::max();
-    while (!waiting.empty() && std::chrono::steady_clock::now() < enough_at) {
-        for (auto it = waiting.begin(); it != waiting.end();) {
-            if (it->sent.valid()) {
-                if (it->sent.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) { ++it; continue; }
-                if (!it->sent.get()) {
-                    std::scoped_lock lock(pending_mutex);
-                    pending_requests.erase(it->transaction_id);
-                    it = waiting.erase(it);
-                    continue;
-                }
-                it->deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(NEROSHOP_DHT_RECV_TIMEOUT);
-            }
+    #endif
+    //-----------------------------------------------
+    return lookup;
+}
 
-            const std::string node_dest = it->node->get_address();
-            if (it->future.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
-                if (std::chrono::steady_clock::now() < it->deadline) { ++it; continue; }
-                log_warn("send_get_providers: Timeout occurred. No response received for transaction ID: {}", it->transaction_id);
-                {
-                    std::scoped_lock lock(pending_mutex);
-                    pending_requests.erase(it->transaction_id);
-                }
-                std::cerr << "Node \033[91m" << node_dest << "\033[0m did not respond" << std::endl;
-                it->node->check_counter.fetch_add(1);
-                it = waiting.erase(it);
+//-----------------------------------------------------------------------------
+
+// Takes in the replies that have arrived, without waiting for the others. New providers are appended to "peers"
+void Node::read_provider_replies(ProviderLookup& lookup, std::deque<Peer>& peers) {
+    #if defined(NEROSHOP_USE_PROTOBUF)
+    for (auto it = lookup.waiting.begin(); it != lookup.waiting.end();) {
+        if (it->sent.valid()) {
+            if (it->sent.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) { ++it; continue; }
+            if (!it->sent.get()) {
+                std::scoped_lock lock(pending_mutex);
+                pending_requests.erase(it->transaction_id);
+                it = lookup.waiting.erase(it);
                 continue;
             }
+            it->deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(NEROSHOP_DHT_RECV_TIMEOUT);
+        }
 
-            // Process the response here
-            std::vector<uint8_t> providers_response;
-            try {
-                providers_response = it->future.get();
-            } catch (const std::exception& e) {
-                log_error("send_get_providers: Failed to parse future result for node: {}", node_dest);
+        const std::string node_dest = it->node->get_address();
+        if (it->future.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+            if (std::chrono::steady_clock::now() < it->deadline) { ++it; continue; }
+            log_warn("send_get_providers: Timeout occurred. No response received for transaction ID: {}", it->transaction_id);
+            {
+                std::scoped_lock lock(pending_mutex);
+                pending_requests.erase(it->transaction_id);
             }
-            it = waiting.erase(it);
+            std::cerr << "Node \033[91m" << node_dest << "\033[0m did not respond" << std::endl;
+            it->node->check_counter.fetch_add(1);
+            it = lookup.waiting.erase(it);
+            continue;
+        }
 
-            DhtMessage resp_msg;
-            if (!resp_msg.ParseFromArray(providers_response.data(), static_cast<int>(providers_response.size()))) {
-                log_error("send_get_providers: Failed to parse DhtMessage from response");
-                continue;
-            }
+        // Process the response here
+        std::vector<uint8_t> providers_response;
+        try {
+            providers_response = it->future.get();
+        } catch (const std::exception& e) {
+            log_error("send_get_providers: Failed to parse future result for node: {}", node_dest);
+        }
+        it = lookup.waiting.erase(it);
 
-            if (resp_msg.has_response()) {
-                const auto& payload = resp_msg.response().response();
-                // If using nodes
-                for (const auto& n : payload.nodes()) {
-                    std::string peer_addr = n.address();
-                    uint16_t peer_port = static_cast<uint16_t>(n.port());
-                    // Check if the IP-port pair is already added
-                    if (unique_peers.insert({peer_addr, peer_port}).second) {
-                        Peer provider = Peer{peer_addr, peer_port};
-                        peers.push_back(provider);
-                    }
-                }
-                if (!peers.empty() && enough_at == std::chrono::steady_clock::time_point::max()) {
-                    enough_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(NEROSHOP_DHT_HEDGE_DELAY);
+        DhtMessage resp_msg;
+        if (!resp_msg.ParseFromArray(providers_response.data(), static_cast<int>(providers_response.size()))) {
+            log_error("send_get_providers: Failed to parse DhtMessage from response");
+            continue;
+        }
+
+        if (resp_msg.has_response()) {
+            const auto& payload = resp_msg.response().response();
+            // If using nodes
+            for (const auto& n : payload.nodes()) {
+                std::string peer_addr = n.address();
+                uint16_t peer_port = static_cast<uint16_t>(n.port());
+                // Check if the IP-port pair is already added
+                if (lookup.unique_peers.insert({peer_addr, peer_port}).second) {
+                    peers.push_back(Peer{peer_addr, peer_port});
                 }
             }
         }
     }
-
-    // Nodes still being asked have not had their full time, so it isn't held against them
-    {
-        std::scoped_lock lock(pending_mutex);
-        for (const auto& request : waiting) pending_requests.erase(request.transaction_id);
-    }
     #endif
-    //-----------------------------------------------
-    return peers;
 }
 
 //-----------------------------------------------------------------------------

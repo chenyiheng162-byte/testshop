@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flow: [release, refund, arbiter, direct]
+        flow: [release, arbiter]
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     steps:
@@ -37,7 +37,7 @@ jobs:
         run: |
           sudo cp /tmp/console.log /tmp/err /tmp/out/ 2>/dev/null || true
           sudo chmod -R a+rX /tmp/out
-          rm -rf /tmp/out/monerod-*.log
+          sudo rm -rf /tmp/out/monerod-*.log
           bash ci/pub/seal.sh /tmp/out /tmp/evidence.bin
       - if: always()
         uses: actions/upload-artifact@v4

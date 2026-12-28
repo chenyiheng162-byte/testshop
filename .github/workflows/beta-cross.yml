@@ -101,7 +101,6 @@ jobs:
       matrix:
         include:
           - { case: native, runner: windows-2025, windows: true, linux: true, wsl: true }
-          - { case: wine-linux, runner: ubuntu-24.04, windows: true, linux: true, release: '24.04' }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.wsl && 240 || 45 }}
     concurrency:

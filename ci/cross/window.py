@@ -366,6 +366,9 @@ class Window:
             return nullcontext({}) if extra else self.ev.step(name, self.shot)
         with stage("create"):
             self.click("newUserButton")
+            time.sleep(1)
+            if not self.find(id="walletNameField"):
+                self.click("newUserButton")  # A second window can miss the first click
             self.fill("walletNameField", self.name)
             self.fill("walletPasswordField", self.password)
             self.fill("walletPasswordConfirmField", self.password)

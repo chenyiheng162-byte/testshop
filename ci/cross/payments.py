@@ -374,6 +374,8 @@ def native(w, bridge, sync, stack, seed, wallet_link):
     for trial in trials:
         trial.resume("market", orders=False)
         trial.market(True)
+        if trial.flow == "release":
+            trial.outage()
         trial.pause()
     if "skip" in batch:
         return

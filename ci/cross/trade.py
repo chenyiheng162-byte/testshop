@@ -351,6 +351,32 @@ class Trade:
         self.escrow = current
         return current
 
+    def outage(self):
+        """Needs no funds: cut the market link once and check what was made survives."""
+        with self.step("outage.action") as row:
+            self.sync.exchange("outage-start")
+            self.peer.offline(True)
+            try:
+                self.sync.exchange("outage-blocked")
+                check(self.peer.probe(False), "No observed dropped peer request")
+                self.sync.exchange("outage-lost")
+            finally:
+                self.peer.offline(False)
+            self.sync.exchange("outage-recover")
+            row["traffic"] = self.link(recovering=True)
+            self.sync.exchange("outage-online", seconds=365)
+        with self.step("outage.records") as row:
+            if self.buyer:
+                check(self.mapped("listing", self.listing_key) and self.mapped("message", self.message_key),
+                      "Lost listing or sent message")
+            else:
+                check(self.local_key("listing") == self.listing_key and self.mapped("message", self.message_key),
+                      "Lost listing or received message")
+                self.inbox()
+            self.sync.agree("outage-records", [self.listing_key, self.message_key])
+            if self.order:
+                row.update(self.inspect_order("outage-order"))
+
     def fault(self, fault):
         w = self.w
         with self.step(fault + ".action", w.shot) as row:

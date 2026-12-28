@@ -3,7 +3,7 @@
 #include "../neroshop_config.hpp"
 
 #include <QCoreApplication>
-#include <QFile>
+#include "daemon_path.hpp"
 #include <QLockFile>
 #include <QProcess>
 #include <QStandardPaths>
@@ -14,14 +14,6 @@
 #endif
 
 namespace neroshop {
-
-static QString daemon_program() {
-#ifdef Q_OS_WIN
-    return "neroshopd.exe";
-#else
-    return QFile::exists("neroshopd.AppImage") ? "./neroshopd.AppImage" : "./neroshopd";
-#endif
-}
 
 // An unavailable process list is not evidence that the daemon has exited.
 static bool daemonAbsent() {
@@ -53,7 +45,7 @@ static bool daemonAbsent() {
 #endif
 }
 
-static bool tryLaunch(const std::atomic<bool>& stopping) {
+bool DaemonManager::tryLaunch(const std::atomic<bool>& stopping) {
     // Serialize check-and-start across windows. The process check also covers
     // a daemon that is starting Tor and has not bound IPC yet.
     const auto dir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
@@ -61,10 +53,15 @@ static bool tryLaunch(const std::atomic<bool>& stopping) {
     QLockFile lock(dir + "/neroshopd-start.lock");
     if (!lock.tryLock(0) || !daemonAbsent() || !ipcPortAvailable(NEROSHOP_IPC_DEFAULT_PORT)) return false;
 
-    const auto program = daemon_program();
+    const auto program = find_daemon(std::filesystem::u8path(QCoreApplication::applicationDirPath().toStdString()),
+                                     qEnvironmentVariable("PATH").toStdString());
     if (stopping) return false;
-    if (!QProcess::startDetached(program, QStringList{}))
-        qWarning("Could not start neroshopd");
+    if (program.empty() || !QProcess::startDetached(QString::fromStdString(program.u8string()), QStringList{})) {
+        QMetaObject::invokeMethod(this, [this] {
+            if (!this->stopping && !isDaemonServerBound())
+                emit requestFailed(tr("Could not start neroshopd. Check that it is executable and next to neroshop or on PATH."));
+        }, Qt::QueuedConnection);
+    }
     return true;
 }
 
@@ -83,7 +80,7 @@ void DaemonManager::startDaemonProcessDetached() {
         auto candidate = std::make_unique<Client>();
         if (!candidate->connect(NEROSHOP_IPC_DEFAULT_PORT, NEROSHOP_LOOPBACK_ADDRESS)) candidate.reset();
         return candidate;
-    }, &Client::ping, tryLaunch);
+    }, &Client::ping, [this](const auto& stop) { return tryLaunch(stop); });
     timer.start(100);
 }
 

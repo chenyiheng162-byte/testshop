@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <QObject>
 #include <QTimer>
@@ -36,6 +37,7 @@ signals:
     void requestFailed(const QString& reason);
 
 private:
+    bool tryLaunch(const std::atomic<bool>& stopping);
     void updateStatus();
     QTimer timer;
     std::unique_ptr<DaemonRecovery> recovery;

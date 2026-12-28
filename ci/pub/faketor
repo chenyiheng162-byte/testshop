@@ -1,0 +1,75 @@
+#!/usr/bin/python3 -I
+"""Stands in for /usr/bin/tor, so that two neroshopd on one machine reach each other without the Tor network.
+Same command line and output as far as neroshopd looks at them. A connection to an .onion address goes to the program
+behind that address through a socket file in /tmp/loop. The only other host it lets through is the price service
+that neroshop asks when an order is placed. Everything else is refused.
+SIMULATED: no anonymity, no Tor delays, no lost circuits."""
+import base64, os, pathlib, re, socket, sys, threading, time
+rc = pathlib.Path(sys.argv[sys.argv.index('-f') + 1]).read_text()
+PRICES = 'api.coinmarketcap.com'
+LOOP = pathlib.Path('/tmp/loop') # neroshopd starts this without its environment
+socks = int(re.search(r'^SocksPort \S*?:?(\d+)$', rc, re.M)[1])
+def serve(sock, handle):
+    while True:
+        c, _ = sock.accept(); threading.Thread(target=handle, args=(c,), daemon=True).start()
+RATE = LOOP / 'rate' # bytes per second and direction of one connection, while this file exists
+CUT = LOOP / 'cut' # no traffic between the daemons while this file exists
+def pump(a, b):
+    try:
+        while d := a.recv(4096):
+            if CUT.exists(): break
+            if RATE.exists(): time.sleep(len(d) / int(RATE.read_text()))
+            b.sendall(d)
+    except OSError: pass
+    for s in (a, b):
+        try: s.shutdown(socket.SHUT_RDWR)
+        except OSError: pass
+def join(a, b): threading.Thread(target=pump, args=(a, b), daemon=True).start(); pump(b, a); a.close(); b.close()
+def read(c, n):
+    d = b''
+    while len(d) < n:
+        x = c.recv(n - len(d))
+        if not x: raise OSError('closed')
+        d += x
+    return d
+def service(port):
+    def handle(c):
+        s = socket.socket()
+        try: s.connect(('127.0.0.1', port))
+        except OSError: c.close(); return
+        join(c, s)
+    return handle
+def proxy(c):
+    try:
+        read(c, read(c, 2)[1]); c.sendall(b'\5\0')
+        kind = read(c, 4)[3]
+        host = read(c, read(c, 1)[0]).decode() if kind == 3 else (read(c, 4 if kind == 1 else 16), '')[1]
+        port = int.from_bytes(read(c, 2), 'big'); u = socket.socket(socket.AF_UNIX)
+        try:
+            if CUT.exists() or (not host.endswith('.onion') and (host, port) != (PRICES, 443)): raise OSError('refused')
+            u.connect(str(LOOP / f'{host[:16]}-{port}'))
+        except OSError: c.sendall(b'\5\4\0\1' + bytes(6)); c.close(); return
+        c.sendall(b'\5\0\0\1' + bytes(6)); join(c, u)
+    except OSError: c.close()
+for d, v, p in re.findall(r'^HiddenServiceDir (.+)\nHiddenServicePort (\d+) 127\.0\.0\.1:(\d+)', rc, re.M):
+    d = pathlib.Path(d.strip().strip('"')); d.mkdir(parents=True, exist_ok=True); f = d / 'hostname' # tor takes a quoted path too
+    if not f.exists(): f.write_text(base64.b32encode(os.urandom(35)).decode().lower() + '.onion\n')
+    path = LOOP / f'{f.read_text()[:16]}-{v}'; path.unlink(missing_ok=True)
+    s = socket.socket(socket.AF_UNIX); s.bind(str(path)); s.listen(64)
+    threading.Thread(target=serve, args=(s, service(int(p))), daemon=True).start()
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('127.0.0.1', socks)); s.listen(64)
+if '__OwningControllerProcess' in sys.argv: # as tor does it: look at the owner now and then, exit once it is gone
+    owner = pathlib.Path('/proc') / sys.argv[sys.argv.index('__OwningControllerProcess') + 1]
+    def watch():
+        while owner.exists() and 'State:\tZ' not in (owner / 'status').read_text(): time.sleep(15)
+        os._exit(0)
+    threading.Thread(target=watch, daemon=True).start()
+LINE = 'Stand-in for Tor: Bootstrapped 100% (done): Done'
+print(LINE, flush=True)
+log = re.search(r'^Log notice file (.+)$', rc, re.M)
+def note():
+    while True: # the GUI only looks at the log when it grows
+        with open(log[1], 'a') as f: f.write(LINE + '\n')
+        time.sleep(3)
+if log: threading.Thread(target=note, daemon=True).start()
+serve(s, proxy)

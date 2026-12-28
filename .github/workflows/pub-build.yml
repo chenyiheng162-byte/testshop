@@ -1,0 +1,24 @@
+name: ci build
+on:
+  push:
+    branches: [ci/pub-build5]
+permissions:
+  contents: read
+env:
+  TOR_VERSION: 16.0.4
+  TOR_SHA256: a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9 # from sha256sums-signed-build.txt
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with: {path: /tmp/ccache, key: "pub-linux-${{ github.run_id }}", restore-keys: pub-linux-}
+      - run: sudo GITHUB_WORKSPACE="$GITHUB_WORKSPACE" bash ci/pub/build_linux.sh && sudo chmod -R a+rX /tmp/apps && sudo chmod -R a+rwX /tmp/ccache
+      - run: tar -C /tmp -czf /tmp/apps.tgz apps
+      - if: always()
+        uses: actions/cache/save@v4
+        with: {path: /tmp/ccache, key: "pub-linux-${{ github.run_id }}"}
+      - uses: actions/upload-artifact@v4
+        with: {name: linux-apps, path: /tmp/apps.tgz, retention-days: 3}

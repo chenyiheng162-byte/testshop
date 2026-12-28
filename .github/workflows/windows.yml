@@ -4,7 +4,7 @@ name: windows
 on:
   workflow_dispatch:
   push:
-    tags: ['v*']
+    branches: [ci/windows-check]
 
 permissions:
   contents: read
@@ -98,3 +98,89 @@ jobs:
           if-no-files-found: error
           name: neroshop-windows-x86_64
           path: dist/neroshop-windows-x86_64.zip*
+
+  verify:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [gui, peers, restart, kill, break, console]
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            lab
+            src
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: neroshop-windows-x86_64
+          path: package
+      - name: Run the unpacked programs offline
+        shell: pwsh
+        run: ./lab/windows.ps1 -Case '${{ matrix.case }}'
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.case == 'gui'
+        with:
+          name: windows-screenshot
+          path: neroshop.png
+          if-no-files-found: error
+
+  sam:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run SAM regressions with loopback only
+        run: |
+          sudo unshare --net bash -ec '
+            ip link set lo up
+            sudo -Hu "$SUDO_USER" timeout 180 python3 tests/sam_client_regression.py
+            sudo -Hu "$SUDO_USER" timeout 300 python3 tests/sam_control_regression.py
+          '
+
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev \
+            libsodium-dev libunwind-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev \
+            libusb-1.0-0-dev libprotobuf-dev protobuf-compiler libudev-dev libboost-chrono-dev libboost-date-time-dev \
+            libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev \
+            libboost-serialization-dev libboost-system-dev libboost-thread-dev python3 ccache bison flex \
+            qtdeclarative5-dev qtbase5-dev libqt5svg5-dev iproute2
+      - name: Monero libraries
+        run: |
+          git submodule update --init external/monero-cpp
+          cd external/monero-cpp
+          git submodule update --init external/monero-project
+          cd external/monero-project
+          git submodule update --init --recursive
+          cmake -S . -B build/release -DARCH=x86-64 -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DSTATIC=OFF
+          cmake --build build/release -j 3 --target wallet cryptonote_protocol rpc_base net lmdb easylogging hardforks device_trezor multisig version randomx blocks checkpoints
+      - name: Build GUI, daemon and offline tests
+        run: |
+          mkdir -p build/pb
+          protoc -I proto --cpp_out=build/pb proto/message.proto
+          (cd external && cmake . && make -j3)
+          cmake -S . -B build -DNEROSHOP_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j 3 --target neroshopd neroshop haveno_price_test price_source_test search_query_test
+      - name: Run tests with loopback only
+        run: |
+          sudo unshare --net bash -ec '
+            ip link set lo up
+            sudo -Hu "$SUDO_USER" ctest --test-dir build --output-on-failure --no-tests=error
+            sudo -Hu "$SUDO_USER" timeout 60 build/search_query_test
+            sudo -Hu "$SUDO_USER" timeout 600 python3 lab/peer.py build/neroshopd
+          '

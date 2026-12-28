@@ -4,24 +4,9 @@ on:
     branches: [ci/put-reply]
 permissions:
   contents: read
+  actions: read
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 200
-    steps:
-      - uses: actions/checkout@v4
-        with: {fetch-depth: 0}
-      - uses: actions/cache/restore@v4
-        with: {path: /tmp/ccache, key: "pub-put-${{ github.run_id }}", restore-keys: pub-put-}
-      - run: sudo GITHUB_WORKSPACE="$GITHUB_WORKSPACE" bash ci/pub/build_linux.sh && sudo chmod -R a+rX /tmp/apps && sudo chmod -R a+rwX /tmp/ccache
-      - run: tar -C /tmp -czf /tmp/apps.tgz apps
-      - if: always()
-        uses: actions/cache/save@v4
-        with: {path: /tmp/ccache, key: "pub-put-${{ github.run_id }}"}
-      - uses: actions/upload-artifact@v4
-        with: {name: put-apps, path: /tmp/apps.tgz, retention-days: 3}
   run:
-    needs: build
     strategy:
       fail-fast: false
       matrix:
@@ -31,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: put-apps, path: /tmp/dl}
+        with: {name: put-apps, path: /tmp/dl, github-token: "${{ github.token }}", run-id: 52340641758}
       - name: prepare
         run: |
           sudo apt-get update -q >/dev/null

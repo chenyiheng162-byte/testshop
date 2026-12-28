@@ -137,7 +137,7 @@ def case(name, actor, others, action, close=False):
 
 failed = False
 try:
-    seed = P('seed'); make_onion(seed); seed.variant = BUILD; seed.start_daemon(); seed.holder()
+    seed = P('seed'); make_onion(seed); seed.variant = BUILD; seed.start_daemon()
     seller, buyer = P('seller', ':11', '1100x1000'), P('buyer', ':12', '1100x1000')
     newbie = P('newbie', ':13', '1100x1000')
     for p in (seller, buyer):

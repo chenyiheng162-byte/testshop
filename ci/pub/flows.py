@@ -47,6 +47,7 @@ def setup():
         wallet('arbiter', arbiter.words, 1)
         address = jrpc(18090, 'get_address')['address']
         base = {**base, 'escrow_arbiter': {'id': address, 'fee_address': address}}
+        (arbiter.cfg / 'settings.json').write_text(json.dumps(base))
     seller = person('seller', ':11', 1, base)
     buyer = person('buyer', ':12', 2, base)
 
@@ -117,9 +118,13 @@ def pay(address):
             return not any('must be fully synced' in t for t in buyer.texts()) or buyer.click(text='OK')
         until(press, 240, 'wallet never synced', 10)
         if any('enter your wallet password' in t for t in buyer.texts()):
-            fields = [f for f in buyer.find(type='TextField') if f['shown']]
-            nth = next(i for i, f in enumerate(buyer.find(type='TextField')) if f == fields[-1])
-            buyer.type(buyer.password, type='TextField', nth=nth); buyer.click(text='OK')
+            # this session restored the wallet from its seed words: record which password the prompt accepts
+            buyer.click(text='OK'); time.sleep(3); accepted = 'empty'
+            if any('Password is incorrect' in t for t in buyer.texts()):
+                fields = [f for f in buyer.find(type='TextField') if f['shown']]
+                nth = next(i for i, f in enumerate(buyer.find(type='TextField')) if f == fields[-1])
+                buyer.type(buyer.password, type='TextField', nth=nth); buyer.click(text='OK'); accepted = 'the one set at registration'
+            fact('send_prompt_accepts', accepted)
         until(lambda: any('Payment sent' in t for t in buyer.texts()), 180, f'no payment result: {buyer.texts()[-15:]}', 2)
         buyer.shot('paid')
         fact('paid_in_window', True)
@@ -151,7 +156,12 @@ def hard_kill(p):
         if proc and proc.poll() is None: os.killpg(proc.pid, signal.SIGKILL); proc.wait(30)
     p.sock.close(); p.app = p.daemon = None
     if p.ipc: p.ipc.kill(); p.ipc.wait(30); p.ipc = None
-    time.sleep(5); p.up(); p.ask('resize', w=1100, h=1000); time.sleep(1); p.connect(A); time.sleep(2); p.orders()
+    time.sleep(5)
+    try: p.start_daemon()
+    except RuntimeError as e:
+        fact(f'{p.name}.restart_at_once', str(e)[-500:]); time.sleep(70); p.start_daemon()
+    else: fact(f'{p.name}.restart_at_once', 'ok')
+    p.open(); p.login(); p.ask('resize', w=1100, h=1000); time.sleep(1); p.connect(A); time.sleep(2); p.orders()
 
 def cut_network():
     (LOOP / 'cut').touch()

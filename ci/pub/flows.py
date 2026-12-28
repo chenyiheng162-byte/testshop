@@ -176,7 +176,9 @@ def hard_kill(p):
     except RuntimeError as e:
         fact(f'{p.name}.restart_at_once', str(e)[-300:]); time.sleep(70); p.start_daemon()
     else: fact(f'{p.name}.restart_at_once', 'ok')
+    time.sleep(30) # a Tor left behind has gone by now
     new = p.log.read_text(errors='replace')[mark:]
+    fact(f'{p.name}.tor_after_30_s', sp.run(p.ns('ss', '-tlnp'), capture_output=True, text=True).stdout.count(':9052 '))
     fact(f'{p.name}.restart', {'seconds': round(time.time() - began), 'external_tor': 'External Tor detected' in new,
                                'addresses': re.findall(r'^.*?Address: *(\S{0,12})', new, re.M)})
     p.open(); p.login(); p.ask('resize', w=1100, h=1000); time.sleep(1); p.connect(A); time.sleep(2); p.orders()

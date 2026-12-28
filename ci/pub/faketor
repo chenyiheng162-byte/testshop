@@ -52,7 +52,7 @@ def proxy(c):
         c.sendall(b'\5\0\0\1' + bytes(6)); join(c, u)
     except OSError: c.close()
 for d, v, p in re.findall(r'^HiddenServiceDir (.+)\nHiddenServicePort (\d+) 127\.0\.0\.1:(\d+)', rc, re.M):
-    d = pathlib.Path(d); d.mkdir(parents=True, exist_ok=True); f = d / 'hostname'
+    d = pathlib.Path(d.strip().strip('"')); d.mkdir(parents=True, exist_ok=True) # tor takes a quoted path too; f = d / 'hostname'
     if not f.exists(): f.write_text(base64.b32encode(os.urandom(35)).decode().lower() + '.onion\n')
     path = LOOP / f'{f.read_text()[:16]}-{v}'; path.unlink(missing_ok=True)
     s = socket.socket(socket.AF_UNIX); s.bind(str(path)); s.listen(64)

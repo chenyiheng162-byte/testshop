@@ -138,7 +138,13 @@ def case(name, actor, others, action, close=False):
             actor.open(); actor.login()
             row['still_stored_after_reopen'] = all(k in actor.records() for k in new)
             actor.shot(name + '-reopened')
-        row['on_peer_after_s'] = delivered(peer, new, 420) if new else None
+        row['on_peer_after_s'] = delivered(peer, new, 150 if close else 420) if new else None
+        if close and new and row['on_peer_after_s'] is None:
+            # the daemon publishes what it holds once more when the program is closed
+            actor.close_window(); actor.daemon.wait(150)
+            row['on_peer_after_second_close_s'] = delivered(peer, new, 60)
+            public(name, f"after-second-close={row['on_peer_after_second_close_s']}")
+            actor.start_daemon(); actor.open(); actor.login()
         public(name, 'result=' + str(row.get('result')), f"blocked={row.get('window_blocked_s')}s", f"shown={row.get('result_s')}s",
                f"stored={len(new)}", f"on_peer={row.get('on_peer_after_s')}")
     except BaseException as e:

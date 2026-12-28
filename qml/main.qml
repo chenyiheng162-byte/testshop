@@ -175,6 +175,12 @@ ApplicationWindow {
     NeroshopComponents.MessageBox {
         id: messageBox
         objectName: "messageBox"
+        Component.onCompleted: {
+            if (Settings.startupWarning.length > 0) {
+                text = Settings.startupWarning
+                open()
+            }
+        }
         title: "message"
         x: mainWindow.x + (mainWindow.width - this.width) / 2
         y: mainWindow.y + (mainWindow.height - this.height) / 2

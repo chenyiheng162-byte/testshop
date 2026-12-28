@@ -89,8 +89,6 @@ Item {
                 target: WalletNodeProvider
                 function onNodesUpdated() { 
                     console.log("Nodes updated, count:", WalletNodeProvider.nodes.length)
-                    // Save last selected node since it gets reset on startup for some reason
-                    // Note: last_selected_node gets reset to "" when user closes app before nodes are even updated
                     let savedNode = WalletNodeProvider.lastSelectedNode; // or settingsDialog.lastSelectedNode
                     if(savedNode && savedNode.length > 0) {
                         for(let i = 0; i < WalletNodeProvider.nodes.length; ++i) {
@@ -99,8 +97,6 @@ Item {
                             if(nodeAddress === savedNode) {
                                 listView.currentIndex = i;
                                 listView.positionViewAtIndex(i, ListView.Contain);
-                                // Do the actual saving to QSettings here
-                                listView.currentItem.saveSelectedNode()
                                 break;
                             }
                         }

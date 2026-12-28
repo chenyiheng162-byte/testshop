@@ -3,21 +3,7 @@
 #include "../neroshop_config.hpp"
 #include "tools/logger.hpp"
 
-#if defined(NEROSHOP_USE_QT)
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QJsonParseError>
-#include <QString>
-#include <QTextStream>
-#else
-#include <nlohmann/json.hpp>
-#endif
-
-#include <filesystem>
+#include "settings_file.hpp"
 
 namespace neroshop {
 
@@ -169,262 +155,35 @@ lua_State * get_lua_state() {
 	return lua_state;
 }
 //----------------------------------------------------------------
-bool create_json() {
-    std::string config_path = neroshop::get_default_config_path();
-    std::string settings_filename = NEROSHOP_SETTINGS_FILENAME;
-    std::string config_file = config_path + "/" + settings_filename;
-    #if defined(NEROSHOP_USE_QT)
-    // Exit function if file already exists
-    if(QFileInfo::exists(QString::fromStdString(config_file)) && QFileInfo(QString::fromStdString(config_file)).isFile()) {
-        ////neroshop::log(LogLevel::Warn, config_file + " already exists");
-        return false;
-    }
-    // If path does not exist, create it
-    if(!QDir(QString::fromStdString(config_path)).exists()) {
-        neroshop::log_debug("directory \"" + config_path + "\" does not exist, but I will create it for you (^_^)");
-        if(!QDir().mkdir(QString::fromStdString(config_path))) { neroshop::log_error("create_json error: failed to make the path. Sorry (ᵕ人ᵕ)! ..."); return false; }
-        neroshop::log_info("\033[1;97;49mcreated path \"" + config_path + "\"");    
-    }
-    // if path exists, but the file is missing or deleted
-    if(!QFileInfo::exists(QString::fromStdString(config_file)) && !QFileInfo(QString::fromStdString(config_file)).isFile()) {
-        // Open settings file for writing
-        QFile settings_file(QString::fromStdString(config_file));
-        if (!settings_file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            neroshop::log_error("Error writing to " + settings_filename); return false;
-        }
-        // Create JSON
-        QJsonObject root_obj;
-        root_obj.insert(QString("preferred_currency"), QJsonValue("USD"));
-        root_obj.insert(QString("price_source"), QJsonValue("Automatic"));
-        root_obj.insert(QString("dark_theme"), QJsonValue(true));
-        root_obj.insert(QString("theme"), QJsonValue("PurpleDust"));
-        root_obj.insert(QString("language"), QJsonValue("English"));
-        root_obj.insert(QString("hide_homepage_button"), QJsonValue(false));
-        root_obj.insert(QString("hide_price_display"), QJsonValue(false));
-        root_obj.insert(QString("hide_wallet_sync_bar_on_full"), QJsonValue(true));
-        root_obj.insert(QString("wallet_directory"), QJsonValue(""));
-        root_obj.insert(QString("last_opened_wallet"), QJsonValue(""));
-        root_obj.insert(QString("remember_wallet"), QJsonValue(false));
-        /*root_obj.insert(QString("window_width"), QJsonValue(1280));
-        root_obj.insert(QString("window_height"), QJsonValue(900));//720));
-        root_obj.insert(QString("window_mode"), QJsonValue(0));*/
-        
-        QJsonObject catalog_obj;
-        catalog_obj.insert(QString("price_display"), QJsonValue("All prices"));
-        catalog_obj.insert(QString("hide_product_details"), QJsonValue(false));
-        catalog_obj.insert(QString("catalog_view"), QJsonValue("Grid view"));
-        catalog_obj.insert(QString("grid_details_align_center"), QJsonValue(false));
-        catalog_obj.insert(QString("hide_illegal_products"), QJsonValue(true));
-        root_obj.insert(QString("catalog"), QJsonValue(catalog_obj));
-        
-        QJsonObject monero_obj;
-        //monero_obj.insert(QString("restore_height"), QJsonValue());
-        QJsonObject daemon_obj;
-        //daemon_obj.insert(QString("network_type"), QJsonValue("stagenet")); // has no effect when changed manually
-        daemon_obj.insert(QString("confirm_external_bind"), QJsonValue(false));
-        daemon_obj.insert(QString("restricted_rpc"), QJsonValue(true));
-        daemon_obj.insert(QString("data_dir"), QJsonValue(""));
-        daemon_obj.insert(QString("auto_sync"), QJsonValue(true));
-        daemon_obj.insert(QString("node_type"), QJsonValue(0));
-        daemon_obj.insert(QString("executable"), QJsonValue(""));
-        daemon_obj.insert(QString("last_selected_node"), QJsonValue(""));
-        monero_obj.insert(QString("daemon"), QJsonValue(daemon_obj));
-        QJsonObject wallet_obj;
-        wallet_obj.insert(QString("balance_display"), QJsonValue("All balances"));
-        wallet_obj.insert(QString("balance_amount_precision"), QJsonValue(12));
-        wallet_obj.insert(QString("show_currency_sign"), QJsonValue(false));
-        wallet_obj.insert(QString("block_explorer"), QJsonValue("xmrchain.net"));
-        ////wallet_obj.insert(QString("require_password_on_withdrawal"), QJsonValue(true));
-        wallet_obj.insert(QString("seed_language"), QJsonValue("English"));
-        monero_obj.insert(QString("wallet"), QJsonValue(wallet_obj));
-        root_obj.insert(QString("monero"), QJsonValue(monero_obj));
-        
-        QJsonObject data_expiration_obj;
-        ////data_expiration_obj.insert(QString("user"), QJsonValue("Never"));
-        data_expiration_obj.insert(QString("listing"), QJsonValue("Never"));
-        data_expiration_obj.insert(QString("product_rating"), QJsonValue("Never"));
-        data_expiration_obj.insert(QString("seller_rating"), QJsonValue("Never"));
-        data_expiration_obj.insert(QString("order"), QJsonValue("2 years"));
-        data_expiration_obj.insert(QString("message"), QJsonValue("30 days"));
-        root_obj.insert(QString("data_expiration"), QJsonValue(data_expiration_obj));
-        //QJsonObject _obj;
-        //_obj.insert(QString(""), QJsonValue());
-        //root_obj.insert(QString(""), QJsonValue(_obj));
-        // Convert to JSON string
-        QJsonDocument json_doc(root_obj);
-        QString settings_json = json_doc.toJson();
-        // Write to settings file
-        QTextStream out(&settings_file);
-        out << settings_json;
-        settings_file.close();
-        #ifdef NEROSHOP_DEBUG0
-        std::cout << "settings.json created\n";
-        std::cout << settings_json.toStdString() << "\n";
-        #endif
-    }
-    #else
-    // Exit function if file already exists
-    if(std::filesystem::is_regular_file(config_file)) {
-        ////neroshop::log(LogLevel::Warn, config_file + " already exists");
-        return false;
-    } 
-    // if path does not exist
-    if(!std::filesystem::is_directory(config_path)) 
-    {   // create the path
-        neroshop::log_debug("directory \"" + config_path + "\" does not exist, but I will create it for you (^_^)");
-        if(!std::filesystem::create_directories(config_path)) { neroshop::log_error("create_config error: failed to make the path. Sorry (ᵕ人ᵕ)! ..."); return false; }
-        neroshop::log_info("\033[1;97;49mcreated path \"" + config_path + "\"");
-    }
-    // if path exists, but the file is missing or deleted
-    if(!std::filesystem::is_regular_file(config_file)) {
-        // Open settings file for writing
-        std::ofstream settings_file;
-        settings_file.open (config_file, std::ios::out | std::ios::trunc);
-        // Create JSON
-        nlohmann::json settings_json;
-        settings_json["preferred_currency"] = "USD";
-        settings_json["price_source"] = "Automatic";
-        settings_json["dark_theme"] = true;
-        settings_json["theme"] = "PurpleDust";
-        settings_json["language"] = "English";
-        settings_json["hide_homepage_button"] = false;
-        settings_json["hide_price_display"] = false;
-        settings_json["hide_wallet_sync_bar_on_full"] = true;
-        settings_json["wallet_directory"] = ""; // leave blank to use default
-        settings_json["last_opened_wallet"] = "";
-        settings_json["remember_wallet"] = false;
-        /*settings_json["window_width"] = 1280;
-        settings_json["window_height"] = 900;//720;
-        settings_json["window_mode"] = 0;*/
-        //settings_json[""] = ;
-        settings_json["catalog"]["price_display"] = "All prices";
-        settings_json["catalog"]["hide_product_details"] = false;
-        settings_json["catalog"]["catalog_view"] = "Grid view";
-        settings_json["catalog"]["grid_details_align_center"] = false;
-        settings_json["catalog"]["hide_illegal_products"] = true;
-        
-        //settings_json["monero"]["daemon"]["network_type"] = "stagenet";
-        settings_json["monero"]["daemon"]["confirm_external_bind"] = false;
-        settings_json["monero"]["daemon"]["restricted_rpc"] = true;
-        settings_json["monero"]["daemon"]["data_dir"] = ""; // leave blank to use default
-        settings_json["monero"]["daemon"]["auto_sync"] = true;
-        settings_json["monero"]["daemon"]["node_type"] = 0;
-        settings_json["monero"]["daemon"]["executable"] = "";
-        settings_json["monero"]["daemon"]["last_selected_node"] = "";
-        settings_json["monero"]["wallet"]["balance_display"] = "All balances";
-        settings_json["monero"]["wallet"]["balance_amount_precision"] = 12;
-        settings_json["monero"]["wallet"]["show_currency_sign"] = false;
-        settings_json["monero"]["wallet"]["block_explorer"] = "xmrchain.net";
-        ////settings_json["monero"]["wallet"]["require_password_on_withdrawal"] = true;
-        settings_json["monero"]["wallet"]["seed_language"] = "English";
-        
-        ////settings_json["data_expiration"]["user"] = "Never"; // permanent
-        settings_json["data_expiration"]["listing"] = "Never"; // can be modified
-        settings_json["data_expiration"]["product_rating"] = "Never";
-        settings_json["data_expiration"]["seller_rating"] = "Never";
-        settings_json["data_expiration"]["order"] = "2 years"; // until order is completed or fails
-        settings_json["data_expiration"]["message"] = "30 days"; // can be modified
-        //settings_json[""][""] = ;
-        // Write to file then close it
-        settings_file << settings_json.dump(4);
-        settings_file.close();
-        #ifdef NEROSHOP_DEBUG0
-        neroshop::log_info("\033[1;97;49mcreated file \"" + config_file + "\"\033[0m");        
-        std::cout << settings_json.dump(4) << "\n";
-        #endif
-    }
-    #endif    
-    return true;
-}
-//----------------------------------------------------------------
-std::string load_json() {
-    std::string config_path = neroshop::get_default_config_path();
-    std::string settings_filename = NEROSHOP_SETTINGS_FILENAME;
-    std::string config_file = config_path + "/" + settings_filename;
-    #if defined(NEROSHOP_USE_QT)
-    // Open settings file for reading
-    QFile settings_file(QString::fromStdString(config_file));
-    if (!settings_file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        neroshop::log_error("Error reading from " + settings_filename);
-        // The file most likely does not exist so we must create it
-        return "";
-    }
-    // Validate the JSON    
-    QJsonParseError json_error;
-    const auto json_doc = QJsonDocument::fromJson(settings_file.readAll(), &json_error);
-    if (json_error.error != QJsonParseError::NoError) {
-        neroshop::log_error("Error parsing " + settings_filename);
-        settings_file.close();
-        return "";
-    }    
-    settings_file.close();
-    // Create object from JSON or just return the JSON string
-    return json_doc.toJson(QJsonDocument::Indented).toStdString();
-    #else
-    std::ifstream file(config_file);
-    if(!file.is_open()) {
-        neroshop::log_error("Error reading from " + settings_filename); return "";
-    }
-    nlohmann::json j = nlohmann::json::parse(file);
-    if (j.is_discarded()) {
-        neroshop::log_error("Error parsing " + settings_filename);
-        file.close();
-        return "";
-    }
-    file.close();
-    return j.dump(4);
-    #endif    
-    return "";
-}
-//----------------------------------------------------------------
-bool open_json(std::string& out) {
-    if(!create_json()) {
-        std::string out = load_json();
-        if(out.empty()) {
-            neroshop::log_error("Failed to load settings.json");
-            return false;
-        }
-    }
-    return true;
-}
-//----------------------------------------------------------------
-void modify_json(const std::string& settings) { // saves settings
-    std::string config_path = neroshop::get_default_config_path();
-    std::string settings_filename = NEROSHOP_SETTINGS_FILENAME;
-    std::string config_file = config_path + "/" + settings_filename;
-    #if defined(NEROSHOP_USE_QT)
-    // Validate the JSON
-    QJsonParseError json_error;
-    const auto json_doc = QJsonDocument::fromJson(QString::fromStdString(settings).toUtf8(), &json_error);
-    if(json_error.error != QJsonParseError::NoError) {
-        neroshop::log_error("Error parsing " + settings_filename); return;
-    }
-    // Format the JSON
-    QString settings_json = json_doc.toJson(QJsonDocument::Indented);
-    // Open settings file for writing
-    QFile settings_file(QString::fromStdString(config_file));
-    if (!settings_file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        neroshop::log_error("Error writing to " + settings_filename); return;
-    }
-    // Write to settings file
-    QTextStream out(&settings_file);
-    out << settings_json;//out << settings;
-    settings_file.close();
-    #else
-    nlohmann::json j = nlohmann::json::parse(settings, nullptr, false);
-    if (j.is_discarded()) {
-        neroshop::log_error("Error parsing " + settings_filename); return;
-    }
-    std::string settings_json = j.dump(4);
-    // Open file for writing
-    std::ofstream file(config_file);
-    if(!file.is_open()) {
-        neroshop::log_error("Error reading from " + settings_filename); return;
-    }    
-    file << settings_json;
-    file.close();
-    #endif    
-}
-//----------------------------------------------------------------
+static std::filesystem::path settings_path() {
+    return std::filesystem::u8path(get_default_config_path()) / NEROSHOP_SETTINGS_FILENAME;
 }
 
+bool create_json() {
+    return settings_file::create(settings_path());
+}
+
+std::string load_json(std::string& warning) {
+    return settings_file::load(settings_path(), warning);
+}
+
+std::string load_json() {
+    std::string warning;
+    auto contents = load_json(warning);
+    if (!warning.empty()) std::cerr << warning << "\n";
+    return contents;
+}
+
+bool open_json(std::string& out) {
+    create_json();
+    out = load_json();
+    return !out.empty();
+}
+
+void modify_json(const std::string& settings) {
+    if (!settings_file::save(settings_path(), settings)) {
+        neroshop::log_error("Could not save settings.json");
+    }
+}
+
+}

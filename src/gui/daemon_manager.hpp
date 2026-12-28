@@ -1,14 +1,13 @@
 #pragma once
 
-#ifndef DAEMON_MANAGER_HPP_NEROSHOP
-#define DAEMON_MANAGER_HPP_NEROSHOP
-
-#include <mutex>
-
-#include <QApplication>
-#include <QProcess>
+#include <atomic>
+#include <memory>
+#include <QObject>
+#include <QTimer>
 
 namespace neroshop {
+
+class DaemonRecovery;
 
 class DaemonManager : public QObject {
     Q_OBJECT
@@ -18,43 +17,32 @@ class DaemonManager : public QObject {
     Q_PROPERTY(QString daemonStatusText READ getDaemonStatusText NOTIFY daemonStatusTextChanged)
 public:
     explicit DaemonManager(QObject *parent = nullptr);
-    ~DaemonManager();
-    
-    void terminateDaemonProcess();
-    
-    void connectToDaemon();
-    void disconnect();
-    
+    ~DaemonManager() override;
+
     double getDaemonProgress() const;
     QString getDaemonStatusText() const;
-
-    void setDaemonRunning(bool running);
-    void setDaemonConnected(bool connected);
-
     Q_INVOKABLE bool isDaemonRunning() const;
-    static bool isDaemonRunningAlready(); // checks if daemon is already running in background
+    Q_INVOKABLE bool isDaemonConnected() const;
     static bool isDaemonServerBound();
-    Q_INVOKABLE bool isDaemonConnected() const; // when GUI client has connected to daemon server
-    static bool isDaemonDHTServerBound();
-    static bool isSAMBridgePortBound();
 
 public slots:
-    void startDaemonProcess(/*const QString &daemonPath*/);
-    void startDaemonProcessDetached(/*const QString &daemonPath*/);
+    void startDaemonProcessDetached();
+    void stop();
+
 signals:
     void daemonRunningChanged(bool running);
     void daemonConnectedChanged();
     void daemonProgressChanged();
     void daemonStatusTextChanged();
+    void requestFailed(const QString& reason);
+
 private:
-    QProcess daemonProcess;
-    bool m_daemonRunning;
-    bool m_daemonConnected;
-    static qint64 pid;
-    std::mutex clientMutex;
-    void onConnectionSuccess();
-    void onConnectionFailure();    
+    bool tryLaunch(const std::atomic<bool>& stopping);
+    void updateStatus();
+    QTimer timer;
+    std::unique_ptr<DaemonRecovery> recovery;
+    bool m_daemonConnected = false;
+    bool stopping = false;
 };
 
 }
-#endif

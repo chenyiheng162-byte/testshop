@@ -8,7 +8,6 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QJsonDocument>
-#include <QJsonParseError>
 
 namespace neroshop {
 
@@ -17,14 +16,10 @@ namespace neroshop {
 SettingsManager::SettingsManager(QObject *parent) : QObject(parent),
       m_settings(QString::fromStdString(get_default_config_path()) + "/neroshop.conf", QSettings::IniFormat) {
     neroshop::create_json(); // Create settings.json if does not yet exist
-    QString json = QString::fromStdString(neroshop::load_json());
-    QJsonParseError json_error;
-    const auto json_doc = QJsonDocument::fromJson(json.toUtf8(), &json_error);
-    if(json_error.error != QJsonParseError::NoError) {
-        throw std::runtime_error("Error parsing settings.json");
-    }
-    assert(json_doc.isObject());
-    m_jsonObject = json_doc.object();
+    std::string warning;
+    const auto json = neroshop::load_json(warning);
+    m_startupWarning = QString::fromStdString(warning);
+    m_jsonObject = QJsonDocument::fromJson(QByteArray::fromStdString(json)).object();
 }
 
 //SettingsManager::~Script() {}

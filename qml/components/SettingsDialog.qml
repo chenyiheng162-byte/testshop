@@ -547,8 +547,8 @@ Popup {
                             //implicitContentWidthPolicy: ComboBox.WidestText//ComboBox.ContentItemImplicitWidth
                             onActivated: {
                                 priceDisplayText.currency = displayText
+                                settingsDialog.save()
                             }
-                            onCurrentTextChanged: settingsDialog.save()
                             indicatorWidth: settingsStack.comboBoxButtonWidth
                             indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                             color: "#f2f2f2"//(NeroshopComponents.Style.darkTheme) ? "#101010" : "#f0f0f0"
@@ -688,7 +688,7 @@ Popup {
                     width: settingsStack.comboBoxWidth
                     currentIndex: model.indexOf(Settings.getString("language"))
                     model: ["English"]
-                    onCurrentTextChanged: settingsDialog.save()
+                    onActivated: settingsDialog.save()
                     indicatorWidth: settingsStack.comboBoxButtonWidth
                     indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                     color: "#f2f2f2"
@@ -738,7 +738,7 @@ Popup {
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: Wallet.getSeedLanguages()
                             currentIndex: model.indexOf(Settings.getString("monero/wallet/seed_language"))
-                            onCurrentTextChanged: settingsDialog.save()
+                            onActivated: settingsDialog.save()
                             color: "#f2f2f2"
                             indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                         }
@@ -760,7 +760,7 @@ Popup {
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: ["All balances", "Locked balance only", "Unlocked balance only"]
                             currentIndex: model.indexOf(Settings.getString("monero/wallet/balance_display"))
-                            onCurrentTextChanged: settingsDialog.save()
+                            onActivated: settingsDialog.save()
                             color: "#f2f2f2"
                             indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                         }
@@ -782,7 +782,7 @@ Popup {
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: [3, 6, 9, 12]
                             currentIndex: model.indexOf(Settings.getInt("monero/wallet/balance_amount_precision"))
-                            onCurrentTextChanged: settingsDialog.save()
+                            onActivated: settingsDialog.save()
                             color: "#f2f2f2"
                             indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                         }
@@ -825,7 +825,7 @@ Popup {
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: ["xmrchain.net", "monerohash.com/explorer", "localmonero.co/blocks"]
                             currentIndex: model.indexOf(Settings.getString("monero/wallet/block_explorer"))
-                            onCurrentTextChanged: settingsDialog.save()
+                            onActivated: settingsDialog.save()
                             color: "#f2f2f2"
                             indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                         }
@@ -900,7 +900,7 @@ Popup {
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: ["Grid view", "List view"]
                             currentIndex: model.indexOf(Settings.getString("catalog/catalog_view"))
-                            onCurrentTextChanged: settingsDialog.save()
+                            onActivated: settingsDialog.save()
                             color: "#f2f2f2"
                             indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                         }
@@ -943,7 +943,7 @@ Popup {
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: ["All prices", "Fiat price only", "Monero price only"]
                             currentIndex: model.indexOf(Settings.getString("catalog/price_display"))
-                            onCurrentTextChanged: settingsDialog.save()
+                            onActivated: settingsDialog.save()
                             color: "#f2f2f2"
                             indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                         }
@@ -1861,8 +1861,8 @@ Item {
                                             toast.showNotification("Tor enabled")
                                         }
                                     }
+                                    settingsDialog.save()
                                 }
-                                onCurrentTextChanged: settingsDialog.save()
                                 color: "#f2f2f2"
                                 indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                             }
@@ -1941,7 +1941,7 @@ Item {
                                 width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                                 model: ["Never"]
                                 currentIndex: 0
-                                onCurrentTextChanged: settingsDialog.save()
+                                onActivated: settingsDialog.save()
                                 color: "#f2f2f2"
                                 indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                             }
@@ -1964,7 +1964,7 @@ Item {
                                 model: ["Never", "30 days", "3 months", "6 months", 
                                     "1 year", "2 years", "3 years", "4 years", "5 years"]
                                 currentIndex: model.indexOf(Settings.getString("data_expiration/listing"))
-                                onCurrentTextChanged: settingsDialog.save()
+                                onActivated: settingsDialog.save()
                                 color: "#f2f2f2"
                                 indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                             }
@@ -1986,7 +1986,7 @@ Item {
                                 width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                                 model: ["Never", "2 years", "3 years", "4 years", "5 years"]
                                 currentIndex: model.indexOf(Settings.getString("data_expiration/product_rating"))
-                                onCurrentTextChanged: settingsDialog.save()
+                                onActivated: settingsDialog.save()
                                 color: "#f2f2f2"
                                 indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                             }
@@ -2008,7 +2008,7 @@ Item {
                                 width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                                 model: ["Never"]
                                 currentIndex: model.indexOf(Settings.getString("data_expiration/seller_rating"))
-                                onCurrentTextChanged: settingsDialog.save()
+                                onActivated: settingsDialog.save()
                                 color: "#f2f2f2"
                                 indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                             }
@@ -2031,7 +2031,7 @@ Item {
                                 model: ["2 years", "3 years", "4 years", "5 years"]
                                     //"Until Transaction Completion", "Until Dispute Resolution"]
                                 currentIndex: model.indexOf(Settings.getString("data_expiration/order"))
-                                onCurrentTextChanged: settingsDialog.save()
+                                onActivated: settingsDialog.save()
                                 color: "#f2f2f2"
                                 indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                             }
@@ -2053,7 +2053,7 @@ Item {
                                 width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                                 model: ["30 days", "3 months", "6 months", "1 year"]
                                 currentIndex: model.indexOf(Settings.getString("data_expiration/message"))
-                                onCurrentTextChanged: settingsDialog.save()
+                                onActivated: settingsDialog.save()
                                 color: "#f2f2f2"
                                 indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                             }

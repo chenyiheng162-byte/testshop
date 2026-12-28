@@ -17,6 +17,16 @@ import "pages/subpages"
 
 ApplicationWindow {
     id: mainWindow
+    onClosing: if (close.accepted) DaemonManager.stop()
+
+    Connections {
+        target: DaemonManager
+        onRequestFailed: toast.showNotification(reason)
+        onDaemonConnectedChanged: {
+            networkMonitor.networkStatus = null
+            peerCounterText.text = "0"
+        }
+    }
     visible: true
     //visibility: (Script.getInt("window_mode") == 1) ? "FullScreen" : "Windowed"
     title: qsTr("neroshop" + " v" + neroshopVersion)
@@ -165,6 +175,12 @@ ApplicationWindow {
     NeroshopComponents.MessageBox {
         id: messageBox
         objectName: "messageBox"
+        Component.onCompleted: {
+            if (Settings.startupWarning.length > 0) {
+                text = Settings.startupWarning
+                open()
+            }
+        }
         title: "message"
         x: mainWindow.x + (mainWindow.width - this.width) / 2
         y: mainWindow.y + (mainWindow.height - this.height) / 2
@@ -196,6 +212,9 @@ ApplicationWindow {
     NeroshopComponents.Toast {
         id: toast
         objectName: "toast"
+        // A failed submission leaves its modal dialog open.
+        parent: Overlay.overlay
+        z: 1000
         anchors.left: parent.left
         anchors.leftMargin: 20
         anchors.bottom: parent.bottom
@@ -276,10 +295,11 @@ ApplicationWindow {
                     radius: 20
                     foregroundColor: "#564978"
                     backgroundColor: "#d9d9d9"
-                    //textObject.visible: true
+                    textObject.visible: !DaemonManager.daemonConnected
+                    textObject.text: DaemonManager.daemonStatusText
                     hoverEnabled: true
                     anchors.verticalCenter: parent.verticalCenter//anchors.top: parent.top; anchors.topMargin: (parent.height - this.height) / 2 // center vertically on footer (height)
-                    value: DaemonManager.daemonProgress//0.5 // placeholder value
+                    value: DaemonManager.daemonProgress
                     barWidth: 200
 
                     NeroshopComponents.Hint {
@@ -384,7 +404,8 @@ ApplicationWindow {
                         
                         Timer {
                             interval: 5000
-                            running: true
+                            running: DaemonManager.daemonConnected
+                            triggeredOnStart: true
                             repeat: true
                             onTriggered: Backend.requestNetworkStatus()
                         }

@@ -16,6 +16,7 @@ namespace neroshop {
 
 class SettingsManager : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QString startupWarning MEMBER m_startupWarning CONSTANT)
 public:
     static SettingsManager& instance();
 
@@ -48,6 +49,7 @@ signals:
 
 private:
     explicit SettingsManager(QObject *parent = nullptr);
+    QString m_startupWarning;
     QJsonObject m_jsonObject;
     QSettings m_settings;
     // Disable copy and assignment to enforce singleton

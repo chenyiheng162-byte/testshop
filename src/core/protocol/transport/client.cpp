@@ -7,12 +7,9 @@
 #include <cstring> // memset
 #include <cassert>
 
-#include <nlohmann/json.hpp>
-
 namespace neroshop {
 
 Client::Client() : sockfd(-1), socket_type(SocketType::Socket_TCP) {
-    create();
 }
 
 //-----------------------------------------------------------------------------
@@ -20,104 +17,111 @@ Client::Client() : sockfd(-1), socket_type(SocketType::Socket_TCP) {
 Client::Client(sockets::Handle sockfd, struct sockaddr_in client_addr) : socket_type(SocketType::Socket_TCP) {
     this->sockfd = sockfd;
     this->addr = client_addr;
+    connection_lost = sockfd < 0;
+#ifdef SO_NOSIGPIPE
+    int one = 1;
+    if (sockfd >= 0) setsockopt(sockfd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
 }
 
 //-----------------------------------------------------------------------------
 
 Client::~Client() {
-    if(sockfd > 0) {
-        shutdown();
-        close();
-        sockfd = -1;
-    }
+    disconnect();
 }
-
-//-----------------------------------------------------------------------------
 
 void Client::create() {
-    #if (defined(__gnu_linux__) || defined(_WIN32)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
-    if(sockfd > 0) return; // socket must be -1 before a new one can be created (if socket is not null then it means it was never closed)
-	sockfd = sockets::socket(AF_INET, (socket_type == SocketType::Socket_UDP) ? SOCK_DGRAM : SOCK_STREAM, 0);
-	if(sockfd < 0) {
-		neroshop::log_error("::socket: failed to create a socket");
-	}    
-	// Set to non-blocking
-	/*int flags = fcntl(sockfd, F_GETFL, 0);
-    flags |= O_NONBLOCK;
-    fcntl(sockfd, F_SETFL, flags);*/
-    
-    // Set timeout for recv
-    struct timeval timeout;
-    timeout.tv_sec = 5;
-    timeout.tv_usec = 0;
-
-    if (sockets::setsockopt(sockfd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0) {
-        perror("setsockopt failed");
-    }
-    #endif
+    std::lock_guard<std::mutex> guard(descriptor_mutex);
+    if (sockfd >= 0) return;
+    sockfd = sockets::socket(AF_INET, SOCK_STREAM, 0);
+    if (sockfd < 0) return;
+#ifdef SO_NOSIGPIPE
+    int one = 1;
+    setsockopt(sockfd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+    timeval timeout{5, 0};
+    sockets::setsockopt(sockfd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    sockets::setsockopt(sockfd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 }
 
-//-----------------------------------------------------------------------------
+// Bound the wait even if a listener has stopped accepting connections.
+static bool connect_socket(sockets::Handle fd, const addrinfo& endpoint) {
+#ifdef _WIN32
+    if (sockets::set_nonblocking(fd, true) < 0) return false;
+#else
+    const int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) return false;
+#endif
+    if (sockets::connect(fd, endpoint.ai_addr, endpoint.ai_addrlen) < 0) {
+        if (errno != EINPROGRESS) return false;
+        if (sockets::wait(fd, POLLOUT, 500) <= 0) return false;
+        int error = 0;
+        socklen_t size = sizeof(error);
+        if (sockets::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) < 0 || error) return false;
+    }
+#ifdef _WIN32
+    return sockets::set_nonblocking(fd, false) == 0;
+#else
+    return fcntl(fd, F_SETFL, flags) == 0;
+#endif
+}
 
 bool Client::connect(uint16_t port, std::string address) {
-    // Clear the address structure
-    memset(&this->addr, 0, sizeof(this->addr));
-    
-    // Set up hints for getaddrinfo
-    struct addrinfo hints = {};
-    hints.ai_family = AF_UNSPEC; // Use IPv4 or IPv6
-    hints.ai_socktype = (socket_type == SocketType::Socket_UDP) ? SOCK_DGRAM : SOCK_STREAM;
-    
-    // Get address info for the server
-    struct addrinfo* result;
-    int status = getaddrinfo(address.c_str(), std::to_string(port).c_str(), &hints, &result);
-    if (status != 0) {
-        std::cerr << "getaddrinfo error: " << gai_strerror(status) << std::endl;
-        return false;
-    }    
-
-    for (struct addrinfo* p = result; p != NULL; p = p->ai_next) {
-        if (sockets::connect(sockfd, p->ai_addr, p->ai_addrlen) < 0) {
-            perror("connect failed");
-            continue;
+    disconnect();
+    std::lock_guard<std::mutex> lock(mutex);
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* result = nullptr;
+    if (getaddrinfo(address.c_str(), std::to_string(port).c_str(), &hints, &result)) return false;
+    for (auto* p = result; p; p = p->ai_next) {
+        create();
+        if (sockfd >= 0 && connect_socket(sockfd, *p)) {
+            connection_lost = false;
+            break;
         }
-        freeaddrinfo(result);
-        std::lock_guard<std::mutex> lock(mutex);
-        inbox.clear();
-        awaiting_reply = false;
-        late_values.clear();
-        connection_lost = false;
-        return true;  // Return true immediately after a successful connection
+        close_locked(); // A failed connect also needs a new socket
     }
-
     freeaddrinfo(result);
+    return is_connected();
+}
 
-    if (sockfd < 0) {
-        std::cerr << "Could not connect to server" << std::endl;
-        close();
-        return false;
-    }        
-    return false;  // Return false if no successful connection was made
-    //------------------------------------------------------------------
-    /*#if defined(__gnu_linux__) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
-	struct hostent * host = gethostbyname(address.c_str()); // gethostbyname only supports IPv4 addresses, while getaddrinfo is a newer function that can handle both IPv4 and IPv6 addresses.
-	if(host == nullptr) {
-		std::cerr << "No host to connect to" << std::endl;
-	}
-	//struct sockaddr_in6 // IPv6	
-	memset(&this->addr, 0, sizeof(struct sockaddr_in));
-    this->addr.sin_family = AF_INET;
-    memcpy(&this->addr.sin_addr.s_addr, host->h_addr, host->h_length);
-    this->addr.sin_port = htons(port);
-	// connect to a server	
-	if(::connect(sockfd, (struct sockaddr *)(&this->addr), sizeof(this->addr)) < 0) {
-		std::cerr << "Could not connect to server" << std::endl; // port is closed
-		close(); // kill socket // https://linux.die.net/man/3/connect => Application Usage
-		return false;
-	}
-	return true;    
-    #endif
-    return false;*/
+void Client::take_connection(Client& verified) {
+    // The caller owns the candidate exclusively. Only publish it after ping.
+    std::lock_guard<std::mutex> lock(mutex);
+    close_locked();
+    std::lock_guard<std::mutex> guard(descriptor_mutex);
+    sockfd = std::exchange(verified.sockfd, -1);
+    verified.connection_lost = true;
+    ++last_tid; // The handshake has already used a transaction ID on this socket
+    connection_lost = sockfd < 0;
+}
+
+bool Client::check_connection() {
+    std::unique_lock<std::mutex> lock(mutex, std::try_to_lock);
+    if (!lock || connection_lost) return is_connected();
+#ifdef _WIN32
+    WSAPOLLFD pfd{static_cast<SOCKET>(sockfd), POLLIN, 0};
+    const int ready = sockets::result(::WSAPoll(&pfd, 1, 0));
+    constexpr int flags = MSG_PEEK;
+#else
+    pollfd pfd{sockfd, POLLIN, 0};
+#ifdef POLLRDHUP
+    pfd.events |= POLLRDHUP;
+#endif
+    const int ready = ::poll(&pfd, 1, 0);
+    constexpr int flags = MSG_PEEK | MSG_DONTWAIT;
+#endif
+    if (ready > 0) {
+        char byte;
+        if (pfd.revents & ~POLLIN) connection_lost = true;
+        else {
+            auto n = sockets::recv(sockfd, &byte, 1, flags);
+            if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR))
+                connection_lost = true;
+        }
+    }
+    return is_connected();
 }
 
 //-----------------------------------------------------------------------------
@@ -149,7 +153,7 @@ std::string Client::read()
 
 //-----------------------------------------------------------------------------
 
-void Client::send(const std::vector<uint8_t>& message) {
+bool Client::send(const std::vector<uint8_t>& message) {
     assert(socket_type == SocketType::Socket_TCP && "Socket is not TCP");
     // ::send - instead of sending to a specific destination like sendto, send on SOCK_STREAM (TCP) socket sends the data to the connected socket, and returns the number of bytes sent.
     int flags = 0;
@@ -159,14 +163,15 @@ void Client::send(const std::vector<uint8_t>& message) {
     size_t total_sent = 0;
     while (total_sent < message.size()) {
         ssize_t sent_bytes = sockets::send(sockfd, message.data() + total_sent, message.size() - total_sent, flags);
-        if (sent_bytes < 0) {
-            if (errno == EINTR) continue;
+        if (sent_bytes <= 0) {
+            if (sent_bytes < 0 && errno == EINTR) continue;
             perror("send");
             connection_lost = true;
-            return;
+            return false;
         }
         total_sent += sent_bytes;
     }
+    return total_sent != 0;
 }
 
 //-----------------------------------------------------------------------------
@@ -202,8 +207,10 @@ ssize_t Client::receive(std::vector<uint8_t>& message, int timeout_ms) {
             return size;
         }
         auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+        if (timeout_ms > 0 && remaining < 0) break;
         int ready = sockets::wait(sockfd, POLLIN, (remaining > 0) ? static_cast<int>(remaining) : 0);
         if (ready < 0 && errno == EINTR) continue;
+        if (ready < 0) connection_lost = true;
         if (ready <= 0) break; // timed out: a partial message stays in the inbox
         ssize_t recv_bytes = sockets::recv(sockfd, buffer.data(), buffer.size(), 0);
         if (recv_bytes <= 0) {
@@ -240,65 +247,97 @@ ssize_t Client::receive_from(std::vector<uint8_t>& message, const struct sockadd
 
 //-----------------------------------------------------------------------------
 
-void Client::request(const std::string& method, const std::vector<std::pair<std::string, std::string>>& args, std::vector<uint8_t>& reply, int busy_timeout_ms, int timeout_ms) {
+RequestFailure Client::fail_request(const std::string& method, bool sent) {
+    const auto failure = (method == "get" || method == "ping") ? RequestFailure::ReadFailed
+        : sent ? RequestFailure::WriteUnconfirmed : RequestFailure::WriteNotSent;
+    // A later failed read must not hide a write that may have gone through.
+    auto pending = pending_failure.load();
+    while (pending < failure && !pending_failure.compare_exchange_weak(pending, failure)) {}
+    return failure;
+}
+
+RequestFailure Client::request(const std::string& method,
+                               const std::vector<std::pair<std::string, std::string>>& args,
+                               std::vector<uint8_t>& reply, int busy_timeout_ms, int timeout_ms) {
     reply.clear();
     #if defined(NEROSHOP_USE_PROTOBUF)
-    std::lock_guard<std::mutex> lock(mutex);
-    if (connection_lost) return;
-
-    std::vector<uint8_t> response;
-    // Asked for the same again: the daemon still works on it, so only go on waiting
-    const bool is_repeated = awaiting_reply && method == last_method && args == last_args;
-    // Never have two requests in flight: an older daemon reads two that are queued as one.
-    // So first take the late answer to a request that timed out. Nobody waits for it anymore.
-    if (awaiting_reply && !is_repeated) {
-        if (receive(response, busy_timeout_ms) < 0) return;
-        awaiting_reply = false;
-        if (last_method == "get") keep_late_value(last_args.front().second, response);
+    neroshop::Query query;
+    query.set_version(NEROSHOP_DHT_VERSION);
+    query.set_query(method);
+    query.set_tid(std::to_string(++last_tid));
+    for (const auto& [name, value] : args) {
+        (*query.mutable_args())[name] = value;
     }
 
-    if (!is_repeated) {
-        neroshop::Query query;
-        query.set_version(NEROSHOP_DHT_VERSION);
-        query.set_query(method);
-        query.set_tid(std::to_string(++last_tid));
-        for (const auto& [name, value] : args) {
-            (*query.mutable_args())[name] = value;
-        }
-        last_method = method;
-        last_args = args;
+    neroshop::DhtMessage msg;
+    *msg.mutable_query() = query;
 
-        neroshop::DhtMessage msg;
-        *msg.mutable_query() = query;
+    // Serialize to bytes
+    std::vector<uint8_t> packed_data(msg.ByteSizeLong());
+    if (!msg.SerializeToArray(packed_data.data(), packed_data.size())) return fail_request(method, false);
 
-        // Serialize to bytes
-        std::vector<uint8_t> packed_data(msg.ByteSizeLong());
-        msg.SerializeToArray(packed_data.data(), packed_data.size());
+    return exchange(method, packed_data, query.tid(), reply, busy_timeout_ms, timeout_ms, &args);
+    #else
+    return fail_request(method, false);
+    #endif
+}
 
-        // Send the message
-        send(packed_data);
+RequestFailure Client::exchange(const std::string& method, const std::vector<uint8_t>& packed_data,
+                                const std::string& tid, std::vector<uint8_t>& reply,
+                                int busy_timeout_ms, int timeout_ms,
+                                const std::vector<std::pair<std::string, std::string>>* args) {
+    reply.clear();
+    const auto session = generation.load();
+    if (connection_lost) return fail_request(method, false);
+    std::lock_guard<std::mutex> lock(mutex);
+    if (connection_lost || session != generation) return fail_request(method, false);
+
+    std::vector<uint8_t> response;
+    // Never have two requests in flight: an older daemon reads two that are queued as one.
+    // A retry on this connection waits for the original transaction, even though
+    // the caller allocated a new ID. Never replay a timed-out write.
+    const bool repeated = awaiting_reply && args && method == last_method && *args == last_args;
+    if (awaiting_reply && !repeated) {
+        if (receive(response, busy_timeout_ms) < 0) return fail_request(method, false);
+        awaiting_reply = false;
+        if (last_method == "get" && !last_args.empty()) keep_late_value(last_args.front().second, response);
+    }
+
+    if (!repeated) {
+        if (!send(packed_data)) return fail_request(method, false);
+        pending_tid = tid;
+        last_method = args ? method : "";
+        if (args) last_args = *args;
+        else last_args.clear();
     }
 
     // Receive response
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
-    while (true) {
+    do {
         auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
         if (receive(response, (remaining > 0) ? static_cast<int>(remaining) : 0) < 0) {
             awaiting_reply = !connection_lost;
-            return;
+            return fail_request(method, true);
         }
         awaiting_reply = false;
 
+        #if !defined(NEROSHOP_USE_PROTOBUF)
+        reply = std::move(response);
+        return RequestFailure::None;
+        #else
         // Parse the response
         neroshop::DhtMessage resp_msg;
-        if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) return;
+        if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) ||
+            (!resp_msg.has_response() && !resp_msg.has_error())) return fail_request(method, true);
         // The daemon echoes the tid in responses. Errors carry none, but with one request in flight
         // at a time, an error read here can only be the answer to this request
-        if (resp_msg.has_response() && !resp_msg.response().tid().empty() && resp_msg.response().tid() != std::to_string(last_tid)) continue;
+        if (resp_msg.has_response() && !resp_msg.response().tid().empty() && resp_msg.response().tid() != pending_tid) continue;
         reply = response;
-        return;
-    }
-    #endif
+        return RequestFailure::None;
+        #endif
+    } while (std::chrono::steady_clock::now() < deadline);
+    awaiting_reply = !connection_lost;
+    return fail_request(method, true);
 }
 
 //-----------------------------------------------------------------------------
@@ -380,28 +419,54 @@ void Client::clear(std::vector<uint8_t>& reply) {
 
 //-----------------------------------------------------------------------------
 
-void Client::close() {
-	sockets::close(sockfd);
+bool Client::ping() {
+#if defined(NEROSHOP_USE_PROTOBUF)
+    std::vector<uint8_t> reply;
+    request("ping", {}, reply, 500, 500);
+    DhtMessage message;
+    if (reply.empty() || !message.ParseFromArray(reply.data(), static_cast<int>(reply.size())) ||
+        !message.has_response()) return false;
+    const auto& response = message.response();
+    const auto& data = response.response().data();
+    const auto id = data.find("id");
+    return response.version() == NEROSHOP_DHT_VERSION && response.tid() == std::to_string(last_tid.load())
+        && id != data.end() && !id->second.empty();
+#else
+    return false;
+#endif
 }
 
-//-----------------------------------------------------------------------------
+void Client::close_locked() {
+    std::lock_guard<std::mutex> guard(descriptor_mutex);
+    connection_lost = true;
+    ++generation;
+    if (sockfd >= 0) sockets::close(std::exchange(sockfd, -1));
+    inbox.clear();
+    last_method.clear();
+    last_args.clear();
+    late_values.clear();
+    pending_tid.clear();
+    awaiting_reply = false;
+}
+
+void Client::close() {
+    std::lock_guard<std::mutex> lock(mutex);
+    close_locked();
+}
 
 void Client::shutdown() {
-    ::shutdown(sockfd, SHUT_RDWR); // SHUT_RD, SHUT_WR, SHUT_RDWR
+    std::lock_guard<std::mutex> guard(descriptor_mutex);
+    connection_lost = true;
+    if (sockfd >= 0) ::shutdown(sockfd, SHUT_RDWR);
 }
 
-//-----------------------------------------------------------------------------
-
-void Client::disconnect() { // if only shutdown() is called, the client socket will still be alive which is why we must call close() as well
-	shutdown();
-	close();
-}
-
-//-----------------------------------------------------------------------------
-
-bool Client::reconnect(uint16_t port, std::string address) { // kill socket first before attempting to re-connect
+void Client::disconnect() {
+    shutdown();
     close();
-    return connect(port, address);
+}
+
+bool Client::reconnect(uint16_t port, std::string address) {
+    return connect(port, std::move(address));
 }
 
 //-----------------------------------------------------------------------------
@@ -414,12 +479,14 @@ neroshop::Client * Client::get_main_client() {
 //-----------------------------------------------------------------------------
 
 sockets::Handle Client::get_socket() const {
+    std::lock_guard<std::mutex> guard(descriptor_mutex);
     return sockfd;
 }
 
 //-----------------------------------------------------------------------------
 
 int Client::get_max_buffer_recv_size() const {
+    std::lock_guard<std::mutex> guard(descriptor_mutex);
     int max_buffer_size;
     socklen_t bufferSizeLen = sizeof(max_buffer_size);
     if (sockets::getsockopt(sockfd, SOL_SOCKET, SO_RCVBUF, &max_buffer_size, &bufferSizeLen) == 0) {
@@ -435,8 +502,8 @@ int Client::get_max_buffer_recv_size() const {
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
 
-bool Client::is_connected() const { // https://stackoverflow.com/a/4142038 // can only work when close() is called
-    return (sockfd != -1) && !connection_lost;
+bool Client::is_connected() const {
+    return !connection_lost;
 }
 
 //-----------------------------------------------------------------------------

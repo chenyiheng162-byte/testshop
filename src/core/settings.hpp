@@ -19,6 +19,7 @@ namespace neroshop {
 	
 	extern bool create_json();
 	extern std::string load_json();
+	extern std::string load_json(std::string& warning);
 	extern bool open_json(std::string& out);
 	extern void modify_json(const std::string& settings);
 //}

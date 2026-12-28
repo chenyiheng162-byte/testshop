@@ -3,7 +3,7 @@
 #include <future>
 #include <thread>
 #include <shared_mutex>
-#include <csignal> // std::signal, SIGINT
+#include "shutdown.hpp"
 // neroshop
 #include "../core/crypto/sha3.hpp"
 #include "../core/protocol/p2p/node.hpp"
@@ -19,22 +19,13 @@
 #include "../core/version.hpp"
 #include "../core/tools/filesystem.hpp"
 
-#include <cxxopts.hpp>
+#include "arguments.hpp"
 
 using namespace neroshop;
 
 //-----------------------------------------------------------------------------
 
 std::mutex server_mutex;
-std::condition_variable server_cv;
-
-std::atomic<bool> running(true);
-
-void signal_handler(int signum) {
-    std::cout << "\nSIGINT caught. Exiting...\n";
-    running = false;
-    server_cv.notify_all(); // Notify any threads waiting
-}
 
 //-----------------------------------------------------------------------------
 
@@ -54,19 +45,20 @@ std::string extract_json_payload(const std::string& request) {
 //-----------------------------------------------------------------------------
 
 void rpc_server(const std::string& address) {
-    Server server(address, NEROSHOP_RPC_DEFAULT_PORT);
-    server.set_nonblocking(true);
-    server.listen();
+    // A request may still own the server when the listener stops.
+    auto server = std::make_shared<Server>(address, NEROSHOP_RPC_DEFAULT_PORT);
+    server->set_nonblocking(true);
+    server->listen();
     
-    while (running) {
+    while (daemon_shutdown::wait_for_input(server->get_socket())) {
         // Accept incoming connections and handle clients concurrently
-        if(server.accept()) {            
-            std::thread request_thread([&]() {
+        if(server->accept()) {
+            std::thread request_thread([server]() {
                 // Lock the server mutex
                 std::lock_guard<std::mutex> lock(server_mutex);
 
                 // Read json-rpc request object from client
-                std::string request_object = server.read();
+                std::string request_object = server->read();
 
                 // Extract JSON payload from request
                 const std::string json_payload = extract_json_payload(request_object);
@@ -98,21 +90,14 @@ void rpc_server(const std::string& address) {
                 http_response << response_object;
 
                 // Send HTTP response to client
-                server.write(http_response.str());
+                server->write(http_response.str());
             });
 
             request_thread.detach();
         }
-        
-        if (!running) {
-            // Stop accepting new connections and exit the loop
-            break;
-        }        
     }
-    // Close the server socket before exiting
     neroshop::log_info("[rpc_server] Closing RPC server");
-    server.shutdown();
-    server.close();
+    server->shutdown();
 }
 
 //-----------------------------------------------------------------------------
@@ -138,17 +123,7 @@ void ipc_session(Node& node, Client& client) {
 
 //-----------------------------------------------------------------------------
 
-void ipc_server(Node& node) {
-    // Prevent seed node from being accepted by IPC server 
-    // since its only meant to act as an initial contact point for new nodes joining the network
-    if (node.is_hardcoded()) {
-        neroshop::log_info("Seed node is not allowed to use the local IPC server. Please start another daemon instance to interact with the GUI or CLI");
-        return;
-    }
-    
-    Server server("127.0.0.1", NEROSHOP_IPC_DEFAULT_PORT);
-    server.listen();
-    
+void ipc_server(Node& node, Server& server) {
     // Each connection has its own thread, so a slow "get" only holds up the connection that asked for it
     std::atomic<int> connections(0);
     bool had_client = false;
@@ -158,8 +133,17 @@ void ipc_server(Node& node) {
         if (connections > 0) last_connected = std::chrono::steady_clock::now();
         // The client app was closed (or has crashed). It may only be replacing a connection, so wait a little
         if (had_client && std::chrono::steady_clock::now() - last_connected > std::chrono::seconds(2)) {
-            // Republish data before exiting
-            node.republish_once();
+            // Republish data before exiting. That can take minutes, and an app that is opened again
+            // in the meantime uses this daemon instead of starting another one, so then keep running
+            const auto is_app_back = [&server]() {
+                struct pollfd pfd = { server.get_socket(), POLLIN, 0 };
+                return ::poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN);
+            };
+            node.republish_once(is_app_back);
+            if (is_app_back()) {
+                had_client = false;
+                continue;
+            }
             // Send signal to stop both DHT and IPC servers
             raise(SIGINT);
             break;
@@ -217,79 +201,13 @@ void dht_server(Node& node) {
 
 int main(int argc, char** argv)
 {
-    std::signal(SIGINT, signal_handler); // Handles Ctrl+C
+    daemon_shutdown::install();
 
-    std::string daemon { "neroshopd" };
-    std::string daemon_version { daemon + " v" + std::string(NEROSHOP_DAEMON_VERSION) };
-    cxxopts::Options options(daemon, std::string(daemon_version));
+    DaemonArguments args;
+    if (auto code = parse_daemon_arguments(argc, argv, args, std::cout, std::cerr)) return *code;
+    const auto& [network_type, socks_port, result] = args;
+    const std::string ip_address = result.count("public") ? NEROSHOP_ANY_ADDRESS : NEROSHOP_LOOPBACK_ADDRESS;
 
-    options.add_options()
-        ("h,help", "Print usage")
-        ("v,version", "Show version")
-        ("rpc,enable-rpc", "Enables the RPC daemon server")
-        ////("conf,config", "Set path to configuration file", cxxopts::value<std::string>()->default_value("/some_path"))
-        ("public,public-node", "Make this node publicly accessible")
-        ("network,network-type", "Set anonymous overlay network [i2p | tor | reticulum]", cxxopts::value<std::string>())
-        ("socks-port", "Set SocksPort in torrc file", cxxopts::value<unsigned int>())
-        ("tor,enable-tor", "Starts Tor so the client can proxy clearnet traffic regardless of network type")
-    ;
-    
-    options.parse_positional({"seed-node"}); // allows for multiple args
-    
-    auto result = options.parse(argc, argv);
-    
-    if(result.count("help")) {
-        std::cout << options.help() << std::endl;
-        exit(0);
-    }
-    
-    if(result.count("version")) {
-        std::cout << daemon << " version " << std::string(NEROSHOP_DAEMON_VERSION) << std::endl;
-        exit(0);
-    }       
-
-    if(result.count("config")) {
-        std::string config_path = result["config"].as<std::string>();
-        if(!config_path.empty()) {}
-    }
-    
-    std::string ip_address = NEROSHOP_LOOPBACK_ADDRESS;
-    if(result.count("public")) {
-        ip_address = NEROSHOP_ANY_ADDRESS;
-    }
-    
-    neroshop::NetworkType network_type = neroshop::NetworkType::Tor; // default
-    if(result.count("network")) {
-        // If anonymous overlay network is invalid, throw error
-        std::string network = result["network"].as<std::string>();
-        std::string network_lower = string_tools::lower(network);
-        if(network_lower != "i2p" && network_lower != "tor" && network_lower != "reticulum") {
-             throw std::invalid_argument("invalid overlay network");
-        }
-        
-        // Set the network_type based on the command line args
-        if(network_lower == "i2p") {
-            network_type = neroshop::NetworkType::I2P;
-        } else if(network_lower == "tor") {
-            network_type = neroshop::NetworkType::Tor;
-        } else if(network_lower == "reticulum") {
-            network_type = neroshop::NetworkType::Reticulum;
-        }
-        
-        std::cout << "\033[1;90mSelected overlay network: " << network_lower << "\033[0m\n";
-    }
-    
-    uint16_t socks_port = 9052;//9050; // <- 9050 may likely be already in use by another tor process
-    if(result.count("socks-port")) {
-        if(network_type != neroshop::NetworkType::Tor) {
-            std::cerr << "Error: --socks-port option is only valid with --network tor\n";
-            std::cout << "Usage: " << argv[0] << " --network tor --socks-port 9052\n";
-            exit(0);
-        }
-        
-        socks_port = result["socks-port"].as<unsigned int>();
-    }
-    
     //-------------------------------------------------------
     // create "datastore" folder within "~/.config/neroshop/" path (to prevent sqlite3_open: out of memory error)
     std::string data_dir = neroshop::get_default_database_path();
@@ -308,19 +226,40 @@ int main(int argc, char** argv)
     // Note: Tor can be started regardless of the daemon's network type so that the GUI can always connect to Tor at port 9052. The GUI will also wait for tor to be ready before using it to proxy the clearnet
     auto tor_manager = std::make_shared<neroshop::TorManager>(socks_port);
     if((network_type == neroshop::NetworkType::Tor) || result.count("tor")) {
-        tor_manager->start_tor();
+        try {
+            tor_manager->start_tor(&daemon_shutdown::requested);
+        } catch (const std::exception& e) {
+            std::cerr << e.what() << "\n";
+            return 1;
+        }
 
         auto start = std::chrono::steady_clock::now();
-        while (!tor_manager->is_tor_ready() &&
+        while (!daemon_shutdown::requested && !tor_manager->is_tor_ready() &&
                std::chrono::steady_clock::now() - start < std::chrono::seconds(15)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
             printf("Tor bootstrap progress: %d%%\n", tor_manager->get_bootstrap_progress());
         }
     }
     //-------------------------------------------------------
+    if (daemon_shutdown::requested) return 0;
     neroshop::Node node(network_type, tor_manager);
     
-    std::thread ipc_thread([&node]() { ipc_server(node); }); // For IPC communication between the local GUI client and the local daemon server
+    // Bind before starting any threads so a competing listener is a startup
+    // error, not an uncaught exception in the IPC thread.
+    std::unique_ptr<Server> ipc;
+    std::thread ipc_thread;
+    if (!node.is_hardcoded()) {
+        try {
+            ipc = std::make_unique<Server>("127.0.0.1", NEROSHOP_IPC_DEFAULT_PORT);
+            if (!ipc->listen()) return 1;
+        } catch (const std::exception& error) {
+            std::cerr << "Cannot start local IPC server: " << error.what() << "\n";
+            return 1;
+        }
+        ipc_thread = std::thread(ipc_server, std::ref(node), std::ref(*ipc));
+    } else {
+        neroshop::log_info("Seed node is not allowed to use the local IPC server. Please start another daemon instance to interact with the GUI or CLI");
+    }
     std::thread dht_thread([&node]() { dht_server(node); }); // DHT communication for peer discovery and data storage
     std::thread rpc_thread;  // Declare the thread object // RPC communication for processing requests from outside clients (disabled by default)
     
@@ -329,12 +268,19 @@ int main(int argc, char** argv)
         rpc_thread = std::thread(rpc_server, std::cref(ip_address));  // Initialize the thread object 
     }
     
+    while (!daemon_shutdown::requested && node.is_running()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    daemon_shutdown::requested = true;
+    node.stop_threads();
+
     // Wait for all threads to finish
     if (rpc_thread.joinable()) {
         rpc_thread.join();
     }
-    ipc_thread.join();
+    if (ipc_thread.joinable()) ipc_thread.join();
     dht_thread.join();
+    tor_manager->stop_tor(); // Only stops a process we started ourselves.
     
     return 0;
 }

@@ -305,29 +305,22 @@ void Server::shutdown() {
 }
 ////////////////////
 void Server::init_socket(const std::string& address, uint16_t port) {
-	#if (defined(__gnu_linux__) || defined(_WIN32)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
-	sockfd = sockets::socket(AF_INET, (socket_type == SocketType::Socket_UDP) ? SOCK_DGRAM : SOCK_STREAM, 0);
-    if (sockfd < 0) {
-		throw std::runtime_error("Failed to create socket.");
-	}
-	//----------------------------------
-	/*This code sets a socket option to reuse the local address and port, which means that the same combination of IP address and port can be used by multiple sockets simultaneously, even if they are still in a TIME_WAIT state after the connection has been closed. This is useful for scenarios where you want to restart an application that uses a specific port quickly without waiting for the operating system to release the resources of the previous connection.
+    sockfd = sockets::socket(AF_INET, socket_type == SocketType::Socket_UDP ? SOCK_DGRAM : SOCK_STREAM, 0);
+    if (sockfd < 0) throw std::runtime_error("Failed to create socket.");
 
-The setsockopt() function is used to set the socket option, and the SO_REUSEADDR and SO_REUSEPORT options are used to enable the reuse of local addresses and ports. The one variable is set to 1 to enable the options, and its address and size are passed to the setsockopt() function as arguments.*/
-	// set socket options : SO_REUSEADDR (TCP:restart a closed/killed process on the same address so you can reuse address over and over again)
-	// TO prevent the "Address already in use" error and allow reuse of local addresses and ports
-	#if defined(NEROSHOP_DEBUG) && !defined(_WIN32)
-	int opt = 1; // enable
-    if(setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR | SO_REUSEPORT, &opt, sizeof(opt)) < 0) {
+#ifndef _WIN32
+    // Rebind after TIME_WAIT, but never share a live listener with another daemon.
+    int one = 1;
+    if (socket_type == SocketType::Socket_TCP &&
+        setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)) < 0) {
+        close();
         throw std::runtime_error("Failed to set socket option SO_REUSEADDR.");
     }
-    #endif
-    
-	if(!bind(address, port)) {
-	    throw std::runtime_error("Failed to bound to port");
-	}
-	////std::cout << ((port == NEROSHOP_RPC_DEFAULT_PORT) ? "RPC server " : ((port == NEROSHOP_P2P_DEFAULT_PORT) ? "P2P server " : "IPC server ")) << "bound to port " << port << "\n";//std::cout << NEROMON_TAG "\033[1;97mServer " + "(TCP)" + " bound to port " + std::to_string(port) + "\033[0m\n";
-	#endif    
+#endif
+    if (!bind(address, port)) {
+        close();
+        throw std::runtime_error("Failed to bind to port");
+    }
 }
 ////////////////////
 ////////////////////

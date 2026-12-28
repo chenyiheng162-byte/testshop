@@ -22,7 +22,7 @@ using neroshop::Currency;
 
 namespace neroshop {
 bool create_json() { return true; }
-std::string load_json() { return "{}"; }
+std::string load_json(std::string&) { return "{}"; }
 void modify_json(const std::string&) {}
 }
 

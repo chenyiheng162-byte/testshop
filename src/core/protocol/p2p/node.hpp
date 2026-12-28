@@ -70,6 +70,7 @@ public:
     int send_put(const std::string& key, const std::string& value);
     int send_store(const std::string& key, const std::string& value);
     std::string send_get(const std::string& key);
+    std::string get_from_providers(const std::string& key, const std::deque<Peer>& candidates);
     std::string send_find_value(const std::string& key);
     void send_remove(const std::string& key);
     void send_map(const std::string& destination, uint16_t port); // Distributes indexing data to a single node

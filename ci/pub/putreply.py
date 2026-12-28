@@ -140,6 +140,8 @@ def case(name, actor, others, action, close=False):
             actor.shot(name + '-reopened')
         row['on_peer_after_s'] = delivered(peer, new, 150 if close else 420) if new else None
         if close and new and row['on_peer_after_s'] is None:
+            row['peer_can_fetch_while_buyer_runs'] = all(peer.call('fetch', key=k).get('found') for k in new)
+            public(name, f"peer-can-fetch={row['peer_can_fetch_while_buyer_runs']}")
             # the daemon publishes what it holds once more when the program is closed
             actor.close_window(); actor.daemon.wait(150)
             row['on_peer_after_second_close_s'] = delivered(peer, new, 60)

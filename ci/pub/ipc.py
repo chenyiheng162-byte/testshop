@@ -38,6 +38,9 @@ for line in sys.stdin:
             r = request('get', {'key': q['key'], 'local': '1'}, 30)
             out['value'] = '' if r.HasField('error') else r.response.response.data.get('value', '')
             out['found'] = bool(out['value'])
+        elif q['do'] == 'fetch': # asks the network, as a program does that wants to show the record
+            r = request('get', {'key': q['key']}, 120)
+            out['found'] = not r.HasField('error') and bool(r.response.response.data.get('value', ''))
         elif q['do'] == 'put':
             r = request('put', {'key': q['key'], 'value': q['value']}, 60)
             out['code'] = r.error.code if r.HasField('error') else 0

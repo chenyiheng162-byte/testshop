@@ -495,12 +495,12 @@ bool User::send_message(const std::string& recipient_id, const std::string& cont
     #endif
     //----------------------------------------------------
     message.recipient_id = recipient_id;
-    if (!wallet) return;
+    if (!wallet) return false;
     message.signature = wallet->sign_message(content, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
     
     if (message.signature.empty()) {
         neroshop::log_error("Message not sent. Could not sign with the wallet.");
-        return;
+        return false;
     }
     auto data = Serializer::serialize(message);
     std::string key = data.first;

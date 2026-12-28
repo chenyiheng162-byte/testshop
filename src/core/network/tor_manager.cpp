@@ -189,7 +189,9 @@ void TorManager::start_tor() {
         throw std::system_error(restore_error, "Cannot restore working directory");
     }
     #else
-    const char* command[] = {tor_binary.c_str(), "-f", torrc_path.c_str(), nullptr};
+    // Ask Tor to exit even when neroshopd is killed without running its destructor.
+    const std::string owner_pid = std::to_string(getpid());
+    const char* command[] = {tor_binary.c_str(), "-f", torrc_path.c_str(), "__OwningControllerProcess", owner_pid.c_str(), nullptr};
     const int create_result = subprocess_create(command,
             subprocess_option_no_window | subprocess_option_enable_async |
             subprocess_option_combined_stdout_stderr, &tor_proc);

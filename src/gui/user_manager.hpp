@@ -90,7 +90,7 @@ public:
     Q_INVOKABLE QString escrowConfirmRuling(const QString& order_id);
     Q_INVOKABLE QString escrowCancelAttempt(const QString& order_id);
     Q_INVOKABLE QString escrowBackup(const QString& order_id); // answers with escrowBackupReady
-    Q_INVOKABLE void rateItem(const QString& product_id, int stars, const QString& comments);//, const QString& signature);
+    Q_INVOKABLE bool rateItem(const QString& product_id, int stars, const QString& comments);//, const QString& signature);
     Q_INVOKABLE bool rateSeller(const QString& seller_id, int score, const QString& comments);//, const QString& signature);
     
     Q_INVOKABLE void addToFavorites(const QString& listing_key);
@@ -106,6 +106,7 @@ public:
     
     Q_INVOKABLE void uploadAvatar(const QString& filename);
     
+    Q_INVOKABLE int messageByteCount(const QString& content) const;
     Q_INVOKABLE bool sendMessage(const QString& recipient_id, const QString& content, const QString& recipient_public_key);
     Q_INVOKABLE QVariantMap decryptMessage(const QString& content_encoded, const QString& sender_encoded);
         

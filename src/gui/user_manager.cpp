@@ -696,18 +696,27 @@ Q_INVOKABLE QString neroshop::UserManager::createOrder(const QString& shipping_a
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
-void neroshop::UserManager::rateItem(const QString& product_id, int stars, const QString& comments)
+bool neroshop::UserManager::rateItem(const QString& product_id, int stars, const QString& comments)
 {
-    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
-    _user->rate_item(product_id.toStdString(), stars, comments.toStdString());
+    if (!_user) return false;
+    try {
+        return _user->rate_item(product_id.toStdString(), stars, comments.toStdString());
+    } catch (const std::exception& e) {
+        neroshop::log_error("{}", e.what());
+        return false;
+    }
 }
 //----------------------------------------------------------------
 bool neroshop::UserManager::rateSeller(const QString& seller_id, int score, const QString& comments)
 {
-    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
+    if (!_user) return false;
     db::WriteStatus saved;
-    _user->rate_seller(seller_id.toStdString(), score, comments.toStdString());
-    return saved.code == SQLITE_OK;
+    try {
+        return _user->rate_seller(seller_id.toStdString(), score, comments.toStdString()) && saved.code == SQLITE_OK;
+    } catch (const std::exception& e) {
+        neroshop::log_error("{}", e.what());
+        return false;
+    }
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
@@ -731,6 +740,10 @@ void neroshop::UserManager::uploadAvatar(const QString& filename) {
     if (!_user)
         throw std::runtime_error("neroshop::User is not initialized");
     _user->upload_avatar(filename.toStdString());
+}
+//----------------------------------------------------------------
+int neroshop::UserManager::messageByteCount(const QString& content) const {
+    return content.toUtf8().size();
 }
 //----------------------------------------------------------------
 bool neroshop::UserManager::sendMessage(const QString& recipient_id, const QString& content,

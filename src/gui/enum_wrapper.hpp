@@ -59,6 +59,7 @@ public:
         
         UserNotFound = 200,
         UserIsNullPointer,
+        MissingPrivateKey,
     };
     Q_ENUM(LoginError)
     

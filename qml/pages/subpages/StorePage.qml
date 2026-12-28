@@ -348,7 +348,7 @@ Page {
                                         }
                                         onClicked: {
                                             if(inventoryTable.getSelectionCount() <= 0) return;
-                                            removeProductsMessageBox.open()
+                                            removeProductsMessageBox.confirmRemoval(null)
                                         }
                                     }
                                 }
@@ -416,6 +416,7 @@ Page {
                         }
                         NeroshopComponents.InventoryTable {
                             id: inventoryTable
+                            onRemovalRequested: removeProductsMessageBox.confirmRemoval(listingKey)
                             width: parent.width
                         }
                     }
@@ -430,15 +431,23 @@ Page {
                         x: mainWindow.x + (mainWindow.width - this.width) / 2
                         y: mainWindow.y + (mainWindow.height - this.height) / 2
                         title: qsTr("Remove items")
-                        text: qsTr("Are you sure you want to permanently remove the selected item(s)?")
+                        property var pendingKey: null
+                        function confirmRemoval(key) {
+                            pendingKey = key
+                            open()
+                        }
+                        text: pendingKey === null ? qsTr("Are you sure you want to permanently remove the selected item(s)?")
+                                                  : qsTr("Are you sure you want to permanently remove this item?")
                         buttonModel: ["No", "Yes"]
                         buttonRow.state: "centered"; buttonRow.width: 300 // buttons should fill the row width
                         Component.onCompleted: {
                             buttonAt(0).onClickedCallback = function() { close() }
                             buttonAt(1).color = "#4169e1"//"#4682b4"
                             buttonAt(1).onClickedCallback = function() {
-                                inventoryTable.removeSelectedItems()
+                                if (!visible) return
                                 close()
+                                if (pendingKey === null) inventoryTable.removeSelectedItems()
+                                else User.delistProduct(pendingKey)
                             }
                         }    
                     }

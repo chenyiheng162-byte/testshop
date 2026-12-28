@@ -13,6 +13,7 @@
 #include "../protocol/transport/get_value.hpp"
 #include "../database/write_status.hpp"
 #include "../crypto/rsa.hpp"
+#include "../protocol/transport/put_result.hpp"
 #include "../crypto/sha3.hpp"
 #include "../tools/base64.hpp"
 #include "../tools/timestamp.hpp"
@@ -48,8 +49,8 @@ User::~User()
 ////////////////////
 ////////////////////
 ////////////////////
-void User::rate_seller(const std::string& seller_id, int score, const std::string& comments) { // perfected 99.9%!!
-    if(seller_id.empty()) return;
+bool User::rate_seller(const std::string& seller_id, int score, const std::string& comments) {
+    if(!wallet || seller_id.empty() || comments.empty()) return false;
     
     // score must be between 0 and 1
     if(score >= 1) score = 1;
@@ -58,7 +59,7 @@ void User::rate_seller(const std::string& seller_id, int score, const std::strin
     // Prevent seller from rating him/herself
     if(seller_id == this->id) {
         std::cerr << "\033[91mYou cannot rate yourself\033[0m\n";
-        return; // exit function
+        return false; // exit function
     }
     
     // TODO: Buyers should only be allowed to rate sellers they have purchased from
@@ -71,13 +72,13 @@ void User::rate_seller(const std::string& seller_id, int score, const std::strin
 
     if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
         neroshop::log_error("sqlite3_prepare_v2: " + std::string(sqlite3_errmsg(database->get_handle())));
-        return;
+        return false;
     }
     
     std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> statement(stmt, sqlite3_finalize);
     if(sqlite3_bind_text(stmt, 1, seller_id.c_str(), seller_id.length(), SQLITE_STATIC) != SQLITE_OK) {
         neroshop::log_error("sqlite3_bind_text: " + std::string(sqlite3_errmsg(database->get_handle())));
-        return;
+        return false;
     }
     
     int step;
@@ -89,73 +90,42 @@ void User::rate_seller(const std::string& seller_id, int score, const std::strin
             
             // Get the value of the corresponding key from the DHT
             std::string value;
-            if (!get_dht_value(*client, key, value, true)) return;
-            {
-                auto value_obj = nlohmann::json::parse(value, nullptr, false);
-                if (!value_obj.is_object() || value_obj["metadata"] != "seller_rating" ||
-                    !value_obj["rater_id"].is_string()) return;
-                // Check if the rater (you) has not already rated this seller
-                std::string rater_id = value_obj["rater_id"].get<std::string>();
-                if(rater_id == this->id) {
-                    std::cerr << "\033[1;33mYou have previously rated this seller\033[0m\n";
-                    // Modify/Update the seller rating and re-signed to reflect the modification
-                    value_obj["comments"] = comments;
-                    value_obj["score"] = score;
-                    value_obj["seller_id"] = seller_id;
-                    value_obj["last_updated"] = neroshop::timestamp::get_current_utc_timestamp();
-                    // Send set request containing the updated value with the same key as before
-                    std::string modified_value = Serializer::sign(value_obj.dump(), *wallet).second;
-                    if (modified_value.empty()) { sqlite3_finalize(stmt); return; }
-                    std::vector<uint8_t> response;
-                    client->set(key, modified_value, response); // key MUST remain unchanged!!
-                    #if defined(NEROSHOP_USE_PROTOBUF)
-                    neroshop::DhtMessage resp_msg;
-                    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-                        return;
-                    }
-
-                    if (resp_msg.has_error()) {
-                        log_trace("Received error (set): {}", resp_msg.error().DebugString());
-                    } else if(resp_msg.has_response()) {
-                        log_trace("Received response (set): {}", resp_msg.response().DebugString());
-                    }
-                    #endif
-                    return;
-                }
-            }
+            if (!get_dht_value(*client, key, value, true)) return false;
+            auto value_obj = nlohmann::json::parse(value, nullptr, false);
+            if (!value_obj.is_object() || value_obj["metadata"] != "seller_rating" ||
+                !value_obj["rater_id"].is_string()) return false;
+            if (value_obj["rater_id"] != id) continue;
+            value_obj["comments"] = comments;
+            value_obj["score"] = score;
+            value_obj["seller_id"] = seller_id;
+            value_obj["last_updated"] = timestamp::get_current_utc_timestamp();
+            const auto modified = Serializer::sign(value_obj.dump(), *wallet).second;
+            if (modified.empty()) return false;
+            std::vector<uint8_t> response;
+            client->set(key, modified, response);
+            return write_confirmed(response);
         }
     }
 
-    if (step != SQLITE_DONE) return;
+    if (step != SQLITE_DONE) return false;
     statement.reset();
     //----------------------------------
     SellerRating seller_rating = { this->id, comments, "", seller_id, static_cast<unsigned int>(score) };
     
     auto data = Serializer::sign(Serializer::serialize(seller_rating).second, *wallet);
-    if (data.second.empty()) return;
+    if (data.second.empty()) return false;
     std::string key = data.first;
     std::string value = data.second;//std::cout << "key: " << data.first << "\nvalue: " << data.second << "\n";
     
     // Send put request to neighboring nodes (and your node too JIC)
     std::vector<uint8_t> response;
     client->put(key, value, response);
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return;
-    }
-
-    if (resp_msg.has_error()) {
-        log_trace("Received error (put): {}", resp_msg.error().DebugString());
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (put): {}", resp_msg.response().DebugString());
-    }
-    #endif
+    return write_confirmed(response);
 } 
 ////////////////////
 ////////////////////
-void User::rate_item(const std::string& product_id, int stars, const std::string& comments) { // perfected 99%!!!
-    if(product_id.empty()) return;
+bool User::rate_item(const std::string& product_id, int stars, const std::string& comments) {
+    if(!wallet || product_id.empty()) return false;
     
     // star ratings must be between 1 and 5
     if(stars >= 5) stars = 5;
@@ -172,13 +142,13 @@ void User::rate_item(const std::string& product_id, int stars, const std::string
 
     if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
         neroshop::log_error("sqlite3_prepare_v2: " + std::string(sqlite3_errmsg(database->get_handle())));
-        return;
+        return false;
     }
     
     std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> statement(stmt, sqlite3_finalize);
     if(sqlite3_bind_text(stmt, 1, product_id.c_str(), product_id.length(), SQLITE_STATIC) != SQLITE_OK) {
         neroshop::log_error("sqlite3_bind_text: " + std::string(sqlite3_errmsg(database->get_handle())));
-        return;
+        return false;
     }
     
     int step;
@@ -190,68 +160,37 @@ void User::rate_item(const std::string& product_id, int stars, const std::string
             
             // Get the value of the corresponding key from the DHT
             std::string value;
-            if (!get_dht_value(*client, key, value, true)) return;
-            {
-                auto value_obj = nlohmann::json::parse(value, nullptr, false);
-                if (!value_obj.is_object() || value_obj["metadata"] != "product_rating" ||
-                    !value_obj["rater_id"].is_string()) return;
-                // Check if the rater (you) has not already rated this product
-                std::string rater_id = value_obj["rater_id"].get<std::string>();
-                if(rater_id == this->id) {
-                    std::cerr << "\033[91mYou have already rated this product or service\033[0m\n";
-                    // Modify/Update the product rating and re-signed to reflect the modification
-                    value_obj["comments"] = comments;
-                    value_obj["stars"] = stars;
-                    value_obj["product_id"] = product_id;
-                    value_obj["last_updated"] = neroshop::timestamp::get_current_utc_timestamp();
-                    // Send set request containing the updated value with the same key as before
-                    std::string modified_value = Serializer::sign(value_obj.dump(), *wallet).second;
-                    if (modified_value.empty()) { sqlite3_finalize(stmt); return; }
-                    std::vector<uint8_t> response;
-                    client->set(key, modified_value, response); // key MUST remain unchanged!!
-                    #if defined(NEROSHOP_USE_PROTOBUF)
-                    neroshop::DhtMessage resp_msg;
-                    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-                        return;
-                    }
-
-                    if (resp_msg.has_error()) {
-                        log_trace("Received error (set): {}", resp_msg.error().DebugString());
-                    } else if(resp_msg.has_response()) {
-                        log_trace("Received response (set): {}", resp_msg.response().DebugString());
-                    }
-                    #endif
-                    return;
-                }
-            }
+            if (!get_dht_value(*client, key, value, true)) return false;
+            auto value_obj = nlohmann::json::parse(value, nullptr, false);
+            if (!value_obj.is_object() || value_obj["metadata"] != "product_rating" ||
+                !value_obj["rater_id"].is_string()) return false;
+            if (value_obj["rater_id"] != id) continue;
+            value_obj["comments"] = comments;
+            value_obj["stars"] = stars;
+            value_obj["product_id"] = product_id;
+            value_obj["last_updated"] = timestamp::get_current_utc_timestamp();
+            const auto modified = Serializer::sign(value_obj.dump(), *wallet).second;
+            if (modified.empty()) return false;
+            std::vector<uint8_t> response;
+            client->set(key, modified, response);
+            return write_confirmed(response);
         }
     }
 
-    if (step != SQLITE_DONE) return;
+    if (step != SQLITE_DONE) return false;
     statement.reset();
     //----------------------------------
     ProductRating product_rating = { this->id, comments, "", product_id, static_cast<unsigned int>(stars) };
     
     auto data = Serializer::sign(Serializer::serialize(product_rating).second, *wallet);
-    if (data.second.empty()) return;
+    if (data.second.empty()) return false;
     std::string key = data.first;
     std::string value = data.second;//std::cout << "key: " << data.first << "\nvalue: " << data.second << "\n";
     
     // Send put request to neighboring nodes (and your node too JIC)
     std::vector<uint8_t> response;
     client->put(key, value, response);
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return;
-    }
-
-    if (resp_msg.has_error()) {
-        log_trace("Received error (put): {}", resp_msg.error().DebugString());
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (put): {}", resp_msg.response().DebugString());
-    }
-    #endif
+    return write_confirmed(response);
 } 
 ////////////////////
 ////////////////////
@@ -459,11 +398,13 @@ bool User::send_message(const std::string& recipient_id, const std::string& cont
     // Construct message
     Message message;
     //----------------------------------------------------
-    int padding_overhead = 42; // only an estimate - probably accurate since I tested it once
-    int MAX_DATA_LENGTH_BYTES = (NEROSHOP_RSA_DEFAULT_BITS / 8) - padding_overhead; // RSA-OAEP padding reduces the max data size by 41 to 66 bytes :(
+    // RSA-OAEP with SHA-1 needs 42 bytes of padding.
+    if (!wallet || recipient_id.empty() || public_key.empty() || content.empty() ||
+        content.size() > NEROSHOP_RSA_DEFAULT_BITS / 8 - 42) return false;
     // Encrypt sender
     std::string sender_encrypted = neroshop::crypto::rsa_public_encrypt(public_key, this->id);//std::cout << "sender (encrypted): " << sender_encrypted << std::endl;
     
+    if (sender_encrypted.empty()) return false;
     // Convert to base64 (for transmission)
     std::string sender_encoded = neroshop::base64_encode(sender_encrypted);
     message.sender_id = sender_encoded;
@@ -492,7 +433,6 @@ bool User::send_message(const std::string& recipient_id, const std::string& cont
     #endif
     //----------------------------------------------------
     message.recipient_id = recipient_id;
-    if (!wallet) return false;
     message.signature = wallet->sign_message(content, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
     
     if (message.signature.empty()) {
@@ -507,25 +447,7 @@ bool User::send_message(const std::string& recipient_id, const std::string& cont
     Client * client = Client::get_main_client();
     std::vector<uint8_t> response;
     client->put(key, value, response);
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (response.empty() || !resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return false;
-    }
-
-    if (resp_msg.has_error()) {
-        log_trace("Received error (put): {}", resp_msg.error().DebugString());
-        // The daemon also uses Error for a successful local save with fewer peers.
-        const auto code = static_cast<DhtResultCode>(resp_msg.error().code());
-        return code == DhtResultCode::StoreToSelf || code == DhtResultCode::StorePartial;
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (put): {}", resp_msg.response().DebugString());
-        return true;
-    }
-    return false;
-    #else
-    return true; // this build cannot read the reply
-    #endif
+    return write_confirmed(response);
 }
 ////////////////////
 std::pair<std::string, std::string> User::decrypt_message(const std::string& content_encoded, const std::string& sender_encoded) {

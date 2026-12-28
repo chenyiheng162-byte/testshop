@@ -11,6 +11,7 @@
 #include "../protocol/transport/client.hpp"
 #include "../protocol/transport/get_value.hpp"
 #include "../database/write_status.hpp"
+#include "../protocol/transport/put_result.hpp"
 #include "../protocol/p2p/serializer.hpp"
 #include "../protocol/p2p/signed_text.hpp"
 #include "../tools/base64.hpp"
@@ -103,21 +104,7 @@ std::string Seller::list_item(
     db::WriteStatus saved;
     client->put(key, value, response);
     if (saved.code != SQLITE_OK) return "";
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return "";
-    }
-
-    if (resp_msg.has_error()) {
-        log_trace("Received error (put): {}", resp_msg.error().DebugString());
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (put): {}", resp_msg.response().DebugString());
-    }
-    #endif
-    
-    // Return listing key
-    return key;
+    return write_confirmed(response) ? key : "";
 }
 ////////////////////
 void Seller::delist_item(const std::string& listing_key) {

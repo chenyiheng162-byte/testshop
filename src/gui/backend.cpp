@@ -57,6 +57,11 @@
 #include "../core/market/location.hpp"
 #include "currency_rate_provider.hpp"
 #include "../core/protocol/rpc/protobuf.hpp"
+#include "../core/protocol/transport/put_result.hpp"
+#include <climits>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
 
 #include <future>
 #include <thread>
@@ -776,6 +781,44 @@ QVariantList neroshop::Backend::validateDisplayName(const QString& display_name)
     return { true, "" };
 }
 //----------------------------------------------------------------
+static std::string read_account_key(const std::string& path) {
+    std::ifstream file(path);
+    std::ostringstream data;
+    if(!file || !(data << file.rdbuf())) return {};
+    return data.str();
+}
+
+static bool account_keys_match(const std::string& public_key, const std::string& private_key) {
+    if(public_key.empty() || private_key.empty() || public_key.size() > INT_MAX || private_key.size() > INT_MAX)
+        return false;
+    using Buffer = std::unique_ptr<BIO, decltype(&BIO_free)>;
+    using Key = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
+    Buffer pub(BIO_new_mem_buf(public_key.data(), static_cast<int>(public_key.size())), BIO_free);
+    Buffer priv(BIO_new_mem_buf(private_key.data(), static_cast<int>(private_key.size())), BIO_free);
+    if(!pub || !priv) return false;
+    // Never prompt for a PEM passphrase on the GUI thread.
+    auto no_password = [](char*, int, int, void*) { return -1; };
+    Key public_part(PEM_read_bio_PUBKEY(pub.get(), nullptr, no_password, nullptr), EVP_PKEY_free);
+    Key private_part(PEM_read_bio_PrivateKey(priv.get(), nullptr, no_password, nullptr), EVP_PKEY_free);
+    if(!public_part || !private_part || EVP_PKEY_base_id(public_part.get()) != EVP_PKEY_RSA) return false;
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+    if(EVP_PKEY_eq(public_part.get(), private_part.get()) != 1) return false;
+#else
+    if(EVP_PKEY_cmp(public_part.get(), private_part.get()) != 1) return false;
+#endif
+    std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> ctx(
+        EVP_PKEY_CTX_new(private_part.get(), nullptr), EVP_PKEY_CTX_free);
+    return ctx && EVP_PKEY_check(ctx.get()) == 1;
+}
+
+static bool create_account_key(const std::string& path, const std::string& key) {
+    // Another registration may have created the file while we generated the pair.
+    auto* file = std::fopen(path.c_str(), "wbx");
+    if(!file) return false;
+    const bool written = std::fwrite(key.data(), 1, key.size(), file) == key.size();
+    return std::fclose(file) == 0 && written;
+}
+
 // TODO: replace function return type with enum
 QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, const QString& display_name, UserManager * user_manager, const QVariantMap& avatarMap) {
     // Make sure daemon is connected first
@@ -784,7 +827,7 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     }
     //---------------------------------------------
     db::Sqlite3 * database = neroshop::get_client_database();
-    if(!database) throw std::runtime_error("database is NULL");
+    if(!database) return { false, "Local database unavailable" };
     //---------------------------------------------
     // Validate display name
     auto name_validation_result = validateDisplayName(display_name);
@@ -800,33 +843,37 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
         return { false, "Invalid monero address" };
     }
     //---------------------------------------------
-    // Generate RSA key pair (this is for sending/receiving encrypted messages)
-    std::string keys_path = neroshop::get_default_keys_path();
-    std::string public_key_filename = keys_path + "/" + primary_address + ".pub";
-    std::string private_key_filename = keys_path + "/" + primary_address + ".key";
-    EVP_PKEY * pkey = neroshop::crypto::rsa_generate_keys_get();
-    if(pkey == nullptr) {
-        return { false, "Failed to generate RSA key pair" };
+    // Generate RSA keys only once, even if the previous put timed out.
+    Client * client = Client::get_main_client();
+    if(!client->is_connected()) return { false, "Not connected to local daemon IPC server" };
+    if(user_manager->isUserLogged()) return { false, "Already signed in" };
+    const std::string base = neroshop::get_default_keys_path() + "/" + primary_address;
+    std::string public_key, private_key;
+    std::error_code error;
+    const auto pub = std::filesystem::symlink_status(base + ".pub", error);
+    const auto priv = std::filesystem::symlink_status(base + ".key", error);
+    if(pub.type() != std::filesystem::file_type::not_found || priv.type() != std::filesystem::file_type::not_found) {
+        if(std::filesystem::is_regular_file(base + ".pub", error) && std::filesystem::is_regular_file(base + ".key", error)) {
+            public_key = read_account_key(base + ".pub");
+            private_key = read_account_key(base + ".key");
+        }
+        if(!account_keys_match(public_key, private_key))
+            return { false, "Restore both account key files from the same RSA key pair before registering" };
+    } else {
+        std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> pkey(neroshop::crypto::rsa_generate_keys_get(), EVP_PKEY_free);
+        if(!pkey) return { false, "Failed to generate RSA key pair" };
+        public_key = neroshop::crypto::rsa_get_public_key(pkey.get());
+        private_key = neroshop::crypto::rsa_get_private_key(pkey.get());
+        if(public_key.empty() || private_key.empty() ||
+           !create_account_key(base + ".pub", public_key) || !create_account_key(base + ".key", private_key)) {
+            return { false, "Failed to save RSA key pair" };
+        }
     }
-    // Get a copy of the public key
-    std::string public_key = neroshop::crypto::rsa_get_public_key(pkey);
-    std::string private_key = neroshop::crypto::rsa_get_private_key(pkey);
-    // Save the key pair to disk
-    if(!neroshop::crypto::rsa_save_keys(pkey, public_key_filename, private_key_filename)) {
-        return { false, "Failed to save RSA key pair" };
-    }
-    //---------------------------------------------
-    // Note: Multiple users can have the same display_name as long as the id is unique!
-    // initialize user obj
     std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
-    user_manager->stopEscrow(); // its thread uses the wallet of the last user
-    user_manager->_user = std::move(seller);
-    if (user_manager->getUser() == nullptr) {
-        return {false, "user is NULL"};
-    }
-    user_manager->_user->set_name(display_name.toStdString());
-    user_manager->_user->set_public_key(public_key);
-    user_manager->_user->set_private_key(private_key);
+    if(!seller) return { false, "user is NULL" };
+    seller->set_name(display_name.toStdString());
+    seller->set_public_key(public_key);
+    seller->set_private_key(private_key);
     if(!avatarMap.isEmpty()) {
         Image image;
         std::vector<std::string> pieces;
@@ -855,15 +902,11 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
         if(avatarMap.contains("width")) image.width = avatarMap.value("width").toInt();
         if(avatarMap.contains("height")) image.height = avatarMap.value("height").toInt();
     
-        user_manager->_user->avatar = std::make_unique<Image>(std::move(image));
+        seller->avatar = std::make_unique<Image>(std::move(image));
     }
     //---------------------------------------------
     // Store login credentials in DHT
-    Client * client = Client::get_main_client();
-    // If client is not connect, return error
-    if (!client->is_connected()) return { false, "Not connected to local daemon IPC server" };
-    // Serialize user object
-    auto data = Serializer::serialize(*user_manager->_user);
+    auto data = Serializer::serialize(*seller);
     if (data.second.empty()) return { false, "Could not sign the account." };
     // Old versions ignore the additional signature
     nlohmann::json record = nlohmann::json::parse(data.second);
@@ -878,33 +921,21 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     db::WriteStatus saved;
     client->put(key, value, response);
     if (saved.code != SQLITE_OK) {
-        user_manager->_user.reset();
         return { false, "Couldn't save your account locally. Check your disk space." };
     }
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return { false, "Failed to parse response" };
+    if(!write_confirmed(response)) {
+        return { false, "The daemon did not confirm saving the account. Check before registering again." };
     }
-
-    if (resp_msg.has_error()) {
-        log_trace("Received error (put): {}", resp_msg.error().DebugString());
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (put): {}", resp_msg.response().DebugString());
+    if(seller->get_cart()->get_id().empty()) {
+        QString cart_uuid = QUuid::createUuid().toString();
+        cart_uuid = cart_uuid.remove("{").remove("}");
+        if(database->execute_params("INSERT INTO cart (uuid, user_id) VALUES ($1, $2)", { cart_uuid.toStdString(), seller->get_id() }) != SQLITE_OK) {
+            return { false, "Account saved, but the local cart could not be created. Sign in again." };
+        }
+        seller->get_cart()->set_id(cart_uuid.toStdString());
     }
-    #endif
-    //---------------------------------------------
-    // Create cart for user
-    QString cart_uuid = QUuid::createUuid().toString();
-    cart_uuid = cart_uuid.remove("{").remove("}"); // remove brackets
-    if (database->execute_params("INSERT INTO cart (uuid, user_id) VALUES ($1, $2)",
-                                 { cart_uuid.toStdString(), user_manager->_user->get_id() }) != SQLITE_OK) {
-        user_manager->_user.reset();
-        return { false, "Couldn't save the cart. Check your disk space and sign in again." };
-    }
-    // Set cart id
-    user_manager->_user->get_cart()->set_id(cart_uuid.toStdString());
-    //---------------------------------------------
+    user_manager->stopEscrow();
+    user_manager->_user = std::move(seller);
     emit user_manager->userChanged();
     emit user_manager->userLogged();
     // Display registration message
@@ -960,6 +991,11 @@ int neroshop::Backend::loginWithWalletFile(WalletManager* wallet_manager, const 
     }
     // Get the account DHT key
     std::string user_key = database->get_text_params("SELECT key FROM mappings WHERE search_term = ?1 AND content = 'user'", { primary_address });
+    const auto private_key = read_account_key(neroshop::get_default_keys_path() + "/" + primary_address + ".key");
+    if(private_key.empty()) {
+        wallet_manager->close();
+        return static_cast<int>(EnumWrapper::LoginError::MissingPrivateKey);
+    }
     // Save user information in memory
     std::string display_name = database->get_text_params("SELECT search_term FROM mappings WHERE key = ?1 AND LENGTH(search_term) <= 30 AND content = 'user'", { user_key });
     std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
@@ -972,25 +1008,8 @@ int neroshop::Backend::loginWithWalletFile(WalletManager* wallet_manager, const 
     // Load RSA keys from file
     std::string keys_path = neroshop::get_default_keys_path();
     std::string public_key_path = keys_path + "/" + (primary_address + ".pub");
-    std::string private_key_path = keys_path + "/" + (primary_address + ".key");
-    //----------------------------------------
-    // Load public_key (optional)
-    std::ifstream public_key_file(public_key_path);
-    if (public_key_file) {
-        std::ostringstream buffer;
-        buffer << public_key_file.rdbuf();
-        std::string public_key = buffer.str();
-        user_manager->_user->set_public_key(public_key);
-    }
-    //----------------------------------------
-    // Load private_key (mandatory)
-    std::ifstream private_key_file(private_key_path);
-    if (!private_key_file) {
-        throw std::runtime_error("Failed to open private key file: " + private_key_path);
-    }
-    std::ostringstream buffer;
-    buffer << private_key_file.rdbuf();
-    std::string private_key = buffer.str();    
+    const auto public_key = read_account_key(public_key_path);
+    if(!public_key.empty()) user_manager->_user->set_public_key(public_key);
     user_manager->_user->set_private_key(private_key); // Set RSA private key
     user_manager->_user->renew_account(user_key);
     //----------------------------------------
@@ -1047,6 +1066,11 @@ int neroshop::Backend::loginWithMnemonic(WalletManager* wallet_manager, const QS
     }
     // Get the account DHT key
     std::string user_key = database->get_text_params("SELECT key FROM mappings WHERE search_term = ?1 AND content = 'user'", { primary_address });
+    const auto private_key = read_account_key(neroshop::get_default_keys_path() + "/" + primary_address + ".key");
+    if(private_key.empty()) {
+        wallet_manager->close();
+        return static_cast<int>(EnumWrapper::LoginError::MissingPrivateKey);
+    }
     // Save user information in memory
     std::string display_name = database->get_text_params("SELECT search_term FROM mappings WHERE key = ?1 AND LENGTH(search_term) <= 30 AND content = 'user'", { user_key });
     std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
@@ -1059,25 +1083,8 @@ int neroshop::Backend::loginWithMnemonic(WalletManager* wallet_manager, const QS
     // Load RSA keys from file
     std::string keys_path = neroshop::get_default_keys_path();
     std::string public_key_path = keys_path + "/" + (primary_address + ".pub");
-    std::string private_key_path = keys_path + "/" + (primary_address + ".key");
-    
-    // Load public_key (optional)
-    std::ifstream public_key_file(public_key_path);
-    if (public_key_file) {
-        std::ostringstream buffer;
-        buffer << public_key_file.rdbuf();
-        std::string public_key = buffer.str();
-        user_manager->_user->set_public_key(public_key);
-    }
-    
-    // Load private_key (mandatory)
-    std::ifstream private_key_file(private_key_path);
-    if (!private_key_file) {
-        throw std::runtime_error("Failed to open private key file: " + private_key_path);
-    }
-    std::ostringstream buffer;
-    buffer << private_key_file.rdbuf();
-    std::string private_key = buffer.str();    
+    const auto public_key = read_account_key(public_key_path);
+    if(!public_key.empty()) user_manager->_user->set_public_key(public_key);
     user_manager->_user->set_private_key(private_key); // Set RSA private key
     user_manager->_user->renew_account(user_key);
     

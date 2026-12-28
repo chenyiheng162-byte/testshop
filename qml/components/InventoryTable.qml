@@ -4,8 +4,6 @@ import QtQuick.Layouts 1.12
 
 import FontAwesome 1.0
 
-import neroshop.Enums 1.0
-
 import "." as NeroshopComponents
 import "ListingImage.js" as ListingImage
 
@@ -16,8 +14,9 @@ Item {
     property string columnBorderColor: (NeroshopComponents.Style.darkTheme) ? "#404040" : "#4d4d4d"
     property string columnColor: listView.cellColor//"transparent"//(NeroshopComponents.Style.darkTheme) ? (NeroshopComponents.Style.themeName == "PurpleDust" ? "#0e0e11" : "#101010") : "#f0f0f0"////"transparent"//"#6c6c6f"
     property alias list: listView
+    signal removalRequested(string listingKey)
     function removeSelectedItems() { listView.removeSelectedItems() }
-    function getSelectionCount() { const selection_count = listView.getSelectedItems().length; return selection_count }
+    function getSelectionCount() { return listView.getSelectedItemsListingKeys().length }
     //width: childrenRect.width; height: childrenRect.height
     ColumnLayout {
         id: tableLayout
@@ -148,29 +147,13 @@ Item {
             ////contentHeight: childrenRect.height
             ////Component.onCompleted: console.log(Neroshop.InventorySorting) // C++ enum
             ScrollBar.vertical: ScrollBar { } // ?
-            function getSelectedItems() {
-                let selectedItems = []
-                for(let i = 0; i < listView.count; i++) {
-                    let listItem = listView.itemAtIndex(i) // itemAtIndex is only available in Qt 5.13+ :(
-                    let isItemChecked = (listItem == null) ? false : listItem.children[1].children[0].checked
-                    if(isItemChecked) {
-                        selectedItems[i] = listView.itemAtIndex(i)
-                        //console.log(selectedItems[i].children[1].children[2].text, " selected")
-                    }
-                }
-                return selectedItems
-            }
             function getSelectedItemsListingKeys() {
-                let selectedItemsListingKeys = []
-                for(let index = 0; index < listView.count; ++index) {
-                    let listItem = listView.itemAtIndex(index)
-                    if(listItem == null || listItem == undefined) continue; // skip invalid values
-                    if(listItem.checked) {
-                        selectedItemsListingKeys[index] = listItem.listingKey
-                        console.log((listItem.children[1].children[2].text) + (" (" + listItem.listingKey + ")"), " selected")
-                    }
+                let keys = []
+                for (let i = 0; i < childGroup.buttons.length; ++i) {
+                    const button = childGroup.buttons[i]
+                    if (button.checked) keys.push(button.listingKey)
                 }
-                return selectedItemsListingKeys
+                return keys
             }
             function removeSelectedItems() {
                 const selectedItemsListingKeys = getSelectedItemsListingKeys()
@@ -179,16 +162,15 @@ Item {
                 // This is due to the model changing every time we emit the signal
                 // Hence the creation of User.delistProducts (notice the s) which solves the issue
             }
-            model: showOutOfStockProductsBox.checked ? User.inventory : User.getInventory(Enum.Sorting.SortByAvailability)
+            readonly property var inventoryItems: User.inventory
+            model: showOutOfStockProductsBox.checked ? inventoryItems : inventoryItems.filter(item => item.quantity >= 1)
             delegate: Rectangle {
                 width: listView.width
                 height: listView.cellHeight
                 color: listView.cellColor
                 border.color: "transparent"//table.columnBorderColor
                 radius: listView.cellRadius
-                property string listingKey: modelData.key
                 property alias rowItem: delegateRow
-                property bool checked: delegateRow.children[0].checked
                 Rectangle {
                     anchors.fill: parent
                     color: delegateRow.children[0].checked ? "#8071a8" : "transparent"
@@ -202,6 +184,7 @@ Item {
                         Accessible.name: qsTr("Select %1").arg(modelData.product_name)
                         x: checkBoxColumn.x + (checkBoxColumn.width - this.width) / 2//checkBoxColumn.x
                         anchors.verticalCenter: parent.verticalCenter
+                        property string listingKey: modelData.key
                         ButtonGroup.group: childGroup
                         width: parentBox.width; height: width
                         color: parentBox.color
@@ -290,17 +273,7 @@ Item {
                             Component.onCompleted: {
                                 quantityField.originalText = text
                             }
-                            /*onEditingFinished: { // Pretty much acts like onFocusChanged
-                                if(editIcon.activated == true) {
-                                    adjustQuantity()
-                                    User.setStockQuantity(modelData.key, text);
-                                    editIcon.activated = false
-                                    console.log("Finished editing")
-                                }
-                            }
-                            onFocusChanged: {
-                                if(!focus) {}
-                            }*/
+                            onAccepted: if (!readOnly && text.length > 0) saveQuantityButton.clicked()
                         }
                         Button {
                             id: saveQuantityButton
@@ -366,7 +339,7 @@ Item {
                             hoverEnabled: true
                             onEntered: parent.hovered = true
                             onExited: parent.hovered = false
-                            onClicked: User.delistProduct(modelData.key)
+                            onClicked: table.removalRequested(modelData.key)
                             cursorShape: Qt.PointingHandCursor
                         }
                     }

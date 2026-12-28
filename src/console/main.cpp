@@ -1,4 +1,5 @@
 #include <iostream>
+#include <memory>
 #include <string>
 
 #include "../neroshop.hpp"
@@ -240,13 +241,13 @@ int main(int argc, char** argv) {
             
             std::string public_key_filename = neroshop::get_default_keys_path() + "/" + user_id + ".pub";
             std::string private_key_filename = neroshop::get_default_keys_path() + "/" + user_id + ".key";
-            EVP_PKEY * pkey = neroshop::crypto::rsa_generate_keys_get();
+            std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> pkey(neroshop::crypto::rsa_generate_keys_get(), EVP_PKEY_free);
             if(pkey != nullptr) {
                 // Get a copy of the public key
-                std::string public_key = neroshop::crypto::rsa_get_public_key(pkey);
-                std::string private_key = neroshop::crypto::rsa_get_private_key(pkey);
+                std::string public_key = neroshop::crypto::rsa_get_public_key(pkey.get());
+                std::string private_key = neroshop::crypto::rsa_get_private_key(pkey.get());
                 // Save the key pair to disk
-                if(!neroshop::crypto::rsa_save_keys(pkey, public_key_filename, private_key_filename)) {
+                if(!neroshop::crypto::rsa_save_keys(pkey.get(), public_key_filename, private_key_filename)) {
                     std::cerr << "\033[91mFailed to save RSA key pair" << "\033[0m\n";
                     continue;
                 }

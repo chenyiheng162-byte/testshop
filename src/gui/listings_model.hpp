@@ -239,7 +239,7 @@ private:
         int position;
     };
 
-    void reload();
+    Q_INVOKABLE void reload();
     void cancel();
     void request(const std::string& key, Kind kind, int position);
     void onLoaded(quint64 token, const QString& key, const QByteArray& value, bool lost);

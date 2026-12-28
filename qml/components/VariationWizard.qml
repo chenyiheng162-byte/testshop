@@ -37,6 +37,17 @@ Popup {
     
     property var variantModel: []
     
+    function reset() {
+        variantModel = []
+        variantListView.model = variantModel
+        optionCombo.fixedOption = ""
+        optionCombo2.fixedOption = ""
+        optionCombo.currentIndex = 0
+        optionCombo2.currentIndex = 0
+        valuesField.text = ""
+        valuesField2.text = ""
+    }
+
     function buildVariantsForCpp() {
         let variantsList = []
 

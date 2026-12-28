@@ -164,15 +164,21 @@ def funded_for_seller():
     until(ok, 600, f'seller never sees the deposit: {seller.lines()}', 2)
 
 def hard_kill(p):
-    for proc in (p.app, p.daemon):
-        if proc and proc.poll() is None: os.killpg(proc.pid, signal.SIGKILL); proc.wait(30)
+    # only the program's own processes die, as in a crash or a forced close; the Tor it started is left to itself
+    for pid in sp.run(['pgrep', '-g', str(p.daemon.pid), '-x', 'neroshopd'], capture_output=True, text=True).stdout.split():
+        os.kill(int(pid), signal.SIGKILL)
+    p.daemon.wait(30)
+    if p.app and p.app.poll() is None: os.killpg(p.app.pid, signal.SIGKILL); p.app.wait(30)
     p.sock.close(); p.app = p.daemon = None
     if p.ipc: p.ipc.kill(); p.ipc.wait(30); p.ipc = None
-    time.sleep(75) # until the killed daemon's ports are free again, so that no start fails and leaves a Tor behind
+    mark, began = p.log.stat().st_size, time.time()
     try: p.start_daemon()
     except RuntimeError as e:
-        fact(f'{p.name}.restart_at_once', str(e)[-500:]); time.sleep(70); p.start_daemon()
+        fact(f'{p.name}.restart_at_once', str(e)[-300:]); time.sleep(70); p.start_daemon()
     else: fact(f'{p.name}.restart_at_once', 'ok')
+    new = p.log.read_text(errors='replace')[mark:]
+    fact(f'{p.name}.restart', {'seconds': round(time.time() - began), 'external_tor': 'External Tor detected' in new,
+                               'addresses': re.findall(r'^.*?Address: *(\S{0,12})', new, re.M)})
     p.open(); p.login(); p.ask('resize', w=1100, h=1000); time.sleep(1); p.connect(A); time.sleep(2); p.orders()
 
 def cut_network():

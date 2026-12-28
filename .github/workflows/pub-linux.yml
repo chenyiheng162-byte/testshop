@@ -13,8 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flow: [direct, release, refund, arbiter]
-        sample: [1]
+        flow: [release]
+        sample: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     steps:
@@ -42,4 +42,4 @@ jobs:
           bash ci/pub/seal.sh /tmp/out /tmp/evidence.bin
       - if: always()
         uses: actions/upload-artifact@v4
-        with: {name: "linux-${{ matrix.flow }}-${{ matrix.sample }}", path: /tmp/evidence.bin, retention-days: 3}
+        with: {name: "restart-before-${{ matrix.sample }}", path: /tmp/evidence.bin, retention-days: 3}

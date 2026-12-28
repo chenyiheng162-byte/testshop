@@ -46,11 +46,19 @@ try {
                 -Action Block -Profile Any -Direction $direction -Program $program -Enabled True | Out-Null
         }
     }
-    # Prevent resolver requests delegated by the client to the system DNS service.
-    New-NetFirewallRule -DisplayName "$group-DNS" -Group $group -Action Block -Profile Any `
-        -Direction Outbound -Service Dnscache -Enabled True | Out-Null
+    # Clients delegate lookups to the system DNS service. Blocking that service also
+    # cuts the runner off from Actions in a long job, so only its names still resolve.
+    $servers = @(Get-DnsClientServerAddress -AddressFamily IPv4 |
+        ForEach-Object ServerAddresses | Select-Object -Unique)
+    foreach ($suffix in '.github.com','.githubusercontent.com','.githubapp.com','.windows.net','.azure.com') {
+        Add-DnsClientNrptRule -Namespace $suffix -NameServers $servers -Comment $group
+    }
+    Add-DnsClientNrptRule -Namespace '.' -NameServers '127.0.0.1' -Comment $group
+    Clear-DnsClientCache
+    if (Resolve-DnsName example.com -DnsOnly -ErrorAction SilentlyContinue) { throw 'Names still resolve' }
+    if (-not (Resolve-DnsName github.com -DnsOnly -ErrorAction SilentlyContinue)) { throw 'Actions names do not resolve' }
     $rules = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group $group)
-    if ($rules.Count -ne 7 -or @($rules | Where-Object {
+    if ($rules.Count -ne 6 -or @($rules | Where-Object {
         $_.Enabled -ne 'True' -or $_.Action -ne 'Block'
     }).Count) { throw 'Missing active firewall rules' }
     foreach ($program in $targets) {
@@ -87,7 +95,7 @@ try {
     foreach ($process in Get-Process -Name neroshop,neroshopd,tor -ErrorAction SilentlyContinue) {
         if ($targets -contains $process.Path) { Stop-Process -Id $process.Id -Force }
     }
-    Get-NetFirewallRule -DisplayName "$group-DNS" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+    Get-DnsClientNrptRule | Where-Object Comment -eq $group | Remove-DnsClientNrptRule -Force
     Clear-DnsClientCache # Lookups that failed while blocked would break the evidence upload
     if ($result -ne 0) {
         Set-Content -Path (Join-Path $evidence "$Case-failure.txt") -Value 'Check initialization and runner logs'

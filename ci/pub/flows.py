@@ -30,6 +30,13 @@ def step(name, f):
         for p in people + ([seed] if 'seed' in globals() else []):
             try: fact(f'{p.name}.sockets', sp.run(p.ns('ss', '-tanp'), capture_output=True, text=True).stdout[-2500:])
             except BaseException as x: say('no sockets', x)
+        if name == 'settled' and 'seed' in globals() and seed.daemon:
+            # does the seed still read what joining nodes send, and what are its workers doing
+            pid = sp.run(['pgrep', '-g', str(seed.daemon.pid), '-x', 'neroshopd'], capture_output=True, text=True).stdout.split()
+            if pid:
+                for cmd, out in ((['gdb', '-p', pid[0], '-batch', '-ex', 'thread apply all bt 25'], 'seed-stacks.txt'),
+                                 (['timeout', '80', 'strace', '-f', '-tt', '-yy', '-s', '80', '-p', pid[0], '-e', 'trace=accept,accept4,recvfrom,sendto,close,shutdown'], 'seed-strace.txt')):
+                    with open(OUT / out, 'wb') as f: sp.run(cmd, stdout=f, stderr=sp.STDOUT)
         save(); raise
     print('STEP', name, 'ok', file=sys.__stderr__, flush=True); save()
 
@@ -187,7 +194,7 @@ def finished():
         for p in (seller, buyer):
             if p.find(text='Refresh'): p.click(text='Refresh')
         return False
-    until(done, 1200, f'never settled: {buyer.lines()} {seller.lines()}', 8)
+    until(done, 500, f'never settled: {buyer.lines()} {seller.lines()}', 8)
     mine(12); level(); seller.shot('settled'); buyer.shot('settled')
 
 def one_deposit():

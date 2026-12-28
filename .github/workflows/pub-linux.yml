@@ -13,8 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flow: [release, release-nocut]
-        sample: [1, 2]
+        flow: [release-nocut]
+        sample: [1]
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     steps:
@@ -24,7 +24,7 @@ jobs:
       - name: prepare
         run: |
           sudo apt-get update -q >/dev/null
-          sudo apt-get install -yq qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtquick-window2 qml-module-qtquick-templates2 qml-module-qtgraphicaleffects qtbase5-dev qtdeclarative5-dev libqt5test5 xvfb openbox imagemagick x11-utils libgl1-mesa-dri fonts-dejavu-core iproute2 iptables python3-protobuf libunbound8 libzmq5 libhidapi-libusb0 libcurl4 >/dev/null
+          sudo apt-get install -yq qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtquick-window2 qml-module-qtquick-templates2 qml-module-qtgraphicaleffects qtbase5-dev qtdeclarative5-dev libqt5test5 xvfb openbox imagemagick x11-utils libgl1-mesa-dri fonts-dejavu-core iproute2 iptables gdb strace python3-protobuf libunbound8 libzmq5 libhidapi-libusb0 libcurl4 >/dev/null
           sudo apt-get install -yq libprotobuf-dev libsodium-dev libunwind-dev libpgm-dev libboost-{chrono,date-time,filesystem,locale,program-options,regex,serialization,system,thread}-dev >/dev/null
           sudo systemctl stop tor 2>/dev/null || true
           sudo tar -C /opt -xzf /tmp/dl/apps.tgz

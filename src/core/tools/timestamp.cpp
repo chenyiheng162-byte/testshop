@@ -73,7 +73,11 @@ bool is_expired(const std::string& expiration_date) {
     std::tm utc{};
     std::istringstream input(expiration_date);
     if (!(input >> std::get_time(&utc, format))) return false;
+#if defined(_WIN32)
+    const auto expiration = _mkgmtime(&utc);
+#else
     const auto expiration = timegm(&utc);
+#endif
     char canonical[21];
     if (expiration == -1 || !std::strftime(canonical, sizeof(canonical), format, &utc) ||
         expiration_date != canonical) return false;

@@ -7,6 +7,7 @@
 #include "../database/database.hpp"
 #include "../tools/logger.hpp"
 #include "../protocol/p2p/serializer.hpp"
+#include "../protocol/p2p/dht_rescode.hpp"
 #include "../protocol/p2p/signed_text.hpp"
 #include "../protocol/transport/client.hpp"
 #include "../protocol/transport/get_value.hpp"
@@ -438,10 +439,10 @@ void User::delete_avatar() {
 }
 ////////////////////
 ////////////////////
-void User::send_message(const std::string& recipient_id, const std::string& content, const std::string& public_key) {
+bool User::send_message(const std::string& recipient_id, const std::string& content, const std::string& public_key) {
     if(recipient_id == this->id) {
         neroshop::log_error("You cannot message yourself");
-        return;
+        return false;
     }
     
     // Construct message
@@ -466,7 +467,7 @@ void User::send_message(const std::string& recipient_id, const std::string& cont
     std::string message_encrypted = neroshop::crypto::rsa_public_encrypt(public_key, content);//std::cout << "message (encrypted): " << message_encrypted << std::endl;
     if(message_encrypted.empty()) {
         neroshop::log_error("Error encrypting message");
-        return;
+        return false;
     }
     
     // Convert to base64 (for transmission)
@@ -492,15 +493,22 @@ void User::send_message(const std::string& recipient_id, const std::string& cont
     client->put(key, value, response);
     #if defined(NEROSHOP_USE_PROTOBUF)
     neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return;
+    if (response.empty() || !resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
+        return false;
     }
 
     if (resp_msg.has_error()) {
         log_trace("Received error (put): {}", resp_msg.error().DebugString());
+        // The daemon also uses Error for a successful local save with fewer peers.
+        const auto code = static_cast<DhtResultCode>(resp_msg.error().code());
+        return code == DhtResultCode::StoreToSelf || code == DhtResultCode::StorePartial;
     } else if(resp_msg.has_response()) {
         log_trace("Received response (put): {}", resp_msg.response().DebugString());
+        return true;
     }
+    return false;
+    #else
+    return true; // this build cannot read the reply
     #endif
 }
 ////////////////////

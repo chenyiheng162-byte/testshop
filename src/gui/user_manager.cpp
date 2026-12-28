@@ -313,10 +313,14 @@ void neroshop::UserManager::uploadAvatar(const QString& filename) {
 //----------------------------------------------------------------
 bool neroshop::UserManager::sendMessage(const QString& recipient_id, const QString& content,
     const QString& public_key) {
-    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
+    if (!_user) return false;
     db::WriteStatus saved;
-    _user->send_message(recipient_id.toStdString(), content.toStdString(), public_key.toStdString());
-    return saved.code == SQLITE_OK;
+    try {
+        return _user->send_message(recipient_id.toStdString(), content.toStdString(), public_key.toStdString())
+            && saved.code == SQLITE_OK;
+    } catch (const std::exception&) {
+        return false;
+    }
 }
 //----------------------------------------------------------------
 QVariantMap neroshop::UserManager::decryptMessage(const QString& content_encoded, const QString& sender_encoded) {

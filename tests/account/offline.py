@@ -44,6 +44,14 @@ struct Client {
     void set(std::string, std::string, std::vector<uint8_t>& out) { ++writes; out = reply; }
     void put(std::string, std::string, std::vector<uint8_t>& out) { ++writes; out = reply; }
 };
+inline bool get_dht_value(Client& client, const std::string& key, std::string& value, bool) {
+    std::vector<uint8_t> bytes;
+    client.get(key, bytes);
+    DhtMessage reply;
+    if (!reply.ParseFromArray(bytes.data(), bytes.size()) || !reply.has_response()) return false;
+    value = reply.data().at("value");
+    return true;
+}
 struct Serializer {
     template<class T> static std::pair<std::string,std::string> sign(std::string s, T&) { return {"key", s}; }
     template<class T> static std::pair<std::string,std::string> serialize(const T&) { return {"new","rating"}; }

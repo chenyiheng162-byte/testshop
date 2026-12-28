@@ -88,6 +88,7 @@ try {
         if ($targets -contains $process.Path) { Stop-Process -Id $process.Id -Force }
     }
     Get-NetFirewallRule -DisplayName "$group-DNS" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+    Clear-DnsClientCache # Lookups that failed while blocked would break the evidence upload
     if ($result -ne 0) {
         Set-Content -Path (Join-Path $evidence "$Case-failure.txt") -Value 'Check initialization and runner logs'
     }

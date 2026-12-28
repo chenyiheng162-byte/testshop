@@ -1,0 +1,45 @@
+name: ci restart linux
+on:
+  push:
+    branches: [ci/pub-linux]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: pub-restart-linux
+  cancel-in-progress: true
+jobs:
+  flow:
+    strategy:
+      fail-fast: false
+      matrix:
+        flow: [release]
+        sample: [1, 2, 3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: linux-apps, path: /tmp/dl, github-token: "${{ github.token }}", run-id: 52382803323}
+      - name: prepare
+        run: |
+          sudo apt-get update -q >/dev/null
+          sudo apt-get install -yq qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtquick-window2 qml-module-qtquick-templates2 qml-module-qtgraphicaleffects qtbase5-dev qtdeclarative5-dev libqt5test5 xvfb openbox imagemagick x11-utils libgl1-mesa-dri fonts-dejavu-core iproute2 iptables gdb strace python3-protobuf libunbound8 libzmq5 libhidapi-libusb0 libcurl4 >/dev/null
+          sudo apt-get install -yq libprotobuf-dev libsodium-dev libunwind-dev libpgm-dev libboost-{chrono,date-time,filesystem,locale,program-options,regex,serialization,system,thread}-dev >/dev/null
+          sudo systemctl stop tor 2>/dev/null || true
+          sudo tar -C /opt -xzf /tmp/dl/apps.tgz
+          sudo cp -r ci/pub /opt/pub
+          sudo install -m 755 ci/pub/faketor /usr/bin/tor
+      - name: flow
+        run: |
+          sudo mkdir -p /tmp/out
+          sudo timeout 3600 python3 -u /opt/pub/flows.py ${{ matrix.flow }} /opt/apps /tmp/out 2> >(tee /tmp/err | grep --line-buffered '^STEP') > /tmp/console.log
+      - if: always()
+        run: |
+          sudo cp /tmp/console.log /tmp/err /tmp/out/ 2>/dev/null || true
+          sudo chmod -R a+rX /tmp/out
+          sudo rm -rf /tmp/out/monerod-*.log
+          bash ci/pub/seal.sh /tmp/out /tmp/evidence.bin
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: "restart-after-${{ matrix.sample }}", path: /tmp/evidence.bin, retention-days: 3}

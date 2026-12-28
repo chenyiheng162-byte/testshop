@@ -447,7 +447,11 @@ def start_run(number, plugin=True):
 u.SetProcessDPIAware()
 ctypes.windll.kernel32.SetErrorMode(0x8003)
 prepare()
-if MODE == 'start':
+if MODE == 'restart':
+    exec((Path(__file__).parent / 'restart.py').read_text())
+    for n in range(1, 4):
+        restart_run(n)
+elif MODE == 'start':
     for n in range(1, 21):
         start_run(n)
     for n in range(1, 4):

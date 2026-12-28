@@ -1,0 +1,48 @@
+# Windows: neroshopd is killed (its Tor is left alone) and started again at once, three times.
+# Uses the helpers of win.py; run as: python win.py restart
+def daemon(label):
+    out = OUT / (label + '.out')
+    with out.open('ab') as log:
+        p = sp.Popen([str(APP / 'neroshopd.exe')], cwd=APP, stdin=sp.DEVNULL, stdout=log, stderr=log)
+    return p, out
+
+
+def listening():
+    try:
+        socket.create_connection(('127.0.0.1', 50880), timeout=1).close()
+        return True
+    except OSError:
+        return False
+
+
+def outcome(p, out, seconds=90):
+    began = time.time()
+    while time.time() - began < seconds and p.poll() is None and not listening():
+        time.sleep(1)
+    up = p.poll() is None and listening()
+    took = round(time.time() - began, 1)
+    time.sleep(5)
+    text = out.read_text(errors='replace')
+    return {'listening': up, 'seconds': took, 'exit': None if p.poll() is None else hex(p.poll() & 0xffffffff),
+            'external_tor': 'External Tor detected' in text,
+            'address': [a[:12] for a in re.findall(r'Address: *(\S*)', text)], 'tail': text[-600:]}
+
+
+def restart_run(number):
+    row = {'label': f'restart-{number}'}
+    RESULT['runs'].append(row)
+    clean()
+    try:
+        first, out = daemon(row['label'] + '-first')
+        row['first'] = outcome(first, out)
+        sp.run(['taskkill', '/f', '/pid', str(first.pid)], capture_output=True, check=True)
+        first.wait(30)
+        row['tor_left'] = [name for name, _ in processes(r'^tor\.exe')]
+        second, out = daemon(row['label'] + '-second')
+        row['second'] = outcome(second, out)
+        row['processes'] = processes()
+    except BaseException as e:
+        row['error'] = type(e).__name__ + ': ' + str(e)[:300]
+    ok = row.get('second', {}).get('listening') and all(row['second'].get('address') or [''])
+    public(row['label'], 'ok' if ok else 'FAIL')
+    save()

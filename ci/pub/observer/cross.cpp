@@ -419,6 +419,8 @@ Json answer(const Json &q) {
         for (const auto &c : matchesFound) {
             list.append(Json{{"id", c.id}, {"objectName", c.item->objectName()}, {"enabled", c.item->isEnabled()},
                              {"shown", c.shown()}, {"whole", c.visible.contains(c.rect.center())},
+                             {"x", c.window->mapToGlobal(c.visible.center().toPoint()).x()},
+                             {"y", c.window->mapToGlobal(c.visible.center().toPoint()).y()},
                              {"filled", !c.text().isEmpty()},
                              {"checked", c.item->property("checked").toBool()}});
         }

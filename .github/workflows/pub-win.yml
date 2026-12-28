@@ -1,0 +1,50 @@
+name: ci windows window checks
+on:
+  push:
+    branches: [ci/pub-win]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  window:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mode: close, net: regtest }
+          - { mode: close, net: stagenet }
+          - { mode: start, net: regtest }
+    runs-on: windows-2022
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: windows-apps, path: apps, github-token: "${{ github.token }}", run-id: BUILD_RUN}
+      - name: observer
+        shell: C:\msys64\usr\bin\bash.exe -e {0}
+        env: {MSYSTEM: UCRT64}
+        run: |
+          export PATH=/ucrt64/bin:/usr/bin
+          pacman -Sy --noconfirm mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-qt5-base mingw-w64-ucrt-x86_64-qt5-declarative mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-gdb >/dev/null
+          cd "$(cygpath "$GITHUB_WORKSPACE")"
+          bash ci/pub/observer/build.sh plugin
+      - name: run
+        shell: pwsh
+        run: |
+          $variant = if ('${{ matrix.net }}' -eq 'stagenet') { 'stagenet' } else { 'regtest' }
+          Copy-Item -Recurse "apps\$variant" app
+          New-Item -ItemType Directory -Force app\generic | Out-Null
+          Copy-Item plugin\generic\cross.dll app\generic\
+          Invoke-WebRequest https://downloads.getmonero.org/cli/monero-win-x64-v0.18.5.5.zip -OutFile monero.zip
+          if ((Get-FileHash monero.zip).Hash -ne '344c6569da2b899f0ba61b649e1539b0344f521cc8aa3d3fca43116659b2c986') { throw 'monero.zip hash' }
+          Expand-Archive monero.zip monero
+          $env:MONEROD = (Get-ChildItem monero -Recurse -Filter monerod.exe).FullName
+          $env:GDB = 'C:\msys64\ucrt64\bin\gdb.exe'
+          New-Item -ItemType Directory -Force out | Out-Null
+          python ci\pub\win.py ${{ matrix.mode }} app out\result ${{ matrix.net }} 2> out\err.txt | Tee-Object out\console.txt | Select-String '^STEP'
+      - if: always()
+        shell: bash
+        run: bash ci/pub/seal.sh out evidence.bin
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: "win-${{ matrix.mode }}-${{ matrix.net }}", path: evidence.bin, retention-days: 3}

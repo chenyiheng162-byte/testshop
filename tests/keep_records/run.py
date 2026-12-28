@@ -97,11 +97,12 @@ def main() -> int:
 
     # 3. Extract real User::rate_seller, User::rate_item, User::get_account_age from user.cpp
     user_cpp = REPO / "src/core/market/user.cpp"
+    rating_result = "bool" if "bool User::rate_seller(" in user_cpp.read_text() else "void"
     user_body = extract_functions(
         user_cpp,
         [
-            "void User::rate_seller(",
-            "void User::rate_item(",
+            rating_result + " User::rate_seller(",
+            rating_result + " User::rate_item(",
             "int User::get_account_age(",
         ],
     )
@@ -142,6 +143,7 @@ def main() -> int:
     ]
     if "static Node* instance;" in node_cpp.with_suffix(".hpp").read_text():
         common_flags.append("-DHAS_NODE_INSTANCE")
+    common_flags.append("-DRATING_RESULT=" + rating_result)
     if has_get_value:
         common_flags.append("-DHAS_GET_VALUE_HPP")
 

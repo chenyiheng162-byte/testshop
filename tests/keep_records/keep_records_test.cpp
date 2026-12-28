@@ -10,6 +10,7 @@
 #include "../../src/core/protocol/p2p/routing_table.hpp"
 #include "../../src/core/protocol/p2p/signed_text.hpp"
 #include "../../src/core/protocol/transport/client.hpp"
+#include "../../src/core/protocol/transport/put_result.hpp"
 #include "../../src/core/tools/logger.hpp"
 #include "../../src/core/tools/string.hpp"
 #include "../../src/core/tools/timestamp.hpp"
@@ -143,8 +144,8 @@ class User {
 public:
     std::string id;
     Wallet* wallet = nullptr;
-    void rate_seller(const std::string& seller_id, int score, const std::string& comments);
-    void rate_item(const std::string& product_id, int stars, const std::string& comments);
+    RATING_RESULT rate_seller(const std::string& seller_id, int score, const std::string& comments);
+    RATING_RESULT rate_item(const std::string& product_id, int stars, const std::string& comments);
     static int get_account_age(const std::string& user_id);
 };
 

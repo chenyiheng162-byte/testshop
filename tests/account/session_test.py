@@ -20,6 +20,9 @@ register = register[:register.index("if(!avatarMap")] + register[register.index(
 logins = [body(method, "bool user_found", "// Display message")
           for method in ("loginWithWalletFile", "loginWithMnemonic")]
 helper = source[source.index("static std::string read_account_key("):source.index("QVariantList neroshop::Backend::registerUser(")]
+common = common.replace('return {"new","rating"};', 'return {"new","{}"};')
+if (root / "src/core/database/write_status.hpp").exists():
+    common += '#include "database/write_status.hpp"\n'
 program = common + r'''
 #include <openssl/pem.h>
 #include <climits>
@@ -54,19 +57,32 @@ struct User {
     void set_private_key(std::string s) { key = s; }
     void set_public_key(std::string) {}
 };
-struct Seller { static User* on_login(int) { return new User; } };
+enum class monero_message_signature_type { SIGN_WITH_SPEND_KEY };
+struct SigningWallet {
+    bool open = true;
+    std::string sign_message(std::string, monero_message_signature_type) { return "signature"; }
+    operator bool() const { return open; }
+};
+namespace order_seal {
+template<class Sign> bool sign_user_record(nlohmann::json& record, Sign sign) {
+    record["signature"] = sign(record.dump());
+    return !record["signature"].empty();
+}
+}
+struct Seller { static User* on_login(const SigningWallet&) { return new User; } };
 struct UserManager {
     std::unique_ptr<User> _user;
     int signals_sent = 0;
     User* getUser() { return _user.get(); }
     bool isUserLogged() { return !!_user; }
+    void stopEscrow() {}
     void userChanged() { ++signals_sent; }
     void userLogged() { ++signals_sent; }
 };
 struct WalletManager {
-    int wallet = 1;
-    int* getWallet() { return &wallet; }
-    void close() { wallet = 0; }
+    SigningWallet wallet;
+    SigningWallet* getWallet() { return &wallet; }
+    void close() { wallet.open = false; }
 };
 struct EnumWrapper { enum class LoginError { Ok, UserNotFound, UserIsNullPointer, MissingPrivateKey }; };
 struct Database {
@@ -79,6 +95,7 @@ struct EVP_PKEY {};
 int live_keys;
 void EVP_PKEY_free(EVP_PKEY* key) { --live_keys; delete key; }
 namespace crypto {
+std::string sha3_256(const std::string&) { return "new"; }
 bool concurrent_save = false;
 EVP_PKEY* rsa_generate_keys_get() {
     if(concurrent_save) std::ofstream("alice.pub") << "concurrent";

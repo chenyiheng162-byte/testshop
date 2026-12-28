@@ -4,6 +4,7 @@
 #include <QCache>
 #include <QImage>
 #include <QQuickImageProvider>
+#include <mutex>
 
 class ImageProvider : public QQuickImageProvider
 {
@@ -19,6 +20,7 @@ public:
 
 private:
     QString mName;
+    mutable std::mutex mCacheMutex;
     QCache<QString, QImage> mCache;
 };
 

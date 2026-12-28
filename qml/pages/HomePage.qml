@@ -9,6 +9,7 @@ import neroshop.Enums 1.0
 import neroshop.ListingsModel 1.0
 
 import "../components" as NeroshopComponents // Tooltip
+import "../components/ListingImage.js" as ListingImage
 
 Page {
     id: homePage
@@ -202,7 +203,7 @@ Page {
                                 color: NeroshopComponents.Style.getColorsFromTheme()[1]
                                 radius: 3
                                 Image {
-                                    source: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)//"qrc:/assets/images/image_gallery.png"
+                                    source: ListingImage.source(modelData)
                                     anchors.centerIn: parent
                                     width: parent.width - 10; height: parent.height - 10//width: 128; height: 128
                                     fillMode: Image.PreserveAspectFit

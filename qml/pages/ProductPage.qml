@@ -9,6 +9,7 @@ import neroshop.CurrencyExchangeRates 1.0
 import neroshop.Enums 1.0
 
 import "../components" as NeroshopComponents
+import "../components/ListingImage.js" as ListingImage
 
 Page {
     id: productPage
@@ -82,7 +83,7 @@ Page {
                             id: productImage
                             Accessible.role: Accessible.Graphic
                             Accessible.name: qsTr("Product image")
-                            source: "image://listing?id=%1&image_id=%2".arg(productPage.model.key).arg(productPage.model.product_images[0].name)
+                            source: ListingImage.source(productPage.model)
                             anchors.centerIn: parent
                             width: productImage.minImageSize; height: width
                             fillMode: Image.PreserveAspectFit
@@ -109,7 +110,7 @@ Page {
                         spacing: 5
                         Repeater {
                             id: productImageRepeater
-                            model: productPage.model.product_images
+                            model: (productPage.model && productPage.model.product_images) || []
                             delegate: Rectangle {
                                 color: "transparent"; border.color: "#ffffff"
                                 width: 100/*Math.min((parent.width / productImageRepeater.count) - (productImageGallery.spacing * (productImageRepeater.count - 1)), 100)*/; height: parent.height

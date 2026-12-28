@@ -9,6 +9,7 @@ import FontAwesome 1.0
 import neroshop.CurrencyExchangeRates 1.0
 
 import "." as NeroshopComponents
+import "ListingImage.js" as ListingImage
 
 GridView {
     id: catalogGrid
@@ -63,7 +64,7 @@ GridView {
                              
             Image {
                 id: productImage
-                source: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)//"file:///" + modelData.product_image_file//"qrc:/assets/images/image_gallery.png"
+                source: ListingImage.source(modelData)
                 anchors.centerIn: parent
                 width: 192; height: width
                 fillMode: Image.PreserveAspectFit//Image.Stretch

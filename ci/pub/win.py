@@ -251,7 +251,8 @@ def register(w, password):
                 time.sleep(.6)
                 item = w.one(id=step[1])
             positions.append((item['x'], item['y']))
-            w.ask('click', id=step[1])
+            reply = w.ask('click', id=step[1])
+            w.replies = getattr(w, 'replies', []) + [[step[1], item.get('whole'), reply.get('ok'), reply.get('error')]]
             time.sleep(.8)
             if step[0] == 'type':
                 w.ask('type', id=step[1], value=step[2] or password)
@@ -349,6 +350,13 @@ def close_run(label, plugin, heap=False):
         row['traceback'] = traceback.format_exc()[-900:]
         row['at'] = getattr(w, 'at', None)
         if w.plugin and w.process.poll() is None:
+            row['clicks'] = getattr(w, 'replies', None)
+            row['key_files'] = [f.name for f in DOCS.rglob('*.keys')]
+            try:
+                row['controls'] = {i: w.ask('find', id=i).get('found') for i in ('walletMessageArea', 'generateKeysButton', 'walletPageNextButton', 'walletNameField', 'seedMessageArea')}
+                row['state'] = w.ask('state')
+            except BaseException as x:
+                row['find_error'] = str(x)[:200]
             try:
                 (OUT / (label + '.png')).write_bytes(base64.b64decode(w.ask('shot')['png']))
                 row['dialog'] = w.ask('dialog')

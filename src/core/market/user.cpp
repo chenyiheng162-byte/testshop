@@ -320,15 +320,7 @@ void User::add_to_favorites(const std::string& listing_key) {
 void User::remove_from_favorites(const std::string& listing_key) {
     db::Sqlite3 * database = neroshop::get_client_database();
     
-    // check if item has already been removed from favorites so that we don't have to remove it more than once
-    bool favorited = database->get_integer_params("SELECT EXISTS(SELECT listing_key FROM favorites WHERE listing_key = ?1 AND user_id = ?2)", { listing_key, this->id });
-    if(!favorited) {
-        auto it = std::find(favorites.begin(), favorites.end(), listing_key);
-        if (it != favorites.end()) { favorites.erase(it); } // remove from vector if found in-memory, but not found in database
-        neroshop::log_warn("\"" + listing_key + "\" is not in your favorites");
-        return;
-    }
-    // remove item from favorites (database)
+    // A failed existence check also returns zero. Only update memory after DELETE succeeds.
     int rescode = database->execute_params("DELETE FROM favorites WHERE listing_key = ?1 AND user_id = ?2;", { listing_key, this->id });
     if (rescode != SQLITE_OK) {
         neroshop::log_error("failed to remove item from favorites");

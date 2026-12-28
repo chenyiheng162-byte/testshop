@@ -1,7 +1,7 @@
 name: ci build
 on:
   push:
-    branches: [ci/pub-build]
+    branches: [ci/pub-build2]
 permissions:
   contents: read
 env:

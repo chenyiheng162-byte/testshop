@@ -35,15 +35,30 @@ def api(route):
     return json.loads(subprocess.check_output(["gh", "api", route], timeout=60))
 
 
+def pinned(run, repo, platform):
+    """A build named by run id, from this repository, whatever its branch or workflow."""
+    require(run["conclusion"] == "success" and run["status"] == "completed"
+            and run["head_repository"]["full_name"] == repo
+            and run["repository"]["full_name"] == repo
+            and type(run["id"]) is int and run["id"] > 0
+            and re.fullmatch("[0-9a-f]{40}", run["head_sha"]), "Unexpected build identity")
+    return {"run": run["id"], "sha": run["head_sha"], "artifact": ARTIFACTS[platform]}
+
+
 def resolve():
     repo = os.environ["GITHUB_REPOSITORY"]
     pair = {}
     for platform in FILES:
         base = f"repos/{repo}/actions"
-        branch = os.environ.get("CROSS_" + platform.upper() + "_BRANCH") or "ci/beta"
-        query = (f"{base}/workflows/{platform}.yml/runs?branch={quote(branch, safe='')}"
-                 "&status=success&per_page=1")
-        build = choose(api(query)["workflow_runs"], repo, platform, branch)
+        number = os.environ.get("CROSS_" + platform.upper() + "_RUN")
+        if number:
+            require(number.isdigit(), "Run id must be a number")
+            build = pinned(api(f"{base}/runs/{number}"), repo, platform)
+        else:
+            branch = os.environ.get("CROSS_" + platform.upper() + "_BRANCH") or "ci/beta"
+            query = (f"{base}/workflows/{platform}.yml/runs?branch={quote(branch, safe='')}"
+                     "&status=success&per_page=1")
+            build = choose(api(query)["workflow_runs"], repo, platform, branch)
         arts = api(f"{base}/runs/{build['run']}/artifacts?per_page=100")["artifacts"]
         matches = [a for a in arts if a["name"] == build["artifact"]]
         require(len(matches) == 1 and not matches[0]["expired"], "Missing or expired artifact")

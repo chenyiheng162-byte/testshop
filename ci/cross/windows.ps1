@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][ValidatePattern('^(windows-2022|native)$')][string]$Case)
+param([Parameter(Mandatory)][ValidatePattern('^(windows-2022|native|sync-close)$')][string]$Case)
 $ErrorActionPreference = 'Stop'
 # Only the controller in WSL receives this value, over stdin. Never pass it
 # to a child environment, command line, shared folder or PowerShell output.
@@ -18,7 +18,12 @@ $created = $false
 $guest = $null
 $result = 1
 try {
-    if ($Case -ne 'windows-2022') {
+    if ($Case -eq 'sync-close') {
+        $env:CROSS_RPC_PINS = python -B ci/cross/rpc.py --resolve
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve approved stagenet nodes' }
+        $script = (Resolve-Path ci/cross/syncclose.py).Path
+    }
+    if ($Case -eq 'native') {
         # No WSL1 fallback: the fixed IPC and SOCKS ports would collide.
         if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
             throw 'WSL is not provisioned'

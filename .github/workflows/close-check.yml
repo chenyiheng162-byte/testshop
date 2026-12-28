@@ -1,0 +1,59 @@
+name: Close after wallet sync
+
+"on":
+  push:
+    branches: [ci/win-syncclose]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  close:
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: ci/cross
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          pacboy: gcc:p pkgconf:p qt5-base:p qt5-declarative:p gdb:p
+      - shell: msys2 {0}
+        run: |
+          set -eu
+          timeout 110 bash ci/cross/driver/build.sh lab/driver-windows
+          rm lab/driver-windows/cross.moc
+          echo "CROSS_GDB=$(cygpath -m "$(command -v gdb)")" >> "$GITHUB_ENV"
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python ci/cross/packages.py resolve
+      - uses: actions/download-artifact@v4
+        with:
+          name: neroshop-windows-x86_64
+          path: lab/windows
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          run-id: ${{ fromJSON(steps.resolve.outputs.pair).windows.run }}
+      - timeout-minutes: 55
+        env:
+          CROSS_OWN_DAEMON: '1'
+        run: |
+          New-Item -ItemType Directory -Force lab/evidence | Out-Null
+          ./ci/cross/windows.ps1 -Case sync-close
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-sync-close
+          path: |
+            lab/evidence/**/result.json
+            lab/evidence/**/*.png
+            lab/evidence/**/*.txt
+            lab/evidence/*-failure.txt
+          retention-days: 7
+          if-no-files-found: warn

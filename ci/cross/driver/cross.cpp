@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QDialogButtonBox>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGenericPlugin>
@@ -23,6 +24,7 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QThread>
 #include <QRegion>
 #include <QRegularExpression>
 #include <QTransform>
@@ -343,8 +345,33 @@ Json orders(const QList<Control> &controls) {
     return error("Orders page is not visible");
 }
 
+// Shutdown progress, readable while the event loop still serves this socket.
+int closeEvents = 0;
+bool quitSeen = false;
+struct CloseSpy : QObject {
+    bool eventFilter(QObject *object, QEvent *event) override {
+        if (event->type() == QEvent::Close && qobject_cast<QWindow *>(object)) ++closeEvents;
+        return false;
+    }
+};
+
+Json state() {
+    QJsonArray windows, widgets;
+    for (auto *w : QGuiApplication::allWindows())
+        windows.append(Json{{"class", w->metaObject()->className()}, {"title", w->title()},
+                            {"visible", w->isVisible()}, {"modality", int(w->modality())},
+                            {"top", !w->parent()}});
+    for (auto *w : QApplication::topLevelWidgets())
+        if (w->isVisible()) widgets.append(w->metaObject()->className());
+    auto *modal = QGuiApplication::modalWindow();
+    return {{"ok", true}, {"windows", windows}, {"widgets", widgets}, {"close_events", closeEvents},
+            {"quit_seen", quitSeen}, {"modal", modal ? modal->title() : QString()},
+            {"loop_level", QThread::currentThread()->loopLevel()}};
+}
+
 Json answer(const Json &q) {
     const auto op = q["op"].toString();
+    if (op == "state") return state();
     if (op == "file") return file(q["value"].toString());
     QList<Control> controls;
     QQuickWindow *main = nullptr;
@@ -443,6 +470,13 @@ public:
             delete server;
             return nullptr;
         }
+        qApp->installEventFilter(new CloseSpy);
+        const auto mark = qEnvironmentVariable("CROSS_MARK");
+        connect(qApp, &QCoreApplication::aboutToQuit, qApp, [mark] {
+            quitSeen = true;
+            QFile file(mark);
+            if (file.open(QIODevice::Append)) file.write("aboutToQuit\n");
+        });
         connect(server, &QTcpServer::newConnection, server, [server, token] {
             auto *socket = server->nextPendingConnection();
             if (!socket) return;

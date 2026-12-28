@@ -239,6 +239,8 @@ class Window:
             endpoint = local.getsockname()
         self.token = secrets.token_hex(24)
         env = dict(self.env, CROSS_TOKEN=self.token, CROSS_PORT=str(endpoint[1]))
+        if self.side == "windows" and os.environ.get("CROSS_OWN_DAEMON"):
+            self.own_daemon(env)
         command = self.prefix + [str(self.binary), "-plugin", "cross"]
         if self.side == "windows":
             command += ["-platform", "windows:dialogs=none"]
@@ -259,6 +261,18 @@ class Window:
         self.ask("resize", w=1400, h=1050)
         self.control("loginButton", seconds=95)
         time.sleep(2)  # Clicks sent right after the window appears can get lost
+
+    def own_daemon(self, env):
+        """Public packages only: their daemon throws while logging to NUL."""
+        with socket.socket() as local:
+            try:
+                local.bind(("127.0.0.1", 50880))
+            except OSError:
+                return
+        with self.log.open("ab") as log:
+            sp.Popen(self.prefix + [str(self.daemon)], env=env, cwd=self.daemon.parent,
+                     stdin=sp.DEVNULL, stdout=log, stderr=log)
+        time.sleep(3)
 
     def disconnect(self):
         if self.stream:

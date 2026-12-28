@@ -125,13 +125,15 @@ def pay(address):
                 nth = next(i for i, f in enumerate(buyer.find(type='TextField')) if f == fields[-1])
                 buyer.type(buyer.password, type='TextField', nth=nth); buyer.click(text='OK'); accepted = 'the one set at registration'
             fact('send_prompt_accepts', accepted)
-        until(lambda: any('Payment sent' in t for t in buyer.texts()), 180, f'no payment result: {buyer.texts()[-15:]}', 2)
+        def sent():
+            fact('send_page_after_ok', [t for t in buyer.texts() if re.search('(?i)sent|fail|error|password|sync', t)])
+            return outgoing(buyer)
+        until(sent, 180, f'nothing sent: {buyer.texts()[-15:]}', 5)
         buyer.shot('paid')
         fact('paid_in_window', True)
     except Exception:
         say(traceback.format_exc()); buyer.shot('FAIL-pay'); fact('paid_in_window', False)
-        wallet('buyer')
-        if not jrpc(18090, 'get_transfers', {'out': True, 'pending': True, 'pool': True}).get('out'):
+        if not outgoing(buyer):
             until(lambda: (jrpc(18090, 'refresh'), jrpc(18090, 'get_balance'))[1]['unlocked_balance'] >= PRICE, 120, 'buyer has no money', 2)
             jrpc(18090, 'transfer', {'destinations': [{'address': address, 'amount': PRICE}]})
 

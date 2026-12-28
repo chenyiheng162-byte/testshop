@@ -381,18 +381,51 @@ def close_run(label, plugin, heap=False):
     save()
 
 
-def start_run(number):
-    row = {'label': f'start-{number}'}
+def window_classes(pid):
+    out = []
+    for _, hwnd, title in windows(pid):
+        name = ctypes.create_unicode_buffer(200)
+        u.GetClassNameW(wt.HWND(hwnd), name, 200)
+        out.append([title, name.value, hex(u.GetWindowLongW(wt.HWND(hwnd), -16) & 0xffffffff)])
+    return out
+
+
+def screen(path):
+    sp.run(['powershell', '-c', 'Add-Type -AssemblyName System.Windows.Forms,System.Drawing; '
+            '$r=[System.Windows.Forms.SystemInformation]::VirtualScreen; $b=New-Object System.Drawing.Bitmap $r.Width,$r.Height; '
+            f'[System.Drawing.Graphics]::FromImage($b).CopyFromScreen($r.Location,[System.Drawing.Point]::Empty,$r.Size); $b.Save("{path}")'],
+           timeout=60, capture_output=True)
+
+
+def start_run(number, plugin=True):
+    row = {'label': f'start-{number}' if plugin else f'plain-{number}'}
     RESULT['runs'].append(row)
     clean()
     began = time.time()
     w = None
     try:
-        w = Window(row['label'], True)
-        w.one(id='loginButton', seconds=95)
+        w = Window(row['label'], plugin)
+        if plugin:
+            w.one(id='loginButton', seconds=95)
+        else:
+            w.main()
+            time.sleep(20)
         row['ready_seconds'] = round(time.time() - began, 1)
         time.sleep(2)
         row.update(close(w))
+        if row['exit'] is None:  # What is still there
+            row['classes'] = window_classes(w.process.pid)
+            if plugin:
+                try:
+                    row['state'] = w.ask('state')
+                except BaseException as x:
+                    row['state'] = str(x)[:200]
+            if number <= 2:
+                screen(OUT / (row['label'] + '-screen.png'))
+                with (OUT / (row['label'] + '-stack.txt')).open('wb') as out:
+                    sp.run([GDB, '-p', str(w.process.pid), '-batch', '-ex', 'set pagination off', '-ex',
+                            'set print frame-arguments none', '-ex', 'thread apply all bt 40', '-ex', 'detach'],
+                           stdin=sp.DEVNULL, stdout=out, stderr=out, timeout=180)
     except BaseException as e:
         row['error'] = type(e).__name__ + ': ' + str(e)[:300]
         row['processes'] = processes()
@@ -416,6 +449,8 @@ prepare()
 if MODE == 'start':
     for n in range(1, 21):
         start_run(n)
+    for n in range(1, 4):
+        start_run(n, False)
 elif MODE == 'probe':
     node(Path(os.environ['MONEROD']))
     close_run('plugin-1', True)

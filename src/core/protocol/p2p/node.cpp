@@ -208,6 +208,12 @@ Node::Node(const std::string& address, uint16_t port) : check_counter(0), start_
 //-----------------------------------------------------------------------------
 
 Node::~Node() {
+    // A "get" may have left a thread looking up an I2P name. Closing the session ends the lookup.
+    // Over Tor, connecting cannot be interrupted and takes too long to wait for
+    if (sam_client && get_network_type() == NetworkType::I2P) {
+        sam_client->session_close();
+        while (sends_in_flight > 0) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
     log_debug("~Node: {} destroyed", get_address());
 }
 
@@ -1444,12 +1450,14 @@ std::string Node::get_from_providers(const std::string& key, const std::deque<Pe
             }
 
             log_debug("send_get: Sending GET request to {}{}{}", "\033[36m", peer.address, color_reset);
-            // Over Tor, send_query() first has to connect, which takes up to 30 seconds if the peer is offline.
-            // It runs on a thread of its own there, so that the next provider can be asked in the meantime.
-            // Like the IPC client threads, it is not waited for: that would delay the exit
+            // send_query() can block: over Tor it first has to connect, over I2P it first has to look up the name,
+            // and either can take many seconds if the peer is offline. It runs on a thread of its own, so that
+            // replies are still picked up and the next provider can be asked in the meantime.
+            // Like the IPC client threads, it is not waited for here. ~Node waits for it over I2P
             std::promise<bool> send_result;
             std::future<bool> sent = send_result.get_future();
-            auto send = [this, peer, get_request, result = std::move(send_result)]() mutable {
+            ++sends_in_flight;
+            std::thread([this, peer, get_request, result = std::move(send_result)]() mutable {
                 try {
                     send_query(peer.address, peer.port, get_request);
                     result.set_value(true);
@@ -1457,9 +1465,8 @@ std::string Node::get_from_providers(const std::string& key, const std::deque<Pe
                     log_error("send_query: {}", e.what());
                     result.set_value(false);
                 }
-            };
-            if (get_network_type() == NetworkType::Tor) std::thread(std::move(send)).detach();
-            else send();
+                --sends_in_flight;
+            }).detach();
 
             const auto now = std::chrono::steady_clock::now();
             waiting.push_back({ peer, transaction_id, std::move(future), std::move(sent), now, {} });

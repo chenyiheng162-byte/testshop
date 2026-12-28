@@ -49,6 +49,24 @@ for (const themeName of ['DefaultLight', 'PurpleDust', 'DefaultDark']) {
     check('frame', value(warning.match(/border.color: (.+)/)[1]), dialogColor, 3)
     const grid = read('components/CatalogGrid')
     check('reviews', color(grid.split('text: qsTr(" %1").arg((starsRect.')[1]), color(grid.split('id: productBox')[1]))
+    if (product.includes('objectName: "productSellerLink"')) {
+        Style.isPurpleDust = themeName === "PurpleDust"
+        for (const [, key, expr] of style.matchAll(/property string (surface|success|error|link|linkHover)Color: (.+)/g))
+            Style[key + 'Color'] = vm.runInNewContext(expr, Style)
+        const stock = product.match(/color: (.+)\n +text: productPage.stockIssue/)[1]
+        for (const inStock of [true, false]) {
+            ctx.productPage = {stockIssue: "", inStock}
+            check(inStock ? 'in stock' : 'sold out', value(stock), Style.surfaceColor)
+        }
+        const link = read('components/ActionButton').match(/property color textColor: (.+(?:\n +:.+)*)/)[1]
+        const variant = product.split('objectName: "productSellerLink"')[1].match(/variant: "([^"]+)"/)[1]
+        Object.assign(ctx, {variant, isLink: variant === "link", enabled: true, customTextColor: {a: 0}})
+        for (const hovered of [false, true]) {
+            ctx.hovered = hovered
+            check(hovered ? 'hover' : 'seller', value(link), Style.surfaceColor)
+        }
+        continue
+    }
     for (const status of [true, false]) {
         ctx.status = status
         check(status ? 'in stock' : 'sold out', color(product.split('id: stockStatusText')[1]), page)

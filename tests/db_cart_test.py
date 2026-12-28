@@ -50,6 +50,8 @@ int main() {
     };
     Node node;
     auto db = get_database();
+    // The daemon now creates the cache before accepting writes.
+    assert(db->execute("CREATE TABLE hash_table(key TEXT, value TEXT, UNIQUE(key));") == SQLITE_OK);
     assert(node.cache("k", "original"));
     auto limit = [](db::Sqlite3* db) {
         int pages = db->get_integer("PRAGMA page_count");

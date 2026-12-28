@@ -104,6 +104,12 @@ void TorManager::create_torrc(const std::string& torrc_path, const std::string& 
 //-----------------------------------------------------------------------------
 
 void TorManager::start_tor() {
+    // A Tor left behind by a killed neroshopd still holds the port, but has no hostname where an external Tor keeps it.
+    // It exits within some seconds (__OwningControllerProcess), so wait for that
+    if(!std::filesystem::exists(neroshop::get_hidden_service_dir_path(1) / "hostname")) {
+        for(int i = 0; i < 60 && is_external_tor_running(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    }
+
     // If external tor is running, don't start tor again
     if(is_external_tor_running()) {
         std::cout << "[TorManager]: External Tor detected on port " << socks_port << "\n";

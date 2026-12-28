@@ -1394,7 +1394,9 @@ std::string Node::get_from_providers(const std::string& key, const std::deque<Pe
         Peer peer;
         std::string transaction_id;
         std::future<std::vector<uint8_t>> future;
-        std::chrono::steady_clock::time_point deadline;
+        std::future<bool> sent;
+        std::chrono::steady_clock::time_point asked_at;
+        std::chrono::steady_clock::time_point deadline; // Counts from when the request has been sent
     };
     std::vector<Request> waiting;
     auto next = candidates.begin();
@@ -1426,21 +1428,39 @@ std::string Node::get_from_providers(const std::string& key, const std::deque<Pe
             }
 
             log_debug("send_get: Sending GET request to {}{}{}", "\033[36m", peer.address, color_reset);
-            try {
-                send_query(peer.address, peer.port, get_request);
-            } catch (const std::exception& e) {
-                log_error("send_query: {}", e.what());
-                std::scoped_lock lock(pending_mutex);
-                pending_requests.erase(transaction_id);
-                continue;
-            }
+            // Over Tor, send_query() first has to connect, which takes up to 30 seconds if the peer is offline.
+            // It runs on a thread of its own there, so that the next provider can be asked in the meantime.
+            // Like the IPC client threads, it is not waited for: that would delay the exit
+            std::promise<bool> send_result;
+            std::future<bool> sent = send_result.get_future();
+            auto send = [this, peer, get_request, result = std::move(send_result)]() mutable {
+                try {
+                    send_query(peer.address, peer.port, get_request);
+                    result.set_value(true);
+                } catch (const std::exception& e) {
+                    log_error("send_query: {}", e.what());
+                    result.set_value(false);
+                }
+            };
+            if (get_network_type() == NetworkType::Tor) std::thread(std::move(send)).detach();
+            else send();
 
             const auto now = std::chrono::steady_clock::now();
-            waiting.push_back({ peer, transaction_id, std::move(future), now + std::chrono::milliseconds(NEROSHOP_DHT_RECV_TIMEOUT) });
+            waiting.push_back({ peer, transaction_id, std::move(future), std::move(sent), now, {} });
             next_at = now + std::chrono::milliseconds(NEROSHOP_DHT_HEDGE_DELAY);
         }
 
         for (auto it = waiting.begin(); it != waiting.end() && value.empty();) {
+            if (it->sent.valid()) {
+                if (it->sent.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) { ++it; continue; }
+                if (!it->sent.get()) {
+                    std::scoped_lock lock(pending_mutex);
+                    pending_requests.erase(it->transaction_id);
+                    it = waiting.erase(it);
+                    continue;
+                }
+                it->deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(NEROSHOP_DHT_RECV_TIMEOUT);
+            }
             if (it->future.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
                 if (std::chrono::steady_clock::now() < it->deadline) { ++it; continue; }
                 log_warn("send_get: Timeout occurred. No response received for transaction ID: {}", it->transaction_id);
@@ -1490,8 +1510,7 @@ std::string Node::get_from_providers(const std::string& key, const std::deque<Pe
             std::scoped_lock lock(pending_mutex);
             pending_requests.erase(request.transaction_id);
         }
-        const auto asked_at = request.deadline - std::chrono::milliseconds(NEROSHOP_DHT_RECV_TIMEOUT);
-        if (now - asked_at < std::chrono::milliseconds(NEROSHOP_DHT_HEDGE_DELAY)) continue;
+        if (now - request.asked_at < std::chrono::milliseconds(NEROSHOP_DHT_HEDGE_DELAY)) continue;
         std::unique_lock<std::shared_mutex> lock(providers_mutex);
         auto it = providers.find(key);
         if (it == providers.end()) continue;

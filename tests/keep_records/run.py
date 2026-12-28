@@ -63,6 +63,8 @@ def main() -> int:
         if "\n" + opt in node_src:
             node_sigs.insert(0, opt)
 
+    if "std::string Node::get_local(" in node_src:
+        node_sigs.append("std::string Node::get_local(")
     node_body = extract_functions(node_cpp, node_sigs)
     # Speed up provider timeout in send_get from 5000ms to 20ms for fast deterministic tests.
     node_body = node_body.replace(

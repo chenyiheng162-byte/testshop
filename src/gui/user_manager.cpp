@@ -1217,9 +1217,8 @@ QVariantList neroshop::UserManager::getMessages() const {
                 message_object.insert("recipient_id", QString::fromStdString(value_obj["recipient_id"].get<std::string>()));
                 message_object.insert("timestamp", QString::fromStdString(value_obj["timestamp"].get<std::string>()));
                 std::string signature = value_obj["signature"].get<std::string>();
-                const auto * wallet = _user->get_wallet()->get_monero_wallet();
-                const bool verified = monero_utils::is_valid_address(message_decrypted.second, wallet->get_network_type())
-                    && wallet->verify_message(message_decrypted.first, message_decrypted.second, signature).m_is_good;
+                auto* wallet = _user->get_wallet();
+                bool verified = wallet && wallet->verify_sender(message_decrypted.first, message_decrypted.second, signature);
                 message_object.insert("verified", verified);
             }
             if(message_object.isEmpty()) continue; // the answer had no value

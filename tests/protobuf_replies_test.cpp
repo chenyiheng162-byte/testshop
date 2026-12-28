@@ -6,11 +6,13 @@
 #include <cassert>
 #include <random>
 #include <set>
+#include <thread>
 #include <unordered_set>
 
 namespace neroshop {
 constexpr int NEROSHOP_DHT_REPLICATION_FACTOR = 3, NEROSHOP_DHT_MAX_CLOSEST_NODES = 5;
 constexpr int NEROSHOP_DHT_RECV_TIMEOUT = 20, NEROSHOP_DHT_PING_TIMEOUT = 20;
+constexpr int NEROSHOP_DHT_HEDGE_DELAY = 10;
 constexpr auto color_reset = "";
 int timeouts = 0;
 template<class... T> void log_warn(const std::string& message, T&&...) {
@@ -115,6 +117,13 @@ void Node::send_query(const std::string&, uint16_t, const std::vector<uint8_t>& 
     if (reticulum) handle_reticulum_message(response);
     else handle_tor_message(response, "peer", 1, "connection");
     matched = pending_requests.count(request_tid) == 0;
+}
+
+std::future<bool> Node::send_query_detached(const std::string& destination, uint16_t port, const std::vector<uint8_t>& payload) {
+    std::promise<bool> sent;
+    send_query(destination, port, payload);
+    sent.set_value(true);
+    return sent.get_future();
 }
 } // namespace neroshop
 

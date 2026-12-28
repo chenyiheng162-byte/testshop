@@ -21,7 +21,7 @@ def function(source, name):
 methods = ["send_put", "send_ping", "send_get", "send_find_node", "send_get_providers",
            "add_provider", "remove_provider", "get_providers", "handle_tor_message",
            "handle_reticulum_message"]
-for name in ["handle_reply", "ping_peer"]:
+for name in ["handle_reply", "ping_peer", "get_from_providers", "read_provider_replies"]:
     if "Node::" + name + "(" in node:
         methods.append(name)
 

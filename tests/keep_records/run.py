@@ -65,7 +65,13 @@ def main() -> int:
 
     if "std::string Node::get_local(" in node_src:
         node_sigs.append("std::string Node::get_local(")
+    if "static bool is_misplaced(" in node_src:
+        node_sigs[:0] = ["static bool is_order_or_message(", "static bool is_misplaced("]
     node_body = extract_functions(node_cpp, node_sigs)
+    if "order_seal::is_shallow" in node_body:
+        seal = REPO / "src/core/market/order_seal.cpp"
+        node_body = ("namespace order_seal {\n" + extract_functions(seal, ["bool is_shallow("])
+                     + "}\n" + node_body)
     # Speed up provider timeout in send_get from 5000ms to 20ms for fast deterministic tests.
     node_body = node_body.replace(
         "std::chrono::milliseconds(NEROSHOP_DHT_RECV_TIMEOUT)",

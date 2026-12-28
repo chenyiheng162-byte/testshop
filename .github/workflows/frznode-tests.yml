@@ -10,8 +10,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-        with: {persist-credentials: false}
+      - name: sources
+        run: git clone -q "https://github.com/$GITHUB_REPOSITORY" . && git checkout -q "$GITHUB_SHA"
       - run: sudo apt-get update -q && sudo apt-get install -yq python3-pyqt5 python3-pyqt5.qtquick python3-pyqt5.qtsvg pyqt5-dev-tools qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-layouts qml-module-qtquick-window2 qml-module-qtquick-templates2 qml-module-qtgraphicaleffects qml-module-qtquick-dialogs qml-module-qtquick-shapes qml-module-qt-labs-platform fonts-dejavu-core > /dev/null
       - run: python3 tests/escrow_wallet/daemon_test.py
       - name: escrow_ui
@@ -39,8 +39,8 @@ jobs:
     env:
       CXX: ${{ matrix.cxx }}
     steps:
-      - uses: actions/checkout@v4
-        with: {persist-credentials: false, ref: "${{ github.sha }}", fetch-depth: 0}
+      - name: sources
+        run: git clone -q "https://github.com/$GITHUB_REPOSITORY" . && git checkout -q "$GITHUB_SHA"
       - run: git checkout -q ${{ matrix.ref }} && git log --oneline -1
       - run: sudo apt-get update -q && sudo apt-get install -yq cmake clang libssl-dev libsqlite3-dev
       - run: cmake -S tests/escrow -B /dev/shm/build-escrow -D CMAKE_CXX_FLAGS="${{ matrix.flags }}" && cmake --build /dev/shm/build-escrow -j4 && ctest --test-dir /dev/shm/build-escrow -j4 --timeout 5400 --output-on-failure --no-tests=error ${{ matrix.tests }}

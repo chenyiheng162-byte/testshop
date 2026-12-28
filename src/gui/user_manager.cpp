@@ -263,16 +263,26 @@ Q_INVOKABLE void neroshop::UserManager::createOrder(const QString& shipping_addr
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
-void neroshop::UserManager::rateItem(const QString& product_id, int stars, const QString& comments)
+bool neroshop::UserManager::rateItem(const QString& product_id, int stars, const QString& comments)
 {
-    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
-    _user->rate_item(product_id.toStdString(), stars, comments.toStdString());
+    if (!_user) return false;
+    try {
+        return _user->rate_item(product_id.toStdString(), stars, comments.toStdString());
+    } catch (const std::exception& e) {
+        neroshop::log_error("{}", e.what());
+        return false;
+    }
 }
 //----------------------------------------------------------------
-void neroshop::UserManager::rateSeller(const QString& seller_id, int score, const QString& comments)
+bool neroshop::UserManager::rateSeller(const QString& seller_id, int score, const QString& comments)
 {
-    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
-    _user->rate_seller(seller_id.toStdString(), score, comments.toStdString());
+    if (!_user) return false;
+    try {
+        return _user->rate_seller(seller_id.toStdString(), score, comments.toStdString());
+    } catch (const std::exception& e) {
+        neroshop::log_error("{}", e.what());
+        return false;
+    }
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
@@ -298,10 +308,19 @@ void neroshop::UserManager::uploadAvatar(const QString& filename) {
     _user->upload_avatar(filename.toStdString());
 }
 //----------------------------------------------------------------
-void neroshop::UserManager::sendMessage(const QString& recipient_id, const QString& content, 
+int neroshop::UserManager::messageByteCount(const QString& content) const {
+    return content.toUtf8().size();
+}
+//----------------------------------------------------------------
+bool neroshop::UserManager::sendMessage(const QString& recipient_id, const QString& content,
     const QString& public_key) {
-    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
-    _user->send_message(recipient_id.toStdString(), content.toStdString(), public_key.toStdString());
+    if (!_user) return false;
+    try {
+        return _user->send_message(recipient_id.toStdString(), content.toStdString(), public_key.toStdString());
+    } catch (const std::exception& e) {
+        neroshop::log_error("{}", e.what());
+        return false;
+    }
 }
 //----------------------------------------------------------------
 QVariantMap neroshop::UserManager::decryptMessage(const QString& content_encoded, const QString& sender_encoded) {

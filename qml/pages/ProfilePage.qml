@@ -37,12 +37,9 @@ Page {
             focus: true // The Popup will receive focus when it is shown
             
             onAccepted: {
-                console.log("Ok clicked")
-                if(commentTextArea.text.length > 0 && rateButtonGroup.checkedButton != null) {
-                    User.rateSeller(userModel.monero_address, rateButtonGroup.checkedButton.buttonValue, commentTextArea.text)
-                    commentTextArea.text = "" // clear message after sending it
-                    rateButtonGroup.checkedButton = null
-                }
+                commentTextArea.text = ""
+                rateButtonGroup.checkedButton = null
+                ratingsModel = Backend.getSellerRatings(userModel.monero_address)
             }
             onRejected: {
                 console.log("Cancel clicked")
@@ -138,6 +135,8 @@ Page {
                         Layout.fillWidth: true
                         implicitHeight: 40
                         text: "Rate"
+                        enabled: rateButtonGroup.checkedButton !== null && commentTextArea.text.trim().length > 0
+                        opacity: enabled ? 1 : 0.5
                         background: Rectangle {
                             color: "#e0e0c0"//"#e0e0e0"
                             radius: 18
@@ -154,6 +153,11 @@ Page {
                             cursorShape: Qt.PointingHandCursor
                         }
                         onClicked: {
+                            if(!User.rateSeller(userModel.monero_address, rateButtonGroup.checkedButton.buttonValue, commentTextArea.text)) {
+                                messageBox.text = qsTr("Couldn't confirm your rating. Your comment is still here.")
+                                messageBox.open()
+                                return
+                            }
                             rateDialog.accept()
                         }
                     }
@@ -194,7 +198,7 @@ Page {
                             checkable: true
                             ButtonGroup.group: rateButtonGroup
                             property int buttonValue: 0
-                            text: qsTr("0")
+                            text: qsTr("Negative")
                             contentItem: Text {
                                 text: parent.text
                                 color: "#ffffff"
@@ -218,7 +222,7 @@ Page {
                             checkable: true
                             ButtonGroup.group: rateButtonGroup
                             property int buttonValue: 1
-                            text: qsTr("1")
+                            text: qsTr("Positive")
                             contentItem: Text {
                                 text: parent.text
                                 color: "#ffffff"
@@ -246,6 +250,7 @@ Page {
                         Layout.fillHeight: true
                         wrapMode: Text.Wrap
                         readOnly: (rateButtonGroup.checkedButton === null)
+                        placeholderText: readOnly ? qsTr("Choose a rating first") : qsTr("Enter a comment")
                         selectByMouse: true
                         focus: true // will receive focus when the Popup is shown (rateDialog must have focus set to true as well for this to work)
                         property int maximumLength: 1024
@@ -274,13 +279,6 @@ Page {
             closePolicy: Popup.NoAutoClose | Popup.CloseOnEscape
             focus: true // The Popup will receive focus when it is shown
             
-            onAccepted: {
-                console.log("Ok clicked")
-                if(messageTextArea.text.length > 0) {
-                    User.sendMessage(userModel.monero_address, messageTextArea.text, userModel.public_key)
-                    messageTextArea.text = "" // clear message after sending it
-                }
-            }
             onRejected: {
                 console.log("Cancel clicked")
                 messageTextArea.text = ""
@@ -375,6 +373,8 @@ Page {
                         Layout.fillWidth: true
                         implicitHeight: 40
                         text: "Send"
+                        enabled: messageTextArea.byteCount > 0 && messageTextArea.byteCount <= messageTextArea.maximumBytes
+                        opacity: enabled ? 1 : 0.5
                         background: Rectangle {
                             color: "#e0c0e0"//"#e0e0e0"
                             radius: 18
@@ -391,6 +391,12 @@ Page {
                             cursorShape: Qt.PointingHandCursor
                         }
                         onClicked: {
+                            if (!User.sendMessage(userModel.monero_address, messageTextArea.text, userModel.public_key)) {
+                                messageBox.text = qsTr("Couldn't confirm delivery. Check before sending again.")
+                                messageBox.open()
+                                return
+                            }
+                            messageTextArea.text = ""
                             messageDialog.accept()
                         }
                     }
@@ -423,7 +429,8 @@ Page {
                         wrapMode: Text.Wrap
                         selectByMouse: true
                         focus: true // will receive focus when the Popup is shown (messageDialog must have focus set to true as well for this to work)
-                        property int maximumLength: 470
+                        readonly property int maximumBytes: 470
+                        readonly property int byteCount: User.messageByteCount(text)
                     
                         background: Rectangle {
                             color: "lightblue"
@@ -433,8 +440,8 @@ Page {
                     
                     Label {
                         id: characterCountLabel
-                        text: "Characters: " + messageTextArea.text.length
-                        color: (messageTextArea.text.length > messageTextArea.maximumLength) ? "red" : "black"
+                        text: qsTr("%1 / %2 bytes").arg(messageTextArea.byteCount).arg(messageTextArea.maximumBytes)
+                        color: messageTextArea.byteCount > messageTextArea.maximumBytes ? "red" : "black"
                     }
                 }
             }
@@ -620,6 +627,7 @@ Page {
                         Button {
                             width: contentItem.contentWidth + 30; height: contentItem.contentHeight + 20
                             text: qsTr("Rate")
+                            enabled: User.logged && !!userModel.monero_address && userModel.monero_address !== User.getId()
                             background: Rectangle {
                                 color: buttonsRow.buttonColor
                                 radius: buttonsRow.buttonRadius

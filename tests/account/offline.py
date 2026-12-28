@@ -23,7 +23,7 @@ struct DhtMessage {
         return result != 255;
     }
     bool has_error() const { return result > 0 && result < 100; }
-    bool has_response() const { return result == 0 || result == 100; }
+    bool has_response() const { return result == 0 || result == 100 || result == 101; }
     const DhtMessage& error() const { return *this; }
     const DhtMessage& response() const { return *this; }
     int code() const { return result; }
@@ -36,14 +36,16 @@ struct DhtMessage {
 struct Client {
     static Client* get_main_client() { static Client client; return &client; }
     std::vector<uint8_t> reply;
+    bool readable = true;
     int writes = 0;
     bool is_connected() const { return true; }
-    void get(std::string key, std::vector<uint8_t>& out) { out = {uint8_t(key == "s" ? 100 : 101)}; }
+    void get(std::string key, std::vector<uint8_t>& out) { if(readable) out = {uint8_t(key == "s" ? 100 : 101)}; }
     void remove(std::string, std::vector<uint8_t>&) {}
     void set(std::string, std::string, std::vector<uint8_t>& out) { ++writes; out = reply; }
     void put(std::string, std::string, std::vector<uint8_t>& out) { ++writes; out = reply; }
 };
 struct Serializer {
+    template<class T> static std::pair<std::string,std::string> sign(std::string s, T&) { return {"key", s}; }
     template<class T> static std::pair<std::string,std::string> serialize(const T&) { return {"new","rating"}; }
 };
 }

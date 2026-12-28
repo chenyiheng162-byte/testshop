@@ -255,7 +255,10 @@ def register(w, password):
             w.replies = getattr(w, 'replies', []) + [[step[1], item.get('whole'), reply.get('ok'), reply.get('error')]]
             time.sleep(.8)
             if step[0] == 'type':
-                w.ask('type', id=step[1], value=step[2] or password)
+                w.ask('reveal', id=step[1])
+                time.sleep(.3)
+                reply = w.ask('type', id=step[1], value=step[2] or password)
+                w.replies.append(['type ' + step[1], reply.get('ok'), reply.get('error')])
                 time.sleep(.5)
         w.at = 'walletButton'
         w.one(id='walletButton', seconds=180)

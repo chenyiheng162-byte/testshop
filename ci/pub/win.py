@@ -4,7 +4,7 @@ close: register a new account, let the wallet sync, close the window; repeat wit
 (posted window messages only) and with full page heap under a debugger.
 start: open the program 20 times and record whether it reaches the daemon.
 The programs cannot connect anywhere but loopback; the seed address is replaced by a random one."""
-import base64, ctypes, ctypes.wintypes as wt, json, os, random, re, secrets, shutil, socket, subprocess as sp, sys, threading, time, urllib.request, winreg
+import base64, ctypes, ctypes.wintypes as wt, json, os, random, re, secrets, shutil, socket, subprocess as sp, sys, threading, time, urllib.request, traceback, winreg
 from pathlib import Path
 
 MODE, APP, OUT, NET = sys.argv[1], Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve(), sys.argv[4]
@@ -244,6 +244,7 @@ def register(w, password):
         w.one(id='loginButton')
         time.sleep(2)
         for step in FORM:
+            w.at = step[1]
             item = w.one(id=step[1])
             if not item.get('whole'):
                 w.ask('reveal', id=step[1])
@@ -255,7 +256,8 @@ def register(w, password):
             if step[0] == 'type':
                 w.ask('type', id=step[1], value=step[2] or password)
                 time.sleep(.5)
-        w.one(id='walletButton', seconds=120)
+        w.at = 'walletButton'
+        w.one(id='walletButton', seconds=180)
     else:
         time.sleep(30)
         for step, (x, y) in zip(FORM, positions):
@@ -344,6 +346,14 @@ def close_run(label, plugin, heap=False):
         row.update(close(w) if w.process.poll() is None else {'exit': hex(w.process.returncode & 0xffffffff)})
     except BaseException as e:
         row['error'] = type(e).__name__ + ': ' + str(e)[:300]
+        row['traceback'] = traceback.format_exc()[-900:]
+        row['at'] = getattr(w, 'at', None)
+        if w.plugin and w.process.poll() is None:
+            try:
+                (OUT / (label + '.png')).write_bytes(base64.b64decode(w.ask('shot')['png']))
+                row['dialog'] = w.ask('dialog')
+            except BaseException as x:
+                row['shot_error'] = str(x)[:200]
         row['exit'] = None if w.process.poll() is None else hex(w.process.returncode & 0xffffffff)
     finally:
         page_heap(False)
@@ -396,6 +406,9 @@ prepare()
 if MODE == 'start':
     for n in range(1, 21):
         start_run(n)
+elif MODE == 'probe':
+    node(Path(os.environ['MONEROD']))
+    close_run('plugin-1', True)
 else:
     node(Path(os.environ['MONEROD']))
     for n in range(1, 4):

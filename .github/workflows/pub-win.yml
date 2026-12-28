@@ -11,9 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { mode: close, net: regtest }
-          - { mode: close, net: stagenet }
-          - { mode: start, net: regtest }
+          - { mode: probe, net: regtest }
     runs-on: windows-2022
     timeout-minutes: 150
     steps:

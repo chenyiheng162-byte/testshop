@@ -25,7 +25,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-        with: { persist-credentials: false }
       - run: sudo apt-get update -q && sudo apt-get install -yq g++ libssl-dev zlib1g-dev python3-pil > /dev/null
       - name: Node scripts
         run: node --version && node tests/images/publish.cjs && node tests/images/listing_image.cjs --negative
@@ -40,7 +39,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-        with: { persist-credentials: false }
       - run: sudo apt-get update -q && sudo apt-get install -yq g++ cmake libssl-dev $QT > /dev/null
       - name: tests/images/qt
         run: |
@@ -60,7 +58,6 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with: { persist-credentials: false }
       - run: git submodule update --init --recursive --depth 1 external/monero-cpp || git submodule update --init --recursive external/monero-cpp
       - id: key
         run: echo "sha=$(git rev-parse HEAD:external/monero-cpp)" >> $GITHUB_OUTPUT
@@ -94,7 +91,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
           ref: ${{ matrix.ref }}
       - id: app
         run: |
@@ -162,7 +158,6 @@ jobs:
                thumbs-missing, thumbs-disabled, thumbs-old-buyer, thumbs-old-seller]
     steps:
       - uses: actions/checkout@v4
-        with: { persist-credentials: false }
       - uses: actions/download-artifact@v4
         with: { pattern: app-*, merge-multiple: true }
       - run: sudo apt-get update -q && sudo apt-get install -yq $PACKAGES $QT $SHOW > /dev/null

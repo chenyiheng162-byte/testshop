@@ -368,10 +368,18 @@ int main() {
     bw.fail_scan = true; // syncing again, so keep the last known payments
     CHECK(refresh().direct == "sent");
     bw.fail_scan = false;
+    restart();
+    bw.fail_scan = true; // the wallet is still syncing after login: what it sent before still counts
+    CHECK(refresh().direct == "sent" && card().received == total);
+    bw.fail_scan = false;
     for(auto& tx : bw.sent) tx.unlocked = true;
     CHECK(refresh().direct == "paid");
     bw.sent.clear();
     CHECK(refresh().direct == "ready");
+    restart();
+    bw.fail_scan = true; // a payment the wallet no longer has must not come back
+    CHECK(refresh().direct == "ready");
+    bw.fail_scan = false;
 
     // Even a valid signature from another account cannot attest to this sale.
     auto receipt = good;

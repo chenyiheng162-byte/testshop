@@ -106,7 +106,8 @@ std::vector<DirectTransfer> UserEscrowIdentity::outgoing() {
     if(!opened || !opened->is_opened() || (opened->is_connected_to_daemon() && !opened->is_synced()))
         throw std::runtime_error("The wallet is still syncing");
     const auto wallet = opened->get_monero_wallet();
-    if(wallet->get_primary_address() != user_id) return {};
+    // Not an empty list: that would forget what this account's own wallet had sent.
+    if(wallet->get_primary_address() != user_id) throw std::runtime_error("Not this account's wallet");
     monero::monero_transfer_query query;
     query.m_is_incoming = false;
     query.m_account_index = 0;

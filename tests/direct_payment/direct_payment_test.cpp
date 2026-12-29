@@ -67,7 +67,11 @@ struct Wallet : PaymentWallet {
     uint32_t next = 0;
     std::map<uint32_t, Received> incoming;
     Address new_address(const std::string&) override { ++next; return { "sub" + std::to_string(next), next }; }
-    Received received(uint32_t index) override { return incoming[index]; }
+    bool offline = false;
+    Received received(uint32_t index) override {
+        if(offline) throw std::runtime_error("no connection to daemon");
+        return incoming[index];
+    }
     bool is_address(const std::string& address) override { return address.rfind("sub", 0) == 0; }
 };
 
@@ -188,6 +192,23 @@ int main() {
     late_buyer.payments->watch("d", "ls");
     late_buyer.payments->poll();
     CHECK(!d.empty() && late_buyer.state("d", "lb").address == d && late_seller.wallet.next == 1);
+
+    // A wallet without a node cannot say what arrived. The address still reaches the buyer
+    Dht unconnected;
+    Side ub("ub", unconnected), us("us", unconnected);
+    unconnected.add_order(make_order("f", "ub", "us"));
+    us.wallet.offline = true;
+    us.payments->poll();
+    ub.payments->watch("f", "us");
+    ub.payments->poll();
+    CHECK(!ub.state("f", "ub").address.empty());
+    us.wallet.offline = false;
+    us.wallet.incoming[1] = { total, total };
+    us.payments->poll();
+    CHECK(us.state("f", "ub").confirmed == total);
+    us.wallet.offline = true; // what was seen stays
+    us.payments->poll();
+    CHECK(us.state("f", "ub").confirmed == total);
 
     // A wallet that forgot the indexes it has used does not give two orders the same address
     late_seller.wallet.next = 0;

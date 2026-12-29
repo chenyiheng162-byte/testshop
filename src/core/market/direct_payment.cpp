@@ -106,15 +106,18 @@ void DirectPayments::poll_sales(const std::function<bool()>& interrupted) {
             query("INSERT INTO sale(user_id, order_id, buyer_id, address, address_index, total) VALUES(?1, ?2, ?3, ?4, ?5, ?6);",
                 { user_id, order_id, buyer_id, next.address, std::to_string(next.index), total });
             made++;
-        } catch(const nlohmann::json::exception&) {} // malformed order from the network
+        } catch(const std::exception&) {} // malformed order, or the wallet cannot make an address now
     }
 
     const int64_t now = clock();
-    for(const auto& row : query("SELECT order_id, buyer_id, address, address_index, total, value, made_at, sent_at, tried_at, confirmed"
+    for(const auto& row : query("SELECT order_id, buyer_id, address, address_index, total, value, made_at, sent_at, tried_at, received, confirmed"
                                 " FROM sale WHERE user_id = ?1;", { user_id })) {
         if(interrupted()) return;
         const std::string& order_id = row[0], buyer_id = row[1];
-        const auto received = wallet.received(static_cast<uint32_t>(std::stoul(row[3])));
+        PaymentWallet::Received received { std::stoull(row[9]), std::stoull(row[10]) };
+        try {
+            received = wallet.received(static_cast<uint32_t>(std::stoul(row[3])));
+        } catch(const std::exception&) {} // no connection to a node: the address is sent all the same
         query("UPDATE sale SET received = ?4, confirmed = ?5 WHERE user_id = ?1 AND order_id = ?2 AND buyer_id = ?3;",
             { user_id, order_id, buyer_id, std::to_string(received.total), std::to_string(received.confirmed) });
         if(received.total >= std::stoull(row[4])) continue; // the buyer has the address

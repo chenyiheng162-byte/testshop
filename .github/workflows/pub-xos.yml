@@ -28,7 +28,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Invoke-WebRequest https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz -OutFile rootfs.tar.gz
-          Set-Content -Path "$env:USERPROFILE\.wslconfig" -Value "[wsl2]`nmemory=8GB`nswap=4GB"
+          Set-Content -Path "$env:USERPROFILE\.wslconfig" -Value "[wsl2]`nmemory=8GB`nswap=4GB`nguiApplications=false"
           wsl.exe --import lab "$env:RUNNER_TEMP\lab" rootfs.tar.gz --version 2
           if ($LASTEXITCODE) { throw 'no WSL2' }
           $here = '/mnt/' + $pwd.Path.Substring(0,1).ToLower() + $pwd.Path.Substring(2).Replace('\','/')

@@ -11,6 +11,8 @@ if [[ $1 == prepare ]]; then
     install -m 755 "$2/ci/pub/faketor" /usr/bin/tor
 else
     mkdir -p /tmp/out
+    umount /tmp/.X11-unix 2>/dev/null || true
+    rm -rf /tmp/.X11-unix; mkdir -m 1777 /tmp/.X11-unix
     status=0
     timeout 3000 python3 -u /opt/pub/flows.py "$3" /opt/apps /tmp/out 2> >(tee /tmp/err | grep --line-buffered '^STEP') > /tmp/console.log || status=$?
     sleep 2

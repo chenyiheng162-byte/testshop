@@ -65,7 +65,12 @@ with tempfile.TemporaryDirectory(dir=root) as d:
 
     (path / "image_query.inc").write_text(method("static constexpr std::chrono::seconds TOR_SILENCE_LIMIT")
                                          + method("std::optional<std::string> Node::send_get_image("))
-    for test in ("image_validation", "images/transfer", "images/receive", "images/image_rpc",
+    reader = method("void Node::run_tor()")
+    loop = reader[reader.index("// --- Step 2: Start main loop"):]
+    (path / "tor_reader.inc").write_text(
+        "void Node::run_tor() { TorFrames frames; ThreadPool bulk(1), pool(1); int listen_fd = wake[0];\n"
+        + loop)
+    for test in ("images/tor_reader", "image_validation", "images/transfer", "images/receive", "images/image_rpc",
                  "images/image_query", "images/socketpair"):
         build(test + ".cpp")
         fixture = [Path(test).name] if test in ("images/transfer", "images/image_rpc") else []

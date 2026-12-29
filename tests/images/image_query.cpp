@@ -42,7 +42,7 @@ public:
     static void partial(Node& node, const Peer& peer) {
         // As in run_tor(), a short read clears silence without delivering a reply.
         node.tor_unanswered.erase(peer.address);
-        node.tor_buffers[peer.address] = {0, 2};
+        node.tor_buffers[peer.address].received = 2;
     }
     static void replace(Node& node, const Peer& peer) {
         node.tor_peers.erase(peer.address);
@@ -50,8 +50,8 @@ public:
         node.send_query(peer.address, peer.port, {});
     }
     static bool hasDeadline(Node& node) { return !node.tor_unanswered.empty(); }
-    static bool clean(Node& node) {
-        return node.tor_buffers.empty() && node.pending_requests.empty();
+    static bool clean(Node& node, bool partial) {
+        return node.tor_buffers.size() == (partial ? 1 : 0) && node.pending_requests.empty();
     }
 };
 class KeyMapper {};
@@ -83,15 +83,17 @@ int main() {
     using namespace std::chrono;
     refuse = false;
     node.send_query(peer.address, peer.port, {});
-    auto miss = [&](auto poll, int expected) {
+    auto miss = [&](auto poll, int expected, bool partial = false) {
         auto until = steady_clock::now() + milliseconds(10);
         auto result = node.send_get_image(peer, "key", 2 * images::chunk_size, until, poll);
         node.send_query(peer.address, peer.port, {});
-        if (result || !RoutingTable::clean(node) || attempts != expected)
+        if (result || !RoutingTable::clean(node, partial) || attempts != expected)
             throw std::runtime_error("Unexpected stream reuse or leftover request after a missing block");
     };
     miss([] { return true; }, 3); // Cancelling a viewer must not close the shared stream.
-    miss([&] { RoutingTable::partial(node, peer); return false; }, 4);
+    miss([] { return false; }, 4); // Nothing at all arrived, reconnect.
+    // An image timeout must not discard another message on the same stream.
+    miss([&] { RoutingTable::partial(node, peer); return false; }, 4, true);
     bool replaced = false;
     miss([&] {
         if (!replaced) RoutingTable::replace(node, peer);

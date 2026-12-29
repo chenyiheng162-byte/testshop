@@ -662,7 +662,7 @@ std::weak_ptr<Socks5Client> Node::send_query(const std::string& destination, uin
                 // Tor accepts what we write even if the circuit behind the connection is gone, and may take
                 // many minutes to close it. So a peer that stays silent gets a new connection
                 const auto waiting = tor_unanswered.find(destination);
-                if (it != tor_peers.end() && waiting != tor_unanswered.end() && now > waiting->second) {
+                if (it != tor_peers.end() && waiting != tor_unanswered.end() && now > waiting->second && !tor_busy(destination)) {
                     log_warn("No answer from {}, connecting again", destination);
                     tor_peers.erase(it);
                     tor_buffers.erase(destination);
@@ -760,20 +760,18 @@ std::vector<uint8_t> Node::frame_tor_message(const std::vector<uint8_t>& payload
 
 //-----------------------------------------------------------------------------
 
-bool Node::send_tor_reply(const std::string& connection, const std::vector<uint8_t>& payload) {
-    std::vector<uint8_t> framed_payload = frame_tor_message(payload);
-
-    std::scoped_lock lock(tor_peers_mutex);
-    auto it = tor_peers.find(connection);
-    if (it == tor_peers.end()) return false; // Closed in the meantime
+bool Node::send_tor_reply(const std::weak_ptr<Socks5Client>& connection, const std::vector<uint8_t>& payload) {
+    // The reader captured this exact stream. A replacement can have the
+    // same address or fd. Keep the original alive through the entire write.
+    auto client = connection.lock();
+    if (!client) return false;
+    auto frame = frame_tor_message(payload);
     try {
-        if (it->second->send(framed_payload.data(), framed_payload.size(), 0) >= 0) return true;
+        return client->send(frame.data(), frame.size(), 0) == static_cast<ssize_t>(frame.size());
     } catch (const std::exception& e) {
         log_warn("send_tor_reply: {}", e.what());
+        return false;
     }
-    // Part of the message may have been sent, so the connection cannot be used anymore. run_tor() removes it
-    ::shutdown(it->second->get_socket(), SHUT_RDWR);
-    return false;
 }
 
 //-----------------------------------------------------------------------------
@@ -1867,11 +1865,11 @@ std::optional<std::string> Node::send_get_image(const Peer& peer, const std::str
             while (!ready && !(stopped && stopped()) && std::chrono::steady_clock::now() < deadline)
                 ready = reply.wait_for(std::chrono::milliseconds(50)) == std::future_status::ready;
             if (!ready && std::chrono::steady_clock::now() >= deadline && !(stopped && stopped())) {
-                // A partial frame or unrelated reply clears tor_unanswered. Retire only
-                // the stream that missed this block, never a concurrent replacement.
+                // Leave half frames to the reader's idle timer and queued work to the pool.
+                // Only retire the quiet stream that missed this block, never a replacement.
                 std::scoped_lock lock(tor_peers_mutex);
                 auto it = tor_peers.find(peer.address);
-                if (it != tor_peers.end() && it->second == stream.lock()) {
+                if (it != tor_peers.end() && it->second == stream.lock() && !tor_busy(peer.address)) {
                     tor_peers.erase(it);
                     tor_buffers.erase(peer.address);
                     tor_unanswered.erase(peer.address);
@@ -3026,17 +3024,22 @@ void Node::run_tor() {
     // Writing to a connection that the other side has closed must fail with EPIPE instead of killing the daemon
     std::signal(SIGPIPE, SIG_IGN);
 
-    unsigned int threads = std::thread::hardware_concurrency();
+    unsigned int threads = std::max(1u, std::thread::hardware_concurrency());
+    TorFrames frames;
+    // A slow upload or large incoming reply must leave workers for small messages.
+    ThreadPool bulk(4); // Outlives the workers that can enqueue uploads.
     ThreadPool pool(threads);
-
-    std::vector<uint8_t> buffer;
-    const size_t max_buf_size = 65536;
 
     // --- Step 1: Setup a listening socket on localhost:50881 ---
     int listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (listen_fd < 0) {
         log_error("Failed to create listening socket");
         return;
+    }
+
+    if (listen_fd >= FD_SETSIZE) {
+        close(listen_fd);
+        throw std::runtime_error("Tor listener exceeds select descriptor limit");
     }
 
     int opt = 1;
@@ -3069,18 +3072,31 @@ void Node::run_tor() {
         FD_SET(listen_fd, &readfds);
         int maxfd = listen_fd;
 
+        bool paused = false;
         {
             std::scoped_lock lock(tor_peers_mutex);
-            for (auto& [peer, client] : tor_peers) {
-                int sockfd = client->get_socket();
-                if (sockfd >= 0) {
-                    FD_SET(sockfd, &readfds);
-                    if (sockfd > maxfd) maxfd = sockfd;
+            const auto now = TorFrames::Clock::now();
+            for (auto it = tor_peers.begin(); it != tor_peers.end();) {
+                const auto& peer = it->first;
+                const int fd = it->second->get_socket();
+                auto& stream = tor_buffers[peer];
+                if (fd < 0 || fd >= FD_SETSIZE || stream.expired(now)) {
+                    tor_buffers.erase(peer);
+                    tor_unanswered.erase(peer);
+                    it = tor_peers.erase(it);
+                    continue;
                 }
+                if (frames.readable(stream, now)) {
+                    FD_SET(fd, &readfds);
+                    maxfd = std::max(maxfd, fd);
+                } else paused = true;
+                ++it;
             }
         }
 
-        timeval timeout = {0, 100000}; // 100ms
+        // A paused socket may already be readable. Only poll it again after
+        // a worker has had time to free space, even if no new data arrives.
+        timeval timeout = {0, paused ? 20000 : 100000};
         int ready = select(maxfd + 1, &readfds, nullptr, nullptr, &timeout);
         if (ready < 0) {
             if (errno == EINTR || errno == EBADF) continue; // Interrupted, or a connection was just replaced
@@ -3097,6 +3113,8 @@ void Node::run_tor() {
             if (client_fd < 0) {
                 log_warn("Failed to accept incoming connection");
                 continue;
+            } else if (client_fd >= FD_SETSIZE) {
+                close(client_fd);
             } else {
                 auto tm = socks5_client ? socks5_client->get_tor_manager() : nullptr;
                 auto new_client = std::make_shared<Socks5Client>("127.0.0.1", tm ? tm->get_socks_port() : 9050);
@@ -3107,7 +3125,6 @@ void Node::run_tor() {
                     // Not the fd: it gets reused, and a late reply would go to the wrong peer
                     std::string peer_id = "incoming_" + std::to_string(++tor_connection_count);
                     tor_peers[peer_id] = std::move(new_client);
-                    tor_buffers[peer_id] = {}; // Initialize empty buffer
                 }
 
                 log_info("Accepted incoming Tor connection (fd={})", client_fd);
@@ -3120,70 +3137,57 @@ void Node::run_tor() {
         {
             std::scoped_lock lock(tor_peers_mutex);
             for (auto& [peer, client] : tor_peers) {
-                int sockfd = client->get_socket();
-                if (sockfd < 0 || !FD_ISSET(sockfd, &readfds)) continue;
-
-                uint8_t temp[4096];
-                ssize_t received_bytes = recv(sockfd, temp, sizeof(temp), MSG_DONTWAIT);
-                if (received_bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) continue; // This fd was replaced after select()
-
-                if (received_bytes <= 0) {
-                    if (received_bytes == 0) {
-                        log_warn("Connection to peer {} closed", peer);
-                        // TODO: Remove node from routing table on connection closed
-                        ////routing_table->remove_node(node->get_id());
-                    } else {
-                        log_warn("Recv error from peer {}: {}", peer, strerror(errno));
-                    }
-                    peers_to_remove.push_back(peer); // ~Socks5Client() closes the socket
+                const int fd = client->get_socket();
+                if (fd < 0 || fd >= FD_SETSIZE || !FD_ISSET(fd, &readfds)) continue;
+                auto& stream = tor_buffers[peer];
+                if (!frames.start(stream)) continue;
+                // Never consume bytes belonging to the next frame. Each ready
+                // connection gets one read per round, including under load.
+                const bool header = stream.received < 4;
+                auto* dest = header ? reinterpret_cast<uint8_t*>(&stream.length) + stream.received
+                                    : stream.frame->bytes.data() + (stream.received - 4);
+                const auto remaining = (header ? 4 : stream.length + 4) - stream.received;
+                const auto n = recv(fd, dest, remaining, MSG_DONTWAIT);
+                if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) continue;
+                if (n <= 0) {
+                    peers_to_remove.push_back(peer);
                     continue;
                 }
-
                 tor_unanswered.erase(peer);
-                auto& buffer = tor_buffers[peer];
-                buffer.insert(buffer.end(), temp, temp + received_bytes);
-
-                // Process all complete messages
-                while (buffer.size() >= 4) {
-                    uint32_t total_len = ntohl(*reinterpret_cast<uint32_t*>(buffer.data()));
-                    if (buffer.size() < 4 + total_len) break; // Wait for full message
-
-                    const uint8_t* data = buffer.data() + 4;
-
-                    // Validate minimum size (56 onion + 2 port)
-                    if (total_len < 56 + 2) {
-                        log_warn("Malformed Tor framed message (total_len < header size)");
-                        buffer.erase(buffer.begin(), buffer.begin() + 4 + total_len); // Skip bad packet
-                        continue;
+                stream.last = TorFrames::Clock::now();
+                stream.received += n;
+                if (header) {
+                    if (stream.received == 4) {
+                        stream.length = ntohl(stream.length);
+                        if (!TorFrames::valid(stream.length)) peers_to_remove.push_back(peer);
                     }
-
-                    // Parse .onion address (56 bytes)
-                    std::string sender_onion(reinterpret_cast<const char*>(data), 56);
-                    std::string full_onion = sender_onion + ".onion";
-                    tor_unanswered.erase(full_onion); // Older versions answer on a connection of their own
-                    // Parse port (2 bytes after .onion)
-                    uint16_t sender_port = ntohs(*reinterpret_cast<const uint16_t*>(data + 56));
-                    // Extract payload
-                    std::vector<uint8_t> payload(data + 56 + 2, data + total_len);
-
-                    // Remove this full message from the buffer
-                    buffer.erase(buffer.begin(), buffer.begin() + 4 + total_len);
-
-                    // Enqueue message processing without holding the lock
-                    pool.enqueue([this, payload = std::move(payload), full_onion, sender_port, connection = peer]() mutable {
-                        try {
-                            handle_tor_message(std::move(payload), full_onion, sender_port, connection);
-                        } catch (const std::exception& e) { // Would end the daemon if it left the worker thread
-                            log_error("handle_tor_message: {}", e.what());
-                        }
-                    });
+                    continue;
                 }
+                if (stream.received < 4 + stream.length) continue;
+                stream.received = 0;
+                auto frame = std::move(stream.frame);
+                auto& bytes = frame->bytes;
+                std::string onion(reinterpret_cast<const char*>(bytes.data()), 56);
+                onion += ".onion";
+                tor_unanswered.erase(onion); // Older versions answer on a connection of their own
+                const uint16_t port = (bytes[56] << 8) | bytes[57];
+                auto& workers = frame->large() ? bulk : pool;
+                workers.enqueue([this, &bulk, frame, onion, port, connection = std::weak_ptr<Socks5Client>(client)] {
+                    try {
+                        auto& data = frame->bytes;
+                        data.erase(data.begin(), data.begin() + 58);
+                        handle_tor_message(frame, onion, port, connection, bulk);
+                    } catch (const std::exception& e) {
+                        log_error("handle_tor_message: {}", e.what());
+                    }
+                });
             }
 
             // Remove disconnected peers and their buffers
             for (const auto& peer : peers_to_remove) {
                 tor_peers.erase(peer);
                 tor_buffers.erase(peer);
+                tor_unanswered.erase(peer);
             }
         } // Mutex released here
     }
@@ -3195,7 +3199,9 @@ void Node::run_tor() {
 
 //-----------------------------------------------------------------------------
 
-void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& sender_onion, uint16_t sender_port, const std::string& connection) {
+void Node::handle_tor_message(const std::shared_ptr<TorFrames::Frame>& frame, const std::string& sender_onion,
+        uint16_t sender_port, const std::weak_ptr<Socks5Client>& connection, ThreadPool& bulk) {
+    auto& message = frame->bytes;
     //-----------------------------------------------------------
     // Transition from nlohmann-json to Protobuf
     //-----------------------------------------------------------
@@ -3210,13 +3216,27 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
 
     if (msg.has_query()) {
         const auto& query = msg.query();
+        // Even the largest manifest fits in 9 KiB. Do not echo arbitrary tids.
+        if (query.query() == "get_image") {
+            if (message.size() > 10240 || query.tid().size() > 64) return;
+            // Keep the original charge until the reply has been written.
+            bulk.enqueue([this, frame, connection] {
+                if (connection.expired()) return;
+                try {
+                    send_tor_reply(connection, rpc::protobuf_process(frame->bytes, *this, false));
+                } catch (const std::exception& e) {
+                    log_error("get_image: {}", e.what());
+                }
+            });
+            return;
+        }
 
         // Process the query
         std::vector<uint8_t> response = neroshop::rpc::protobuf_process(message, *this, false);
 
         // Send back the response on the same connection. Connecting back takes another onion circuit,
         // and fails while the sender's hidden service is not published yet
-        if (!send_tor_reply(connection, response) && query.query() != "get_image") {
+        if (!send_tor_reply(connection, response)) {
             send_query(sender_onion, sender_port, response);
         }
 

@@ -105,13 +105,13 @@ string read_frame(int fd) {
 }
 
 struct Listing {
-    const string id = crypto::sha3_256("listing");
+    const string id;
     const string name = crypto::sha3_256("photo") + ".png";
     const string bytes;
     string key, record;
     fs::path root;
 
-    explicit Listing(int seed = 0) : bytes(png(seed)) {
+    explicit Listing(int seed = 0) : id(crypto::sha3_256("listing" + std::to_string(seed))), bytes(png(seed)) {
         const size_t piece = 1024 * 1024;
         key = "image:" + id + ":" + std::to_string(bytes.size()) + ":" + std::to_string(piece);
         std::vector<string> hashes;
@@ -346,6 +346,30 @@ int main(int argc, char** argv) try {
         CHECK(images::dispatch(buyer, "get", Args{{"key", photo.key}}, true, {}, {}, pool) == expected);
         CHECK(calls == 22 && transferred == 2796204);
         CHECK(now == Time{} + microseconds(136533399));
+    });
+    run("screen", [&] {
+        // A single seller serves covers serially. Exercise both handlers and
+        // the real files. Charge the encoded replies against one 20 KiB/s link.
+        Time now{};
+        images::DownloadPool client([&] { return now; }), server([&] { return now; });
+        size_t calls = 0, uploaded = 0;
+        for (int i = 0; i < 20; ++i) {
+            const Listing item(i);
+            Endpoint seller{item.id, item.record}, buyer{item.id, ""};
+            buyer.send_get_image = [&](const Peer&, const string& key, size_t offset, Time, Cancelled) {
+                ++calls;
+                const Args args{{"key", key}, {"offset", std::to_string(offset)}};
+                auto reply = images::dispatch(seller, "get_image", args, false, item.root, {}, server);
+                uploaded += reply.size();
+                now += microseconds((reply.size() * 1000000LL + 20479) / 20480);
+                return reply;
+            };
+            CHECK(images::dispatch(buyer, "get", Args{{"key", item.key}}, true, {}, {}, client)
+                  == base64_encode(item.bytes));
+        }
+        CHECK(calls == 20 * count && uploaded == 20 * 2796204);
+        std::cout << "20 covers, " << calls << " requests, " << uploaded << " base64 bytes, "
+                  << duration_cast<microseconds>(now - Time{}).count() << " us simulated\n";
     });
     run("queue", [&] {
         // Four workers reach provider selection before the first byte arrives.

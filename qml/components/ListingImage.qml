@@ -5,21 +5,23 @@ Image {
     property var listing
     property int imageIndex: 0
 
-    function imageSource(item, index) {
+    function imageSource(item, index, cover) {
         const images = item && item.product_images
         const record = images && index >= 0 && index < images.length && images[index]
         if (!record || !record.name || !item.key) return ""
         return "image://listing/" + encodeURIComponent(item.key) + "/" + encodeURIComponent(record.name)
-                + (record.manifest ? "/" + record.manifest : "") + (index === 0 ? "/cover" : "")
+                + (record.manifest ? "/" + record.manifest : "")
+                + (index === 0 ? "/" + (cover || "cover") : "")
     }
 
     source: imageSource(listing, imageIndex)
 
     // A first request often fails while Tor is still opening the circuit, so ask again by itself
+    property int retryLimit: 3
     property int retries: 0
     onListingChanged: { retry.stop(); retries = 0 }
     onImageIndexChanged: { retry.stop(); retries = 0 }
-    onStatusChanged: if (status === Image.Error && retries < 3) retry.restart()
+    onStatusChanged: if (status === Image.Error && retries < retryLimit) retry.restart()
     function reload(manual) {
         if (status !== Image.Error) return
         retry.stop()
@@ -34,7 +36,7 @@ Image {
     }
     MouseArea {
         anchors.fill: parent
-        enabled: view.status === Image.Error
+        enabled: view.retryLimit > 0 && view.status === Image.Error
         cursorShape: Qt.PointingHandCursor
         onClicked: view.reload(true)
     }

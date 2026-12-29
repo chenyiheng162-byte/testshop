@@ -96,10 +96,10 @@ ImageLoader::ImageLoader(const QString& datastore, bool listing)
     : mDatastore(datastore.isEmpty() ? QString::fromStdString(neroshop::get_default_database_path())
                                      : datastore)
 {
-    // Reserve one local worker. Never put image bodies in the listing cache.
+    // Reserve one local worker and keep one network worker free for product pages.
     if (listing) mLoader = std::make_unique<ValueLoader>(
         ValueLoader::Callback{}, NEROSHOP_IPC_DEFAULT_PORT, network_workers + 1, 0,
-        std::chrono::duration_cast<std::chrono::milliseconds>(ipc_timeout).count());
+        std::chrono::duration_cast<std::chrono::milliseconds>(ipc_timeout).count(), network_workers - 1);
 }
 
 QImage ImageLoader::load(const QString& provider, const QString& id, Remote* missing)
@@ -107,8 +107,7 @@ QImage ImageLoader::load(const QString& provider, const QString& id, Remote* mis
     if (mStopping) return {};
     const bool listing = provider == "listing";
     if (!listing && provider != "avatar") return {};
-    // Catalog cards, inventory and avatars still use query URLs. They only
-    // address a local file, even if the listing includes piece hashes.
+    // Inventory and avatar query URLs only address local files.
     if (id.startsWith("?id=") || id.startsWith("id=")) {
         const QUrlQuery query(id.startsWith('?') ? id.mid(1) : id);
         const auto key = query.queryItemValue("id");
@@ -120,7 +119,9 @@ QImage ImageLoader::load(const QString& provider, const QString& id, Remote* mis
         return decode(localBytes(mDatastore, folder + "/" + key + "/" + name), nullptr, !listing);
     }
     auto parts = id.split('/');
-    const bool cover = listing && parts.last() == "cover";
+    const bool card = listing && (parts.last() == "card" || parts.last() == "local");
+    const bool localOnly = card && parts.last() == "local";
+    const bool cover = card || (listing && parts.last() == "cover");
     if (cover) parts.removeLast();
     if (parts.size() != 2 && !(listing && parts.size() == 3)) return {};
     const auto key = parts[0].toStdString();
@@ -132,11 +133,17 @@ QImage ImageLoader::load(const QString& provider, const QString& id, Remote* mis
     const auto dir = QString::fromLatin1(listing ? NEROSHOP_CATALOG_FOLDER_NAME
                                                 : NEROSHOP_AVATAR_FOLDER_NAME) + "/" + parts[0] + "/";
     auto image = decode(localBytes(mDatastore, dir + parts[1]), remote ? &manifest : nullptr, !listing);
-    if (image.isNull() && remote && mLoader && missing) {
+    if (!image.isNull()) return image;
+    if (card) {
+        image = thumbnail(dir + "thumbnail.jpg");
+        if (!image.isNull() || localOnly) return image;
+    }
+    if (remote && mLoader && missing) {
         missing->key = "image:" + key + ":" + encode(manifest);
         missing->manifest = std::move(manifest);
-        if (cover) missing->thumbnail = dir + "thumbnail.jpg";
-    } else if (image.isNull() && cover) return thumbnail(dir + "thumbnail.jpg");
+        missing->card = card;
+        if (cover && !card) missing->thumbnail = dir + "thumbnail.jpg";
+    } else if (cover && !card) return thumbnail(dir + "thumbnail.jpg");
     return image;
 }
 
@@ -154,7 +161,8 @@ void ImageLoader::fetch(const Remote& remote, const std::atomic<bool>& cancelled
     auto& request = mPending[remote.key];
     if (request.viewers.empty()) {
         request.generation = ++mGeneration;
-        mLoader->load(remote.key, false, [this, generation = request.generation, manifest = remote.manifest](
+        request.background = remote.card;
+        mLoader->load(remote.key, request.background, [this, generation = request.generation, manifest = remote.manifest](
                 const auto& key, const auto& value, auto result) {
             QImage image;
             if (result == ValueLoader::Result::Found && value.size() == (manifest.size + 2) / 3 * 4) {
@@ -163,6 +171,9 @@ void ImageLoader::fetch(const Remote& remote, const std::atomic<bool>& cancelled
             }
             received(key, generation, image);
         });
+    } else if (!remote.card && request.background) {
+        mLoader->promote(remote.key);
+        request.background = false;
     }
     request.viewers.emplace(&cancelled, std::move(resume));
 }
@@ -174,7 +185,7 @@ void ImageLoader::received(const std::string& key, std::uint64_t generation, con
     if (it == mPending.end() || it->second.generation != generation) return; // Cancelled or reopened during decode.
     if (!image.isNull() && image.sizeInBytes() <= mCache.maxCost())
         mCache.insert(QString::fromStdString(key), new QImage(image), int(image.sizeInBytes()));
-    mLoader->cancel(key);
+    mLoader->cancel(key, it->second.background);
     for (auto& viewer : it->second.viewers) viewer.second(image);
     mPending.erase(it);
 }
@@ -189,7 +200,7 @@ void ImageLoader::cancel(const std::atomic<bool>& cancelled)
         viewer->second({});
         viewers.erase(viewer);
         if (viewers.empty()) {
-            mLoader->cancel(it->first);
+            mLoader->cancel(it->first, it->second.background);
             mPending.erase(it);
         }
         return;
@@ -201,7 +212,7 @@ void ImageLoader::stop()
     std::lock_guard lock(mMutex);
     mStopping = true;
     for (auto& [key, request] : mPending) {
-        mLoader->cancel(key);
+        mLoader->cancel(key, request.background);
         for (auto& viewer : request.viewers) viewer.second({});
     }
     mPending.clear();

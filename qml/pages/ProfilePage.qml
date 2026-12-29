@@ -1108,15 +1108,15 @@ Page {
                             color: "#ffffff"
                             radius: parent.radius
                              
-                            Image {
+                            NeroshopComponents.CardImage {
                                 id: productImage
-                                source: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images && modelData.product_images.length ? modelData.product_images[0].name : "thumbnail.jpg")
+                                listing: modelData
+                                tile: productBox
+                                viewport: listingsGrid
+                                automatic: settingsDialog.loadThumbnails
                                 anchors.fill: parent
-                                fillMode: Image.PreserveAspectFit
-                                mipmap: true
-                                asynchronous: true                    
                             }
-                            
+
                             MouseArea {
                                 Accessible.role: Accessible.Button
                                 Accessible.name: modelData.product_name

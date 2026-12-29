@@ -57,7 +57,7 @@ public:
     }
     std::atomic<int> submitted{0};
 };
-std::atomic<int> requests{0};
+std::atomic<int> requests{0}, cancelledCards{0};
 std::atomic<bool> hold{false};
 std::mutex replyMutex;
 std::string expectedKey, reply;
@@ -81,8 +81,8 @@ QVariantMap listing(const QByteArray& bytes, const QByteArray& response, const Q
 
 // A controllable background callback, including a delayed reply while Qt processes events.
 namespace neroshop {
-ValueLoader::ValueLoader(Callback cb, uint16_t p, int, size_t limit, int timeoutMs)
-    : callback(std::move(cb)), port(p), maxValues(limit), timeout(timeoutMs) {}
+ValueLoader::ValueLoader(Callback cb, uint16_t p, int, size_t limit, int timeoutMs, int background)
+    : callback(std::move(cb)), port(p), maxValues(limit), timeout(timeoutMs), backgroundLimit(background) {}
 
 ValueLoader::~ValueLoader()
 {
@@ -108,7 +108,11 @@ std::string ValueLoader::load(const std::string& id, bool, Callback onReply)
     return {};
 }
 
-void ValueLoader::cancel(const std::string&, bool) {}
+void ValueLoader::promote(const std::string&) {}
+void ValueLoader::cancel(const std::string&, bool background)
+{
+    if (background && hold) ++cancelledCards;
+}
 }
 
 int main(int argc, char** argv)
@@ -157,6 +161,57 @@ int main(int argc, char** argv)
     QFile file(dir + "/thumbnail.jpg");
     CHECK(file.open(QIODevice::WriteOnly) && file.write(thumbnail) == thumbnail.size());
     file.close();
+    // A real Flickable keeps this card alive when it scrolls out of sight.
+    QQmlComponent cards(&engine);
+    cards.setData(R"(
+        import QtQuick 2.12
+        Flickable {
+            id: viewportItem
+            width: 220; height: 220; contentHeight: 900
+            Item {
+                id: tileItem
+                width: 200; height: 200
+                CardImage {
+                    objectName: "photo"
+                    anchors.fill: parent
+                    tile: tileItem
+                    viewport: viewportItem
+                }
+            }
+        }
+    )", QUrl("qrc:/TestCards.qml"));
+    CHECK(cards.isReady());
+    std::unique_ptr<QObject> flick(cards.create());
+    CHECK(flick);
+    auto* card = flick->findChild<QObject*>("photo");
+    CHECK(card);
+    const int beforeCards = requests;
+    const auto cover = encode({50, 50}, "PNG");
+    CHECK(card->setProperty("listing", listing(cover, {})));
+    auto status = [&] { return card->property("status").toInt(); };
+    waitFor([&] { return status() == 1; }); // thumbnail.jpg only
+    CHECK(requests == beforeCards);
+    CHECK(file.remove());
+    CHECK(card->setProperty("automatic", false));
+    waitFor([&] { return status() == 3; });
+    CHECK(requests == beforeCards);
+    QFile original(dir + "/" + name);
+    CHECK(original.open(QIODevice::WriteOnly) && original.write(cover) == cover.size());
+    original.close();
+    CHECK(card->setProperty("automatic", true));
+    waitFor([&] { return status() == 1; });
+    CHECK(requests == beforeCards);
+    CHECK(original.remove());
+    hold = true;
+    CHECK(card->setProperty("listing", listing(encode({51, 51}, "PNG"), {})));
+    waitFor([&] { return requests == beforeCards + 1; });
+    CHECK(flick->setProperty("contentY", 500));
+    waitFor([&] { return status() == 0 && cancelledCards == 1; });
+    hold = false;
+    flick.reset();
+    CHECK(file.open(QIODevice::WriteOnly) && file.write(thumbnail) == thumbnail.size());
+    file.close();
+
     // Legacy card URLs must not start a network request.
     ImageLoader local(store.path(), false);
     ImageLoader::Remote missing;

@@ -18,6 +18,7 @@ public:
         std::string key;
         neroshop::images::Manifest manifest;
         QString thumbnail;
+        bool card = false;
     };
     QImage load(const QString& provider, const QString& id, Remote* missing = nullptr);
     QImage thumbnail(const QString& path) const;
@@ -30,6 +31,7 @@ public:
 private:
     struct Request {
         std::uint64_t generation;
+        bool background;
         std::map<const std::atomic<bool>*, Resume> viewers;
     };
     void received(const std::string& key, std::uint64_t generation, const QImage& image);

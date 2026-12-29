@@ -5,20 +5,34 @@ SHA3, zlib development headers and Node.js 18+. On macOS set
 `OPENSSL_PREFIX` to the local OpenSSL installation prefix.
 
     nice -n 15 node tests/images/publish.cjs
-    nice -n 15 node tests/images/listing_image.cjs
+    nice -n 15 node tests/images/listing_image.cjs --negative
+    nice -n 15 python3 -I -B tests/images/card_queue.py --negative
     nice -n 15 python3 -I -B tests/images/check.py --negative
 
-The Python runner checks metadata and file boundaries, provider selection
+The Node card checks evaluate the QML bindings, including scrolling out of
+range and showing the placeholder. The worker check holds three downloads
+open, promotes the last of 20 covers and cancels the rest. Negative controls
+remove the viewport boundary, placeholder, offline fallback, local hit,
+promotion and shutdown.
+The Qt test also checks local files and cancellation in a Flickable.
+
+The transfer runner checks metadata and file boundaries, provider selection
 and actual binary transfers over Unix socket pairs. The last test calls
 the production RPC dispatch on both ends. It substitutes the provider
 table, listing database and socket framing. The queue case charges base64
 bytes at 20 KiB/s on a fake clock. Four workers must deliver six different
-2 MiB PNGs on the first attempt. The Tor reader test pauses workers and
-checks that orders get through during a 600-message burst, with partial
-frames on several connections, while a large frame is being processed and
-while slow buyers fill the upload queue.
-Other cases cover cancellation, sharing a download, independent sellers
-and releasing slots after errors.
+2 MiB PNGs on the first attempt. The screen case runs both handlers for 20
+different 2 MiB covers from one seller at the same simulated rate. This
+counts base64 payload only, without framing, round trips or discovery.
+
+The six-photo page timeout is 1,125 s. A screen of 20 covers adds 14 more
+transfers at 180 s each, for 3,645 s total. The IPC timeout stays at 755 s.
+
+The Tor reader test pauses workers and checks that orders get through
+during a 600-message burst, with partial frames on several connections,
+while a large frame is being processed and while slow buyers fill the
+upload queue. Other cases cover cancellation, sharing a download,
+independent sellers and releasing slots after errors.
 See [the Qt checks](qt/README.md) for the delegate and provider.
 
 The negative run must first pass the unmodified suite. Six changes to

@@ -34,6 +34,7 @@ Popup {
     property alias blockExplorer: blockExplorerBox.currentText
     property alias requirePasswordOnWithdrawal: requirePasswordOnWithdrawalSwitch.checked
     // Catalog settings
+    property alias loadThumbnails: thumbnailSwitch.checked
     property alias catalogPriceBox: priceDisplayBox
     property alias hideProductDetails: hideProductDetailsSwitch.checked
     property alias gridDetailsAlignCenter: gridDetailsAlignCenterSwitch.checked
@@ -831,6 +832,31 @@ Popup {
                             indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                         }
                     }                    
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            id: thumbnailLabel
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: qsTr("Load thumbnails automatically")
+                            color: NeroshopComponents.Style.darkTheme ? "#ffffff" : "#000000"
+                        }
+                        NeroshopComponents.Switch {
+                            id: thumbnailSwitch
+                            Layout.rightMargin: 5
+                            Accessible.name: thumbnailLabel.text
+                            Accessible.description: thumbnailNotice.text
+                            checked: Settings.getBool("catalog/load_thumbnails", true)
+                            onToggled: Settings.setBool("catalog/load_thumbnails", checked)
+                        }
+                    }
+                    Text {
+                        id: thumbnailNotice
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: qsTr("When this is on, sellers can see your onion address and which products you scroll past.")
+                        color: NeroshopComponents.Style.darkTheme ? "#ffffff" : "#000000"
+                    }
                     // Product details
                     Item {
                         Layout.fillWidth: true

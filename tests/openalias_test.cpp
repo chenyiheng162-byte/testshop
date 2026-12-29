@@ -173,12 +173,52 @@ void answers() {
     check(!oa::parse_response(alias, opt), "extended RCODE");
 }
 
+void aliases() {
+    // Recursive resolvers answer an aliased name with the CNAME chain, then the TXT.
+    const auto host = "\x04" "pool" "\x07" "example" "\0"s;
+    const auto last = "\x04" "last" "\x07" "example" "\0"s;
+    const auto txt = rr(chunk(record), host);
+    check(oa::parse_response(alias, reply(rr(host, "\xc0\x0c"s, 5) + txt, 2)).address == standard,
+          "CNAME then TXT");
+    // The TXT owner is usually a pointer into the CNAME data.
+    const auto at = reply("", 0).size() + 12;
+    const auto pointer = std::string{static_cast<char>(0xc0), static_cast<char>(at)};
+    check(oa::parse_response(alias, reply(rr(host, "\xc0\x0c"s, 5) + rr(chunk(record), pointer), 2))
+          .address == standard, "compressed CNAME target");
+    check(oa::parse_response(alias, reply(rr(host, "\xc0\x0c"s, 5) + rr(last, host, 5)
+          + rr(chunk(record), last), 3)).address == standard, "two CNAMEs");
+    const auto only = reply(rr(host, "\xc0\x0c"s, 5));
+    check(oa::parse_response(alias, only).error == oa::Error::NoAddress, "CNAME without TXT");
+    auto missing = only;
+    missing[3] = char(0x83);
+    check(oa::parse_response(alias, missing).error == oa::Error::NameNotFound, "CNAME to nothing");
+    auto failed = reply(rr(host, "\xc0\x0c"s, 5) + txt, 2);
+    failed[3] = char(0xa3);
+    check(!oa::parse_response(alias, failed), "address with an error code");
+    auto unsigned_chain = reply(rr(host, "\xc0\x0c"s, 5) + txt, 2);
+    unsigned_chain[3] = char(0x80);
+    check(oa::parse_response(alias, unsigned_chain).error == oa::Error::Dnssec, "unsigned CNAME");
+    check(!oa::parse_response(alias, reply(txt + rr(host, "\xc0\x0c"s, 5), 2)), "TXT before CNAME");
+    check(!oa::parse_response(alias, reply(rr(host, "\xc0\x0c"s, 5) + rr(chunk(record)), 2)),
+          "TXT at the aliased name");
+    check(!oa::parse_response(alias, reply(rr(host, "\xc0\x0c"s, 5) + rr(chunk(record), last), 2)),
+          "TXT outside the chain");
+    check(!oa::parse_response(alias, reply(rr(host, last, 5) + txt, 2)), "unrelated CNAME");
+    check(!oa::parse_response(alias, reply(rr(host, "\xc0\x0c"s, 5) + rr(name, host, 5)
+          + rr(chunk(record)), 3)), "CNAME loop");
+    check(!oa::parse_response(alias, reply(rr(host + "x", "\xc0\x0c"s, 5) + txt, 2)),
+          "bytes after CNAME target");
+    check(!oa::parse_response(alias, reply(rr("\x04" "pool"s, "\xc0\x0c"s, 5) + txt, 2)),
+          "short CNAME target");
+}
+
 } // namespace
 
 int main() {
     try {
         queries();
         answers();
+        aliases();
         std::cout << "OpenAlias tests passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

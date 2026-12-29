@@ -177,7 +177,8 @@ Result parse_response(std::string_view alias, std::string_view response) {
         response.substr(offset, txt_in.size()) != txt_in) return {};
     offset += txt_in.size();
 
-    if (rcode && answers) return {};
+    // A CNAME chain moves the owner of the TXT records; AD covers the whole answer.
+    std::vector<std::string> chain{*question};
     Result result{Error::NoAddress, {}, {}};
     bool seen_opt = false;
     for (unsigned i = 0; i < answers + authority + additional; ++i) {
@@ -196,7 +197,17 @@ Result parse_response(std::string_view alias, std::string_view response) {
         auto data = response.substr(offset, size);
         offset += size;
         if (i >= answers) continue;
-        if (*owner != *question || dns_class != 1 || type != 16 || data.empty()) return {};
+        if (*owner != chain.back() || dns_class != 1) return {};
+        if (type == 5) {
+            auto position = offset - size;
+            const auto target = read_name(response, position, labels);
+            if (!target || position != offset ||
+                std::find(chain.begin(), chain.end(), *target) != chain.end()) return {};
+            chain.push_back(*target);
+            continue;
+        }
+        // An error reply may carry the CNAMEs that led to it, but nothing else.
+        if (rcode || type != 16 || data.empty()) return {};
 
         // RFC 1035 TXT RDATA can split a single record across character strings.
         std::string text;

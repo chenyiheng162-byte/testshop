@@ -452,6 +452,12 @@ if MODE == 'start':
         start_run(n)
     for n in range(1, 4):
         start_run(n, False)
+elif MODE == 'heap':
+    node(Path(os.environ['MONEROD']))
+    for n in range(1, 3):
+        close_run(f'external-{n}', False)
+    for n in range(1, 4):
+        close_run(f'pageheap-{n}', False, True)
 elif MODE == 'probe':
     node(Path(os.environ['MONEROD']))
     close_run('plugin-1', True)

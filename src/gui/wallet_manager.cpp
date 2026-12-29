@@ -26,6 +26,7 @@ void neroshop::WalletManager::shutdown() {
 }
 
 void neroshop::WalletManager::retire(bool save) {
+    emit walletAboutToChange(); // escrow must stop using this wallet first
     if (session) {
         session->stop(save);
         retired.push_back(std::move(session));

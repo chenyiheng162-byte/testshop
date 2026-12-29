@@ -46,7 +46,8 @@ public:
         std::uint32_t length = 0; // network order until all four bytes arrive
         std::size_t received = 0;
         Clock::time_point last;
-        Clock::time_point began; // When the frame got its space
+        Clock::time_point since; // When the frame last got its space or another 10 KiB
+        std::size_t mark = 0;    // Bytes received by then
         std::shared_ptr<Frame> frame;
 
         // Nothing new for a while in the middle of a frame.
@@ -55,12 +56,18 @@ public:
         }
         bool expired(Clock::time_point now) const { return stalled(now, std::chrono::seconds(30)); }
 
-        // Under 1 KiB/s after ten seconds. Sending a byte now and then isn't
-        // a stall, but it holds the space just the same.
+        // Call after adding to received.
+        void progressed(Clock::time_point now) {
+            if (frame && received - mark >= 10 * 1024) {
+                since = now;
+                mark = received;
+            }
+        }
+
+        // Ten seconds without another 10 KiB. Sending a byte now and then isn't
+        // a stall, but it holds the space just the same. A fast start doesn't count.
         bool trickling(Clock::time_point now) const {
-            if (!frame) return false;
-            const auto age = std::chrono::duration_cast<std::chrono::seconds>(now - began).count();
-            return age >= 10 && received - 4 < static_cast<std::size_t>(age) * 1024;
+            return frame && now - since >= std::chrono::seconds(10);
         }
     };
 
@@ -84,7 +91,8 @@ public:
         if (!readable(s, Clock::now())) return false;
         if (s.received == 4 && !s.frame) {
             s.frame = std::make_shared<Frame>(s.length, total, s.used);
-            s.began = Clock::now();
+            s.since = Clock::now();
+            s.mark = s.received;
         }
         return true;
     }

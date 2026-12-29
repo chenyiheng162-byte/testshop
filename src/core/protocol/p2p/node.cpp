@@ -3176,6 +3176,7 @@ void Node::run_tor() {
                 tor_unanswered.erase(peer);
                 stream.last = TorFrames::Clock::now();
                 stream.received += n;
+                stream.progressed(stream.last);
                 if (header) {
                     if (stream.received == 4) {
                         stream.length = ntohl(stream.length);

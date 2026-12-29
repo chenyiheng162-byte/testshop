@@ -111,6 +111,29 @@ static void slowConnections() {
     close(idle);
     close(normal);
 }
+// A quick first burst must not buy a long hold on the space.
+static void fastStart() {
+    Node n(NetworkType::Tor);
+    close(wake[1]);
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, wake) == 0);
+    int normal = RoutingTable::add(n, "normal");
+    std::vector<int> senders;
+    for (int i = 0; i < 256; ++i) {
+        senders.push_back(RoutingTable::add(n, "burst" + std::to_string(i)));
+        sendFrame(senders.back(), 65536, std::string(60000, 'x'));
+    }
+    std::thread reader(RoutingTable::run, std::ref(n));
+    std::this_thread::sleep_for(500ms);
+    const int before = orders;
+    sendFrame(normal, 63, std::string(58, 'a') + "order");
+    for (int i = 0; i < 1500 && orders == before; ++i) std::this_thread::sleep_for(10ms);
+    std::cout << "orders past a fast start: " << orders - before << std::endl;
+    assert(orders == before + 1);
+    RoutingTable::stop(n);
+    reader.join();
+    for (int fd : senders) close(fd);
+    close(normal);
+}
 int main() {
     std::signal(SIGPIPE, SIG_IGN);
     Node n(NetworkType::Tor);
@@ -188,6 +211,7 @@ int main() {
     close(normal);
     close(burst);
     slowConnections();
+    fastStart();
     close(wake[1]);
     std::cout << "Tor backpressure passed\n";
 }

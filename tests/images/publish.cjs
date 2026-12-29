@@ -64,3 +64,12 @@ const ok = submitProduct([1,1,0])
 assert.deepEqual(ok.calls, ['publish','save prepared0,prepared1','close'])
 assert.ok(ok.images.every(image => !image.prepared))
 console.log('PASS 10 product image submit cases')
+
+// A stock edit must not prepare or write photos, even if signing or saving fails.
+const stock = fs.readFileSync('src/gui/user_manager.cpp', 'utf8').split('UserManager::setStockQuantity(')[1].split('\n}')[0]
+assert.match(stock, /seller->set_stock_quantity\(listing_key\.toStdString\(\), quantity\);/)
+assert.doesNotMatch(stock, /photos::|thumbnail/i)
+const update = fs.readFileSync('src/core/market/seller.cpp', 'utf8').split('void Seller::set_stock_quantity(')[1].split('\n}')[0]
+assert.doesNotMatch(update, /thumbnail|\["product"\]/i)
+assert.match(update, /value_obj\["quantity"\] = quantity;[\s\S]+Serializer::sign[\s\S]+client->set\(listing_key,/)
+console.log('PASS stock changes leave photos alone')

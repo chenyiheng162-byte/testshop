@@ -1,4 +1,5 @@
 #include "user_manager.hpp"
+#include "product_photo.hpp"
 
 #include <QDateTime>
 
@@ -196,6 +197,9 @@ QString neroshop::UserManager::listProduct(
         }
     }
     
+    if (images.isEmpty()) return {};
+    const auto thumbnail = neroshop::images::describe_thumbnail(photos::preview_bytes(images.front()).toStdString());
+    if (!thumbnail) return {};
     auto listing_key = seller->list_item(
         name.toStdString(), 
         description.toStdString(),
@@ -219,7 +223,8 @@ QString neroshop::UserManager::listProduct(
         deliveryOptionsSet, 
         shippingOptionsSet,
         shippingCostsMap,
-        customRatesMap
+        customRatesMap,
+        thumbnail
     );
     emit productsCountChanged();
     emit inventoryChanged();

@@ -3,6 +3,7 @@
 #include "category.hpp"
 
 #include <cstdint>    // uint64_t
+#include <utility>
 #include <functional> // std::function
 #include <limits>     // std::numeric_limits
 #include <cmath>      // std::pow
@@ -24,7 +25,7 @@ Product::Product(const std::string& id, const std::string& name, const std::stri
 Product::Product(const Product& other)
     : id(other.id), name(other.name), description(other.description), weight(other.weight), 
       variants(other.variants), code(other.code), category_id(other.category_id), 
-      subcategory_ids(other.subcategory_ids), tags(other.tags), images(other.images)
+      subcategory_ids(other.subcategory_ids), tags(other.tags), images(other.images), thumbnail(other.thumbnail)
 {}
 
 //-----------------------------------------------------------------------------
@@ -39,7 +40,8 @@ Product::Product(Product&& other) noexcept
       category_id(std::move(other.category_id)),
       subcategory_ids(std::move(other.subcategory_ids)),
       tags(std::move(other.tags)),
-      images(std::move(other.images))
+      images(std::move(other.images)),
+      thumbnail(std::exchange(other.thumbnail, std::nullopt))
 {}
 
 //-----------------------------------------------------------------------------
@@ -70,6 +72,7 @@ neroshop::Product& Product::operator=(const neroshop::Product& other) {
         subcategory_ids = other.subcategory_ids;
         tags = other.tags;
         images = other.images;
+        thumbnail = other.thumbnail;
     }
     return *this;
 }
@@ -88,6 +91,7 @@ neroshop::Product& Product::operator=(neroshop::Product&& other) noexcept {
         subcategory_ids = std::move(other.subcategory_ids);
         tags = std::move(other.tags);
         images = std::move(other.images);
+        thumbnail = std::exchange(other.thumbnail, std::nullopt);
 
         // Set other object's fields to default values
         other.id = "";

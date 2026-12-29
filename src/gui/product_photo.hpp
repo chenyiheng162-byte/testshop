@@ -1,5 +1,5 @@
 #pragma once
-#include "../core/market/image_validation.hpp"
+#include "../core/market/image_record.hpp"
 
 #include <QBuffer>
 #include <QColorSpace>
@@ -69,7 +69,7 @@ inline QVariantMap prepare(const QString& path, int id) {
     const QImage image = reader.read();
     if (image.isNull() || image.size() != size) return {};
 
-    const QSize box(192, 192);
+    const QSize box(images::thumbnail_edge, images::thumbnail_edge);
     QImage thumbnail(size.boundedTo(box) == size ? size :
                      size.scaled(box, Qt::KeepAspectRatio).expandedTo(QSize(1, 1)), QImage::Format_RGB32);
     thumbnail.fill(Qt::white);
@@ -77,8 +77,16 @@ inline QVariantMap prepare(const QString& path, int id) {
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     painter.drawImage(thumbnail.rect(), image);
     painter.end();
-    QBuffer preview;
-    if (!preview.open(QIODevice::WriteOnly) || !thumbnail.save(&preview, "JPEG")) return {};
+    QByteArray preview;
+    for (int quality : {85, 75, 65, 50, 35, 20, 10}) {
+        QBuffer output;
+        if (!output.open(QIODevice::WriteOnly) || !thumbnail.save(&output, "JPEG", quality)) return {};
+        if (output.size() <= qint64(images::thumbnail_limit)) {
+            preview = output.data();
+            break;
+        }
+    }
+    if (preview.isEmpty()) return {};
 
     constexpr int piece = 512 * 1024;
     QStringList hashes;
@@ -92,13 +100,18 @@ inline QVariantMap prepare(const QString& path, int id) {
     return {{"name", QString::fromStdString(digest) + (png ? ".png" : ".jpg")},
             {"size", bytes.size()}, {"id", id}, {"width", size.width()}, {"height", size.height()},
             {"piece_size", piece}, {"pieces", hashes}, {"original", bytes},
-            {"preview", QString::fromLatin1(preview.data().toBase64())}};
+            {"preview", QString::fromLatin1(preview.toBase64())}};
 }
 
 inline bool write(const QString& path, const QByteArray& bytes) {
+    if (QFileInfo(path).isSymLink()) return false;
     QSaveFile file(path);
     return !bytes.isEmpty() && file.open(QIODevice::WriteOnly)
         && file.write(bytes) == bytes.size() && file.commit();
+}
+
+inline QByteArray preview_bytes(const QVariantMap& photo) {
+    return QByteArray::fromBase64(photo["preview"].toByteArray(), QByteArray::AbortOnBase64DecodingErrors);
 }
 
 inline bool store(const QString& root, const QString& key, const QList<QVariantMap>& photos) {
@@ -115,7 +128,10 @@ inline bool store(const QString& root, const QString& key, const QList<QVariantM
         if (!images::valid_digest(digest) || name != photo["name"].toString()
             || !write(dir.filePath(name), bytes)) return false;
     }
-    return write(dir.filePath("thumbnail.jpg"), QByteArray::fromBase64(photos.front()["preview"].toByteArray()));
+    const auto preview = preview_bytes(photos.front());
+    const auto image = images::describe_thumbnail(preview.toStdString());
+    return image && write(dir.filePath(QString::fromStdString(image->name)), preview)
+                 && write(dir.filePath("thumbnail.jpg"), preview);
 }
 
 }

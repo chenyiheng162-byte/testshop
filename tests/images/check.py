@@ -54,8 +54,14 @@ with tempfile.TemporaryDirectory(dir=root) as d:
                                      "namespace neroshop::timestamp {\n" + expiry + "\n}\n")
     run(*cxx, "-c", "expiry.cpp", check=True)
 
-    def build(test):
-        run(*cxx, root / "tests" / test, "base64.o", "sha3.o", "expiry.o", *libs, "-o", "probe", check=True)
+    def build(test, *extra):
+        run(*cxx, root / "tests" / test, *extra, "base64.o", "sha3.o", "expiry.o", *libs, "-o", "probe", check=True)
+
+    serializer = (root / "src/core/protocol/p2p/serializer.cpp").read_text()
+    begin = serializer.index("std::pair<std::string, std::string> Serializer::sign(")
+    (path / "sign.inc").write_text(serializer[begin:serializer.index("\n}", begin) + 2])
+    build("images/thumbnail.cpp", root / "src/core/market/product.cpp")
+    run(*nice, "./probe", check=True)
 
     # Exercise the actual send and wait paths without linking the wallet or daemon.
     node = (root / "src/core/protocol/p2p/node.cpp").read_text()

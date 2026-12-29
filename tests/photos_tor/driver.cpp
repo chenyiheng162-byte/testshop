@@ -64,8 +64,21 @@ QList<Found> everything() {
             walk(window->contentItem(), window, QRectF(0, 0, window->width(), window->height()), out);
     return out;
 }
+// A component root can have both an internal id and one at its use site.
+bool named(QQuickItem* item, const QString& id) {
+    for (auto* c = qmlContext(item); c; c = c->parentContext())
+        if (c->nameForObject(item) == id) return true;
+    return false;
+}
 bool matches(const Found& f, const QJsonObject& want) {
-    if (want.contains("id") && f.id != want["id"].toString()) return false;
+    if (want.contains("id") && f.id != want["id"].toString() &&
+        (f.id.isEmpty() || !named(f.item, want["id"].toString()))) return false;
+    if (want.contains("card") && f.item->property("inRange").isValid() != want["card"].toBool()) return false;
+    if (want.contains("inside")) {
+        auto* p = f.item->parentItem();
+        while (p && !named(p, want["inside"].toString())) p = p->parentItem();
+        if (!p) return false;
+    }
     if (want.contains("text") && text_of(f.item, "text") != want["text"].toString()) return false;
     if (want.contains("has") && !text_of(f.item, "text").contains(want["has"].toString())) return false;
     if (want.contains("hint") && text_of(f.item, "placeholderText") != want["hint"].toString()) return false;
@@ -77,15 +90,24 @@ QJsonObject describe(const Found& f) {
         { "hint", text_of(f.item, "placeholderText") }, { "enabled", f.item->isEnabled() }, { "window", f.window->title() },
         { "y", f.rect.center().y() }, { "x", f.rect.center().x() }, { "h", f.rect.height() }, { "w", f.rect.width() }, { "window_h", f.window->height() },
         { "shown", f.seen.width() >= 2 && f.seen.height() >= qMin(8.0, f.rect.height()) },
+        { "unclipped", f.seen.contains(f.rect) },
         { "whole", f.seen.contains(f.rect.center()) } };
     const QPoint screen = f.window->mapToGlobal(f.rect.topLeft().toPoint());
     o["sx"] = screen.x(); o["sy"] = screen.y();
-    if (f.item->property("status").isValid() && QString(f.item->metaObject()->className()).contains("Image")) {
+    if (f.item->property("status").isValid() && f.item->property("paintedWidth").isValid()) {
         o["status"] = f.item->property("status").toInt(); // Image: 0 null, 1 ready, 2 loading, 3 error
         o["source"] = f.item->property("source").toString();
         o["sw"] = f.item->property("sourceSize").toSize().width(); o["sh"] = f.item->property("sourceSize").toSize().height();
+        o["pw"] = f.item->property("paintedWidth").toDouble();
+        o["ph"] = f.item->property("paintedHeight").toDouble();
+        if (f.item->property("inRange").isValid()) {
+            o["placeholder"] = false;
+            for (auto* child : f.item->childItems())
+                if (child->isVisible() && child->opacity() > 0 && child->property("status").toInt() == 1 &&
+                    text_of(child, "source") == "qrc:/assets/images/image_gallery.png") o["placeholder"] = true;
+        }
     }
-    for (const char * name : { "checked", "displayText", "currentText" })
+    for (const char * name : { "checked", "displayText", "currentText", "inRange", "settled", "automatic" })
         if (f.item->property(name).isValid()) o[name] = QJsonValue::fromVariant(f.item->property(name));
     return o;
 }

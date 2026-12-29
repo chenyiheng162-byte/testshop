@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Product-page subset of neroshop 251358a9 tests/photos_tor/lab.py.
-Usage: lab.py tor|slow APP_DIR OUT_DIR, inside run.sh's isolated Ubuntu lab.
-Both modes use a private seed. Only tor uses real onion circuits.
+Usage: lab.py tor|slow|thumbs-* APP_DIR OUT_DIR, inside the isolated Ubuntu lab.
+Every mode uses a private seed. Only slow uses simulated circuits.
 """
 import base64, datetime, hashlib, json, os, pathlib, pty, random, re, secrets, signal, socket, sqlite3, struct, subprocess as sp, sys, threading, time, traceback, zlib
 
@@ -9,7 +9,8 @@ for name in [n for n in os.environ if n not in ('PATH', 'TERM')]: del os.environ
 os.environ['LANG'] = 'C.UTF-8'
 MODE, APP, OUT = sys.argv[1], pathlib.Path(sys.argv[2]).resolve(), pathlib.Path(sys.argv[3]).resolve()
 HERE = pathlib.Path(__file__).resolve().parent
-TOR = MODE.startswith('tor')
+THUMBS = MODE.startswith('thumbs-')
+TOR = MODE == 'tor' or THUMBS
 LOOP, ROOT = pathlib.Path('/tmp/loop'), pathlib.Path('/tmp/people')
 PREFIX = OUT.parent.name + '-'
 PUBLIC_ONION = b'k33yv63yezwur5n2mbuqrb64iwdovnpw7lsuuursu35hvvj24myx2ryd.onion'
@@ -64,6 +65,7 @@ def photo(size, hue, seed):
 
 class Person:
     def __init__(s, name, screen=None, size='1100x800'):
+        s.safe_to_capture = False  # never archive the registration or seed recovery screen
         s.name, s.screen, s.sock, s.app, s.daemon, s.words, s.ipc = name, screen, None, None, None, None, None
         s.home = ROOT / name; s.cfg = s.home / 'root/.config/neroshop'; s.cfg.mkdir(parents=True); (s.home / 'root/run').mkdir(mode=0o700)
         (s.home / 'root/pics').mkdir(); s.log = OUT / f'{name}-daemon.log'; s.log.touch(); s.mark = 0
@@ -81,7 +83,16 @@ class Person:
     def ns(s, *c): return (['nsenter', '-t', s.pid, '-n'] if TOR else ['ip', 'netns', 'exec', s.name]) + [str(x) for x in c]
     def cmd(s, *c): return s.ns('unshare', '-m', 'sh', '-c', f'mount --bind {s.home} /home && cd /home/root && exec "$@"', 'sh', *c)
     def env(s): return {'HOME': '/home/root', 'USER': 'root', 'LD_LIBRARY_PATH': str(s.dir()), 'XDG_RUNTIME_DIR': '/home/root/run'}
-    def dir(s): return APP / 'new'
+    def dir(s): return APP / ('old' if MODE == 'thumbs-old-' + s.name else 'new')
+    def launch(s, name):
+        env = []
+        preload = []
+        if name == 'neroshop': preload.append(str(APP / 'driver.so'))
+        if THUMBS and s.name == 'buyer':
+            preload.append(str(APP / 'observe.so'))
+            env.append(f'PHOTO_TRACE={LOOP}/{name}.trace')
+        if preload: env.append('LD_PRELOAD=' + ':'.join(preload))
+        return s.cmd('env', *env, s.program(name)) if env else s.cmd(s.program(name))
     def program(s, name):
         """a copy of the program in which the public bootstrap address is our own seed"""
         data = (s.dir() / name).read_bytes(); n = data.count(PUBLIC_ONION); need(n or name == 'neroshop', 'no bootstrap address in ' + name)
@@ -93,8 +104,8 @@ class Person:
         with open(s.log, 'rb') as f: f.seek(s.mark); return re.sub(r'\x1b\[[0-9;]*m', '', f.read().decode(errors='replace'))
     def listens(s, port): return f':{port} ' in sp.run(s.ns('ss', '-Hltn'), capture_output=True, text=True).stdout
     def start_daemon(s):
-        s.mark = s.log.stat().st_size; m, f = pty.openpty(); program = s.program('neroshopd'); began = time.time()
-        s.daemon = sp.Popen(s.cmd(program), stdin=sp.DEVNULL, stdout=f, stderr=sp.STDOUT, env={**os.environ, **s.env()}, start_new_session=True)
+        s.mark = s.log.stat().st_size; m, f = pty.openpty(); program = s.launch('neroshopd'); began = time.time()
+        s.daemon = sp.Popen(program, stdin=sp.DEVNULL, stdout=f, stderr=sp.STDOUT, env={**os.environ, **s.env()}, start_new_session=True)
         running.append(s.daemon); os.close(f)
         def copy():
             buf = b''
@@ -119,9 +130,10 @@ class Person:
     def call(s, do, **q):
         s.ipc.stdin.write(json.dumps({'do': do, **q}) + '\n'); s.ipc.stdin.flush(); return json.loads(s.ipc.stdout.readline())
     def open(s):
-        path = LOOP / f'{s.name}-gui'; path.unlink(missing_ok=True); program = s.program('neroshop')
-        s.app = start(s.cmd('env', f'LD_PRELOAD={APP}/driver.so', f'CLICK_SOCKET={path}', program), f'{s.name}-gui.log',
-            {**s.env(), 'DISPLAY': s.screen, 'QT_QPA_PLATFORM': 'xcb', 'LIBGL_ALWAYS_SOFTWARE': '1', 'QT_LOGGING_RULES': 'qt.qml.connections=false'})
+        s.safe_to_capture = False
+        path = LOOP / f'{s.name}-gui'; path.unlink(missing_ok=True); program = s.launch('neroshop')
+        s.app = start(program, f'{s.name}-gui.log',
+            {**s.env(), 'CLICK_SOCKET': str(path), 'DISPLAY': s.screen, 'QT_QPA_PLATFORM': 'xcb', 'LIBGL_ALWAYS_SOFTWARE': '1', 'QT_LOGGING_RULES': 'qt.qml.connections=false'})
         def join():
             need(s.app.poll() is None, f'{s.name}: neroshop exited with {s.app.returncode}')
             try: s.sock = socket.socket(socket.AF_UNIX); s.sock.settimeout(240); s.sock.connect(str(path)); return True
@@ -168,7 +180,9 @@ class Person:
     def shot(s, what):
         shots[0] += 1; name = f'{MODE}-{shots[0]:02}-{s.name}-{what}.png'; time.sleep(0.7); s.grab(OUT / 'shots' / name)
         say(f'{s.name}: {what}'); R['steps'].append({'who': s.name, 'what': what, 'shot': name})
+        return OUT / 'shots' / name
     def register(s):
+        s.safe_to_capture = False
         password = secrets.token_hex(12)
         s.click(id='newUserButton'); s.type(s.name, id='walletNameField')
         s.type(password, id='walletPasswordField'); s.type(password, id='walletPasswordConfirmField'); s.click(id='generateKeysButton')
@@ -176,9 +190,12 @@ class Person:
         s.words = ' '.join(words); need(len(words) == 25, f'{len(words)} seed words')
         s.click(id='walletPageNextButton'); s.type(s.name, id='optNameField')
         s.click(id='registerButton'); s.wait(120, id='walletButton'); time.sleep(3)
+        s.safe_to_capture = True
     def login(s):
+        s.safe_to_capture = False
         s.click(id='restoreFromSeedButton'); s.type(s.words, id='seedInput'); s.type('1', id='walletRestoreHeightField')
         s.click(id='loginButton'); s.wait(180, id='searchField'); time.sleep(3)
+        s.safe_to_capture = True
     # --- listings
     def sell(s, name, pictures):
         ext = ['png' if d[:4] == b'\x89PNG' else 'jpg' for d in pictures]
@@ -201,7 +218,7 @@ class Person:
             if not s.reveal(text=t, type='CheckBox').get('checked'): s.click(text=t, type='CheckBox')
         s.reveal(id='listProductButton'); s.click(id='listProductButton')
         until(lambda: not s.find(id='productNameField'), 90, 'the item window did not close: ' + str(s.texts())[:600]); time.sleep(1.5)
-    def listings(s):
+    def listings(s, products=False):
         """name -> (key, image records) as our neroshopd has them"""
         out = {}
         for path in s.home.glob('**/data.sqlite3'):
@@ -209,7 +226,7 @@ class Person:
             for key, value in db.execute('SELECT key, value FROM hash_table'):
                 try: v = json.loads(value)
                 except (ValueError, TypeError): continue
-                if isinstance(v, dict) and v.get('metadata') == 'listing': out[v['product']['name']] = (key, v['product'].get('images', []))
+                if isinstance(v, dict) and v.get('metadata') == 'listing': out[v['product']['name']] = (key, v['product'] if products else v['product'].get('images', []))
             db.close()
         return out
     # --- looking
@@ -218,7 +235,7 @@ class Person:
         all_ = [dict(f, nth=i) for i, f in enumerate(s.find(type='ListingImage'))]
         return [f for f in all_ if f['w'] > 120], [f for f in all_ if f['w'] <= 120]
     def open_card(s):
-        # Cards on this branch still use the original local Image.
+        # Both versions have the same catalog geometry and click target.
         def visible_card():
             cards = s.find(id='productImage')
             visible = [i for i, f in enumerate(cards) if f['shown'] and 191 <= f['w'] <= 193]
@@ -241,14 +258,24 @@ class Person:
 def rmse(a, b):
     r = sp.run(['compare', '-metric', 'RMSE', str(a), str(b), 'null:'], capture_output=True, text=True)
     m = re.search(r'\(([0-9.e-]+)\)', r.stderr); need(m, 'compare: ' + r.stderr); return float(m[1])
-def on_screen(p, item, original, label):
+def on_screen(p, item, original, label, screen=None):
     """cuts the painted photo out of a screenshot and compares it with the seller's file, scaled the same way"""
-    sw, sh, w, h = item['sw'], item['sh'], item['w'], item['h']; k = min(w / sw, h / sh)
-    pw, ph = round(sw * k), round(sh * k); x, y = round(item['sx'] + (w - pw) / 2), round(item['sy'] + (h - ph) / 2)
-    screen, cut, ref = OUT / 'screen.png', OUT / f'cut-{label}.png', OUT / f'ref-{label}.png'; p.grab(screen)
+    sw, sh, w, h = item['sw'], item['sh'], item['w'], item['h']
+    # CardImage requests a square sourceSize even for a rectangular JPEG.
+    if screen is None:  # original gallery checks
+        k = min(w / sw, h / sh)
+        pw, ph = round(sw * k), round(sh * k)
+    else:
+        pw, ph = round(item['pw']), round(item['ph'])
+    need(pw > 0 and ph > 0, 'no painted image')
+    x, y = round(item['sx'] + (w - pw) / 2), round(item['sy'] + (h - ph) / 2)
+    cut, ref = OUT / f'cut-{label}.png', OUT / f'ref-{label}.png'
+    if screen is None:
+        screen = OUT / f'screen-{label}.png'
+        p.grab(screen)
     sp.run(['convert', str(screen), '-crop', f'{pw}x{ph}+{x}+{y}', '+repage', str(cut)], check=True)
     sp.run(['convert', str(original), '-resize', f'{pw}x{ph}!', str(ref)], check=True)
-    d = rmse(cut, ref); screen.unlink(); return {'painted': f'{pw}x{ph}', 'file': f'{sw}x{sh}', 'rmse': d}
+    d = rmse(cut, ref); return {'painted': f'{pw}x{ph}', 'file': f'{sw}x{sh}', 'rmse': d}
 
 def make_onion(person):
     """a new onion address for the seed"""
@@ -276,7 +303,7 @@ def check(name, f):
         R.setdefault('failed', []).append([name, str(e)[:500]]); say('FAILED', name, e); traceback.print_exc()
         for p in people:
             try:
-                if p.app: p.shot('failed-' + name)
+                if p.app and p.safe_to_capture: p.shot('failed-' + name)
             except Exception: pass
     save()
 
@@ -419,6 +446,9 @@ def tor():
 def slow():
     """20 KiB/s in each direction on each simulated connection."""
     seller, buyer = people
+    # Keep the exact large-block count specific to the product page.
+    with (buyer.cfg / 'neroshop.conf').open('a') as config:
+        config.write('[catalog]\nload_thumbnails=false\n')
     buyer.up(login=False); buyer.register(); seller.up(login=False); seller.register()
     data = sell_trio(seller); mine = seller.listings(); need(len(mine) == 1, f'seller has {sorted(mine)}')
     buyer.holder(); buyer.close_window(); time.sleep(10) # the node has the listing, the window has no photo
@@ -455,26 +485,38 @@ people = []
 def main():
     if not TOR:
         need(sp.run(['ip', 'route'], capture_output=True, text=True).returncode == 0, 'ip')
+    if THUMBS:
+        import thumbs
+        need(MODE in thumbs.MODES, 'mode')
+        people.extend(setup('1100x1600'))
+        check('thumbs', lambda: thumbs.run(sys.modules[__name__]))
+        return {'thumbs'}
     need(MODE in ('slow', 'tor'), 'mode')
     people.extend(setup('1100x1200'))
-    if TOR: tor()
-    else: slow()
+    if TOR:
+        tor()
+        return {'three_large_first_open', 'png_jpeg', 'six_at_once', 'after_restart'}
+    slow()
+    return {'three_large_first_open', 'leave_and_return'}
 
 code = 0
 try:
-    main()
-    required = {'three_large_first_open'} | ({'png_jpeg', 'six_at_once', 'after_restart'} if TOR else {'leave_and_return'})
+    save()
+    required = main()
     need(set(R.get('passed', [])) == required and not R.get('failed'), 'missing or failed scenarios')
 except Exception as e:
     traceback.print_exc(); R['error'] = str(e)[:800]; code = 1
     for p in people:
         try:
-            if p.app: p.shot('error')
+            if p.app and p.safe_to_capture: p.shot('error')
         except Exception: pass
 finally:
     save()
     for p in reversed(running): # only what this script started
         try: stop(p, 5)
         except Exception: pass
+    if THUMBS:
+        for path in LOOP.glob('neroshop*.trace'):
+            (OUT / path.name).write_bytes(path.read_bytes())
     print('RESULT', json.dumps({k: v for k, v in R.items() if k not in ('steps', 'warm_partial', 'cold_partial', 'interrupt_partial', 'first_open_partial', 'trio_partial', 'leave_partial')}), flush=True)
 sys.exit(code)

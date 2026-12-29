@@ -8,8 +8,9 @@ std::string Wallet::get_network_port() const { return "38081"; }
 
 std::vector<QString> messages;
 std::vector<bool> connections;
-int clears = 0;
+int clears = 0, abouts = 0;
 void WalletManager::walletChanged() {}
+void WalletManager::walletAboutToChange() { ++abouts; } // escrow stops on this
 void WalletManager::isOpenedChanged() {}
 void WalletManager::balanceChanged() {}
 void WalletManager::walletError(const QString& s) {
@@ -42,13 +43,18 @@ auto openWallet(WalletManager& m, std::string fault = "") {
     messages.clear();
     connections.clear();
     clears = 0;
+    const int before = abouts;
     current = std::make_shared<Trace>();
     current->fault = fault;
     gui([&] { assert(m.open("fake","correct") == 0); });
+    assert(abouts > before); // the old wallet is released before the new one is used
     return current;
 }
 void finish(WalletManager& m) {
+    const int before = abouts;
+    const bool open = m.isOpened();
     gui([&] { m.close(); });
+    assert(!open || abouts > before);
     until([&] { return m.drained(); });
     assert(current->destroyed);
 }

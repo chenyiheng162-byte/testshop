@@ -11,7 +11,7 @@ const listView = {positionViewAtIndex(i) { this.position = i }}
 const ctx = vm.createContext({
     Wallet: {opened: true, isOpened: () => true, isDaemonSynced: () => false,
              getNetworkPort: () => '38081', nodeConnect: (...args) => calls.push(args)},
-    Settings: {getString: () => '', setBool() {}, setInt() {}, setString(k,v) { stored[k] = v },
+    Settings: {getString: () => '', getJsonRootObject: () => ({}), setBool() {}, setInt() {}, setString(k,v) { stored[k] = v },
                saveJson(json) { stored.json = JSON.parse(json) }},
     NeroshopComponents: {Style: {}}, neroshopDefaultWalletDirPath: '',
     moneroNodeIPField: {text: ''}, moneroNodePortField: {text: ''},
@@ -22,6 +22,7 @@ const ctx = vm.createContext({
     customNodes: []
 })
 ctx.settingsDialog = ctx
+ctx.escrowPanel = {changes: {}}
 ctx.moneroRemoteNodeList = ctx
 const run = code => vm.runInContext(code, ctx)
 function method(source, name) {

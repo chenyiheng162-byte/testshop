@@ -103,3 +103,16 @@ with tempfile.TemporaryDirectory(dir=root) as d:
             print(f"{name}/{case} (exit {result.returncode})\n{result.stdout}", flush=True)
             if result.returncode != 1 or "FAIL " not in result.stdout:
                 raise SystemExit(f"{name}/{case} did not fail as expected")
+
+    # Restore the old early exit on a busy preview. A seller that becomes
+    # available on the second request must now fail the RPC assertion.
+    needle = "if (++busy > (preview ? 2 : 3))"
+    if router.count(needle) != 1:
+        raise SystemExit("update busy preview mutation")
+    (path / header).write_text(source)
+    (path / dispatcher).write_text(router.replace(needle, "if (preview || ++busy > 3)"))
+    build("images/image_rpc.cpp")
+    result = run(*nice, "./probe", "busy", text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if result.returncode != 1 or 'client.run("get", true, preview) == base64_encode(jpeg)' not in result.stdout:
+        raise SystemExit("busy preview mutation failed unexpectedly: " + result.stdout)
+    print("busy preview early exit rejected")

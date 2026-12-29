@@ -296,6 +296,8 @@ bool ValueLoader::request(std::unique_ptr<Client>& client, const std::string& ke
             if (it != data_map.end()) {
                 value = it->second;
                 result = Result::Found;
+            } else if (!local && !maxValues && data_map.count("image_status")) {
+                result = data_map.at("image_status") == "busy" ? Result::Busy : Result::Unavailable;
             }
         }
     }

@@ -1,5 +1,6 @@
 // Exercise the real Qt Quick provider and delegate. Replace just the daemon connection.
 #include "core/crypto/sha3.hpp"
+#include "core/market/image_record.hpp"
 #include "gui/image_loader.hpp"
 #include "gui/image_provider.hpp"
 #include "gui/value_loader.hpp"
@@ -34,11 +35,11 @@ QByteArray encode(const QSize& size, const char* format, QImage::Format depth = 
     return buffer.data();
 }
 
-template<class Predicate> void waitFor(Predicate finished)
+template<class Predicate> void waitFor(Predicate finished, int timeoutMs = 3000)
 {
     QElapsedTimer deadline;
     deadline.start();
-    while (!finished() && deadline.elapsed() < 3000) {
+    while (!finished() && deadline.elapsed() < timeoutMs) {
         QCoreApplication::processEvents();
         QThread::msleep(1);
     }
@@ -58,7 +59,7 @@ public:
     std::atomic<int> submitted{0};
 };
 std::atomic<int> requests{0}, cancelledCards{0};
-std::atomic<bool> hold{false};
+std::atomic<bool> hold{false}, offlineOnce{false}, offline{false};
 std::mutex replyMutex;
 std::string expectedKey, reply;
 
@@ -102,7 +103,8 @@ std::string ValueLoader::load(const std::string& id, bool, Callback onReply)
                 std::lock_guard<std::mutex> guard(mutex);
                 pending.erase(id);
             }
-            onReply(id, data, data.empty() ? Result::NotFound : Result::Found);
+            if (offline || offlineOnce.exchange(false)) onReply(id, {}, Result::NoReply);
+            else onReply(id, data, data.empty() ? Result::NotFound : Result::Found);
         });
     }
     return {};
@@ -202,9 +204,90 @@ int main(int argc, char** argv)
     waitFor([&] { return status() == 1; });
     CHECK(requests == beforeCards);
     CHECK(original.remove());
+    // A failed preview never borrows a cached original or retries on re-entry.
+    const auto small = neroshop::images::describe_thumbnail(thumbnail.toStdString());
+    CHECK(small);
+    auto entry = neroshop::images::record(*small);
+    auto model = cached;
+    const auto row = ImageLoader::productThumbnail(entry);
+    CHECK(!row.isEmpty());
+    model.insert("thumbnail_image", row);
+    entry["name"] = "../thumbnail.jpg";
+    CHECK(ImageLoader::productThumbnail(entry).isEmpty());
+    {
+        std::lock_guard<std::mutex> lock(replyMutex);
+        expectedKey = ("image:" + key + ":" + row.value("manifest").toString()).toStdString();
+        reply.clear();
+    }
+    CHECK(card->setProperty("listing", model));
+    waitFor([&] { return status() == 3; });
+    CHECK(requests == beforeCards + 1);
+    CHECK(flick->setProperty("contentY", 500));
+    waitFor([&] { return status() == 0; });
+    CHECK(flick->setProperty("contentY", 0));
+    waitFor([&] { return status() == 3; });
+    CHECK(requests == beforeCards + 1);
+    QFile saved(dir + "/" + row.value("name").toString());
+    CHECK(saved.open(QIODevice::WriteOnly) && saved.write(thumbnail) == thumbnail.size());
+    saved.close();
+    CHECK(card->setProperty("automatic", false));
+    waitFor([&] { return status() == 1; });
+    CHECK(card->setProperty("automatic", true));
+    waitFor([&] { return status() == 1; });
+    CHECK(requests == beforeCards + 1);
+
+    // A late IPC connection recovers without scrolling. Switching to local
+    // mode must reuse that preview and the earlier gallery PNG from memory.
+    const auto retryBytes = encode({13, 11}, "JPEG");
+    const auto retryThumb = neroshop::images::describe_thumbnail(retryBytes.toStdString());
+    CHECK(retryThumb);
+    const auto retryRow = ImageLoader::productThumbnail(neroshop::images::record(*retryThumb));
+    model.insert("thumbnail_image", retryRow);
+    {
+        std::lock_guard<std::mutex> lock(replyMutex);
+        expectedKey = ("image:" + key + ":" + retryRow.value("manifest").toString()).toStdString();
+        reply = retryBytes.toBase64().toStdString();
+    }
+    offlineOnce = true;
+    CHECK(card->setProperty("listing", model));
+    waitFor([&] { return status() == 1 && requests == beforeCards + 3; });
+    CHECK(card->setProperty("automatic", false));
+    waitFor([&] { return status() == 1; });
+    CHECK(card->setProperty("listing", cached));
+    waitFor([&] { return status() == 1; });
+    CHECK(requests == beforeCards + 3);
+
+    // A missing legacy cover cools down only on cards. The page can fetch immediately.
+    CHECK(card->setProperty("listing", listing(cover, {})));
+    waitFor([&] { return status() == 3; });
+    CHECK(requests == beforeCards + 3);
+    CHECK(card->setProperty("automatic", true));
+    waitFor([&] { return status() == 3; });
+    CHECK(requests == beforeCards + 4);
+    CHECK(flick->setProperty("contentY", 500));
+    waitFor([&] { return status() == 0; });
+    CHECK(flick->setProperty("contentY", 0));
+    waitFor([&] { return status() == 3; });
+    CHECK(requests == beforeCards + 4);
+    expect(open(listing(cover, cover)), {50, 50});
+    CHECK(requests == beforeCards + 5);
+
+    // Prolonged IPC failure stops after two retries, without marking the file missing.
+    const auto late = encode({52, 52}, "PNG");
+    offline = true;
+    CHECK(card->setProperty("listing", listing(late, late)));
+    waitFor([&] { return status() == 3; }, 9000);
+    CHECK(requests == beforeCards + 8);
+    offline = false;
+    CHECK(flick->setProperty("contentY", 500));
+    waitFor([&] { return status() == 0; });
+    CHECK(flick->setProperty("contentY", 0));
+    waitFor([&] { return status() == 1; });
+    CHECK(requests == beforeCards + 9);
+
     hold = true;
     CHECK(card->setProperty("listing", listing(encode({51, 51}, "PNG"), {})));
-    waitFor([&] { return requests == beforeCards + 1; });
+    waitFor([&] { return requests == beforeCards + 10; });
     CHECK(flick->setProperty("contentY", 500));
     waitFor([&] { return status() == 0 && cancelledCards == 1; });
     hold = false;

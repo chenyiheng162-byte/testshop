@@ -182,13 +182,17 @@ inline std::string without_metadata(std::string_view bytes) {
     return {};
 }
 
-inline bool verify(const Manifest& m, std::string_view bytes) {
-    if (!valid(m) || bytes.size() != m.size) return false;
+inline Format verified_format(const Manifest& m, std::string_view bytes) {
+    if (!valid(m) || bytes.size() != m.size) return Format::Invalid;
     for (std::size_t i = 0; i < m.pieces.size(); ++i) {
         const auto piece = bytes.substr(i * m.piece_size, m.piece_size);
-        if (crypto::sha3_256(std::string(piece)) != m.pieces[i]) return false;
+        if (crypto::sha3_256(std::string(piece)) != m.pieces[i]) return Format::Invalid;
     }
-    return inspect(bytes, m.thumbnail) != Format::Invalid;
+    return inspect(bytes, m.thumbnail);
+}
+
+inline bool verify(const Manifest& m, std::string_view bytes) {
+    return verified_format(m, bytes) != Format::Invalid;
 }
 
 } // namespace neroshop::images

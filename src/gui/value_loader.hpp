@@ -29,6 +29,8 @@ public:
     enum class Result {
         Found,
         NotFound, // Neither we nor any provider has it
+        Busy, // Preview provider already exhausted the short busy retries
+        Unavailable, // Preview discovery or transport failed
         NoReply, // The daemon did not answer, so we don't know
     };
     using Callback = std::function<void(const std::string& key, const std::string& value, Result result)>;

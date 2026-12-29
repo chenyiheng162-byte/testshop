@@ -23,8 +23,23 @@ ListingImage {
 
     readonly property bool inRange: visible && nearViewport(tile, viewport)
     property bool settled: false
-    onInRangeChanged: if (!inRange) settled = false
+    property bool retriedOnConnect: false
+    onInRangeChanged: if (!inRange) {
+        settled = false
+        retriedOnConnect = false
+    }
+
+    // The daemon or Tor may be ready only after the bounded retries finish.
+    readonly property bool daemonReady: typeof Backend !== "undefined" && !!Backend && Backend.imageNetworkReady
+    onDaemonReadyChanged: {
+        if (daemonReady && automatic && inRange && !retriedOnConnect && status === Image.Error) {
+            retriedOnConnect = true
+            settled = false
+            settle.restart()
+        }
+    }
     Timer {
+        id: settle
         interval: 150
         running: photo.inRange
         onTriggered: photo.settled = true
@@ -32,6 +47,11 @@ ListingImage {
 
     function cardSource(item, automatic) {
         if (!item || !item.key) return ""
+        if (item.thumbnail_image !== undefined) {
+            const thumb = item.thumbnail_image
+            if (!thumb || !thumb.manifest) return ""
+            return imageSource({key: item.key, product_images: [thumb]}, 0, automatic ? "card" : "local")
+        }
         if (!item.product_images || !item.product_images.length)
             return "image://listing?id=" + encodeURIComponent(item.key) + "&image_id=thumbnail.jpg"
         return imageSource(item, 0, automatic ? "card" : "local")

@@ -21,6 +21,10 @@ struct Client {
     void get(const std::string& key, std::vector<uint8_t>& out, int) {
         if (key == "image:local") ++remoteLocal;
         else if (key == "image:19") ++page;
+        else if (key == "image:busy" || key == "image:tor") {
+            out.push_back(key == "image:busy" ? 2 : 3);
+            return;
+        }
         else {
             ++started;
             while (!closed) std::this_thread::sleep_for(1ms);
@@ -34,7 +38,8 @@ struct Client {
 struct DhtMessage {
     std::map<std::string, std::string> fields;
     bool ParseFromArray(const uint8_t* b, int) {
-        if (*b) fields["value"] = "photo";
+        if (*b == 1) fields["value"] = "photo";
+        if (*b > 1) fields["image_status"] = *b == 2 ? "busy" : "unavailable";
         return true;
     }
     bool has_error() const { return fields.empty(); }
@@ -92,5 +97,12 @@ int main() {
     for (int i = 18; i >= 0; --i) loader.cancel(key(i), true);
     CHECK(waitFor([&] { return interrupted == workers - 1; }));
     CHECK(started == interrupted && delivered == 2 && !unexpected);
-    std::cout << "Local hit, promotion and cancellation passed\n";
+    for (const auto& key : {"image:busy", "image:tor"}) {
+        std::atomic<bool> classified{false};
+        const auto expected = std::string(key) == "image:busy" ? ValueLoader::Result::Busy : ValueLoader::Result::Unavailable;
+        loader.load(key, true, [&](auto&, auto&, auto result) { classified = result == expected; });
+        CHECK(waitFor([&] { return classified.load(); }));
+        loader.cancel(key, true);
+    }
+    std::cout << "Local hit, promotion, cancellation and transient image replies passed\n";
 }

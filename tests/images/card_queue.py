@@ -12,6 +12,7 @@ cases = [
     ('offline', 'if (!sent && !image)', 'if (!sent)', 'miss.load()'),
     ('local', 'local && result != Result::Found && !(image', 'local && !(image', 'remoteLocal == 0'),
     ('priority', 'if (pending.count(key)) schedule(key, false);', '', 'delivered == 2'),
+    ('status', 'else if (!local && !maxValues && data_map.count("image_status"))', 'else if (false)', 'classified.load()'),
     ('cancel', 'active->second->shutdown();', '', 'interrupted == workers - 1'),
 ]
 with tempfile.TemporaryDirectory() as folder:

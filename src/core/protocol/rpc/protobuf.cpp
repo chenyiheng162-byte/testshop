@@ -160,15 +160,21 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
         }
     }
     else if (image_request) {
+        auto failure = images::PreviewFailure::Unavailable;
         try {
             const auto listings = std::filesystem::path(get_default_database_path()) / NEROSHOP_CATALOG_FOLDER_NAME;
-            auto image = images::dispatch(node, method, args_map, ipc_mode, listings, cancelled);
+            auto image = images::dispatch(node, method, args_map, ipc_mode, listings, cancelled,
+                                          images::daemon_downloads(), &failure);
             if (!image.empty()) (*data_map)["value"] = std::move(image);
         } catch (const std::exception&) {
-            // An unavailable file or a closed database is also a miss.
+            // A local lookup must still fall through to the network.
+            if (args_map.count("local")) failure = images::PreviewFailure::Missing;
         }
         // Peers need a response with a tid even for a miss. Error has no tid.
-        if (ipc_mode && !data_map->count("value")) code = static_cast<int>(DhtResultCode::RetrieveFailed);
+        if (ipc_mode && !data_map->count("value")) {
+            if (failure == images::PreviewFailure::Missing) code = static_cast<int>(DhtResultCode::RetrieveFailed);
+            else (*data_map)["image_status"] = failure == images::PreviewFailure::Busy ? "busy" : "unavailable";
+        }
     }
     else if (method == "get") {
         auto it = args_map.find("key");

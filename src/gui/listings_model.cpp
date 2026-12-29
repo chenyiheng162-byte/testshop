@@ -125,6 +125,11 @@ static bool parseListing(const QString& key, const QByteArray& json, QVariantMap
         if (product_obj.contains("images") && product_obj["images"].is_array()) {
             listing.insert("product_images", ImageLoader::productImages(product_obj["images"]));
         }
+        // Keep an invalid preview distinct from an older listing. Only the latter
+        // can trigger a full-size download while browsing.
+        if (product_obj.contains("thumbnail_image")) {
+            listing.insert("thumbnail_image", ImageLoader::productThumbnail(product_obj["thumbnail_image"]));
+        }
         // product thumbnail
         if (product_obj.contains("thumbnail") && product_obj["thumbnail"].is_string()) {
             listing.insert("product_thumbnail", QString::fromStdString(product_obj["thumbnail"].get<std::string>()));

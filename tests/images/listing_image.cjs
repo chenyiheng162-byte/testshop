@@ -59,6 +59,22 @@ const settings = fs.readFileSync('qml/components/SettingsDialog.qml', 'utf8')
 assert.match(settings, /Settings.getBool\("catalog\/load_thumbnails", true\)/)
 assert.match(settings, /Settings.setBool\("catalog\/load_thumbnails", checked\)/)
 
+// Reconnect re-arms the normal card binding. ListingImage.reload would fetch the original.
+assert.match(card, /property bool daemonReady: .*Backend\.imageNetworkReady/)
+const reconnect = card.match(/onDaemonReadyChanged: (\{[\s\S]*?\n    })/)[1]
+for (const [daemonReady, automatic, inRange, status, expected] of [
+    [true,true,true,3,true], [false,true,true,3,false], [true,false,true,3,false],
+    [true,true,false,3,false], [true,true,true,1,false]
+]) {
+    let starts = 0
+    const state = {daemonReady, automatic, inRange, status, retriedOnConnect: false, settled: true, Image: {Error: 3},
+                   settle: {restart() { ++starts }}}
+    vm.runInNewContext(reconnect, state)
+    vm.runInNewContext(reconnect, state) // A second readiness notification cannot loop.
+    assert.equal(starts, Number(expected))
+    assert.equal(state.settled, !expected)
+}
+
 function checkCard(text, base) {
     const near = vm.runInNewContext('(' + text.match(/function nearViewport\([\s\S]*?\n    }/)[0] + ')')
     const viewport = {width: 600, height: 400, contentX: 0, contentY: 0, contentItem: {}}
@@ -85,6 +101,18 @@ function checkCard(text, base) {
     state.visible = true
     state.automatic = false
     assert.equal(urlAt(700), expected + '/local')
+    const thumb = {name: 'd'.repeat(64) + '.jpg', manifest: 'thumb:512:32768:' + 'd'.repeat(64)}
+    const preview = 'image://listing/' + key + '/' + thumb.name + '/' + thumb.manifest
+    state.listing = {...listing, thumbnail_image: thumb}
+    assert.equal(urlAt(700), preview + '/local')
+    state.automatic = true
+    assert.equal(urlAt(700), preview + '/card')
+    assert.equal(source(state.listing, 0), expected + '/cover', 'gallery still uses originals')
+    assert.equal(urlAt(925), '')
+    for (const invalid of [null, {}, {name}, {manifest}]) {
+        state.listing = {...listing, thumbnail_image: invalid}
+        assert.equal(urlAt(700), '', 'bad preview never starts a full download')
+    }
     for (const product_images of [undefined, []]) {
         state.listing = {key, product_images}
         for (const automatic of [false, true]) {

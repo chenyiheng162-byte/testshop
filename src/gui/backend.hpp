@@ -16,6 +16,7 @@
 namespace neroshop {
 class Backend : public QObject { // This class was created for storing utility functions and backend implementations // Maybe I should rename this to BackendTools?
     Q_OBJECT
+    Q_PROPERTY(bool imageNetworkReady READ imageNetworkReady NOTIFY imageNetworkReadyChanged)
 public:
     Backend(QObject *parent = nullptr);
     ~Backend();
@@ -104,6 +105,7 @@ public:
     Q_INVOKABLE QString getPaymentCoinAsString(int paymentCoin);
     Q_INVOKABLE QString getShippingOptionAsString(int shippingOption);
     
+    bool imageNetworkReady() const { return imageReady; }
     Q_INVOKABLE void requestNetworkStatus();
     Q_INVOKABLE void clearHashTable();
 
@@ -112,10 +114,12 @@ signals:
     void productImageSaveFailed();
     //void categoryProductCountChanged();//(int category_id);
     //void searchResultsChanged();
+    void imageNetworkReadyChanged();
     void networkStatusReady(const QVariantMap& status);
 private:
     static QVariantMap getNetworkStatus();
     bool statusPending = false;
+    bool imageReady = false;
 };
 }
 #endif

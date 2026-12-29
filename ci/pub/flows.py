@@ -41,10 +41,15 @@ def step(name, f):
     print('STEP', name, 'ok', file=sys.__stderr__, flush=True); save()
 
 def person(name, screen, i, settings):
-    p = P(name, screen, '1100x1000'); p.netup(i); people.append(p); p.variant = '.'
+    p = (WinP if name == WIN else P)(name, screen, '1100x1000'); p.netup(i); people.append(p); p.variant = '.'
     (p.cfg / 'settings.json').write_text(json.dumps(settings))
     p.up(login=False); p.register(); p.ask('resize', w=1100, h=1000)
     return p
+
+WIN = None
+if pathlib.Path('/etc/xos.json').exists():
+    exec(compile((HERE / 'xos/win_person.py').read_text(), 'win_person', 'exec'))
+    WIN = XOS['who']; NOCUT = True; R['windows'] = WIN
 
 def setup():
     global seed, seller, buyer, arbiter
@@ -164,15 +169,28 @@ def funded_for_seller():
     until(ok, 600, f'seller never sees the deposit: {seller.lines()}', 2)
 
 def hard_kill(p):
-    for proc in (p.app, p.daemon):
-        if proc and proc.poll() is None: os.killpg(proc.pid, signal.SIGKILL); proc.wait(30)
+    # only the program's own processes die, as in a crash or a forced close; the Tor it started is left to itself
+    if p.name == WIN:
+        p.kill(); began = time.time()
+        p.start_daemon(); fact(f'{p.name}.restart_at_once', {'ok': True, 'seconds': round(time.time() - began)})
+        time.sleep(30); r = agent('status'); fact(f'{p.name}.after_restart', {'listens': r['listens'], 'tasks': r['tasks']})
+        p.open(); p.login(); p.ask('resize', w=1100, h=1000); time.sleep(1); p.connect(A); time.sleep(2); p.orders(); return
+    for pid in sp.run(['pgrep', '-g', str(p.daemon.pid), '-x', 'neroshopd'], capture_output=True, text=True).stdout.split():
+        os.kill(int(pid), signal.SIGKILL)
+    p.daemon.wait(30)
+    if p.app and p.app.poll() is None: os.killpg(p.app.pid, signal.SIGKILL); p.app.wait(30)
     p.sock.close(); p.app = p.daemon = None
     if p.ipc: p.ipc.kill(); p.ipc.wait(30); p.ipc = None
-    time.sleep(75) # until the killed daemon's ports are free again, so that no start fails and leaves a Tor behind
+    mark, began = p.log.stat().st_size, time.time()
     try: p.start_daemon()
     except RuntimeError as e:
-        fact(f'{p.name}.restart_at_once', str(e)[-500:]); time.sleep(70); p.start_daemon()
+        fact(f'{p.name}.restart_at_once', str(e)[-300:]); time.sleep(70); p.start_daemon()
     else: fact(f'{p.name}.restart_at_once', 'ok')
+    time.sleep(30) # a Tor left behind has gone by now
+    new = p.log.read_text(errors='replace')[mark:]
+    fact(f'{p.name}.tor_after_30_s', sp.run(p.ns('ss', '-tlnp'), capture_output=True, text=True).stdout.count(':9052 '))
+    fact(f'{p.name}.restart', {'seconds': round(time.time() - began), 'external_tor': 'External Tor detected' in new,
+                               'addresses': re.findall(r'^.*?Address: *(\S{0,12})', new, re.M)})
     p.open(); p.login(); p.ask('resize', w=1100, h=1000); time.sleep(1); p.connect(A); time.sleep(2); p.orders()
 
 def cut_network():
@@ -214,8 +232,8 @@ def escrow_flow():
     step('deposit', lambda: (fund_buyer(), pay(state['addr'])))
     if NAME == 'release':
         def killed():
-            hard_kill(buyer); hard_kill(seller)
-        step('kill-after-deposit', killed)
+            for p in ((buyer if WIN == 'buyer' else seller,) if WIN else (buyer, seller)): hard_kill(p)
+        if not WIN or XOS.get('kill'): step('kill-after-deposit', killed)
     step('funded', lambda: (mine(12), level(), seller.orders() if NAME != 'release' else None, funded_for_seller()))
     if NAME == 'release':
         if not NOCUT: step('network-cut', lambda: (cut_network(), funded_for_seller()))
@@ -272,6 +290,9 @@ except BaseException:
     print('STEP', done[-1] if done else 'setup', 'FAIL', file=sys.__stderr__, flush=True)
 finally:
     (LOOP / 'cut').unlink(missing_ok=True)
+    if WIN:
+        try: collect_windows()
+        except Exception: say(traceback.format_exc())
     for p in reversed(running):
         try: stop(p, 5)
         except Exception: pass

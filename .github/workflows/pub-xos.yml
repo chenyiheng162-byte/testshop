@@ -1,0 +1,62 @@
+name: ci windows and linux payments
+on:
+  push:
+    branches: [ci/pub-xos]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  pay:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: winbuyer-release, mode: release-winbuyer, who: buyer, kill: "" }
+          - { name: winseller-release, mode: release-winseller, who: seller, kill: "" }
+    runs-on: windows-2025
+    timeout-minutes: 100
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: cmd
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: windows-apps, path: apps, github-token: "${{ github.token }}", run-id: 52363540064}
+      - uses: actions/download-artifact@v4
+        with: {name: linux-apps, path: dl, github-token: "${{ github.token }}", run-id: 52363540064}
+      - name: WSL guest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz -OutFile rootfs.tar.gz
+          Set-Content -Path "$env:USERPROFILE\.wslconfig" -Value "[wsl2]`nmemory=8GB`nswap=4GB"
+          wsl.exe --import lab "$env:RUNNER_TEMP\lab" rootfs.tar.gz --version 2
+          if ($LASTEXITCODE) { throw 'no WSL2' }
+          $here = '/mnt/' + $pwd.Path.Substring(0,1).ToLower() + $pwd.Path.Substring(2).Replace('\','/')
+          wsl.exe -d lab -u root -- bash "$here/ci/pub/xos/guest.sh" prepare $here "$here/dl/apps.tgz"
+          if ($LASTEXITCODE) { throw 'guest' }
+          tar -C dl -xzf dl\apps.tgz apps/pb
+          python -m pip install -q protobuf==5.29.5
+      - name: driver plugin
+        shell: C:\msys64\usr\bin\bash.exe -e {0}
+        env: {MSYSTEM: UCRT64}
+        run: |
+          export PATH=/ucrt64/bin:/usr/bin
+          pacman -Sy --noconfirm mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-qt5-base mingw-w64-ucrt-x86_64-qt5-declarative mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-gdb >/dev/null
+          cd "$(cygpath "$GITHUB_WORKSPACE")"
+          mods="Qt5Quick Qt5Qml Qt5Widgets Qt5Network Qt5Test"
+          cp -r apps/regtest app; mkdir -p app/generic build-xos
+          "$(pkg-config --variable=host_bins Qt5Core)/moc" $(pkg-config --cflags $mods) ci/pub/xos/driver_win.cpp -o build-xos/driver.moc
+          cp ci/pub/xos/driver.json build-xos/; cp ci/pub/xos/driver_win.cpp build-xos/
+          g++ -std=c++17 -O2 -shared -DQT_NO_DEBUG -Ibuild-xos $(pkg-config --cflags $mods) build-xos/driver_win.cpp -o app/generic/driver.dll $(pkg-config --libs $mods)
+          g++ -O2 -static -municode ci/pub/xos/torexe.cpp -o app/tor/tor.exe
+          cp ci/pub/xos/torstand.py app/tor/
+          cp /ucrt64/bin/Qt5Test.dll app/
+      - name: flow
+        shell: pwsh
+        run: pwsh -File ci\pub\xos\run.ps1 ${{ matrix.mode }} ${{ matrix.who }} "${{ matrix.kill }}"
+      - if: always()
+        shell: bash
+        run: bash ci/pub/seal.sh out evidence.bin
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: "xos-${{ matrix.name }}", path: evidence.bin, retention-days: 3}

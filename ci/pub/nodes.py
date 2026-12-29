@@ -1,5 +1,5 @@
 # --- two real nodes
-sh(f'ip link add dum0 type dummy && ip addr add {NODEIP}/32 dev dum0 && ip link set dum0 up && iptables -P FORWARD DROP')
+sh(f'(ip link add dum0 type dummy || ip link add dum0 type veth peer name dum1) && ip addr add {NODEIP}/32 dev dum0 && ip link set dum0 up && iptables -P FORWARD DROP')
 def rpc(port, path, body=None, timeout=60):
     r = urllib.request.urlopen(urllib.request.Request(f'http://{NODEIP if port != 18090 else "127.0.0.1"}:{port}/{path}',
         data=json.dumps(body or {}).encode(), headers={'Content-Type': 'application/json'}), timeout=timeout)

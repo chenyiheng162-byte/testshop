@@ -52,12 +52,18 @@ def proxy(c):
         c.sendall(b'\5\0\0\1' + bytes(6)); join(c, u)
     except OSError: c.close()
 for d, v, p in re.findall(r'^HiddenServiceDir (.+)\nHiddenServicePort (\d+) 127\.0\.0\.1:(\d+)', rc, re.M):
-    d = pathlib.Path(d); d.mkdir(parents=True, exist_ok=True); f = d / 'hostname'
+    d = pathlib.Path(d.strip().strip('"')); d.mkdir(parents=True, exist_ok=True); f = d / 'hostname' # tor takes a quoted path too
     if not f.exists(): f.write_text(base64.b32encode(os.urandom(35)).decode().lower() + '.onion\n')
     path = LOOP / f'{f.read_text()[:16]}-{v}'; path.unlink(missing_ok=True)
     s = socket.socket(socket.AF_UNIX); s.bind(str(path)); s.listen(64)
     threading.Thread(target=serve, args=(s, service(int(p))), daemon=True).start()
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('127.0.0.1', socks)); s.listen(64)
+if '__OwningControllerProcess' in sys.argv: # as tor does it: look at the owner now and then, exit once it is gone
+    owner = pathlib.Path('/proc') / sys.argv[sys.argv.index('__OwningControllerProcess') + 1]
+    def watch():
+        while owner.exists() and 'State:\tZ' not in (owner / 'status').read_text(): time.sleep(15)
+        os._exit(0)
+    threading.Thread(target=watch, daemon=True).start()
 LINE = 'Stand-in for Tor: Bootstrapped 100% (done): Done'
 print(LINE, flush=True)
 log = re.search(r'^Log notice file (.+)$', rc, re.M)

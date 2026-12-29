@@ -167,7 +167,7 @@ class Person:
     # --- listings
     def sell(s, name, pictures):
         ext = ['png' if d[:4] == b'\x89PNG' else 'jpg' for d in pictures]
-        for i, data in enumerate(pictures): (s.home / f'root/pics/p{i}.{ext[i]}').write_bytes(data)
+        paths = [s.picture(f'p{i}.{ext[i]}', data) for i, data in enumerate(pictures)]
         s.click(id='shopButton'); s.click(text='Inventory', type='Button'); s.click(id='addProductButton'); s.wait(id='productNameField')
         s.type(name, id='productNameField'); s.click(id='currencyBox'); time.sleep(0.6); s.click(text='XMR')
         s.type('0.5', id='productPriceField')
@@ -179,13 +179,15 @@ class Person:
                 if f['y'] < f['window_h'] - 220: break
                 s.ask('wheel', x=185, y=400, delta=-120, id='chooseFileButton'); time.sleep(0.6)
             need(s.ask('click', id='chooseFileButton', nth=i).get('ok'), f'choose file {i}'); time.sleep(1)
-            r = s.ask('file', value=f'/home/root/pics/p{i}.{ext[i]}'); need(r.get('ok'), f'file dialog: {r}'); time.sleep(1.5)
+            r = s.ask('file', value=paths[i]); need(r.get('ok'), f'file dialog: {r}'); time.sleep(1.5)
             until(lambda: s.find(id='chooseFileButton')[i]['enabled'], 60, 'photo not prepared', 0.5)
         option = s.option
         for t in (option, 'Monero', 'Shipping', 'Standard'): # the dialog unchecks all of them after each listing
             if not s.reveal(text=t, type='CheckBox').get('checked'): s.click(text=t, type='CheckBox')
         s.reveal(id='listProductButton'); s.click(id='listProductButton')
         until(lambda: not s.find(id='productNameField'), 90, 'the item window did not close: ' + str(s.texts())[:600]); time.sleep(1.5)
+    def picture(s, name, data):
+        (s.home / f'root/pics/{name}').write_bytes(data); return f'/home/root/pics/{name}'
     def listings(s):
         """name -> (key, image records) as our neroshopd has them"""
         out = {}

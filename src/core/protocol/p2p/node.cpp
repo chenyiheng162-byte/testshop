@@ -8,6 +8,7 @@
 #include "routing_table.hpp"
 #include "key_mapper.hpp"
 #include "signed_text.hpp"
+#include "tor_frames.hpp"
 #include "../../crypto/sha3.hpp"
 #include "../rpc/msgpack.hpp"
 #include "../rpc/protobuf.hpp"
@@ -3009,16 +3010,19 @@ void Node::run_tor() {
     std::signal(SIGPIPE, SIG_IGN);
 
     unsigned int threads = std::thread::hardware_concurrency();
+    TorFrames frames; // Outlives the pool, including queued work at shutdown.
     ThreadPool pool(threads);
-
-    std::vector<uint8_t> buffer;
-    const size_t max_buf_size = 65536;
 
     // --- Step 1: Setup a listening socket on localhost:50881 ---
     int listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (listen_fd < 0) {
         log_error("Failed to create listening socket");
         return;
+    }
+
+    if (listen_fd >= FD_SETSIZE) {
+        close(listen_fd);
+        throw std::runtime_error("Tor listener exceeds select descriptor limit");
     }
 
     int opt = 1;
@@ -3055,7 +3059,7 @@ void Node::run_tor() {
             std::scoped_lock lock(tor_peers_mutex);
             for (auto& [peer, client] : tor_peers) {
                 int sockfd = client->get_socket();
-                if (sockfd >= 0) {
+                if (sockfd >= 0 && sockfd < FD_SETSIZE) {
                     FD_SET(sockfd, &readfds);
                     if (sockfd > maxfd) maxfd = sockfd;
                 }
@@ -3079,6 +3083,8 @@ void Node::run_tor() {
             if (client_fd < 0) {
                 log_warn("Failed to accept incoming connection");
                 continue;
+            } else if (client_fd >= FD_SETSIZE) {
+                close(client_fd);
             } else {
                 auto tm = socks5_client ? socks5_client->get_tor_manager() : nullptr;
                 auto new_client = std::make_shared<Socks5Client>("127.0.0.1", tm ? tm->get_socks_port() : 9050);
@@ -3101,8 +3107,14 @@ void Node::run_tor() {
 
         {
             std::scoped_lock lock(tor_peers_mutex);
+            std::size_t buffered = 0;
+            for (const auto& entry : tor_buffers) buffered += entry.second.size();
             for (auto& [peer, client] : tor_peers) {
                 int sockfd = client->get_socket();
+                if (sockfd >= FD_SETSIZE) {
+                    peers_to_remove.push_back(peer);
+                    continue;
+                }
                 if (sockfd < 0 || !FD_ISSET(sockfd, &readfds)) continue;
 
                 uint8_t temp[4096];
@@ -3122,22 +3134,30 @@ void Node::run_tor() {
                 }
 
                 tor_unanswered.erase(peer);
+                if (buffered + received_bytes > TorFrames::budget) {
+                    peers_to_remove.push_back(peer);
+                    continue;
+                }
+                buffered += received_bytes;
                 auto& buffer = tor_buffers[peer];
                 buffer.insert(buffer.end(), temp, temp + received_bytes);
 
                 // Process all complete messages
                 while (buffer.size() >= 4) {
-                    uint32_t total_len = ntohl(*reinterpret_cast<uint32_t*>(buffer.data()));
-                    if (buffer.size() < 4 + total_len) break; // Wait for full message
-
-                    const uint8_t* data = buffer.data() + 4;
-
-                    // Validate minimum size (56 onion + 2 port)
-                    if (total_len < 56 + 2) {
-                        log_warn("Malformed Tor framed message (total_len < header size)");
-                        buffer.erase(buffer.begin(), buffer.begin() + 4 + total_len); // Skip bad packet
-                        continue;
+                    uint32_t total_len;
+                    std::memcpy(&total_len, buffer.data(), sizeof(total_len));
+                    total_len = ntohl(total_len);
+                    if (!TorFrames::valid(total_len)) {
+                        peers_to_remove.push_back(peer);
+                        break;
                     }
+                    if (buffer.size() < 4 + total_len) break;
+                    if (!frames.acquire(total_len)) {
+                        peers_to_remove.push_back(peer);
+                        break;
+                    }
+                    buffered -= 4 + total_len;
+                    const uint8_t* data = buffer.data() + 4;
 
                     // Parse .onion address (56 bytes)
                     std::string sender_onion(reinterpret_cast<const char*>(data), 56);
@@ -3151,13 +3171,15 @@ void Node::run_tor() {
                     // Remove this full message from the buffer
                     buffer.erase(buffer.begin(), buffer.begin() + 4 + total_len);
 
-                    // Enqueue message processing without holding the lock
-                    pool.enqueue([this, payload = std::move(payload), full_onion, sender_port, connection = peer]() mutable {
+                    // Release spare capacity after a large reply, even on a long-lived stream.
+                    if (buffer.capacity() > 65536) std::vector<uint8_t>(buffer).swap(buffer);
+                    pool.enqueue([this, &frames, total_len, payload = std::move(payload), full_onion, sender_port, connection = peer]() mutable {
                         try {
                             handle_tor_message(std::move(payload), full_onion, sender_port, connection);
                         } catch (const std::exception& e) { // Would end the daemon if it left the worker thread
                             log_error("handle_tor_message: {}", e.what());
                         }
+                        frames.release(total_len);
                     });
                 }
             }
@@ -3166,6 +3188,7 @@ void Node::run_tor() {
             for (const auto& peer : peers_to_remove) {
                 tor_peers.erase(peer);
                 tor_buffers.erase(peer);
+                tor_unanswered.erase(peer);
             }
         } // Mutex released here
     }
@@ -3192,6 +3215,8 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
 
     if (msg.has_query()) {
         const auto& query = msg.query();
+        // Even the largest manifest fits in 9 KiB. Do not echo arbitrary tids.
+        if (query.query() == "get_image" && (message.size() > 10240 || query.tid().size() > 64)) return;
 
         // Process the query
         std::vector<uint8_t> response = neroshop::rpc::protobuf_process(message, *this, false);

@@ -51,6 +51,33 @@ public:
         bool acquired = false;
     };
 
+    // A peer supplies its own onion name. Use a single rolling window across
+    // all peers, before database or disk access, with no per-peer state.
+    class Upload {
+    public:
+        explicit Upload(DownloadPool& pool) : pool(pool) {
+            std::lock_guard lock(pool.mutex);
+            const auto now = pool.now();
+            while (!pool.starts.empty() && now - pool.starts.front() >= std::chrono::seconds(1))
+                pool.starts.pop_front();
+            if (pool.uploads >= 4 || pool.starts.size() >= 48) return;
+            pool.starts.push_back(now);
+            ++pool.uploads;
+            acquired = true;
+        }
+        Upload(const Upload&) = delete;
+        Upload& operator=(const Upload&) = delete;
+        ~Upload() {
+            if (!acquired) return;
+            std::lock_guard lock(pool.mutex);
+            --pool.uploads;
+        }
+        explicit operator bool() const { return acquired; }
+    private:
+        DownloadPool& pool;
+        bool acquired = false;
+    };
+
     class Slot {
     public:
         Slot(DownloadPool& pool, std::string address, std::string manifest)
@@ -124,7 +151,8 @@ public:
 private:
     std::mutex mutex;
     std::condition_variable freed;
-    int active = 0;
+    int active = 0, uploads = 0;
+    std::deque<Time> starts;
     std::list<Slot*> queue;
     std::map<std::string, Time> retry;
 };
@@ -147,6 +175,8 @@ std::string dispatch(Node& node, const std::string& method, const Args& args, bo
     if (!ipc) {
         const auto offset = args.find("offset");
         if (!tor || method != "get_image" || offset == args.end()) return {};
+        DownloadPool::Upload upload(pool);
+        if (!upload) return {};
         return serve(request, offset->second, node.get_cached(request.listing), listings);
     }
     if (method != "get") return {};

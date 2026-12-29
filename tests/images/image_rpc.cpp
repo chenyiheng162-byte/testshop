@@ -1,3 +1,4 @@
+#include "core/protocol/p2p/tor_frames.hpp"
 #include "core/protocol/rpc/image_rpc.hpp"
 #include "core/tools/base64.hpp"
 #include "core/crypto/sha3.hpp"
@@ -62,6 +63,15 @@ struct Endpoint {
 
 int main(int argc, char** argv) try {
     CHECK(argc == 2);
+    CHECK(!TorFrames::valid(57) && TorFrames::valid(58));
+    CHECK(TorFrames::valid(131188) && TorFrames::valid(4 << 20));
+    CHECK(!TorFrames::valid((4 << 20) + 1) && !TorFrames::valid(UINT32_MAX));
+    TorFrames frames;
+    for (int i = 0; i < 256; ++i) CHECK(frames.acquire(58));
+    CHECK(!frames.acquire(58));
+    for (int i = 0; i < 256; ++i) frames.release(58);
+    for (int i = 0; i < 4; ++i) CHECK(frames.acquire(4 << 20));
+    CHECK(!frames.acquire(58));
     CHECK(!images::provider_address(onion('b'), 0));
     CHECK(images::provider_address(onion('b'), 65535));
     CHECK(!images::provider_address(onion('b'), 65537));
@@ -140,6 +150,19 @@ int main(int argc, char** argv) try {
         CHECK(client.run("get", true, request).empty());
         CHECK(client.attempts == 7);
     }
+    // Four simultaneous reads and 48 starts per rolling second, across keys.
+    seller.now += seconds(1);
+    {
+        std::deque<images::DownloadPool::Upload> held;
+        for (int i = 0; i < 4; ++i) held.emplace_back(seller.pool);
+        CHECK(seller.run("get_image", false, chunk).empty());
+    }
+    for (int i = 0; i < 44; ++i) CHECK(seller.run("get_image", false, chunk) == encoded);
+    seller.now += milliseconds(999);
+    CHECK(seller.run("get_image", false, chunk).empty());
+    CHECK(seller.run("get", true, local) == encoded);
+    seller.now += milliseconds(1);
+    CHECK(seller.run("get_image", false, chunk) == encoded);
     seller.cached.clear();
     CHECK(client.run("get", true, request).empty());
     CHECK(client.attempts == 8); // peer b is still cooling down

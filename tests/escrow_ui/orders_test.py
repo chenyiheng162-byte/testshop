@@ -110,8 +110,12 @@ page.close()
 page = Page(ORDERS, SIZE, **SCENARIOS["09_paid_seller"])
 update(page, hint="ship", state="Updated wording")
 assert page.shows("You can ship the order.") and page.shows("Shipping address")
-update(page, hint="", state="Waiting for the wallet to sync. Do not pay or ship yet.")
-assert page.shows("Waiting for the wallet") and not page.shows("Shipping address")
+update(page, hint="", state="Waiting for the escrow wallet to sync. Do not pay or ship yet.")
+assert page.shows("Waiting for the escrow wallet") and not page.shows("Shipping address")
+reads = page.user.order_reads
+page.click("Refresh")
+assert page.user.refreshes == 1 and page.user.order_reads == reads + 1
+assert not page.shows("Shipping address") and not page.user.calls
 page.close()
 
 # The last digit would be lost if the page used a floating-point amount.
@@ -151,10 +155,11 @@ page = Page(ORDERS, (1024, 1600), orders=[purchase, sale, offer], escrows=[
 cards = ["\n".join(item.property("text") for item in page.items(card) if isinstance(item.property("text"), str))
          for card in named(page, "orderCard")]
 assert len(cards) == 3
-paid, = [texts for texts in cards if "Request refund" in texts]
+paid, = [texts for texts in cards if "Refund buyer" in texts]
 assert "17 Oak Street" in paid and "19 Pine Street" not in paid
 assert page.button("Approve release") and page.button("Accept")
-page.click("Request refund")
+page.click("Refund buyer")
+assert page.shows("Refund the buyer?") and not page.user.calls
 page.click("Yes, do it")
 assert page.user.calls == [["escrowRequestRefund", ORDER_ID + "@" + BUYER]]
 page.close()

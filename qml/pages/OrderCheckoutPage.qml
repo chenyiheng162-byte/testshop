@@ -114,8 +114,8 @@ Page {
         changes = Object.create(null)
         choice = null
         escrowEnabled = User.logged && User.isEscrowEnabled()
-        option = escrowEnabled ? -1 : 0
-        if (!empty && escrowEnabled) loadChoice.restart()
+        option = escrowEnabled ? -1 : 2
+        if (!empty) loadChoice.restart()
     }
 
     Timer {
@@ -126,6 +126,10 @@ Page {
             const next = User.getPaymentChoice()
             if (generation !== C.CheckoutSession.generation || page.suspended) return
             page.choice = next
+            if (!page.escrowEnabled) { // direct payment only; other problems are reported on submit
+                if (next.refused.Finalize) page.option = -1
+                return
+            }
             if (page.choice.problem) return
             const saved = C.CheckoutSession.option
             const allowed = function(o) { return !page.choice.refused[o.name] }
@@ -145,7 +149,7 @@ Page {
         case "seller": return multipleSellers ? qsTr("We couldn’t verify a seller’s encryption key. Try again later.")
             : qsTr("We couldn’t verify the seller’s encryption key. Try again later.")
         case "payment": return escrowEnabled ? qsTr("The payment options changed. Review your selection.")
-            : qsTr("A listing couldn’t be verified. Check your cart.")
+            : qsTr("Check your cart. If a seller does not take direct payment, enable escrow in Settings, then sign in again.")
         case "changed": return multipleSellers ? qsTr("Your orders changed. Check the highlighted items, then click Place orders again.")
             : qsTr("Your order changed. Check the highlighted items, then click Place order again.")
         case "address": return qsTr("Check your shipping address and shorten it if needed.")
@@ -359,8 +363,6 @@ Page {
                         if (!User.logged) return qsTr("Open your wallet to load your cart.")
                         if (!page.placed) return qsTr("Add items to your cart before checking out.")
                         const multiple = page.outcomes.length > 1
-                        if (!page.escrowEnabled) return multiple ? qsTr("Go to Orders to see your purchases.")
-                            : qsTr("Go to Orders to see your purchase.")
                         if (page.option === 2) return multiple
                             ? qsTr("Go to Orders for each seller’s address and the exact amount to pay.")
                             : qsTr("Go to Orders for the seller’s address and the exact amount to pay.")
@@ -547,14 +549,16 @@ Page {
                         }
                         Label {
                             visible: !page.escrowEnabled
+                            readonly property bool required: !!(page.choice && page.choice.refused.Finalize)
                             font.pointSize: 10
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             color: C.Style.textColor
-                            text: qsTr("To choose a payment method, turn on experimental escrow in Settings and sign in again.")
+                            text: required ? qsTr("Enable escrow in Settings, then sign in again.")
+                                : qsTr("To use escrow, turn on experimental escrow in Settings and sign in again.")
                         }
                         Label {
-                            visible: page.escrowEnabled && page.option >= 0
+                            visible: page.option >= 0
                             Layout.fillWidth: true
                             Layout.topMargin: 4
                             wrapMode: Text.Wrap
@@ -565,7 +569,7 @@ Page {
                                                             : qsTr("Escrow is experimental. Use test funds only.")
                         }
                         Label {
-                            visible: page.escrowEnabled && page.option >= 0
+                            visible: page.option >= 0
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             color: C.Style.textColor
@@ -594,7 +598,7 @@ Page {
                             id: riskAccepted
                             objectName: "riskAccepted"
                             Layout.fillWidth: true
-                            visible: page.escrowEnabled && (page.option === 1 || page.option === 2)
+                            visible: page.option === 1 || page.option === 2
                             text: page.option === 1 ? qsTr("I accept that the money can be locked forever")
                                 : page.multipleSellers ? qsTr("I trust these sellers and accept the risk")
                                 : qsTr("I trust this seller and accept the risk")

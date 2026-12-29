@@ -78,8 +78,10 @@ for code, message in (("node", "Connect your wallet to a node first."),
     try:
         page.user.reply = lambda shipping, reviewed: dict(code=code)
         page.fill_address()
+        page.click("I trust this seller and accept the risk")
         page.click("Place order")
         assert page.field("checkoutFeedback").property("text") == message, code
+        assert page.user.calls == [["checkout", 2]], code
     finally:
         page.close()
 

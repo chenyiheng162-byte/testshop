@@ -295,7 +295,7 @@ def main():
         "open": ("01_no_escrow_yet", "Open escrow (experimental)"),
         "accept": ("03_seller_has_offer", "Accept"),
         "release": ("08_paid_buyer_can_release", "Approve release"),
-        "refund": ("09_paid_seller", "Request refund"),
+        "refund": ("09_paid_seller", "Refund buyer"),
         "dispute": ("08_paid_buyer_can_release", "Open dispute"),
         "rule_buyer": ("13_dispute_arbiter", "Rule for buyer"),
         "confirm_ruling": ("14_ruling_needs_confirm", "Confirm"),
@@ -348,13 +348,25 @@ def main():
         record("checkout_2of2_accepted" + suffix, page)
         report["checkout_2of2_accepted" + suffix]["calls_after_one_click"] = list(page.user.calls)
         page.close()
-        # Without experimental escrow, place one order with the default option.
-        page = Page(CHECKOUT, size, enabled=False, problem="must not be asked for")
+        page = Page(CHECKOUT, size, enabled=False)
         record("checkout_escrow_off" + suffix, page)
+        assert page.shows("Direct payments have no escrow protection.")
+        assert not page.button("Place order").isEnabled()
         page.fill_address()
         page.click("Place order")
+        assert not page.user.calls
+        page.click("I trust this seller and accept the risk")
+        page.click("Place order")
         assert not page.button("Place order")
-        report["checkout_escrow_off" + suffix].update(calls=list(page.user.calls), expected_calls=[["checkout", 0]])
+        report["checkout_escrow_off" + suffix].update(calls=list(page.user.calls), expected_calls=[["checkout", 2]])
+        page.close()
+
+        page = Page(CHECKOUT, size, enabled=False, refused={"Finalize": 'not accepted for "Mug"'})
+        record("checkout_escrow_required" + suffix, page)
+        assert page.shows("Enable escrow in Settings, then sign in again.")
+        assert not page.button("Place order").isEnabled()
+        page.click("Place order")
+        assert not page.user.calls
         page.close()
 
         # Which options can be picked, which one is picked first, and what a click on "Place order" does then

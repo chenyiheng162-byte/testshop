@@ -358,6 +358,7 @@ def main():
         page.click("I trust this seller and accept the risk")
         page.click("Place order")
         assert not page.button("Place order")
+        assert page.shows("Order placed.")
         report["checkout_escrow_off" + suffix].update(calls=list(page.user.calls), expected_calls=[["checkout", 2]])
         page.close()
 

@@ -172,7 +172,11 @@ def hard_kill(p):
     # only the program's own processes die, as in a crash or a forced close; the Tor it started is left to itself
     if p.name == WIN:
         p.kill(); began = time.time()
-        p.start_daemon(); fact(f'{p.name}.restart_at_once', {'ok': True, 'seconds': round(time.time() - began)})
+        try: p.start_daemon()
+        except RuntimeError as e:
+            r = agent('status'); fact(f'{p.name}.restart_at_once', {'ok': False, 'listens': r['listens'], 'tasks': r['tasks'], 'error': str(e)[-300:]})
+            (OUT / f'{p.name}-failed-restart.log').write_text(p.text()); p.kill(); time.sleep(70); p.start_daemon()
+        else: fact(f'{p.name}.restart_at_once', {'ok': True, 'seconds': round(time.time() - began), 'external_tor': 'External Tor detected' in p.text()})
         time.sleep(30); r = agent('status'); fact(f'{p.name}.after_restart', {'listens': r['listens'], 'tasks': r['tasks']})
         p.open(); p.login(); p.ask('resize', w=1100, h=1000); time.sleep(1); p.connect(A); time.sleep(2); p.orders(); return
     for pid in sp.run(['pgrep', '-g', str(p.daemon.pid), '-x', 'neroshopd'], capture_output=True, text=True).stdout.split():

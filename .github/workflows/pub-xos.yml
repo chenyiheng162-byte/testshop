@@ -11,8 +11,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: winbuyer-release, mode: release-winbuyer, who: buyer, kill: "" }
-          - { name: winseller-release, mode: release-winseller, who: seller, kill: "" }
+          - { name: winbuyer-release, mode: release-winbuyer, who: buyer, kill: "", apps: "52363540064" }
+          - { name: winbuyer-refund, mode: refund-winbuyer, who: buyer, kill: "", apps: "52363540064" }
+          - { name: winbuyer-direct, mode: direct-winbuyer, who: buyer, kill: "", apps: "52363540064" }
+          - { name: winbuyer-kill-before, mode: release-winbuyer, who: buyer, kill: "yes", apps: "52363540064" }
+          - { name: winbuyer-kill-after, mode: release-winbuyer, who: buyer, kill: "yes", apps: "52391758734" }
+          - { name: winseller-release, mode: release-winseller, who: seller, kill: "", apps: "52363540064" }
+          - { name: winseller-refund, mode: refund-winseller, who: seller, kill: "", apps: "52363540064" }
+          - { name: winseller-direct, mode: direct-winseller, who: seller, kill: "", apps: "52363540064" }
+          - { name: winseller-kill-before, mode: release-winseller, who: seller, kill: "yes", apps: "52363540064" }
+          - { name: winseller-kill-after, mode: release-winseller, who: seller, kill: "yes", apps: "52391758734" }
     runs-on: windows-2025
     timeout-minutes: 100
     steps:
@@ -20,9 +28,9 @@ jobs:
         shell: cmd
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: windows-apps, path: apps, github-token: "${{ github.token }}", run-id: 52363540064}
+        with: {name: windows-apps, path: apps, github-token: "${{ github.token }}", run-id: "${{ matrix.apps }}"}
       - uses: actions/download-artifact@v4
-        with: {name: linux-apps, path: dl, github-token: "${{ github.token }}", run-id: 52363540064}
+        with: {name: linux-apps, path: dl, github-token: "${{ github.token }}", run-id: "${{ matrix.apps }}"}
       - name: WSL guest
         shell: pwsh
         run: |

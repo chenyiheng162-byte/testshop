@@ -27,6 +27,9 @@ Page {
             if (ordersPage.pendingOrder) ordersPage.currentDecision()
             if (backupDialog.visible && !ordersPage.canBackUp(backupDialog.order)) backupDialog.close()
         }
+        function onOrdersChanged() {
+            ordersPage.orders = User.getOrders()
+        }
         function onEscrowBackupReady(order_id, seed) {
             if (!ordersPage.canBackUp(order_id)) return
             backupDialog.order = order_id
@@ -112,6 +115,12 @@ Page {
         if (!e) {
             if (!o.signed) return qsTr("This older order is unsigned.")
             if (o.unconfirmed) return qsTr("Not confirmed as sent. Do not pay.")
+            if (o.awaiting_address) return qsTr("Waiting for the seller’s payment address.")
+            if (o.payment_state === "paid") return qsTr("Paid to this order’s address.")
+            if (o.payment_state === "pending") return qsTr("Payment seen, not confirmed yet. Do not ship yet.")
+            if (o.payment_state === "short")
+                return qsTr("Only %1 of %2 XMR has arrived. Do not ship yet.").arg(amount(o.received)).arg(amount(o.pay_amount))
+            if (o.payment_state === "none") return qsTr("No payment seen yet. Do not ship yet.")
             if (o.pay_amount) return c.role === "buyer"
                 ? qsTr("Check with the seller before you pay.")
                 : qsTr("Before shipping, check your wallet for %1 XMR.").arg(amount(o.pay_amount))
@@ -149,6 +158,10 @@ Page {
         const o = c.order
         if (!e) {
             if (o.unconfirmed) return qsTr("Ask the seller if they have this order. Do not order it again yet.")
+            if (o.awaiting_address) return qsTr("Do not pay yet. The seller’s neroshop has to be online once to make an address for this order.")
+            if (o.payment_state) return o.own_address
+                ? qsTr("This order has its own address: %1").arg(o.own_address)
+                : qsTr("Your wallet is making an address for this order.")
             if (o.pay_amount) return c.role === "buyer"
                 ? qsTr("Send exactly %1 XMR once. Direct payments are unprotected and aren’t tracked.").arg(amount(o.pay_amount))
                 : qsTr("The buyer pays your main address directly. Payments aren’t tracked.")

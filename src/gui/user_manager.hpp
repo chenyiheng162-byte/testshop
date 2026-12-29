@@ -134,15 +134,19 @@ signals:
     void cartQuantityChanged();
     void messagesCountChanged();
     void escrowsChanged();
+    void ordersChanged(); // an address for a direct payment or a payment to it
     void escrowBackupReady(const QString& order_id, const QString& seed); // secret
 private:
     std::unique_ptr<neroshop::User> _user;
     mutable OrderInbox order_inbox; // of getOrders()
     PaymentChoice paymentChoice() const;
+    void useOrderAddress(QVariantMap& object, const nlohmann::json& order, const DirectPaymentStates& payments) const;
     bool verifySpendKey(const std::string& message, const std::string& address, const std::string& signature) const;
     void startEscrow(); // after login
     QString submitEscrow(const QString& order_id, EscrowWorker::Action action);
     std::unique_ptr<EscrowWorker> escrow_worker; // after _user: stopped before the user goes away
+    void startDirectPayments(); // after login
+    std::unique_ptr<DirectPaymentWorker> direct_payments; // after _user: stopped before the user goes away
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;
 };
 

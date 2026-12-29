@@ -3,6 +3,7 @@
 // Connects EscrowWorker to the logged in user: wallet signatures, the user's
 // RSA keys and the DHT through the local daemon.
 
+#include "../core/market/direct_payment.hpp"
 #include "../core/market/order_inbox.hpp"
 #include "../core/market/order_seal.hpp"
 #include "../core/market/escrow_worker.hpp"
@@ -43,6 +44,7 @@ public:
     std::string lookup_public_key(const std::string& user_id) override;
     std::string now() override;
     std::string expiration() override;
+    std::vector<std::string> order_keys(const std::string& user_id); // local lookup, no network
 private:
     std::string ask(const std::string& key);
     std::vector<std::string> mapped_keys(const std::string& search_term, const std::string& content);
@@ -52,6 +54,9 @@ private:
     OrderInbox inbox;
     std::map<std::pair<std::string, std::string>, std::optional<order_seal::Parties>> known_orders; // order id, DHT key -> what a signed order says
 };
+
+// What DirectPaymentWorker needs of the logged in user. Call on its thread. Must not outlive the user or the wallet
+std::unique_ptr<DirectPaymentWorker::Session> make_direct_payment_session(const User& user);
 
 // Off unless settings.json has "experimental_escrow": true
 bool experimental_escrow_enabled();

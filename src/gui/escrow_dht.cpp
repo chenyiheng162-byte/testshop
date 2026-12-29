@@ -11,9 +11,13 @@
 #include "../core/wallet/monero/signature.hpp"
 #include "../core/wallet/wallet.hpp"
 
+#include <wallet/monero_wallet_full.h>
+#include <utils/monero_utils.h>
+
 #include <nlohmann/json.hpp>
 
 #include <chrono>
+#include <ctime>
 #include <stdexcept>
 
 namespace neroshop {
@@ -131,6 +135,69 @@ std::string DhtEscrowTransport::lookup_public_key(const std::string& user_id) {
 std::string DhtEscrowTransport::now() { return neroshop::timestamp::get_current_utc_timestamp(); }
 
 std::string DhtEscrowTransport::expiration() { return neroshop::timestamp::get_utc_timestamp_after_duration(30, "days"); }
+
+std::vector<std::string> DhtEscrowTransport::order_keys(const std::string& user_id) { return mapped_keys(user_id, "order"); }
+
+namespace {
+
+class UserPaymentWallet : public PaymentWallet {
+public:
+    explicit UserPaymentWallet(const User& user) : user(user) {}
+    // monero-cpp pauses its background sync for these calls
+    Address new_address(const std::string& label) override {
+        const auto subaddress = user.get_wallet()->create_subaddress(0, label);
+        return { subaddress.m_address.get(), subaddress.m_index.get() };
+    }
+    Received received(uint32_t index) override {
+        monero::monero_transfer_query query;
+        query.m_is_incoming = true;
+        query.m_account_index = 0;
+        query.m_subaddress_index = index;
+        Received received;
+        for(const auto& transfer : user.get_wallet()->get_monero_wallet()->get_transfers(query)) {
+            const auto& tx = transfer->m_tx;
+            if(!transfer->m_amount || !tx || tx->m_is_failed.value_or(false) || tx->m_is_double_spend_seen.value_or(false)) continue;
+            received.total += *transfer->m_amount;
+            if(tx->m_is_confirmed.value_or(false)) received.confirmed += *transfer->m_amount;
+        }
+        return received;
+    }
+    bool is_address(const std::string& address) override {
+        return monero_utils::is_valid_address(address, user.get_wallet()->get_monero_wallet()->get_network_type());
+    }
+private:
+    const User& user;
+};
+
+struct UserDirectPayments : DirectPaymentWorker::Session {
+    UserEscrowIdentity identity;
+    DhtEscrowTransport transport;
+    UserPaymentWallet wallet;
+    sqlite3 * database = nullptr;
+    std::unique_ptr<DirectPayments> value;
+    explicit UserDirectPayments(const User& user) : identity(user), wallet(user) {
+        transport.set_order_verifier([this](const std::string& message, const std::string& address, const std::string& signature) {
+            return identity.verify(message, address, signature);
+        });
+        const std::string path = neroshop::get_default_database_path() + "/direct_payments.db"; // its own file and connection
+        database = open_escrow_database(path);
+        try {
+            value = std::make_unique<DirectPayments>(database, identity, transport, wallet,
+                [this] { return transport.order_keys(identity.id()); }, [] { return static_cast<int64_t>(std::time(nullptr)); });
+        } catch(...) {
+            sqlite3_close(database);
+            throw;
+        }
+    }
+    ~UserDirectPayments() override { value.reset(); sqlite3_close(database); }
+    DirectPayments& payments() override { return *value; }
+};
+
+}
+
+std::unique_ptr<DirectPaymentWorker::Session> make_direct_payment_session(const User& user) {
+    return std::make_unique<UserDirectPayments>(user);
+}
 
 static nlohmann::json settings() {
     const auto json = nlohmann::json::parse(neroshop::load_json(), nullptr, false);

@@ -456,6 +456,7 @@ set(neroshop_market_src
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow_session_factory.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow_worker.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/listing.cpp 
+    ${NEROSHOP_CORE_SRC_DIR}/market/direct_payment.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/order.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/market/product.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/market/seller.cpp 

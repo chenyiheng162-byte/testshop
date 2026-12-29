@@ -24,7 +24,7 @@ neroshop::UserManager::UserManager(QObject *parent) : QObject(parent)
 {
     // Should user not be initialized until they are logged in or?
     ////user = std::make_unique<neroshop::Seller>();
-    connect(this, &UserManager::userLogged, this, [this] { startEscrow(); });
+    connect(this, &UserManager::userLogged, this, [this] { startEscrow(); startDirectPayments(); });
     if(QCoreApplication * app = QCoreApplication::instance()) {
         connect(app, &QCoreApplication::aboutToQuit, this, [this] { stopEscrow(); });
     }
@@ -280,6 +280,7 @@ QVariantList neroshop::UserManager::getOrders() const {
     };
     db::Sqlite3 * client_database = neroshop::get_client_database();
     const auto confirmed = confirmed_orders(client_database->get_handle(), user_id);
+    const DirectPaymentStates payments = direct_payments ? direct_payments->states() : DirectPaymentStates();
     const auto add = [&](const std::string& value, const QString& role) {
         const nlohmann::json order = nlohmann::json::parse(value, nullptr, false);
         if(!order.is_object() || order.value("metadata", "") != "order" || !order.contains("items") || !order["items"].is_array() || order["items"].empty()) return;
@@ -319,6 +320,8 @@ QVariantList neroshop::UserManager::getOrders() const {
             }
             object.insert("seller_id", QString::fromStdString(seller_id));
             object.insert("customer_id", QString::fromStdString(customer_id));
+            // Only an order that says how to pay it, see above
+            if(object.contains("pay_amount") && wants_payment_address(order)) useOrderAddress(object, order, payments);
             orders.append(object);
         } catch(const std::exception&) {} // malformed order from the network
     };
@@ -362,6 +365,29 @@ QVariantList neroshop::UserManager::getOrders() const {
     return orders;
 }
 //----------------------------------------------------------------
+// A direct order that is paid to an address the seller makes for it, not to their main address
+void neroshop::UserManager::useOrderAddress(QVariantMap& object, const nlohmann::json& order, const DirectPaymentStates& payments) const {
+    const std::string id = order.at("id").get<std::string>(), seller_id = order.at("items").at(0).at("seller_id").get<std::string>();
+    const auto payment = payments.find({ id, order.at("customer_id").get<std::string>() });
+    const bool known = payment != payments.end();
+    if(object.value("role").toString() == "buyer") {
+        if(direct_payments) direct_payments->watch(id, seller_id);
+        if(known) object.insert("pay_address", QString::fromStdString(payment->second.address));
+        else {
+            object.remove("pay_address");
+            object.remove("pay_amount");
+            object.insert("awaiting_address", true);
+        }
+    } else {
+        const uint64_t due = order.at("total_piconero").get<uint64_t>();
+        const uint64_t received = known ? payment->second.received : 0;
+        object.insert("own_address", QString::fromStdString(known ? payment->second.address : ""));
+        object.insert("payment_state", !received ? "none" : received < due ? "short"
+            : payment->second.confirmed < due ? "pending" : "paid");
+        object.insert("received", QString::fromStdString(order_seal::format_piconero(received)));
+    }
+}
+//----------------------------------------------------------------
 void neroshop::UserManager::startEscrow() {
     stopEscrow(); // another account may have logged in
     if (!_user) return;
@@ -401,8 +427,18 @@ void neroshop::UserManager::startEscrow() {
     }
 }
 //----------------------------------------------------------------
+void neroshop::UserManager::startDirectPayments() {
+    direct_payments.reset();
+    if (!_user) return;
+    const User * user = _user.get();
+    direct_payments = std::make_unique<DirectPaymentWorker>([user] { return make_direct_payment_session(*user); }, [this] {
+        QMetaObject::invokeMethod(this, [this] { emit ordersChanged(); }, Qt::QueuedConnection);
+    });
+}
+//----------------------------------------------------------------
 void neroshop::UserManager::stopEscrow() {
     escrow_worker.reset();
+    direct_payments.reset();
 }
 //----------------------------------------------------------------
 bool neroshop::UserManager::isEscrowEnabled() const {

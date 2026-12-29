@@ -47,6 +47,7 @@ class Settings(QObject):
 
 class User(QObject):
     escrowsChanged = pyqtSignal()
+    ordersChanged = pyqtSignal()
     escrowBackupReady = pyqtSignal(str, str, arguments=["order_id", "seed"])
 
     def __init__(self, orders=(), escrows=(), enabled=True, failure="", refused=None, problem=""):

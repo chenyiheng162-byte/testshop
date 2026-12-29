@@ -153,6 +153,8 @@ static std::pair<std::string, std::string> seal_order(const Order& order, const 
     std::string error = "malformed order";
     if(value.is_object() && !order.get_items().empty()) {
         const auto minimum = check_total ? minimum_order_total(order.get_payment_option()) : 0;
+        // The seller's program makes an address for this order, see direct_payment.hpp
+        if(order.get_payment_option() == PaymentOption::Finalize) value["payment_address"] = "subaddress";
         error = order_seal::seal(value, get_seller_public_key(order.get_items().front().seller_id, verifier), signer, minimum);
     }
     if(!error.empty()) {

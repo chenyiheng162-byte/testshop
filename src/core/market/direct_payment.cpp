@@ -220,11 +220,19 @@ void EscrowController::buyer_payment(OrderView& view, const std::string& hash, u
             outgoing[row[0]] = {std::stoull(row[1]), std::stoull(row[2])};
         std::map<std::string, std::pair<uint64_t, uint64_t>> totals; // sent, unlocked
         try {
+            std::set<std::string> failed;
             for(const auto& tx : direct->outgoing()) {
+                if(tx.failed) { failed.insert(tx.address); continue; }
                 auto& total = totals[tx.address];
                 if(tx.amount > UINT64_MAX - total.first) { total.first = UINT64_MAX; continue; }
                 total.first += tx.amount;
                 if(tx.unlocked) total.second += tx.amount;
+            }
+            // A wallet that lost its cache rescans without destinations, so only a failed send takes money away.
+            for(const auto& [address, before] : outgoing) {
+                if(failed.count(address)) continue;
+                auto& total = totals[address];
+                total = {std::max(total.first, before.first), std::max(total.second, before.second)};
             }
             if(totals != outgoing) {
                 transaction([&] {

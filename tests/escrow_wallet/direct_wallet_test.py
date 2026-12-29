@@ -16,6 +16,7 @@ incoming = source[source.index("std::vector<DirectTransfer>"):source.index("DhtE
 program = r'''
 #include "core/market/direct_payment.hpp"
 #include <cassert>
+#include <stdexcept>
 #include <memory>
 #include <optional>
 #include <set>
@@ -175,7 +176,7 @@ int main() {
         return std::make_shared<monero::Destination>(monero::Destination{address, amount});
     };
     out->m_destinations = {nullptr, destination("", 12), destination("other", 17), destination("sub", 9007199254740993ULL)};
-    assert(who.outgoing().empty()); // different wallet
+    try { who.outgoing(); assert(false); } catch(const std::runtime_error&) {} // different wallet
     who.user_id = "seller";
     who.user.connected = false;
     assert(who.outgoing().size() == 2); // offline, the saved history still counts
@@ -193,7 +194,7 @@ int main() {
     out->m_tx->m_is_locked = false;
     assert(who.outgoing().at(1).unlocked);
     out->m_tx->m_is_failed = true;
-    assert(who.outgoing().empty());
+    assert(who.outgoing().size() == 2 && who.outgoing()[0].failed && who.outgoing()[1].failed);
     out->m_tx->m_is_failed = false;
     out->m_destinations.clear(); // seed restore
     assert(who.outgoing().empty());

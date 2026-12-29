@@ -271,6 +271,15 @@ bool Wallet::change_password(const std::string& old_password, const std::string&
 //-------------------------------------------------------
 // refer to https://woodser.github.io/monero-cpp/doxygen/structmonero_1_1monero__tx__config.html
 //-------------------------------------------------------
+// Only the wallet cache knows where a payment went: a rescan can't recover it, so don't wait for close.
+static void save_payment(monero::monero_wallet_full& wallet) {
+    try {
+        if(!wallet.get_path().empty()) wallet.save(); // restored wallets live in memory only
+    } catch(const std::exception& e) {
+        neroshop::log_error(std::string("Could not save the wallet after sending: ") + e.what());
+    }
+}
+//-------------------------------------------------------
 void Wallet::transfer(const std::string& address, double amount) {
     if(!monero_wallet_obj.get()) throw std::runtime_error("monero_wallet_full is not opened");
     if(!monero_wallet_obj.get()->is_synced()) throw std::runtime_error("wallet is not synced with a daemon");
@@ -302,7 +311,9 @@ void Wallet::transfer(const std::string& address, double amount) {
     if(monero_wallet_obj->get_unlocked_balance() == monero_to_piconero) {
         neroshop::log_error("Sweeping unlocked balance ...");
         config.m_amount = boost::none;
-        monero_wallet_obj->sweep_unlocked(config);return;
+        monero_wallet_obj->sweep_unlocked(config);
+        save_payment(*monero_wallet_obj);
+        return;
     }    
     // Create the transaction
     std::shared_ptr<monero_tx_wallet> sent_tx = monero_wallet_obj->create_tx(config);
@@ -312,6 +323,7 @@ void Wallet::transfer(const std::string& address, double amount) {
     std::cout << "Estimated fee: " << (fee * PICONERO) << "\n";
     //uint64_t deducted_amount = (monero_to_piconero + fee);
     std::string tx_hash = monero_wallet_obj->relay_tx(*sent_tx); // recipient receives notification within 5 seconds    
+    save_payment(*monero_wallet_obj);
     std::cout << "Tx hash: " << tx_hash << "\n";
     monero_utils::free(sent_tx);
     });
@@ -367,6 +379,7 @@ void Wallet::transfer(const std::vector<std::pair<std::string, double>>& payment
     std::shared_ptr<monero_tx_wallet> created_tx = monero_wallet_obj->create_tx(tx_config);
     uint64_t fee = created_tx->m_fee.get(); // "Are you sure you want to send ...?"
     monero_wallet_obj->relay_tx(*created_tx); // recipient receives notification within 5 seconds
+    save_payment(*monero_wallet_obj);
     monero_utils::free(created_tx);
 }
 //-------------------------------------------------------
@@ -410,7 +423,9 @@ void Wallet::transfer(const std::string& uri) {
     if(monero_wallet_obj->get_unlocked_balance() == monero_to_piconero) {
         std::cout << "\033[1;37mSweeping unlocked balance ...\033[0m\n";
         tx_config.m_amount = boost::none;
-        monero_wallet_obj->sweep_unlocked(tx_config);return;
+        monero_wallet_obj->sweep_unlocked(tx_config);
+        save_payment(*monero_wallet_obj);
+        return;
     }    
     // Create the transaction
     std::shared_ptr<monero_tx_wallet> sent_tx = monero_wallet_obj->create_tx(tx_config);
@@ -420,6 +435,7 @@ void Wallet::transfer(const std::string& uri) {
     std::cout << "Estimated fee: " << (fee * PICONERO) << "\n";
     //uint64_t deducted_amount = (monero_to_piconero + fee);
     std::string tx_hash = monero_wallet_obj->relay_tx(*sent_tx); // recipient receives notification within 5 seconds    
+    save_payment(*monero_wallet_obj);
     std::cout << "Tx hash: " << tx_hash << "\n";
     monero_utils::free(sent_tx);
     });

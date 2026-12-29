@@ -93,7 +93,7 @@ std::string ValueLoader::load(const std::string& id, bool, Callback onReply)
 {
     std::scoped_lock lock(mutex, replyMutex);
     CHECK(id == expectedKey);
-    if (pending.insert(id).second) {
+    if (pending.try_emplace(id).second) {
         ++requests;
         threads.emplace_back([this, id, data = reply, onReply] {
             for (int i = 0; hold && i < 3000; ++i) QThread::msleep(1);

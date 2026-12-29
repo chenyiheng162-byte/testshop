@@ -30,6 +30,9 @@ public:
     virtual Address new_address(const std::string& label) = 0;
     virtual Received received(uint32_t index) = 0;
     virtual bool is_address(const std::string& address) = 0; // of the network of this wallet
+    // Writes the wallet file. A wallet that forgets how many addresses it has made does not see
+    // a payment to one that is far ahead
+    virtual void save() = 0;
 };
 
 struct DirectPaymentState {

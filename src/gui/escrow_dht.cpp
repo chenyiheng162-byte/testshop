@@ -165,6 +165,7 @@ public:
     bool is_address(const std::string& address) override {
         return monero_utils::is_valid_address(address, user.get_wallet()->get_monero_wallet()->get_network_type());
     }
+    void save() override { user.get_wallet()->get_monero_wallet()->save(); }
 private:
     const User& user;
 };

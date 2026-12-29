@@ -73,6 +73,9 @@ struct Wallet : PaymentWallet {
         return incoming[index];
     }
     bool is_address(const std::string& address) override { return address.rfind("sub", 0) == 0; }
+    uint32_t saved = 0; // addresses a restart would remember
+    bool in_memory = false;
+    void save() override { if(in_memory) throw std::runtime_error("wallet was not loaded from a file"); saved = next; }
 };
 
 static sqlite3 * open_memory() { sqlite3 * database = nullptr; sqlite3_open(":memory:", &database); return database; }
@@ -131,6 +134,7 @@ int main() {
 
     seller.payments->poll();
     CHECK(seller.wallet.next == 2); // only the two signed direct orders of this seller, placed by this version
+    CHECK(seller.wallet.saved == 2);
     const std::string a = seller.state("a", "buyer").address, b = seller.state("b", "buyer").address;
     CHECK(!a.empty() && !b.empty() && a != b);
     for(const auto& [key, value] : dht.values) CHECK(value.find(a) == std::string::npos); // only the buyer can read it
@@ -215,6 +219,14 @@ int main() {
     offline.add_order(make_order("e", "lb", "ls"));
     late_seller.payments->poll();
     CHECK(late_seller.state("e", "lb").address == "sub2");
+
+    // A wallet restored into memory cannot be saved. The buyer still gets the address
+    late_seller.wallet.in_memory = true;
+    offline.add_order(make_order("g", "lb", "ls"));
+    late_seller.payments->poll();
+    late_buyer.payments->watch("g", "ls");
+    late_buyer.payments->poll();
+    CHECK(!late_buyer.state("g", "lb").address.empty());
 
     // The worker shows what was found and stops at once
     struct Session : DirectPaymentWorker::Session {

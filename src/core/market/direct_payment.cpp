@@ -105,6 +105,9 @@ void DirectPayments::poll_sales(const std::function<bool()>& interrupted) {
             // Saved before it is sent, so that the order keeps this address after a restart
             query("INSERT INTO sale(user_id, order_id, buyer_id, address, address_index, total) VALUES(?1, ?2, ?3, ?4, ?5, ?6);",
                 { user_id, order_id, buyer_id, next.address, std::to_string(next.index), total });
+            try {
+                wallet.save();
+            } catch(const std::exception&) {} // a wallet without a file
             made++;
         } catch(const std::exception&) {} // malformed order, or the wallet cannot make an address now
     }

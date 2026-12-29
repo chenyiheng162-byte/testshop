@@ -32,6 +32,11 @@ ListingImage {
 
     function cardSource(item, automatic) {
         if (!item || !item.key) return ""
+        if (item.thumbnail_image !== undefined) {
+            const thumb = item.thumbnail_image
+            if (!thumb || !thumb.manifest) return ""
+            return imageSource({key: item.key, product_images: [thumb]}, 0, automatic ? "card" : "local")
+        }
         if (!item.product_images || !item.product_images.length)
             return "image://listing?id=" + encodeURIComponent(item.key) + "&image_id=thumbnail.jpg"
         return imageSource(item, 0, automatic ? "card" : "local")

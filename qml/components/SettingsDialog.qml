@@ -854,7 +854,7 @@ Popup {
                         id: thumbnailNotice
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
-                        text: qsTr("When this is on, sellers can see your onion address and which products you scroll past.")
+                        text: qsTr("Older listings may download a full photo. Sellers can see your onion address and which products you scroll past when automatic loading is on.")
                         color: NeroshopComponents.Style.darkTheme ? "#ffffff" : "#000000"
                     }
                     // Product details

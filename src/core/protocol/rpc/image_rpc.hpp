@@ -241,7 +241,7 @@ std::string dispatch(Node& node, const std::string& method, const Args& args, bo
                     }
                     // A non-base64 marker keeps a busy response distinct from a miss.
                     if (*reply != "!busy") return std::move(*reply);
-                    if (++busy > 3) break;
+                    if (request.manifest.thumbnail || ++busy > 3) break;
                     thread_local std::mt19937 rng(std::random_device{}());
                     const auto retry = steady_clock::now() + milliseconds(
                         std::uniform_int_distribution<int>(250, 500)(rng) * busy);

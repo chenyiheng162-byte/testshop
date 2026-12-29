@@ -1,5 +1,6 @@
 // Exercise the real Qt Quick provider and delegate. Replace just the daemon connection.
 #include "core/crypto/sha3.hpp"
+#include "core/market/image_record.hpp"
 #include "gui/image_loader.hpp"
 #include "gui/image_provider.hpp"
 #include "gui/value_loader.hpp"
@@ -202,9 +203,41 @@ int main(int argc, char** argv)
     waitFor([&] { return status() == 1; });
     CHECK(requests == beforeCards);
     CHECK(original.remove());
+    // A failed preview never borrows a cached original or retries on re-entry.
+    const auto small = neroshop::images::describe_thumbnail(thumbnail.toStdString());
+    CHECK(small);
+    auto entry = neroshop::images::record(*small);
+    auto model = cached;
+    const auto row = ImageLoader::productThumbnail(entry);
+    CHECK(!row.isEmpty());
+    model.insert("thumbnail_image", row);
+    entry["name"] = "../thumbnail.jpg";
+    CHECK(ImageLoader::productThumbnail(entry).isEmpty());
+    {
+        std::lock_guard<std::mutex> lock(replyMutex);
+        expectedKey = ("image:" + key + ":" + row.value("manifest").toString()).toStdString();
+        reply.clear();
+    }
+    CHECK(card->setProperty("listing", model));
+    waitFor([&] { return status() == 3; });
+    CHECK(requests == beforeCards + 1);
+    CHECK(flick->setProperty("contentY", 500));
+    waitFor([&] { return status() == 0; });
+    CHECK(flick->setProperty("contentY", 0));
+    waitFor([&] { return status() == 3; });
+    CHECK(requests == beforeCards + 1);
+    QFile saved(dir + "/" + row.value("name").toString());
+    CHECK(saved.open(QIODevice::WriteOnly) && saved.write(thumbnail) == thumbnail.size());
+    saved.close();
+    CHECK(card->setProperty("automatic", false));
+    waitFor([&] { return status() == 1; });
+    CHECK(card->setProperty("automatic", true));
+    waitFor([&] { return status() == 1; });
+    CHECK(requests == beforeCards + 1);
+
     hold = true;
     CHECK(card->setProperty("listing", listing(encode({51, 51}, "PNG"), {})));
-    waitFor([&] { return requests == beforeCards + 1; });
+    waitFor([&] { return requests == beforeCards + 2; });
     CHECK(flick->setProperty("contentY", 500));
     waitFor([&] { return status() == 0 && cancelledCards == 1; });
     hold = false;

@@ -79,6 +79,18 @@ function checkCard(text, base) {
     state.visible = true
     state.automatic = false
     assert.equal(urlAt(700), expected + '/local')
+    const thumb = {name: 'd'.repeat(64) + '.jpg', manifest: 'thumb:512:32768:' + 'd'.repeat(64)}
+    const preview = 'image://listing/' + key + '/' + thumb.name + '/' + thumb.manifest
+    state.listing = {...listing, thumbnail_image: thumb}
+    assert.equal(urlAt(700), preview + '/local')
+    state.automatic = true
+    assert.equal(urlAt(700), preview + '/card')
+    assert.equal(source(state.listing, 0), expected + '/cover', 'gallery still uses originals')
+    assert.equal(urlAt(925), '')
+    for (const invalid of [null, {}, {name}, {manifest}]) {
+        state.listing = {...listing, thumbnail_image: invalid}
+        assert.equal(urlAt(700), '', 'bad preview never starts a full download')
+    }
     for (const product_images of [undefined, []]) {
         state.listing = {key, product_images}
         for (const automatic of [false, true]) {

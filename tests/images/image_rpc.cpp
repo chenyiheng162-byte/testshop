@@ -175,9 +175,70 @@ int main(int argc, char** argv) try {
     CHECK(seller.run("get", true, local) == encoded);
     seller.now += milliseconds(1);
     CHECK(seller.run("get_image", false, chunk) == encoded);
+    // A single grey pixel, as in the image validation tests.
+    using namespace std::string_literals;
+    const auto jpeg = "\xff\xd8\xff\xdb\0\x43\0"s + std::string(64, '\1') +
+        "\xff\xc0\0\x0b\x08\0\1\0\1\1\1\x11\0\xff\xc4\0\x26\0\1"s +
+        std::string(16, '\0') + "\x10\1"s + std::string(16, '\0') +
+        "\xff\xda\0\x08\1\1\0\0\x3f\0\x3f\xff\xd9"s;
+    const auto thumb = images::describe_thumbnail(jpeg);
+    CHECK(thumb && !images::describe_thumbnail(bytes));
+    const auto item = images::record(*thumb);
+    const auto manifest = images::read_manifest(item, true);
+    CHECK(manifest && images::verify(*manifest, jpeg));
+    const auto prefix = "image:" + listing + ":";
+    const auto thumbKey = prefix + images::encode(*manifest);
+    const Args preview{{"key", thumbKey}};
+    const Args previewChunk{{"key", thumbKey}, {"offset", "0"}};
+    auto listingData = nlohmann::json::parse(seller.cached);
+    auto& product = listingData["product"];
+    const auto path = root / listing / thumb->name;
+    CHECK(std::ofstream(path, std::ios::binary).write(jpeg.data(), jpeg.size()));
+    CHECK(seller.run("get_image", false, previewChunk).empty()); // file alone isn't permission
+    product["thumbnail_image"] = item;
+    seller.cached = listingData.dump();
+    CHECK(seller.run("get_image", false, previewChunk) == base64_encode(jpeg));
+    CHECK(seller.run("get_image", false, chunk) == encoded); // #412 gallery
+    CHECK(client.run("get", true, preview) == base64_encode(jpeg));
+    auto asOriginal = *manifest;
+    asOriginal.thumbnail = false;
+    CHECK(seller.run("get_image", false, {{"key", prefix + images::encode(asOriginal)}, {"offset", "0"}}).empty());
+    CHECK(seller.run("get_image", false, {{"key", thumbKey}, {"offset", "1"}}).empty());
+    for (const auto& bad : {"../" + thumb->name, name, "thumbnail.jpg"s, listing + ".jpg",
+                            thumb->name + "\0"s, thumb->pieces.front() + ".png"}) {
+        product["thumbnail_image"]["name"] = bad;
+        CHECK(!images::read_manifest(product["thumbnail_image"], true));
+        seller.cached = listingData.dump();
+        CHECK(seller.run("get_image", false, previewChunk).empty());
+    }
+    for (auto field : {"pieces", "piece_size", "id", "size", "name"}) {
+        auto incomplete = item;
+        incomplete.erase(field);
+        CHECK(!images::read_manifest(incomplete, true));
+    }
+    images::Request parsed;
+    const auto stem = prefix + "thumb:";
+    CHECK(images::parse_key(stem + "32768:32768:" + digest, parsed));
+    CHECK(!images::parse_key(stem + "32769:32768:" + digest + ":" + digest, parsed));
+    CHECK(!images::parse_key(stem + "32769:524288:" + digest, parsed));
+    CHECK(!images::parse_key(stem + "67:32768:" + digest + ":../file", parsed));
+    CHECK(images::parse_key(stem + "67:32768:" + digest, parsed));
+    CHECK(images::receive(parsed, [&](size_t) { return encoded; }).empty()); // valid hash, wrong format
+    auto tooWide = jpeg;
+    tooWide[78] = 1; // width 257
+    CHECK(images::inspect(tooWide) == images::Format::Jpeg && !images::describe_thumbnail(tooWide));
+    product["thumbnail_image"] = item;
+    seller.cached = listingData.dump();
+    const auto outside = root / thumb->name;
+    fs::rename(path, outside);
+    fs::create_symlink(fs::absolute(outside), path);
+    CHECK(seller.run("get_image", false, previewChunk).empty());
+    fs::remove(path);
+    CHECK(client.run("get", true, preview).empty()); // no original fallback
+    CHECK(client.attempts == 9);
     seller.cached.clear();
     CHECK(client.run("get", true, request).empty());
-    CHECK(client.attempts == 8); // peer b is still cooling down
+    CHECK(client.attempts == 10); // peer b is still cooling down
     fs::remove_all(root);
     std::cout << "Image RPC routing passed\n";
 } catch (const std::exception& e) {

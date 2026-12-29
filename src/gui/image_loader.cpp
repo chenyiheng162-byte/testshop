@@ -1,4 +1,5 @@
 #include "image_loader.hpp"
+#include "../core/market/image_record.hpp"
 #include "../core/market/image_timeouts.hpp"
 
 #include <QBuffer>
@@ -23,17 +24,17 @@ bool validName(const QString& name, bool avatar = false)
     return pattern.match(name).hasMatch() || (avatar && legacy.match(name).hasMatch());
 }
 
-QByteArray localBytes(const QString& root, const QString& relative)
+QByteArray localBytes(const QString& root, const QString& relative, qint64 limit = NEROSHOP_MAX_IMAGE_SIZE)
 {
     const QString base = QDir(root).canonicalPath();
     if (base.isEmpty()) return {};
     const QString path = base + "/" + relative;
     const QFileInfo info(path);
     if (!info.isFile() || info.canonicalFilePath() != path ||
-        info.size() <= 0 || info.size() > qint64(NEROSHOP_MAX_IMAGE_SIZE)) return {};
+        info.size() <= 0 || info.size() > limit) return {};
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) return {};
-    const auto bytes = file.read(NEROSHOP_MAX_IMAGE_SIZE + 1);
+    const auto bytes = file.read(limit + 1);
     if (file.error() != QFile::NoError || bytes.size() != info.size()) return {};
     return bytes;
 }
@@ -73,23 +74,21 @@ QVariantList ImageLoader::productImages(const nlohmann::json& images)
         if (!validName(name)) continue;
         QVariantMap item{{"name", name}, {"id", record["id"].get<int>()}};
         if (record.contains("size") || record.contains("piece_size") || record.contains("pieces")) {
-            if (!record.contains("size") || !record["size"].is_number_integer() ||
-                record["size"] <= 0 || record["size"] > NEROSHOP_MAX_IMAGE_SIZE ||
-                !record.contains("piece_size") || !record["piece_size"].is_number_integer() ||
-                record["piece_size"] <= 0 || record["piece_size"] > NEROSHOP_MAX_IMAGE_SIZE ||
-                !record.contains("pieces") || !record["pieces"].is_array() || record["pieces"].size() > 128) continue;
-            Manifest manifest{record["size"].get<size_t>(), record["piece_size"].get<size_t>(), {}};
-            for (const auto& piece : record["pieces"]) {
-                if (!piece.is_string() || !valid_digest(piece.get_ref<const std::string&>())) break;
-                manifest.pieces.push_back(piece.get<std::string>());
-            }
-            const auto encoded = encode(manifest);
-            if (encoded.empty() || manifest.pieces.size() != record["pieces"].size()) continue;
-            item.insert("manifest", QString::fromStdString(encoded));
+            const auto manifest = read_manifest(record);
+            if (!manifest) continue;
+            item.insert("manifest", QString::fromStdString(encode(*manifest)));
         }
         result.append(item);
     }
     return result;
+}
+
+QVariantMap ImageLoader::productThumbnail(const nlohmann::json& record)
+{
+    const auto manifest = read_manifest(record, true);
+    if (!manifest) return {};
+    return {{"name", QString::fromStdString(manifest->pieces.front() + ".jpg")},
+            {"manifest", QString::fromStdString(encode(*manifest))}};
 }
 
 ImageLoader::ImageLoader(const QString& datastore, bool listing)
@@ -130,12 +129,15 @@ QImage ImageLoader::load(const QString& provider, const QString& id, Remote* mis
     const bool remote = parts.size() == 3;
     if (remote && !parse(parts[2].toStdString(), manifest)) return {};
 
+    if (manifest.thumbnail && (!card || parts[1].toStdString() != manifest.pieces.front() + ".jpg")) return {};
     const auto dir = QString::fromLatin1(listing ? NEROSHOP_CATALOG_FOLDER_NAME
                                                 : NEROSHOP_AVATAR_FOLDER_NAME) + "/" + parts[0] + "/";
-    auto image = decode(localBytes(mDatastore, dir + parts[1]), remote ? &manifest : nullptr, !listing);
+    const auto limit = manifest.thumbnail ? thumbnail_limit : NEROSHOP_MAX_IMAGE_SIZE;
+    auto image = decode(localBytes(mDatastore, dir + parts[1], limit), remote ? &manifest : nullptr, !listing);
     if (!image.isNull()) return image;
     if (card) {
-        image = thumbnail(dir + "thumbnail.jpg");
+        // Only legacy covers may use a local preview without a signed hash.
+        if (!manifest.thumbnail) image = thumbnail(dir + "thumbnail.jpg");
         if (!image.isNull() || localOnly) return image;
     }
     if (remote && mLoader && missing) {
@@ -157,7 +159,12 @@ void ImageLoader::fetch(const Remote& remote, const std::atomic<bool>& cancelled
 {
     std::lock_guard lock(mMutex);
     if (mStopping || cancelled) return resume({});
-    if (auto* hit = mCache.object(QString::fromStdString(remote.key))) return resume(*hit);
+    const auto cacheKey = QString::fromStdString(remote.key);
+    if (auto* hit = mCache.object(cacheKey)) return resume(*hit);
+    // Scrolling or recycling a delegate must not keep asking for a missing preview.
+    constexpr int cooldownMs = 5 * 60 * 1000;
+    if (auto* miss = mFailedThumbnails.object(cacheKey); miss && !miss->hasExpired(cooldownMs))
+        return resume({});
     auto& request = mPending[remote.key];
     if (request.viewers.empty()) {
         request.generation = ++mGeneration;
@@ -169,7 +176,7 @@ void ImageLoader::fetch(const Remote& remote, const std::atomic<bool>& cancelled
                 const auto encoded = QByteArray::fromRawData(value.data(), int(value.size()));
                 image = decode(QByteArray::fromBase64(encoded, QByteArray::AbortOnBase64DecodingErrors), &manifest);
             }
-            received(key, generation, image);
+            received(key, generation, image, manifest.thumbnail);
         });
     } else if (!remote.card && request.background) {
         mLoader->promote(remote.key);
@@ -178,11 +185,16 @@ void ImageLoader::fetch(const Remote& remote, const std::atomic<bool>& cancelled
     request.viewers.emplace(&cancelled, std::move(resume));
 }
 
-void ImageLoader::received(const std::string& key, std::uint64_t generation, const QImage& image)
+void ImageLoader::received(const std::string& key, std::uint64_t generation, const QImage& image, bool thumbnail)
 {
     std::lock_guard lock(mMutex);
     auto it = mPending.find(key);
     if (it == mPending.end() || it->second.generation != generation) return; // Cancelled or reopened during decode.
+    if (thumbnail && image.isNull()) {
+        auto* miss = new QElapsedTimer;
+        miss->start();
+        mFailedThumbnails.insert(QString::fromStdString(key), miss);
+    }
     if (!image.isNull() && image.sizeInBytes() <= mCache.maxCost())
         mCache.insert(QString::fromStdString(key), new QImage(image), int(image.sizeInBytes()));
     mLoader->cancel(key, it->second.background);

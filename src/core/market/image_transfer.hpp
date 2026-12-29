@@ -1,6 +1,6 @@
 #pragma once
 
-#include "image_validation.hpp"
+#include "image_record.hpp"
 #include "../tools/base64.hpp"
 #include "../tools/timestamp.hpp"
 
@@ -60,6 +60,13 @@ inline std::string published_name(const Manifest& m, const std::string& cached) 
     }
     const auto& images = listing["product"]["images"];
     if (!images.is_array()) return {};
+    if (m.thumbnail) {
+        const auto& product = listing["product"];
+        if (images.empty() || !product.contains("thumbnail_image")) return {};
+        const auto published = read_manifest(product["thumbnail_image"], true);
+        if (!published || published->size != m.size || published->pieces != m.pieces) return {};
+        return m.pieces.front() + ".jpg";
+    }
     for (const auto& item : images) {
         if (!item.contains("size") || !item["size"].is_number_unsigned() || item["size"] != m.size ||
             !item.contains("piece_size") || !item["piece_size"].is_number_unsigned() || item["piece_size"] != m.piece_size ||
@@ -225,7 +232,7 @@ inline std::string receive(const Request& r, const std::function<std::string(std
             checked += length;
         }
     }
-    if (checked != r.manifest.size || inspect(bytes) == Format::Invalid) return {};
+    if (checked != r.manifest.size || inspect(bytes, r.manifest.thumbnail) == Format::Invalid) return {};
     return base64_encode(bytes);
 }
 

@@ -89,7 +89,7 @@ ValueLoader::~ValueLoader()
     for (auto& worker : threads) worker.join();
 }
 
-std::string ValueLoader::load(const std::string& id, Callback onReply)
+std::string ValueLoader::load(const std::string& id, bool, Callback onReply)
 {
     std::scoped_lock lock(mutex, replyMutex);
     CHECK(id == expectedKey);
@@ -108,7 +108,7 @@ std::string ValueLoader::load(const std::string& id, Callback onReply)
     return {};
 }
 
-void ValueLoader::cancel(const std::string&) {}
+void ValueLoader::cancel(const std::string&, bool) {}
 }
 
 int main(int argc, char** argv)

@@ -81,6 +81,36 @@ static void sendFrame(int fd, uint32_t length, std::string body) {
     body = std::string(reinterpret_cast<char*>(&size), 4) + body;
     assert(send(fd, body.data(), body.size(), 0) == ssize_t(body.size()));
 }
+// Connections that declare a frame and then barely send fill the whole budget.
+// They must not keep orders out for as long as they like.
+static void slowConnections() {
+    Node n(NetworkType::Tor);
+    close(wake[1]);
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, wake) == 0); // The last reader closed its end
+    int normal = RoutingTable::add(n, "normal"), idle = RoutingTable::add(n, "idle");
+    std::thread reader(RoutingTable::run, std::ref(n));
+    // With room to spare a slow frame stays.
+    sendFrame(idle, 65536, "x");
+    std::this_thread::sleep_for(11s);
+    char byte;
+    assert(recv(idle, &byte, 1, MSG_DONTWAIT) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+    std::vector<int> tricklers;
+    for (int i = 0; i < 255; ++i) {
+        tricklers.push_back(RoutingTable::add(n, "trickle" + std::to_string(i)));
+        sendFrame(tricklers.back(), 65536, "x");
+    }
+    std::this_thread::sleep_for(500ms);
+    const int before = orders;
+    sendFrame(normal, 63, std::string(58, 'a') + "order");
+    for (int i = 0; i < 1500 && orders == before; ++i) std::this_thread::sleep_for(10ms);
+    std::cout << "orders past slow connections: " << orders - before << std::endl;
+    assert(orders == before + 1);
+    RoutingTable::stop(n);
+    reader.join();
+    for (int fd : tricklers) close(fd);
+    close(idle);
+    close(normal);
+}
 int main() {
     std::signal(SIGPIPE, SIG_IGN);
     Node n(NetworkType::Tor);
@@ -157,6 +187,7 @@ int main() {
     for (int fd : slow) close(fd);
     close(normal);
     close(burst);
+    slowConnections();
     close(wake[1]);
     std::cout << "Tor backpressure passed\n";
 }

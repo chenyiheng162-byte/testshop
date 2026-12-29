@@ -46,6 +46,7 @@ public:
         std::uint32_t length = 0; // network order until all four bytes arrive
         std::size_t received = 0;
         Clock::time_point last;
+        Clock::time_point began; // When the frame got its space
         std::shared_ptr<Frame> frame;
 
         // Nothing new for a while in the middle of a frame.
@@ -53,23 +54,38 @@ public:
             return received && now - last >= limit;
         }
         bool expired(Clock::time_point now) const { return stalled(now, std::chrono::seconds(30)); }
+
+        // Under 1 KiB/s after ten seconds. Sending a byte now and then isn't
+        // a stall, but it holds the space just the same.
+        bool trickling(Clock::time_point now) const {
+            if (!frame) return false;
+            const auto age = std::chrono::duration_cast<std::chrono::seconds>(now - began).count();
+            return age >= 10 && received - 4 < static_cast<std::size_t>(age) * 1024;
+        }
     };
 
     bool readable(Stream& s, Clock::time_point now) const {
         if (s.received < 4 || s.frame) return true;
-        const auto cost = std::max<std::size_t>(small, s.length);
-        // Leave 4 MiB for small messages even with several large frames in flight.
-        const auto limit = s.length <= small ? budget : budget - per_peer;
-        if (*s.used + cost <= per_peer && *total + cost <= limit) return true;
+        if (*s.used + std::max<std::size_t>(small, s.length) <= per_peer && !full(s)) return true;
         s.last = now; // Local backpressure is not a stalled sender.
         return false;
+    }
+
+    // No room left in the node-wide budget for this stream's next frame.
+    bool full(const Stream& s) const {
+        if (s.received < 4 || s.frame) return false;
+        // Leave 4 MiB for small messages even with several large frames in flight.
+        const auto limit = s.length <= small ? budget : budget - per_peer;
+        return *total + std::max<std::size_t>(small, s.length) > limit;
     }
 
     // Recheck after select: an earlier peer in the same round may have taken the space.
     bool start(Stream& s) const {
         if (!readable(s, Clock::now())) return false;
-        if (s.received == 4 && !s.frame)
+        if (s.received == 4 && !s.frame) {
             s.frame = std::make_shared<Frame>(s.length, total, s.used);
+            s.began = Clock::now();
+        }
         return true;
     }
 };

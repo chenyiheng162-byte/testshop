@@ -41,6 +41,8 @@ public:
     void add_variant(const ProductVariant& variant);
     void add_tag(const std::string& tag);
     void add_image(const Image& image);
+    void set_thumbnail(const std::optional<Image>& value) { thumbnail = value; }
+    const std::optional<Image>& get_thumbnail() const { return thumbnail; }
     void print_product();
     std::vector<ProductVariant> cartesian_product() const; // Generates the Cartesian product of all variant option values, i.e., all possible variant combinations
     
@@ -84,6 +86,7 @@ private:
     std::set<int> subcategory_ids; // optional
     std::set<std::string> tags; // optional
     std::vector<Image> images;
+    std::optional<Image> thumbnail;
     static unsigned int max_options_per_variant; // options per variant - each product variant can have up to 2 options (e.g color, size, material, etc.)
     static unsigned int max_option_values; // option values per option - each option can have up to 10 values
     static unsigned int max_total_variants; // total variants = 10^2 = 100

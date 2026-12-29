@@ -3,6 +3,7 @@
 #include "cart.hpp"
 #include "category.hpp"
 #include "product.hpp"
+#include "image_record.hpp"
 #include "listing.hpp"
 #include "../tools/logger.hpp"
 #include "../tools/uuid.hpp"
@@ -66,7 +67,8 @@ std::string Seller::list_item(
     const std::set<DeliveryOption>& delivery_options,
     const std::set<ShippingOption>& shipping_options, 
     const std::map<ShippingOption, double>& shipping_costs,
-    const std::map<PaymentCoin, double>& custom_rates
+    const std::map<PaymentCoin, double>& custom_rates,
+    const std::optional<Image>& thumbnail
 ) const
 {
     // Transition from Sqlite to DHT:
@@ -79,6 +81,7 @@ std::string Seller::list_item(
         product_code, static_cast<unsigned int>(category_id), subcategory_ids, tags,
         images
     };
+    product.set_thumbnail(thumbnail);
     // Create listing object
     const std::string seller_id = get_id();//std::cout << "seller_id: " << seller_id << "\n";
 
@@ -340,7 +343,7 @@ void Seller::update_customer_orders() { // this function is faster (I think) tha
 ////////////////////
 // setters - item and inventory-related stuff
 ////////////////////
-void Seller::set_stock_quantity(const std::string& listing_key, int quantity) {
+void Seller::set_stock_quantity(const std::string& listing_key, int quantity, const ThumbnailBuilder& make_thumbnail) {
     // Transition from Sqlite to DHT:
     Client * client = Client::get_main_client();
 
@@ -387,6 +390,15 @@ void Seller::set_stock_quantity(const std::string& listing_key, int quantity) {
         std::string old_signature = value_obj["signature"].get<std::string>();
         bool self_verified = wallet->verify_message(get_signed_text(value), old_signature);
         if(!self_verified) { neroshop::log_error("This listing is not signed as a whole. Delist it and list it again"); return; }
+        // Rebuild from the signed first photo only on an explicit seller edit.
+        // If the original is missing, keep the existing publication intact.
+        if (make_thumbnail && value_obj.contains("product")) {
+            auto& product = value_obj["product"];
+            if (product.contains("images") && product["images"].is_array() && !product["images"].empty()) {
+                if (auto thumbnail = make_thumbnail(product["images"].front()))
+                    product["thumbnail_image"] = images::record(*thumbnail);
+            }
+        }
         // Finally, modify the quantity
         value_obj["quantity"] = quantity;
         // Add a last_modified or last_updated field so nodes can compare dates and choose the most recent listing

@@ -1,4 +1,5 @@
 #include "user_manager.hpp"
+#include "product_photo.hpp"
 
 #include <QDateTime>
 
@@ -196,6 +197,9 @@ QString neroshop::UserManager::listProduct(
         }
     }
     
+    if (images.isEmpty()) return {};
+    const auto thumbnail = neroshop::images::describe_thumbnail(photos::preview_bytes(images.front()).toStdString());
+    if (!thumbnail) return {};
     auto listing_key = seller->list_item(
         name.toStdString(), 
         description.toStdString(),
@@ -219,7 +223,8 @@ QString neroshop::UserManager::listProduct(
         deliveryOptionsSet, 
         shippingOptionsSet,
         shippingCostsMap,
-        customRatesMap
+        customRatesMap,
+        thumbnail
     );
     emit productsCountChanged();
     emit inventoryChanged();
@@ -318,7 +323,10 @@ QVariantMap neroshop::UserManager::decryptMessage(const QString& content_encoded
 void neroshop::UserManager::setStockQuantity(const QString& listing_key, int quantity) {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
     auto seller = dynamic_cast<neroshop::Seller *>(_user.get());
-    seller->set_stock_quantity(listing_key.toStdString(), quantity);
+    seller->set_stock_quantity(listing_key.toStdString(), quantity, [&](const auto& first) {
+        const auto root = QString::fromStdString(get_default_database_path() + "/" + NEROSHOP_CATALOG_FOLDER_NAME);
+        return photos::prepare_existing(root, listing_key, first);
+    });
     emit productsCountChanged();
     emit inventoryChanged();
 }

@@ -11,11 +11,15 @@
 
 namespace neroshop::images {
 
-// Already present in listing.product.images. Never use the advertised filename as a path.
+inline constexpr int thumbnail_edge = 256;
+inline constexpr std::size_t thumbnail_limit = 32 * 1024;
+
+// Keep thumbnail requests separate even if an original has identical bytes.
 struct Manifest {
     std::size_t size = 0;
     std::size_t piece_size = 0;
     std::vector<std::string> pieces;
+    bool thumbnail = false;
 };
 
 inline bool valid_digest(std::string_view digest) {
@@ -23,6 +27,7 @@ inline bool valid_digest(std::string_view digest) {
 }
 
 inline bool valid(const Manifest& m) {
+    if (m.thumbnail && (m.size > thumbnail_limit || m.piece_size != thumbnail_limit)) return false;
     return m.size > 0 && m.size <= NEROSHOP_MAX_IMAGE_SIZE &&
            m.piece_size >= 16384 && m.piece_size <= 1048576 &&
            m.pieces.size() == 1 + (m.size - 1) / m.piece_size &&
@@ -33,7 +38,7 @@ inline std::string encode(const Manifest& m) {
     if (!valid(m)) return {};
     auto key = std::to_string(m.size) + ":" + std::to_string(m.piece_size);
     for (const auto& digest : m.pieces) key += ":" + digest;
-    return key;
+    return m.thumbnail ? "thumb:" + key : key;
 }
 
 // A single canonical key for a given manifest, with at most 128 pieces.
@@ -49,6 +54,10 @@ inline bool parse(std::string_view key, Manifest& out) {
         return true;
     };
     Manifest m;
+    if (key.substr(0, 6) == "thumb:") {
+        key.remove_prefix(6);
+        m.thumbnail = true;
+    }
     if (!number(m.size) || !number(m.piece_size)) return false;
     while (key.size() > 64) {
         if (key[64] != ':') return false;
@@ -71,13 +80,14 @@ inline bool valid_dimensions(int width, int height) {
 enum class Format { Invalid, Png, Jpeg };
 
 // Preflight only. The GUI must still decode with the indicated codec and check success.
-inline Format inspect(std::string_view bytes) {
+inline Format inspect(std::string_view bytes, bool thumbnail = false) {
     using namespace std::string_view_literals;
+    if (thumbnail && bytes.size() > thumbnail_limit) return Format::Invalid;
     if (bytes.size() > NEROSHOP_MAX_IMAGE_SIZE) return Format::Invalid;
     const auto* p = reinterpret_cast<const unsigned char*>(bytes.data());
     const auto u16 = [&](std::size_t i) { return (p[i] << 8) | p[i + 1]; };
 
-    if (bytes.size() >= 57 && bytes.substr(0, 16) == "\x89PNG\r\n\x1a\n\0\0\0\rIHDR"sv) {
+    if (!thumbnail && bytes.size() >= 57 && bytes.substr(0, 16) == "\x89PNG\r\n\x1a\n\0\0\0\rIHDR"sv) {
         if (u16(16) || u16(20) || !valid_dimensions(u16(18), u16(22))) return Format::Invalid;
         bool data = false;
         for (std::size_t i = 33; i + 12 <= bytes.size();) {
@@ -107,6 +117,8 @@ inline Format inspect(std::string_view bytes) {
         if (marker >= 0xc0 && marker <= 0xc2) {
             if (frame || length < 11 || length != 8u + 3u * p[i + 7] ||
                 !valid_dimensions(u16(i + 5), u16(i + 3))) return Format::Invalid;
+            if (thumbnail && (u16(i + 5) > thumbnail_edge || u16(i + 3) > thumbnail_edge))
+                return Format::Invalid;
             frame = true;
         } else if (marker == 0xda) {
             return frame && length >= 8 && length == 6u + 2u * p[i + 2] &&
@@ -176,7 +188,7 @@ inline bool verify(const Manifest& m, std::string_view bytes) {
         const auto piece = bytes.substr(i * m.piece_size, m.piece_size);
         if (crypto::sha3_256(std::string(piece)) != m.pieces[i]) return false;
     }
-    return inspect(bytes) != Format::Invalid;
+    return inspect(bytes, m.thumbnail) != Format::Invalid;
 }
 
 } // namespace neroshop::images

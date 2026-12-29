@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QTemporaryDir>
 #include <cassert>
+#include <random>
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
@@ -24,7 +25,45 @@ int main(int argc, char **argv) {
     const auto base = dir.filePath(key + "/");
     QImage stored(base + photo["name"].toString());
     assert(stored.pixelColor(10,10) == QColor(Qt::green));
-    assert(QImage(base + "thumbnail.jpg").width() == 192);
+    using namespace neroshop;
+    const auto preview = photos::preview_bytes(photo);
+    const auto thumb = images::describe_thumbnail(preview.toStdString());
+    assert(thumb && thumb->size <= 32768);
+    QFile hashed(base + QString::fromStdString(thumb->name));
+    assert(hashed.open(QIODevice::ReadOnly) && hashed.readAll() == preview);
+    hashed.close();
+    const QImage local(base + "thumbnail.jpg");
+    assert(local.size() == QSize(256, 256) && local.pixelColor(0, 0).green() > 240);
+    // A manual stock edit of an old listing uses only its verified first original.
+    assert(hashed.remove());
+    nlohmann::json first = {{"name", photo["name"].toString().toStdString()}, {"id", 0},
+                            {"size", photo["size"].toInt()}, {"piece_size", 512 * 1024},
+                            {"pieces", {photo["pieces"].toStringList().first().toStdString()}}};
+    assert(photos::prepare_existing(dir.path(), key, first) && hashed.exists());
+    first["pieces"] = {std::string(64, '0')};
+    assert(!photos::prepare_existing(dir.path(), key, first));
+    first["name"] = "../test.png";
+    assert(!photos::prepare_existing(dir.path(), key, first));
+
+    auto checkPreview = [&](const QImage& input, QSize expected) {
+        assert(input.save(path));
+        const auto data = photos::preview_bytes(photos::prepare(path, 0));
+        assert(data.size() > 0 && data.size() <= 32768);
+        const auto decoded = QImage::fromData(data, "JPEG");
+        assert(decoded.size() == expected);
+        return decoded;
+    };
+    for (auto size : {QSize(1, 1), QSize(3, 5), QSize(1, 1920), QSize(1920, 1), QSize(1024, 512)}) {
+        QImage clear(size, QImage::Format_ARGB32);
+        clear.fill(Qt::transparent);
+        const QSize expected = size.width() == 1024 ? QSize(256, 128) : size.boundedTo(QSize(256, 256));
+        assert(checkPreview(clear, expected).pixelColor(0, 0) == QColor(Qt::white));
+    }
+    QImage noise(256, 256, QImage::Format_RGB32);
+    std::mt19937 rng(17);
+    for (int y = 0; y < noise.height(); ++y)
+        for (int x = 0; x < noise.width(); ++x) noise.setPixel(x, y, rng() | 0xff000000u);
+    checkPreview(noise, noise.size());
     QImage large(1601, 1601, QImage::Format_RGB32);
     large.fill(Qt::red);
     assert(large.save(path));

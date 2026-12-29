@@ -9,6 +9,8 @@
 #include <vector>
 #include <set>
 #include <map>
+#include <functional>
+#include <nlohmann/json_fwd.hpp>
 
 #include "user.hpp"
 
@@ -47,12 +49,14 @@ public:
         const std::set<DeliveryOption>& delivery_options,
         const std::set<ShippingOption>& shipping_options, 
         const std::map<ShippingOption, double>& shipping_costs,
-        const std::map<PaymentCoin, double>& custom_rates
+        const std::map<PaymentCoin, double>& custom_rates,
+        const std::optional<Image>& thumbnail = std::nullopt
 	) const; // adds an item to the inventory
 	////void list_item(const neroshop::Product& item, unsigned int stock_qty, double sales_price = 0.00, std::string currency = "usd", double discount = 0.00, unsigned int discounted_items = 1, unsigned int discount_times = 1, std::string discount_expiry = ""/*"0000-00-00 00:00:00"*/, std::string condition = "new");
 	void delist_item(const std::string& listing_key); // deletes an item from the inventory
 	// setters - item and inventory-related stuff
-	void set_stock_quantity(const std::string& listing_key, int quantity);
+    using ThumbnailBuilder = std::function<std::optional<Image>(const nlohmann::json&)>;
+    void set_stock_quantity(const std::string& listing_key, int quantity, const ThumbnailBuilder& make_thumbnail = {});
 	// getters - seller rating system
 	unsigned int get_good_ratings() const; // returns the total number of good ratings given to this seller by their customers
 	unsigned int get_bad_ratings() const; // returns the total number of bad ratings given to this seller by their customers

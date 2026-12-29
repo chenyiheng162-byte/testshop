@@ -67,7 +67,7 @@ try:
     assert page.shows("Order Summary") and page.shows("Combined total")
     page.click("Place orders")
     assert page.shows("2 orders placed.")
-    assert page.shows("Go to Orders for each seller’s address and the exact amount to pay.")
+    assert page.shows("Wait for each seller’s payment address") and page.shows("Do not pay")
 finally:
     page.close()
 
@@ -105,5 +105,7 @@ for option, risk, code in ((MULTISIG, "I accept that the money can be locked for
     QTest.mouseClick(page.window, Qt.LeftButton, Qt.NoModifier, point)
     wait()
     assert page.user.calls == [["checkout", code]]
+    if option == DIRECT:
+        assert page.shows("come online") and page.shows("update") and page.shows("Do not pay")
     page.close()
 print("checkout_test: ok")

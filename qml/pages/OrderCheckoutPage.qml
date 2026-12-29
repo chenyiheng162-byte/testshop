@@ -364,8 +364,8 @@ Page {
                         if (!page.placed) return qsTr("Add items to your cart before checking out.")
                         const multiple = page.outcomes.length > 1
                         if (page.option === 2) return multiple
-                            ? qsTr("Go to Orders for each seller’s address and the exact amount to pay.")
-                            : qsTr("Go to Orders for the seller’s address and the exact amount to pay.")
+                            ? qsTr("Wait for each seller’s payment address in Orders. A seller may need to come online or update the app. Do not pay yet.")
+                            : qsTr("Wait for the seller’s payment address in Orders. The seller may need to come online or update the app. Do not pay yet.")
                         return multiple ? qsTr("Open escrow for each order in Orders. Wait for its payment address before you pay.")
                             : qsTr("Open escrow in Orders. Wait for the payment address before you pay.")
                     }

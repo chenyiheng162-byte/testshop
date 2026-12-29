@@ -43,23 +43,15 @@ ListView {
             color: "#ffffff"//"transparent"
             radius: parent.radius
                              
-            Image {
+            NeroshopComponents.CardImage {
                 id: productImage
-                readonly property string photo: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images && modelData.product_images.length ? modelData.product_images[0].name : "thumbnail.jpg")
-                property string failedPhoto: ""
-                source: photo === failedPhoto ? "image://listing?id=%1&image_id=thumbnail.jpg".arg(modelData.key) : photo
+                listing: modelData
+                tile: productBox
+                viewport: catalogList
+                automatic: settingsDialog.loadThumbnails
                 anchors.centerIn: parent
-                width: 192; height: 192
-                fillMode: Image.PreserveAspectFit
-                mipmap: true
-                asynchronous: true
-                onStatusChanged: {
-                    if (productImage.status === Image.Error) {
-                        // Handle the error by displaying a fallback or placeholder image
-                        failedPhoto = photo
-                    }
-                }
-                    
+                width: 192; height: width
+
                 MouseArea {
                     Accessible.role: Accessible.Button
                     Accessible.name: modelData.product_name

@@ -7,7 +7,7 @@
 namespace {
 class LoadResponse final : public QQuickImageResponse {
 public:
-    LoadResponse(const std::shared_ptr<ImageLoader>& loader, const QSize& size)
+    LoadResponse(const std::shared_ptr<ImageLoader>& loader, const QSize& size, bool card)
         : loader(loader), size(size)
     {
         // Outer limit includes the wait for a free gallery worker.
@@ -15,7 +15,11 @@ public:
         deadline->setSingleShot(true);
         deadline->setTimerType(Qt::PreciseTimer);
         connect(deadline, &QTimer::timeout, this, &LoadResponse::cancel);
-        deadline->start(neroshop::images::viewer_timeout);
+        // A screen of 20 covers may queue behind one seller. Only extend
+        // the view lifetime, never the per-transfer or IPC deadline.
+        using namespace neroshop::images;
+        constexpr auto screen_timeout = viewer_timeout + (20 - gallery_size) * transfer_timeout;
+        deadline->start(card ? screen_timeout : viewer_timeout);
     }
 
     void cancel() override
@@ -88,7 +92,7 @@ ImageProvider::~ImageProvider()
 
 QQuickImageResponse* ImageProvider::requestImageResponse(const QString& id, const QSize& requestedSize)
 {
-    auto* response = new LoadResponse(mLoader, requestedSize);
+    auto* response = new LoadResponse(mLoader, requestedSize, id.endsWith("/card"));
     mPool.start([this, response, id] { response->start(*mLoader, mPool, mName, id); });
     return response;
 }

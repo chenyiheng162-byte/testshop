@@ -35,15 +35,6 @@ for (const change of ['ImageIndex', 'Listing']) {
     assert.equal(state.retry.running, false)
 }
 
-for (const page of ['pages/HomePage', 'components/CatalogGrid', 'components/CatalogList', 'pages/ProfilePage']) {
-    const text = fs.readFileSync('qml/' + page + '.qml', 'utf8')
-    const expression = text.match(/\.arg\((modelData\.product_images.*)\)/)[1]
-    for (const product_images of [undefined, [], [{name}]]) {
-        assert.equal(vm.runInNewContext(expression, {modelData: {product_images}}),
-                     product_images && product_images.length ? name : 'thumbnail.jpg')
-    }
-}
-
 const reload = qml.match(/function reload\(manual\) \{[\s\S]*?\n    }/)[0]
 const state = {status: 3, Image: {Error: 3}, retries: 3, retry: {stop() {}}, Qt: {binding: f => f()}}
 state.view = {imageSource: () => url}
@@ -54,3 +45,78 @@ assert.match(qml, /onClicked: view.reload\(true\)/)
 assert.match(qml, /interval: .*Math.random/)
 assert.match(product, /parent.reload\(true\)/)
 console.log('listing image bindings passed')
+
+const card = fs.readFileSync('qml/components/CardImage.qml', 'utf8')
+assert.ok(fs.readFileSync('qml.qrc', 'utf8').includes('<file>qml/components/CardImage.qml</file>'))
+for (const page of ['pages/HomePage', 'pages/ProfilePage', 'components/CatalogGrid', 'components/CatalogList']) {
+    const delegate = fs.readFileSync('qml/' + page + '.qml', 'utf8')
+    assert.match(delegate, /CardImage \{[^}]*listing: modelData[^}]*automatic: settingsDialog.loadThumbnails/)
+}
+const home = fs.readFileSync('qml/pages/HomePage.qml', 'utf8')
+assert.match(home, /Flickable\s*\{\s*id: scrollView\b[^}]*contentHeight: homeGrid\.implicitHeight/)
+assert.match(home, /CardImage \{[^}]*viewport: scrollView\s+automatic:/)
+const settings = fs.readFileSync('qml/components/SettingsDialog.qml', 'utf8')
+assert.match(settings, /Settings.getBool\("catalog\/load_thumbnails", true\)/)
+assert.match(settings, /Settings.setBool\("catalog\/load_thumbnails", checked\)/)
+
+function checkCard(text, base) {
+    const near = vm.runInNewContext('(' + text.match(/function nearViewport\([\s\S]*?\n    }/)[0] + ')')
+    const viewport = {width: 600, height: 400, contentX: 0, contentY: 0, contentItem: {}}
+    const tile = {x: 0, y: 200, width: 192, height: 192,
+                  parent: {x: 0, y: 500, parent: viewport.contentItem}}
+    const state = {tile, viewport, nearViewport: near, visible: true, imageSource: source,
+                   listing, automatic: true, settled: true}
+    vm.runInNewContext(text.match(/function cardSource\([\s\S]*?\n    }/)[0], state)
+    function urlAt(top) {
+        viewport.contentY = top
+        state.inRange = vm.runInNewContext(text.match(/bool inRange: (.*)/)[1], state)
+        return vm.runInNewContext(text.match(/source: (.*)/)[1], state)
+    }
+    const expected = url + '/' + manifest
+    assert.equal(urlAt(0), '')
+    assert.equal(urlAt(280), expected + '/card')
+    assert.equal(urlAt(700), expected + '/card')
+    tile.parent.y += 500
+    assert.equal(urlAt(700), '', 'a layout change can move the card off screen')
+    tile.parent.y -= 500
+    assert.equal(urlAt(925), '', 'scrolling away releases the source')
+    state.visible = false
+    assert.equal(urlAt(700), '')
+    state.visible = true
+    state.automatic = false
+    assert.equal(urlAt(700), expected + '/local')
+    for (const product_images of [undefined, []]) {
+        state.listing = {key, product_images}
+        for (const automatic of [false, true]) {
+            state.automatic = automatic
+            assert.equal(urlAt(700), 'image://listing?id=' + key + '&image_id=thumbnail.jpg')
+        }
+    }
+    state.settled = false
+    assert.equal(urlAt(700), '')
+
+    const view = {status: 3}
+    const ctx = {view, Image: {Ready: 1, Error: 3}, status: view.status,
+                 retries: 0, retryLimit: Number(text.match(/retryLimit: (\d+)/)[1]),
+                 retry: {restart() { assert.fail('card retried') }}}
+    vm.runInNewContext(base.match(/onStatusChanged: (.*)/)[1], ctx)
+    const click = base.match(/enabled: (.*)/)[1]
+    view.retryLimit = ctx.retryLimit
+    assert.equal(vm.runInNewContext(click, ctx), false, 'cards must let product clicks through')
+    view.retryLimit = Number(base.match(/retryLimit: (\d+)/)[1])
+    assert.equal(vm.runInNewContext(click, ctx), true, 'failed gallery images allow manual retry')
+    const placeholder = base.match(/visible: (.*)/)[1]
+    assert.ok(vm.runInNewContext(placeholder, ctx), 'show the placeholder on failure')
+    assert.match(base, /source: "qrc:\/assets\/images\/image_gallery.png"/)
+    view.status = 1
+    assert.ok(!vm.runInNewContext(placeholder, ctx))
+}
+checkCard(card, qml)
+if (process.argv.includes('--negative')) {
+    assert.throws(() => checkCard(card.replace('y + item.height > -32', 'true'), qml),
+                  /scrolling away releases the source/)
+    assert.throws(() => checkCard(card, qml.replace('view.status !== Image.Ready', 'false')),
+                  /show the placeholder on failure/)
+    console.log('Offscreen and missing placeholder mutations rejected')
+}
+console.log('Card viewport, first photo, local mode and placeholder passed')

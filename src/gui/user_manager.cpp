@@ -666,6 +666,7 @@ QVariantMap neroshop::UserManager::checkout(const QString& shipping_address, int
     }
 
     _user->create_order(note.toStdString(), option, choice.listings, &attempt);
+    refreshEscrows(); // the Orders page reads the worker's copy
     QVariantList sellers;
     for(const auto& [seller, result] : attempt.sellers)
         sellers.append(QVariantMap{{"seller_id", QString::fromStdString(seller)}, {"code", QString::fromStdString(result)}});

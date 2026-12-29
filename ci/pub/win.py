@@ -454,6 +454,11 @@ if MODE == 'start':
         start_run(n, False)
 elif MODE == 'heap':
     node(Path(os.environ['MONEROD']))
+    clean()  # one registration with the plugin only records where to click
+    w = Window('prime', True)
+    register(w, secrets.token_hex(10))
+    w.process.kill()
+    w.process.wait(timeout=30)
     for n in range(1, 3):
         close_run(f'external-{n}', False)
     for n in range(1, 4):

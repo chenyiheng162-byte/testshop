@@ -94,6 +94,10 @@ static void test_payment_choice() {
     const auto all = nlohmann::json::array({ "Escrow", "Multisig", "Finalize" });
     CHECK(allowed(payment_choice({ listing("seller", all) }, verify, true)) == "EMF");
     CHECK(allowed(payment_choice({ listing("seller", all) }, verify, false)) == "MF"); // no arbiter configured
+    // Without an arbiter, "add an arbiter" is only said if every seller takes that option
+    CHECK(payment_choice({ listing("seller", all) }, verify, false).refused.at(PaymentOption::Escrow) == "no arbiter is configured");
+    CHECK(payment_choice({ listing("seller", { "Finalize" }) }, verify, false).refused.at(PaymentOption::Escrow) == "not accepted for \"Mug\"");
+    CHECK(payment_choice({ listing("seller", all), listing("other", { "Finalize" }) }, verify, false).refused.at(PaymentOption::Escrow) == "not accepted for \"Mug\"");
     CHECK(allowed(payment_choice({ listing("seller", nullptr) }, verify, true)) == "E"); // listings that name none
     CHECK(allowed(payment_choice({ listing("seller", nullptr) }, verify, false)) == "");
     CHECK(allowed(payment_choice({ listing("seller", { "Finalize", "Barter" }) }, verify, true)) == "F");

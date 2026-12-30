@@ -71,7 +71,9 @@ inline PaymentChoice payment_choice(const std::vector<CartListing>& cart, const 
         for(PaymentOption option : { PaymentOption::Escrow, PaymentOption::Multisig, PaymentOption::Finalize }) {
             bool found = false;
             for(const auto& name : accepted) found = found || name == get_payment_option_as_string(option);
-            if(!found) choice.refused.emplace(option, "not accepted for \"" + listing.at("product").at("name").get<std::string>() + "\"");
+            if(found) continue;
+            auto& reason = choice.refused[option]; // what a seller refuses counts more than a missing arbiter
+            if(reason.empty() || reason == "no arbiter is configured") reason = "not accepted for \"" + listing.at("product").at("name").get<std::string>() + "\"";
         }
     } catch(const std::exception&) { // malformed listing from the network, or not an address
         choice.problem = "A listing in your cart is damaged. Remove it from your cart.";

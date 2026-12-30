@@ -90,7 +90,7 @@ Page {
             const sellerId = String(ci.seller_id || (listing && listing.seller_id) || "")
             const groupKey = sellerId || "__unknown__"
             let status = "ok", stock = -1, maxQty = 0, price = 0, currency = "USD"
-            let hasPrice = false, imageName = "", itemName = String(ci.name || "")
+            let hasPrice = false, imageName = "", imageManifest = "", itemName = String(ci.name || "")
             if (listing) {
                 itemName = String(listing.product_name || ci.name || "")
                 stock = listing.quantity !== undefined ? Number(listing.quantity) : 0
@@ -101,6 +101,8 @@ Page {
                 hasPrice = isFinite(price) && price >= 0 && Boolean(listing.currency)
                 imageName = (listing.product_images && listing.product_images[0] && listing.product_images[0].name)
                     ? String(listing.product_images[0].name) : String(listing.product_thumbnail || "")
+                imageManifest = String((listing.product_images && listing.product_images[0]
+                    && listing.product_images[0].manifest) || "")
             }
             if (rawState === "unknown" || (listing && (!hasPrice || listing.quantity == null ||
                     !isFinite(stock) || stock < 0 || listing.seller_id !== sellerId))) {
@@ -140,7 +142,7 @@ Page {
             }
             g.items.push({
                 groupKey: groupKey, itemKey: key, itemName: itemName, quantity: qty, stock: stock, maxQty: maxQty,
-                unitPrice: hasPrice ? price : 0, currency: currency, hasPrice: hasPrice, imageName: imageName, status: status
+                unitPrice: hasPrice ? price : 0, currency: currency, hasPrice: hasPrice, imageName: imageName, imageManifest: imageManifest, status: status
             })
         }
 

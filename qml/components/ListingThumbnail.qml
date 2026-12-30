@@ -6,6 +6,8 @@ Rectangle {
     id: root
     property string listingKey: ""
     property string imageName: ""
+    // A product_images entry. Its name and manifest change together, so it is one property.
+    property var record: null
     property bool fallbackToThumbnail: true
     property string emptyText: qsTr("No photo")
     property string errorText: qsTr("Image unavailable")
@@ -14,16 +16,38 @@ Rectangle {
     property bool primaryFailed: false
     property bool fallbackFailed: false
 
-    readonly property string primarySource: (listingKey && imageName)
-        ? "image://listing?id=%1&image_id=%2".arg(listingKey).arg(imageName) : ""
+    readonly property string photoName: String((record && record.name) || imageName)
+    readonly property string manifest: String((record && record.manifest) || "")
+    // With piece hashes the provider can fetch the photo from the seller.
+    // The query form only reads files that are already on this computer.
+    readonly property string primarySource: !(listingKey && photoName) ? ""
+        : manifest ? "image://listing/%1/%2/%3".arg(encodeURIComponent(listingKey)).arg(encodeURIComponent(photoName)).arg(manifest)
+        : "image://listing?id=%1&image_id=%2".arg(listingKey).arg(photoName)
+    property int retries: 0
     readonly property string resolvedSource: (primarySource && !primaryFailed) ? primarySource
-        : (listingKey && fallbackToThumbnail && imageName !== "thumbnail.jpg" && !fallbackFailed
+        : (listingKey && fallbackToThumbnail && photoName !== "thumbnail.jpg" && !fallbackFailed
             ? "image://listing?id=%1&image_id=thumbnail.jpg".arg(listingKey) : "")
     readonly property bool isBroken: !resolvedSource && (primaryFailed || fallbackFailed)
     readonly property bool isLoading: resolvedSource.length > 0 && img.status === Image.Loading
     onPrimarySourceChanged: {
+        retry.stop()
+        retries = 0
         primaryFailed = false
         fallbackFailed = false
+    }
+
+    // A first request often fails while Tor is still opening the circuit, so ask again by itself
+    function reload(manual) {
+        if (!primaryFailed) return
+        retry.stop()
+        retries = manual ? 0 : retries + 1
+        fallbackFailed = false
+        primaryFailed = false
+    }
+    Timer {
+        id: retry
+        interval: [12000, 30000, 60000][Math.min(root.retries, 2)] + Math.floor(Math.random() * 3000)
+        onTriggered: root.reload(false)
     }
 
     color: NeroshopComponents.Style.surfaceAltColor
@@ -39,11 +63,14 @@ Rectangle {
         fillMode: Image.PreserveAspectFit
         mipmap: true
         asynchronous: true
+        cache: !root.manifest // Let a later visit retry a miss. The provider caches verified images.
         visible: status === Image.Ready
         onStatusChanged: {
             if (status === Image.Error && root.resolvedSource) {
-                if (root.primarySource && !root.primaryFailed) root.primaryFailed = true
-                else root.fallbackFailed = true
+                if (root.primarySource && !root.primaryFailed) {
+                    root.primaryFailed = true
+                    if (root.manifest && root.retries < 3) retry.restart()
+                } else root.fallbackFailed = true
             }
         }
     }

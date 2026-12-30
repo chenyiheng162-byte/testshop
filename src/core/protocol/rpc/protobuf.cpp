@@ -234,7 +234,7 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
             std::string key = it_key->second;
             std::string value = it_val->second;
             if (!ipc_mode) {
-                bool success = node.store(key, value);
+                bool success = node.put_replica(key, value); // Saved on disk, so it survives a restart
                 code = success ? static_cast<int>(DhtResultCode::Success) : static_cast<int>(DhtResultCode::StoreFailed);
                 if (code != static_cast<int>(DhtResultCode::Success)) {
                     auto* error = response_msg.mutable_error();

@@ -7,6 +7,7 @@
 #include "../../version.hpp"
 #include "routing_table.hpp"
 #include "key_mapper.hpp"
+#include "signed_text.hpp"
 #include "../../crypto/sha3.hpp"
 #include "../rpc/msgpack.hpp"
 #include "../rpc/protobuf.hpp"
@@ -2185,21 +2186,22 @@ bool Node::verify(const std::string& value) const {
     if(metadata == "message") { return true; } // Signing address is encrypted
     if(metadata == "user") {
         if(!json["monero_address"].is_string()) { return false; }
-        signed_message = json["monero_address"].get<std::string>(); // user_id
-        signing_address = signed_message; // the monero_address (monero primary address) is both the signed message and the signing address
+        signing_address = json["monero_address"].get<std::string>(); // user_id (monero primary address)
     }
     if(metadata == "listing") {
         if(!json["id"].is_string()) { return false; }
-        signed_message = json["id"].get<std::string>(); // the id (uuid) is the signed message
         if(!json["seller_id"].is_string()) { return false; }
         signing_address = json["seller_id"].get<std::string>(); // the seller_id (monero primary address) is the signing address
     }
     if(metadata == "product_rating" || metadata == "seller_rating") {
         if(!json["comments"].is_string()) { return false; }
-        signed_message = json["comments"].get<std::string>(); // the comments is the signed message
         if(!json["rater_id"].is_string()) { return false; }
         signing_address = json["rater_id"].get<std::string>(); // the rater_id (monero primary address) is the signing address
     }
+
+    // The signature covers the whole record
+    signed_message = get_signed_text(value);
+    if(signed_message.empty()) { return false; }
 
     // Get signature field
     if (json.contains("signature")) {
@@ -2740,7 +2742,7 @@ void Node::run_i2p() {
             int sender_port = ntohs(from_addr.sin_port);
 
             pool.enqueue([message, sender_ip, sender_port, this] { // Capture by reference (&) modifies the original variable (use 'mutable' to modify variables captured by value)
-                log_info("RECEIVED from {}:{} ({} bytes):\n{}", sender_ip, sender_port, message.size()/*received_bytes*/, message);
+                log_info("RECEIVED from {}:{} ({} bytes)", sender_ip, sender_port, message.size());
 
                 // Parse SAM message format and extract destination and payload
                 std::string dest_b64, sender_i2p;
@@ -3150,9 +3152,7 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
         return;
     }
 
-    std::string raw(reinterpret_cast<const char*>(message.data()),
-                message.size());
-    log_info("RECEIVED from {}:{} ({} bytes):\n{}", sender_onion, sender_port, message.size(), raw);
+    log_info("RECEIVED from {}:{} ({} bytes)", sender_onion, sender_port, message.size());
 
     if (msg.has_query()) {
         const auto& query = msg.query();
@@ -3220,7 +3220,7 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
 
             // msgpack to JSON string representation
             std::string msgpack_str = rpc::msgpack_object_to_json(&root);
-            log_info("RECEIVED from {}:{}\n{}{}{}", sender_onion, sender_port, "\033[33m", msgpack_str, color_reset);
+            log_info("RECEIVED from {}:{} ({} bytes)", sender_onion, sender_port, message.size());
 
             // Get sender's port from the MessagePack "args" map if present
             const msgpack_object* args_obj = rpc::msgpack_find(&root, "args");
@@ -3260,7 +3260,7 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
     }
 
     if (json_payload.contains("query")) {
-        log_info("RECEIVED from {}:{}\n{}{}{}", sender_onion, sender_port, "\033[33m", json_payload.dump(), color_reset);
+        log_info("RECEIVED from {}:{} ({} bytes)", sender_onion, sender_port, message.size());
 
         // TODO: Get actual onion address from the message (since Tor doesn't show us the sender's .onion address)
         ////sender_onion = json_payload["args"]["address"].get<std::string>();
@@ -3276,7 +3276,7 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
         on_ping(message, sender_onion);
         on_map(message, sender_onion);
     } else if (json_payload.contains("response")) {
-        log_info("RECEIVED from {}:{}\n{}{}{}", sender_onion, sender_port, "\033[32m", json_payload.dump(), color_reset);
+        log_info("RECEIVED from {}:{} ({} bytes)", sender_onion, sender_port, message.size());
 
         std::string tid = json_payload.value("tid", "");
         std::scoped_lock lock(pending_mutex);

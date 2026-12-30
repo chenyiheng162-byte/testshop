@@ -36,6 +36,10 @@ private:
 private:
     mutable QMutex mRatesMutex;
     mutable QHash<QPair<int, int>, double> mCurrentRates;
+    QHash<QPair<int, int>, qint64> mRateTimes; // When each rate was last fetched, in ms
+    QTimer mUpdateTimer;
+    QTimer mExpiryTimer;
+    bool mRefreshPending = false;
     QFutureWatcher<QHash<QPair<int, int>, double>> mUpdateFutureWatcher;
 };
 

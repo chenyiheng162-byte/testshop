@@ -1,5 +1,8 @@
 #include "currency_rate_provider.hpp"
+#include "settings_manager.hpp"
 
+#include <cmath>
+#include <QDateTime>
 #include <QFuture>
 #include <QMutexLocker>
 #include <QQmlEngine>
@@ -10,17 +13,8 @@
 #include "../core/price_api/currency_converter.hpp"
 
 namespace {
-const std::vector<neroshop::PriceSource> SOURCES_TO_USE{
-    neroshop::PriceSource::CoinMarketCap,
-    neroshop::PriceSource::CoinGecko,
-    neroshop::PriceSource::CryptoWatch,
-    neroshop::PriceSource::CoinTelegraph,
-    neroshop::PriceSource::CryptoRank,
-    neroshop::PriceSource::CoinCodex,
-    neroshop::PriceSource::Fawazahmed0,
-    // Exchanges
-    neroshop::PriceSource::Kraken,
-};
+// How long the last good rate is shown when later refreshes fail
+constexpr qint64 RATE_LIFETIME_MS = 5 * 60 * 1000;
 
 QHash<QPair<int, int>, double> updateRates(const QList<QPair<int, int>> keys)
 {
@@ -29,14 +23,7 @@ QHash<QPair<int, int>, double> updateRates(const QList<QPair<int, int>> keys)
         const auto currencyFrom = static_cast<neroshop::Currency>(key.first);
         const auto currencyTo = static_cast<neroshop::Currency>(key.second);
 
-        for (const auto &source : SOURCES_TO_USE) {
-            auto price_source = neroshop::Converter::make_price_source(source);
-            auto price_opt = price_source->price(currencyFrom, currencyTo);
-            if (price_opt.has_value()) {
-                newRates[key] = price_opt.value();
-                break;
-            }
-        }
+        newRates[key] = neroshop::Converter::get_price(currencyFrom, currencyTo);
     }
     return newRates;
 }
@@ -55,17 +42,40 @@ CurrencyExchangeRatesProvider::CurrencyExchangeRatesProvider()
 
     locker.unlock();
     //-----------------------------
+    mUpdateTimer.setSingleShot(true);
+    connect(&mUpdateTimer, &QTimer::timeout, this, &CurrencyExchangeRatesProvider::startUpdate);
+    // Tell the views when a rate runs out, even if a refresh is still waiting for an answer
+    mExpiryTimer.setSingleShot(true);
+    mExpiryTimer.setTimerType(Qt::PreciseTimer);
+    connect(&mExpiryTimer, &QTimer::timeout, this, &CurrencyExchangeRatesProvider::ratesUpdated);
+    connect(&neroshop::SettingsManager::instance(), &neroshop::SettingsManager::priceSourceChanged,
+            this, [this]() {
+                {
+                    QMutexLocker locker(&mRatesMutex);
+                    for (auto &rate : mCurrentRates) rate = 0.0;
+                    mRateTimes.clear();
+                }
+                if (mUpdateTimer.isActive()) {
+                    mUpdateTimer.stop();
+                    startUpdate();
+                } else {
+                    // Discard the current batch even if its finished signal is already queued.
+                    mRefreshPending = true;
+                }
+                emit ratesUpdated();
+            });
     connect(&mUpdateFutureWatcher,
             &QFutureWatcher<QHash<QPair<int, int>, double>>::finished,
-            this,
-            [this]() {
-                // Update rates safely
-                this->setRates(mUpdateFutureWatcher.result());
-                
-                // Schedule next update after delay, non-blocking, in main thread event loop
-                QTimer::singleShot(3000, this, &CurrencyExchangeRatesProvider::startUpdate);
+            this, [this]() {
+                if (mRefreshPending) {
+                    mRefreshPending = false;
+                    startUpdate();
+                    return;
+                }
+                mUpdateTimer.start(3000);
+                setRates(mUpdateFutureWatcher.result());
             });
-            
+
     startUpdate(); // start first update asynchronously
 }
 
@@ -117,6 +127,12 @@ double CurrencyExchangeRatesProvider::getPrice(const QString &from, const QStrin
         mCurrentRates.insert(key, 0.0); // returning 0.0 would make price permanently zero
     }
 
+    // Wall clock, so that time asleep counts too
+    const qint64 age = QDateTime::currentMSecsSinceEpoch() - mRateTimes.value(key);
+    if (age < 0 || age >= RATE_LIFETIME_MS) {
+        return 0.0;
+    }
+
     return mCurrentRates.value(key);
 }
 
@@ -124,7 +140,15 @@ void CurrencyExchangeRatesProvider::setRates(const QHash<QPair<int, int>, double
 {
     {
         QMutexLocker locker(&mRatesMutex);
-        mCurrentRates = newRates;
+        // Keep any pairs requested while this batch was running.
+        for (auto it = newRates.cbegin(); it != newRates.cend(); ++it) {
+            const double rate = it.value();
+            if (rate > 0 && std::isfinite(rate)) { // A failed refresh keeps the last good rate
+                mCurrentRates.insert(it.key(), rate);
+                mRateTimes.insert(it.key(), QDateTime::currentMSecsSinceEpoch());
+                mExpiryTimer.start(RATE_LIFETIME_MS + 1000);
+            }
+        }
     } // unlock BEFORE signal emitted
     emit ratesUpdated();
 }

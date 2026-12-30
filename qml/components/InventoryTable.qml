@@ -4,8 +4,6 @@ import QtQuick.Layouts 1.12
 
 import FontAwesome 1.0
 
-import neroshop.Enums 1.0
-
 import "." as NeroshopComponents
 
 Item {
@@ -15,9 +13,41 @@ Item {
     property string columnBorderColor: (NeroshopComponents.Style.darkTheme) ? "#404040" : "#4d4d4d"
     property string columnColor: listView.cellColor//"transparent"//(NeroshopComponents.Style.darkTheme) ? (NeroshopComponents.Style.themeName == "PurpleDust" ? "#0e0e11" : "#101010") : "#f0f0f0"////"transparent"//"#6c6c6f"
     property alias list: listView
-    function removeSelectedItems() { listView.removeSelectedItems() }
-    function getSelectionCount() { const selection_count = listView.getSelectedItems().length; return selection_count }
-    //width: childrenRect.width; height: childrenRect.height
+    implicitHeight: tableLayout.implicitHeight
+    property alias searchText: filterState.query
+    property alias includeOutOfStock: filterState.showOutOfStock
+    readonly property int totalCount: filterState.sourceRows.length
+    readonly property int selectionCount: filterState.picked.length
+    property var pendingRemoval: null
+    readonly property int removalCount: pendingRemoval ? pendingRemoval.items.length : 0
+    signal confirmationRequested()
+
+    NeroshopComponents.InventoryFilter {
+        id: filterState
+        sourceRows: User.inventory
+    }
+
+    // Never apply a stale confirmation to a new filter or a refreshed inventory.
+    function beginRemoval() {
+        return requestReview(filterState.startReview())
+    }
+    function requestReview(review) {
+        if (!review || !review.items.length) return false
+        pendingRemoval = review
+        confirmationRequested()
+        return true
+    }
+    function cancelRemoval() {
+        pendingRemoval = null
+    }
+    function removeSelectedItems() {
+        var listingKeys = filterState.reviewedKeys(pendingRemoval)
+        pendingRemoval = null
+        if (listingKeys.length > 0) {
+            filterState.reset()
+            User.delistProducts(listingKeys)
+        }
+    }
     ColumnLayout {
         id: tableLayout
         anchors.fill: parent
@@ -27,12 +57,6 @@ Item {
             id: titleBar
             Layout.fillWidth: true
             //spacing: 2
-            ButtonGroup {
-                id: childGroup
-                exclusive: false
-                checkState: parentBox.checkState // https://doc.qt.io/qt-6/qml-qtquick-controls2-checkbox.html#checkState-prop
-            }
-    
             Rectangle {
                 id: checkBoxColumn
                 Layout.preferredWidth: parentBox.width + 50
@@ -42,10 +66,15 @@ Item {
                 radius: table.titleBoxRadius
                 NeroshopComponents.CheckBox {
                     id: parentBox
+                    Accessible.name: qsTr("Select all visible items")
                     anchors.centerIn: parent
-                    checkState: childGroup.checkState
+                    enabled: filterState.visibleKeys.length > 0
+                    checked: enabled && table.selectionCount === filterState.visibleKeys.length
+                    onClicked: checked ? filterState.selectAll() : filterState.reset()
                     contentItem: null
-                    color: NeroshopComponents.Style.getColorsFromTheme()[0]
+                    color: checked && NeroshopComponents.Style.darkTheme ? "#e8ddfa" : "transparent"
+                    borderColor: activeFocus ? (NeroshopComponents.Style.darkTheme ? "#f2ebff" : "#49317a")
+                                             : (checked ? "#6b5b95" : "#88898e")
                 }   
             }            
             Rectangle {
@@ -134,50 +163,29 @@ Item {
             }*/                                                          
         }
         
+        Label {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 68
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            visible: listView.count === 0
+            color: NeroshopComponents.Style.darkTheme ? "#dddded" : "#2b2b37"
+            text: table.totalCount === 0 ? qsTr("Inventory is empty")
+                  : filterState.needle.length > 0 ? qsTr("No matching products") : qsTr("No products in stock")
+        }
         ListView {
             id: listView
             //clip: true
             Layout.fillWidth: true//Layout.preferredWidth: 800; 
-            Layout.preferredHeight: listView.cellHeight * listView.count///Layout.fillHeight: true
-            property real cellHeight: 100
+            Layout.preferredHeight: listView.cellHeight * listView.count
+            property real cellHeight: 64
             property real cellRadius: 0////table.titleBoxRadius
             property string cellColor: (NeroshopComponents.Style.darkTheme) ? (NeroshopComponents.Style.themeName == "PurpleDust" ? "#17171c" : "#181a1b") : "#c9c9cd"//"transparent"//table.columnColor
             //property int currentSorting: 0
             ////contentHeight: childrenRect.height
             ////Component.onCompleted: console.log(Neroshop.InventorySorting) // C++ enum
             ScrollBar.vertical: ScrollBar { } // ?
-            function getSelectedItems() {
-                let selectedItems = []
-                for(let i = 0; i < listView.count; i++) {
-                    let listItem = listView.itemAtIndex(i) // itemAtIndex is only available in Qt 5.13+ :(
-                    let isItemChecked = (listItem == null) ? false : listItem.children[1].children[0].checked
-                    if(isItemChecked) {
-                        selectedItems[i] = listView.itemAtIndex(i)
-                        //console.log(selectedItems[i].children[1].children[2].text, " selected")
-                    }
-                }
-                return selectedItems
-            }
-            function getSelectedItemsListingKeys() {
-                let selectedItemsListingKeys = []
-                for(let index = 0; index < listView.count; ++index) {
-                    let listItem = listView.itemAtIndex(index)
-                    if(listItem == null || listItem == undefined) continue; // skip invalid values
-                    if(listItem.checked) {
-                        selectedItemsListingKeys[index] = listItem.listingKey
-                        console.log((listItem.children[1].children[2].text) + (" (" + listItem.listingKey + ")"), " selected")
-                    }
-                }
-                return selectedItemsListingKeys
-            }
-            function removeSelectedItems() {
-                const selectedItemsListingKeys = getSelectedItemsListingKeys()
-                User.delistProducts(selectedItemsListingKeys)
-                // User.delistProduct fails to delete all selected items and only deletes one of the selected item (at the top of list)
-                // This is due to the model changing every time we emit the signal
-                // Hence the creation of User.delistProducts (notice the s) which solves the issue
-            }
-            model: showOutOfStockProductsBox.checked ? User.inventory : User.getInventory(Enum.Sorting.SortByAvailability)
+            model: filterState.matches
             delegate: Rectangle {
                 width: listView.width
                 height: listView.cellHeight
@@ -189,7 +197,17 @@ Item {
                 property bool checked: delegateRow.children[0].checked
                 Rectangle {
                     anchors.fill: parent
-                    color: delegateRow.children[0].checked ? "#8071a8" : "transparent"
+                    color: delegateRow.children[0].checked
+                       ? (NeroshopComponents.Style.darkTheme ? "#403554" : "#e0d7f2")
+                       : "transparent"
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 1
+                    color: table.columnBorderColor
+                    opacity: 0.55
+                }
                     radius: parent.radius
                 }
                 
@@ -197,11 +215,15 @@ Item {
                     id: delegateRow
                     anchors.fill: parent
                     NeroshopComponents.CheckBox {
+                        Accessible.name: qsTr("Select %1").arg(modelData.product_name)
                         x: checkBoxColumn.x + (checkBoxColumn.width - this.width) / 2//checkBoxColumn.x
                         anchors.verticalCenter: parent.verticalCenter
-                        ButtonGroup.group: childGroup
+                        checked: filterState.picked.indexOf(listingKey) !== -1
+                        onClicked: filterState.toggle(listingKey)
                         width: parentBox.width; height: width
-                        color: parentBox.color
+                        color: checked && NeroshopComponents.Style.darkTheme ? "#e8ddfa" : "transparent"
+                        borderColor: activeFocus ? (NeroshopComponents.Style.darkTheme ? "#f2ebff" : "#49317a")
+                                                 : (checked ? "#6b5b95" : "#88898e")
                     }
                     Rectangle {
                         id: productImageBox
@@ -229,7 +251,9 @@ Item {
                                 running: true
                                 repeat: false
                                 onTriggered: {
-                                    productImage.source = "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)
+                                    var images = modelData.product_images
+                                    if (images && images.length && images[0] && images[0].name)
+                                        productImage.source = "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(images[0].name)
                                 }
                             }
                         }
@@ -238,7 +262,8 @@ Item {
                         x: productNameColumn.x + 5////productNameColumn.x + (productNameColumn.width - this.width) / 2//productNameColumn.x
                         width: productNameColumn.width
                         anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr(modelData.product_name)//.arg(index)
+                        textFormat: Text.PlainText
+                        text: modelData.product_name || qsTr("Untitled product")
                         ////anchors.leftMargin: (productNameColumn.x + (productNameColumn.width - this.width) / 2)// + titleBar.spacing////Layout.fillWidth: true
                         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         font.bold: true
@@ -259,6 +284,7 @@ Item {
                         width: children[0].width; height: children[0].height
                         TextField {
                             id: quantityField
+                            Accessible.name: qsTr("Quantity of %1").arg(modelData.product_name) + (readOnly ? ": " + text : "")
                             width: contentWidth + 20
                             text: modelData.quantity
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
@@ -300,6 +326,7 @@ Item {
                         }
                         Button {
                             id: saveQuantityButton
+                            Accessible.name: qsTr("Save quantity of %1").arg(modelData.product_name)
                             anchors.right: parent.right
                             anchors.rightMargin: -(width + 5)
                             anchors.verticalCenter: parent.verticalCenter
@@ -336,7 +363,7 @@ Item {
                         x: expirationIcon.visible ? (actionsColumn.x + (actionsColumn.width - (this.width + editIcon.width + 10 + expirationIcon.width + 10)) / 2) : (actionsColumn.x + (actionsColumn.width - (this.width + editIcon.width + 10)) / 2)
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr(FontAwesome.trashCan)
-                        color: "#b22222"
+                        color: NeroshopComponents.Style.darkTheme ? "#ff5252" : "#c3152c"
                         font.bold: true
                         font.family: FontAwesome.fontFamily
                         font.pointSize: 16
@@ -349,11 +376,19 @@ Item {
                             timeout: 1000; delay: 0
                         }
                         MouseArea { 
+                            Accessible.role: Accessible.Button
+                            Accessible.name: qsTr("Remove %1").arg(modelData.product_name)
+                            Accessible.onPressAction: clicked(null)
+                            activeFocusOnTab: true
+                            onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                            Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                            Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                            Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                             anchors.fill: parent
                             hoverEnabled: true
                             onEntered: parent.hovered = true
                             onExited: parent.hovered = false
-                            onClicked: User.delistProduct(modelData.key)
+                            onClicked: table.requestReview(filterState.startRowReview(modelData.key))
                             cursorShape: Qt.PointingHandCursor
                         }
                     }
@@ -363,7 +398,9 @@ Item {
                         x: removeButton.x + removeButton.width + 10
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr(FontAwesome.pencil)
-                        color: !editIcon.activated ? "#808080" : "#ffc60d"
+                        color: NeroshopComponents.Style.darkTheme
+                               ? (editIcon.activated ? "#ffc60d" : "#b385ff")
+                               : (editIcon.activated ? "#764c00" : "#6333c6")
                         font.bold: true
                         font.family: FontAwesome.fontFamily
                         font.pointSize: 16
@@ -378,6 +415,14 @@ Item {
                             timeout: 1000; delay: 0
                         }
                         MouseArea {
+                            Accessible.role: Accessible.Button
+                            Accessible.name: editIcon.activated ? qsTr("Stop editing %1").arg(modelData.product_name) : qsTr("Edit %1").arg(modelData.product_name)
+                            Accessible.onPressAction: clicked(null)
+                            activeFocusOnTab: true
+                            onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                            Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                            Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                            Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                             anchors.fill: parent
                             hoverEnabled: true
                             onEntered: parent.hovered = true
@@ -394,10 +439,12 @@ Item {
                     // Clock
                     Text {
                         id: expirationIcon
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: message
                         x: /*!editIcon.visible ? (removeButton.x + removeButton.width + 10) : */(editIcon.x + editIcon.width + 10)
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr(FontAwesome.clock)
-                        color: "royalblue"
+                        color: NeroshopComponents.Style.darkTheme ? "#52b5ff" : "#0057bb"
                         font.bold: true
                         font.family: FontAwesome.fontFamily
                         font.pointSize: 16

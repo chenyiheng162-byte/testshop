@@ -17,6 +17,8 @@ import "../components" as NeroshopComponents
 Page {
     id: mainPage
     title: qsTr("Main Page")
+    // Do not keep a typed seed once the restore form is left. Assigning text also drops undo history.
+    onVisibleChanged: if (!visible) seedInput.text = ""
     Rectangle {
         color: "transparent"
     }
@@ -206,6 +208,7 @@ Page {
     ///////////////////////////
     StackLayout { // Perfect for a stack of items where only one item is visible at a time//ColumnLayout { // From top to bottom
         id: mainPageStack // auth_menu inside home menu
+        onCurrentIndexChanged: if (currentIndex !== 0) seedInput.text = ""
         anchors.fill: parent // will fill entire Window area
         currentIndex: 0//buttonsBar.currentIndex//currentIndex: 1
 
@@ -399,6 +402,7 @@ Page {
             // walletRestoreStack
             StackLayout {
                 id: walletRestoreStack
+                    onCurrentIndexChanged: if (currentIndex !== 1) seedInput.text = ""
                     Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
                     currentIndex: 0
                 // WalletFileStackContent    
@@ -416,6 +420,7 @@ Page {
            // wallet file field
             TextField {
                 id: walletFileField
+                Accessible.name: qsTr("Wallet file") + (walletFileField.text ? ": " + walletFileField.text : "")
                 width: parent.width
                 height: 50
                 text: (settingsDialog.rememberWallet) ? settingsDialog.lastOpenedWallet : ""//walletFileDialog.file
@@ -511,6 +516,9 @@ Page {
                             Layout.fillHeight: true//width: 500; height: 500
                             TextArea {
                                 id: seedInput
+                                Accessible.name: qsTr("Seed phrase")
+                                Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason) // Tab leaves the box instead of typing a tab
+                                Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
                                 wrapMode: TextEdit.Wrap
                                 selectByMouse: true      
                                 color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"                  
@@ -525,6 +533,7 @@ Page {
                     
                         TextField {
                             id: walletRestoreHeightField
+                            Accessible.name: qsTr("Restore height")
                             Layout.fillWidth: true
                             Layout.preferredHeight: 50
                             placeholderText: qsTr("Restore Height (default: 1580000)"); placeholderTextColor: (NeroshopComponents.Style.darkTheme) ? "#a9a9a9" : "#696969"
@@ -664,8 +673,10 @@ Page {
                 	                messageBox.text = qsTr("Login error")
                 	                messageBox.open()
                 	            }
+                	            if(loginError == Enum.LoginError.UserNotFound) seedInput.text = ""
                 	            return;
                 	        }
+                	        seedInput.text = ""
                 	        syncDelayTimer.start();
                             // Switch to HomePage
                             pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)//stack.push(home_page)                	        
@@ -731,6 +742,7 @@ Page {
 
             Button {
                 id: walletPageBackButton
+                Accessible.name: qsTr("Back")
                 anchors.verticalCenter: parent.verticalCenter//Layout.alignment: Qt.AlignVCenter | Qt::AlignRight
                 anchors.left: parent.left
                 anchors.leftMargin: 20
@@ -763,6 +775,7 @@ Page {
             
             Button {
                 id: walletPageNextButton
+                Accessible.name: qsTr("Next")
                 anchors.verticalCenter: parent.verticalCenter//Layout.alignment: Qt.AlignVCenter | Qt::AlignRight
                 anchors.right: parent.right
                 anchors.rightMargin: 20
@@ -868,6 +881,7 @@ Page {
                                     // wallet name creation field
                                     TextField {
                                         id: walletNameField
+                                        Accessible.name: qsTr("Wallet name")
                                         width: parent.parent.width//500
                                         height: 50
                                         placeholderText: qsTr("wallet"); placeholderTextColor: (NeroshopComponents.Style.darkTheme) ? "#a9a9a9" : "#696969"
@@ -923,6 +937,7 @@ Page {
                                         // wallet password visibility toggle
                                         Button {
                                             id: walletPasswordVisibilityToggle
+                                            Accessible.name: qsTr("Hide password")
                                             text: (checked) ? FontAwesome.eye : FontAwesome.eyeSlash//icon.source:
                                             anchors.right: parent.right
                                             anchors.rightMargin: 15
@@ -967,6 +982,8 @@ Page {
                                         // wallet password validation status mark
                                         Text {
                                             id: walletPasswordStatusMark
+                                            Accessible.role: Accessible.StaticText
+                                            Accessible.name: (walletPasswordConfirmField.text != walletPasswordField.text) ? qsTr("Passwords do not match") : qsTr("Passwords match")
                                             property string validColor: "#50b954"
                                             property string invalidColor: "#f17982"
                                             anchors.right: parent.right
@@ -1000,6 +1017,7 @@ Page {
                                     // wallet path field
                                     TextField {
                                         id: walletPathField
+                                        Accessible.name: qsTr("Wallet path") + (walletPathField.text ? ": " + walletPathField.text : "")
                                         width: parent.parent.width; height: 50
                                         text: walletFolderDialog.folder////(walletNameField.text) ? qsTr(walletFolderDialog.folder + "/%1.keys").arg(walletNameField.text) : qsTr(walletFolderDialog.folder + "/%1.keys").arg(walletNameField.placeholderText)
                                         color: "#000000"//(NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000" // textColor                
@@ -1093,6 +1111,7 @@ Page {
                             // important wallet message box
                             TextArea {
                                 id: walletMessageArea
+                                Accessible.name: ((messageCode == 1) ? qsTr("Warning") : qsTr("Information")) + (walletMessageArea.text ? ": " + walletMessageArea.text : "") // same as the icon
                                 visible: true////false
                                 Layout.alignment: Qt.AlignHCenter | Qt.AlignTop
                                 Layout.fillWidth: true // extends the TextArea's width to the width of the Layout
@@ -1143,6 +1162,7 @@ Page {
                             // wallet seed message box
                             TextArea {
                                 id: seedMessageArea
+                                Accessible.name: ((messageCode == 1) ? qsTr("Warning") : qsTr("Information")) + (seedMessageArea.text ? ": " + seedMessageArea.text : "") // same as the icon
                                 visible: (walletSeedRepeater.model != null)
                                 Layout.alignment: Qt.AlignHCenter | Qt.AlignTop
                                 Layout.fillWidth: true // extends the TextArea's width to the width of the Layout
@@ -1195,6 +1215,8 @@ Page {
                                     delegate: Rectangle {
                                         width: 130; height: 40
                                         Text { 
+                                            Accessible.role: Accessible.StaticText
+                                            Accessible.name: text
                                             text: (index + 1) + ".   " + modelData
                                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                                             anchors.verticalCenter: parent.verticalCenter//verticalAlignment: Text.AlignVCenter
@@ -1254,6 +1276,7 @@ Page {
 
             Button {
                 id: registrationPageBackButton
+                Accessible.name: qsTr("Back")
                 anchors.verticalCenter: parent.verticalCenter//Layout.alignment: Qt.AlignVCenter | Qt::AlignLeft
                 anchors.left: parent.left
                 anchors.leftMargin: 20
@@ -1309,6 +1332,7 @@ Page {
                         }
                     }
                     Button {
+                        Accessible.name: qsTr("Choose avatar image")
                         text: qsTr("Choose")
                         visible: (avatarImage.status !== Image.Ready)
                         width: parent.width - 20
@@ -1329,6 +1353,7 @@ Page {
                     // Position the close button
                     Button {
                         id: removeAvatarImageButton
+                        Accessible.name: qsTr("Remove avatar image")
                         anchors.right: parent.right
                         anchors.top: parent.top
                         anchors.margins: 8
@@ -1368,6 +1393,7 @@ Page {
             	// optional pseudonym edit
             	TextField {
                 	id: optNameField
+                	Accessible.name: placeholderText
                 	Layout.preferredWidth: 500
                 	Layout.preferredHeight: 50
                 	placeholderText: qsTr("Display name (optional)")

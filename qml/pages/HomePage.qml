@@ -33,6 +33,8 @@ Page {
                 Layout.row: 0 // sets the row position
 
                 NeroshopComponents.BannerItem {
+                    Accessible.role: Accessible.Graphic
+                    Accessible.name: qsTr("Welcome to neroshop. Buy and sell with Monero")
                     Rectangle {
                         id: firstPage
                         anchors.fill: parent
@@ -94,6 +96,8 @@ Page {
                     id: categoryRepeater
                     model: Backend.getCategoryList()
                     delegate: Rectangle {
+                        id: categoryTile
+                        readonly property int listingCount: Backend.getCategoryProductCount(modelData.id)
                         implicitWidth: 150//200
                         implicitHeight: 90//implicitWidth / 2
                         color: NeroshopComponents.Style.getColorsFromTheme()[1]
@@ -135,19 +139,30 @@ Page {
                             radius: 5
                             border.color: "#ffffff"
                             Text {
-                                text: Backend.getCategoryProductCount(modelData.id) // Number of products that fall under this particular category
+                                text: categoryTile.listingCount
                                 color: "#ffffff"
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 anchors.verticalCenter: parent.verticalCenter
                             }
                         }
                         MouseArea { 
+                            Accessible.role: Accessible.Button
+                            Accessible.name: qsTr("%1, %2 listings").arg(qsTr(modelData.name)).arg(categoryTile.listingCount)
+                            Accessible.onPressAction: clicked(null)
+                            activeFocusOnTab: true
+                            onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                            Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                            Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                            Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                             anchors.fill: parent
                             hoverEnabled: true
                             onEntered: parent.hovered = true
                             onExited: parent.hovered = false
                             onClicked: {
-                                if(Backend.getCategoryProductCount(modelData.id) <= 0) return;
+                                if (Backend.getCategoryProductCount(modelData.id) <= 0) {
+                                    toast.showNotification(qsTr("No listings in this category"))
+                                    return
+                                }
                                 navBar.uncheckAllButtons()
                                 pageStack.pushPageWithProperties("qrc:/qml/pages/CatalogPage.qml", { "categoryId": modelData.id }, StackView.Immediate)
                             }
@@ -192,7 +207,9 @@ Page {
                                 color: NeroshopComponents.Style.getColorsFromTheme()[1]
                                 radius: 3
                                 Image {
-                                    source: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)//"qrc:/assets/images/image_gallery.png"
+                                    readonly property string photo: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)
+                                    property string failedPhoto: ""
+                                    source: photo === failedPhoto ? "image://listing?id=%1&image_id=thumbnail.jpg".arg(modelData.key) : photo
                                     anchors.centerIn: parent
                                     width: parent.width - 10; height: parent.height - 10//width: 128; height: 128
                                     fillMode: Image.PreserveAspectFit
@@ -201,10 +218,18 @@ Page {
                                     onStatusChanged: {
                                         if (status === Image.Error) {
                                             // Handle the error by displaying a fallback or placeholder image
-                                            source = "image://listing?id=%1&image_id=%2".arg(modelData.key).arg("thumbnail.jpg")
+                                            failedPhoto = photo
                                         }
                                     }
                                     MouseArea {
+                                        Accessible.role: Accessible.Button
+                                        Accessible.name: modelData.product_name
+                                        Accessible.onPressAction: clicked(null)
+                                        activeFocusOnTab: true
+                                        onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                                        Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                                        Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                                        Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                                         anchors.fill: parent
                                         //hoverEnabled: true
                                         acceptedButtons: Qt.LeftButton

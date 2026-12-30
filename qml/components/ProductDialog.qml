@@ -8,6 +8,7 @@ import FontAwesome 1.0
 import "." as NeroshopComponents
 
 Popup {
+    focus: true // so Tab moves inside the dialog
     id: productDialog
     implicitWidth: 800////parent.width
     implicitHeight: 500//mainWindow.height - (mainWindow.header.height + mainWindow.footer.height)////500    
@@ -22,6 +23,14 @@ Popup {
     property real inputRadius: 10
     property string optTextColor: "#708090"
     
+    Connections {
+        target: Backend
+        function onProductImageSaveFailed() {
+            messageBox.text = qsTr("The listing was submitted, but some photos could not be saved.")
+            messageBox.open()
+        }
+    }
+
     background: Rectangle {
         radius: 8
         color: (NeroshopComponents.Style.darkTheme) ? (NeroshopComponents.Style.themeName == "PurpleDust" ? "#0e0e11" : "#101010") : "#f0f0f0"
@@ -47,6 +56,7 @@ Popup {
     
            Button {
                id: closeButton
+               Accessible.name: qsTr("Close")
                width: 25
                height: this.width
     
@@ -98,6 +108,7 @@ Popup {
                             
                     TextField {
                         id: productNameField
+                        Accessible.name: qsTr("Product name")
                         width: 500; height: 50
                         placeholderText: qsTr("Enter name")
                         color: productDialog.inputTextColor
@@ -153,6 +164,7 @@ Popup {
                         spacing: 5
                         TextField {
                             id: productPriceField
+                            Accessible.name: qsTr("Price per unit")
                             width: 500 - parent.children[1].width - parent.spacing; height: 50//Layout.preferredWidth: 500 - parent.children[1].width - parent.spacing; Layout.preferredHeight: 50
                             placeholderText: qsTr("Enter price")
                             color: productDialog.inputTextColor
@@ -171,6 +183,7 @@ Popup {
                         }
                         NeroshopComponents.ComboBox {
                             id: currencyBox
+                            Accessible.name: qsTr("Price currency: %1").arg(displayText)
                             height: parent.children[0].height
                             model: ["USD", "XMR"]
                             Component.onCompleted: currentIndex = find("USD")
@@ -226,6 +239,7 @@ Popup {
                             
                     TextField {
                         id: productQuantityField
+                        Accessible.name: qsTr("Stock quantity")
                         width: 500; height: 50
                         placeholderText: qsTr("Enter quantity")
                         color: productDialog.inputTextColor
@@ -252,6 +266,9 @@ Popup {
                                 
                         Text {
                             id: quantityIncreaseText
+                            Accessible.role: Accessible.Button
+                            Accessible.name: qsTr("Increase quantity")
+                            Accessible.onPressAction: quantityIncreaseArea.clicked(null)
                             text: qsTr("\uf0d8")
                             color: productDialog.inputTextColor
                             font.bold: true
@@ -260,6 +277,7 @@ Popup {
                             anchors.top: parent.top; anchors.topMargin: 10
                             property real maximumQuantity: 999999999
                             MouseArea { 
+                                id: quantityIncreaseArea
                                 anchors.fill: parent
                                 onClicked: {
                                     if(Number(productQuantityField.text) >= parent.maximumQuantity) {
@@ -272,6 +290,9 @@ Popup {
                         }    
                         Text {
                             id: quantityDecreaseText
+                            Accessible.role: Accessible.Button
+                            Accessible.name: qsTr("Decrease quantity")
+                            Accessible.onPressAction: quantityDecreaseArea.clicked(null)
                             text: qsTr("\uf0d7")
                             color: productDialog.inputTextColor
                             font.bold: true
@@ -280,6 +301,7 @@ Popup {
                             anchors.bottom: parent.bottom; anchors.bottomMargin: 10
                             property real minimumQuantity: 1
                             MouseArea { 
+                                id: quantityDecreaseArea
                                 anchors.fill: parent
                                 onClicked: {
                                     if(Number(productQuantityField.text) <= parent.minimumQuantity) {
@@ -327,6 +349,7 @@ Popup {
                         }
                         TextField {
                             id: quantityPerOrderField
+                            Accessible.name: qsTr("Quantity per order limit")
                             anchors.right: parent.right
                             width: 50; height: 25
                             placeholderText: qsTr("max")
@@ -366,6 +389,7 @@ Popup {
                     }
                     NeroshopComponents.ComboBox {
                         id: productConditionBox
+                        Accessible.name: qsTr("Condition: %1").arg(displayText)
                         width: 500; height: 50
                         model: ["New", "Used", "Refurbished/Renewed", "Not applicable"] // default is New
                         Component.onCompleted: currentIndex = find("New")
@@ -404,6 +428,7 @@ Popup {
                         spacing: 5
                         TextField {
                             id: productCodeField
+                            Accessible.name: qsTr("Product code")
                             width: 500 - parent.children[1].width - parent.spacing; height: 50
                             placeholderText: qsTr("Enter product code")
                             color: productDialog.inputTextColor
@@ -417,6 +442,7 @@ Popup {
                         }
                         NeroshopComponents.ComboBox {
                             id: productCodeTypeBox
+                            Accessible.name: qsTr("Product code type: %1").arg(displayText)
                             height: parent.children[0].height//Layout.preferredWidth: 100; Layout.preferredHeight: parent.children[0].height
                             model: ["EAN", "ISBN", "JAN", "SKU", "UPC"] // default is UPC (each code will be validated before product is listed)
                             Component.onCompleted: currentIndex = find("UPC")
@@ -454,6 +480,7 @@ Popup {
                         spacing: 5
                         NeroshopComponents.ComboBox {
                             id: productCategoryBox
+                            Accessible.name: qsTr("Category: %1").arg(displayText)
                             width: addSubCategoryButton.visible ? (500 - addSubCategoryButton.width - parent.spacing) : 500; height: 50
                             model: parent.parent.parent.getCategoryStringList()
                             Component.onCompleted: {
@@ -473,6 +500,7 @@ Popup {
                         }
                         Button {
                             id: addSubCategoryButton
+                            Accessible.name: qsTr("Add subcategory")
                             width: 50; height: 50
                             text: qsTr("+")
                             hoverEnabled: true
@@ -532,6 +560,7 @@ Popup {
                             spacing: 5
                             NeroshopComponents.ComboBox {
                                 id: productSubCategoryBox
+                                Accessible.name: qsTr("Subcategory %1: %2").arg(index + 1).arg(displayText)
                                 width: removeSubCategoryButton.visible ? (500 - removeSubCategoryButton.width - parent.spacing) : 500; height: 50
                                 model: parent.parent.parent.getSubCategoryStringList()
                                 currentIndex: 0
@@ -541,6 +570,7 @@ Popup {
                             }
                             Button {
                                 id: removeSubCategoryButton
+                                Accessible.name: qsTr("Remove subcategory")
                                 width: 50; height: 50
                                 text: qsTr("x")
                                 hoverEnabled: true
@@ -580,6 +610,7 @@ Popup {
                         }
                         NeroshopComponents.Switch {
                             id: nsfwBox
+                            Accessible.name: qsTr("Mark as NSFW")
                             anchors.right: parent.right
                             checked: productTagsField.containsTag("nsfw")//false
                             foregroundColor: "#ffffff"
@@ -624,6 +655,7 @@ Popup {
                         spacing: 5
                         TextField {
                             id: productWeightField
+                            Accessible.name: qsTr("Weight")
                             width: 500 - parent.children[1].width - parent.spacing; height: 50
                             placeholderText: qsTr("Enter weight")
                             color: productDialog.inputTextColor
@@ -638,6 +670,7 @@ Popup {
                         }
                         NeroshopComponents.ComboBox {
                             id: weightUnitBox
+                            Accessible.name: qsTr("Weight unit: %1").arg(displayText)
                             height: parent.children[0].height
                             model: ["kg", "lb"] // default is kg (every unit of measurement will be converted to kg)
                             Component.onCompleted: currentIndex = find("kg")
@@ -677,6 +710,7 @@ Popup {
                           spacing: 5
                           TextField {
                               id: productSizeField
+                              Accessible.name: qsTr("Size")
                               width: 500; height: 50
                               placeholderText: qsTr("Enter size")
                               color: productDialog.inputTextColor
@@ -803,6 +837,7 @@ Popup {
                             
                     NeroshopComponents.ComboBox {
                         id: productLocationBox
+                        Accessible.name: qsTr("Location: %1").arg(editable ? editText : displayText)
                         width: 500; height: 50
                         model: parent.parent.countriesModel
                         Component.onCompleted: {
@@ -1298,6 +1333,7 @@ Popup {
                                     }
                                     
                                     TextField {
+                                        Accessible.name: qsTr("Shipping cost for %1").arg(Backend.getShippingOptionAsString(modelData))
                                         Layout.fillWidth: true
                                         placeholderText: qsTr(Number("0.00").toFixed(2))
                                         validator: RegExpValidator{ regExp: new RegExp("^-?[0-9]+(\\.[0-9]{1," + Backend.getCurrencyDecimals(currencyBox.currentText) + "})?$") }
@@ -1387,6 +1423,7 @@ Popup {
                                     }
                                     
                                     TextField {
+                                        Accessible.name: qsTr("Price of 1 XMR in %1 for %2").arg(currencyBox.currentText).arg(Backend.getPaymentCoinAsString(modelData))
                                         Layout.fillWidth: true
                                         placeholderText: qsTr("1 XMR = ? %1").arg(currencyBox.currentText)
                                         validator: RegExpValidator{ regExp: new RegExp("^-?[0-9]+(\\.[0-9]{1," + Backend.getCurrencyDecimals(currencyBox.currentText) + "})?$") }
@@ -1422,6 +1459,9 @@ Popup {
                                 width: 500; height: 250
                                 TextArea {
                                     id: productDescriptionEdit
+                                    Accessible.name: qsTr("Description")
+                                    Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason) // Tab leaves the box instead of typing a tab
+                                    Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
                                     placeholderText: qsTr("Enter description")
                                     wrapMode: Text.Wrap //Text.Wrap moves text to the newline when it reaches the width//Text.WordWrap does not move text to the newline but instead it only shows the scrollbar
                                     selectByMouse: true
@@ -1495,6 +1535,7 @@ Popup {
                                         id: productImageRepeater
                                         model: 6
                                         property int lastImageIndex: -1
+                                        property int preparing: 0
                                         delegate: Rectangle {//Item { 
                                             width: 210; height: 210
                                             color: "transparent"
@@ -1511,23 +1552,32 @@ Popup {
                                                     anchors.centerIn: parent // This is not necessary since the image is the same size as its parent rect but I'll keep it there just to be sure the image is centered
                                                     width: parent.width; height: parent.height
                                                     fillMode: Image.PreserveAspectFit // scale to fit
-                                                    ////source: productImageFileDialog.file
-                                                    mipmap: true // produces better image quality that is not pixely but smooth :D
-                                                    //asynchronous: true // won't block the app
-                                                    onStatusChanged: {
-                                                        if(this.status == Image.Ready) {
-                                                            console.log(source + ' has been loaded')
-                                                            // TODO: Upload image to the database
-                                                            productImageRepeater.lastImageIndex = index // Update the lastImageIndex
+                                                    id: photoPreview
+                                                    property string request: ""
+                                                    property var prepared: null
+                                                    asynchronous: true
+                                                    mipmap: true
+                                                    source: prepared ? "data:image/jpeg;base64," + prepared.preview : ""
+                                                    Connections {
+                                                        target: Backend
+                                                        function onProductImageReady(token, photo) {
+                                                            if (token !== photoPreview.request) return
+                                                            photoPreview.request = ""
+                                                            productImageRepeater.preparing--
+                                                            if (!photo.preview) {
+                                                                messageBox.text = qsTr("Choose a valid PNG or JPEG up to 2 MiB within 1600×1600, 1920×1280 or 1280×1920.")
+                                                                messageBox.open()
+                                                                return
+                                                            }
+                                                            photoPreview.prepared = photo
+                                                            productImageRepeater.lastImageIndex = Math.max(index, productImageRepeater.lastImageIndex)
                                                         }
-                                                        if(this.status == Image.Loading) console.log("Loading image " + source + " (" + (progress * 100) + "%)")
-                                                        if(this.status == Image.Error) console.log("An error occurred while loading the image")
-                                                        //if(this.status == Image.Null) console.log("No image has been set" + parent.parent.index)
                                                     }
                                                 }
                                                 // Position the close button
                                                 Button {
                                                     id: removeImageButton
+                                                    Accessible.name: qsTr("Remove image")
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
                                                     anchors.margins: 8
@@ -1535,7 +1585,7 @@ Popup {
                                                     width: 20; height: 20//32
                                                     text: qsTr(FontAwesome.xmark)
                                                     hoverEnabled: true
-                                                    visible: (parent.children[0].status === Image.Ready) && (index === productImageRepeater.lastImageIndex)
+                                                    visible: !productImageRepeater.preparing && photoPreview.prepared !== null && index === productImageRepeater.lastImageIndex
                             
                                                     contentItem: Text {
                                                         horizontalAlignment: Text.AlignHCenter
@@ -1555,7 +1605,8 @@ Popup {
                                                     }
                          
                                                      onClicked: {
-                                                         parent.children[0].source = ""
+                                                         photoPreview.request = ""
+                                                         photoPreview.prepared = null
                                                          productImageRepeater.lastImageIndex = productImageRepeater.lastImageIndex - 1
                                                      }
                                                      MouseArea {
@@ -1568,6 +1619,8 @@ Popup {
                                         
                                             Button {
                                                 id: chooseFileButton
+                                                Accessible.name: qsTr("Choose image %1").arg(index + 1)
+                                                enabled: !photoPreview.request
                                                 width: 150; height: contentItem.contentHeight + 12
                                                 text: qsTr("Choose File")// %1%").arg(parent.children[0].children[0].progress * 100)
                                                 anchors.bottom: parent.bottom
@@ -1586,7 +1639,7 @@ Popup {
                                                 onClicked: {
                                                     if(index != 0) {
                                                         let prevProductImage = productImageRepeater.itemAt(index - 1).children[0].children[0] // get image at previous index
-                                                        if(prevProductImage.status == Image.Null) { console.log("Images must be loaded in order from left to right"); return; } // If image at the previous index has not been loaded then exit this function
+                                                        if(prevProductImage.status !== Image.Ready || prevProductImage.request) { console.log("Images must be loaded in order from left to right"); return; } // If image at the previous index has not been loaded then exit this function
                                                     }
                                                     productImageFileDialog.open()
                                                 }
@@ -1595,8 +1648,11 @@ Popup {
                                                 id: productImageFileDialog
                                                 fileMode: FileDialog.OpenFile
                                                 folder: (isWindows) ? StandardPaths.writableLocation(StandardPaths.DocumentsLocation) + "/neroshop" : StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/neroshop"
-                                                nameFilters: ["Image files (*.bmp *.gif *.jpeg *.jpg *.png *.tif *.tiff)"]
-                                                onAccepted: productImageRepeater.itemAt(index).children[0].children[0].source = currentFile
+                                                nameFilters: ["Image files (*.jpeg *.jpg *.png *.JPEG *.JPG *.PNG)"]
+                                                onAccepted: {
+                                                    productImageRepeater.preparing++
+                                                    photoPreview.request = Backend.prepareProductImage(productImageFileDialog.file, index)
+                                                }
                                             }
                                         }         
                                     }                       
@@ -1613,6 +1669,7 @@ Popup {
                 
                 TextArea {
                     id: productMessageArea
+                    Accessible.name: ((messageCode == 1) ? qsTr("Warning") : qsTr("Information")) + ": " + text
                     anchors.topMargin: 20
                     anchors.leftMargin: 20; anchors.rightMargin: 20
                     width: 500
@@ -1729,7 +1786,7 @@ Popup {
                                 //---------------------------------------
                                 // Product must have a minimum of 1 image
                                 let productThumbnail = productImageRepeater.itemAt(0).children[0].children[0]
-                                if(productThumbnail.status == Image.Null) {
+                                if(productThumbnail.status == Image.Null && !productThumbnail.request) {
                                     messageBox.text = "Item must have at least 1 image"
                                     messageBox.open()
                                     return; // exit function
@@ -1782,23 +1839,20 @@ Popup {
                                 let productImages = []
                                 for(let i = 0; i < productImageRepeater.count; i++) {
                                     let productImage = productImageRepeater.itemAt(i).children[0].children[0]
-                                    if(productImage.status == Image.Ready) { // If image loaded
-                                        let image = Backend.uploadImageToObject(Backend.urlToLocalFile(productImage.source), i)
-                                        if(Object.keys(image).length === 0) { return }
-                                        if(!Backend.isSupportedImageDimension(image.width, image.height)) {
-                                            messageBox.text = "Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600"
-                                            messageBox.open()
-                                            return; // exit function
-                                        }
-                                        if(!Backend.isSupportedImageSizeBytes(image.size)) {
-                                            messageBox.text = "Image size must not exceed 2 MB"
-                                            messageBox.open()
-                                            return; // exit function
-                                        }
-                                        productImages.push(image);
+                                    if (productImage.request || productImage.status === Image.Loading ||
+                                            productImage.status === Image.Error ||
+                                            (productImage.prepared && (i !== productImages.length || productImage.status !== Image.Ready))) {
+                                        messageBox.text = qsTr("Wait for each photo to load or choose another file.")
+                                        messageBox.open()
+                                        return
                                     }
+                                    if (productImage.prepared) productImages.push(productImage.prepared)
                                 }
-                                //---------------------------------------
+                                if (!productImages.length || productImages[0].id !== 0) {
+                                    messageBox.text = qsTr("Choose a main photo.")
+                                    messageBox.open()
+                                    return
+                                }
                                 // List product
                                 let listing_key = User.listProduct(
                                     productNameField.text, 
@@ -1824,12 +1878,12 @@ Popup {
                                     shippingCostsItem.getShippingCosts(),
                                     customRatesItem.getCustomRates()
                                 )                       
-                                // Save product thumbnail
-                                Backend.saveProductThumbnail(productImages[0].source, listing_key)
-                                // Save product image(s) to datastore folder
-                                for (let i = 0; i < productImages.length; i++) {
-                                    Backend.saveProductImage(productImages[i].source, listing_key)
+                                if (!listing_key) {
+                                    messageBox.text = qsTr("Could not confirm the listing. Your draft is still here.")
+                                    messageBox.open()
+                                    return
                                 }
+                                Backend.saveProductImages(productImages, listing_key)
                                 // Clear input fields after listing product
                                 productNameField.text = ""
                                 productPriceField.text = ""
@@ -1850,8 +1904,9 @@ Popup {
                                 // Clear upload images as well
                                 for(let i = 0; i < productImageRepeater.count; i++) {
                                     let productImage = productImageRepeater.itemAt(i).children[0].children[0]
-                                    productImage.source = ""
+                                    productImage.prepared = null
                                 }
+                                productImageRepeater.lastImageIndex = -1
                                 // close productDialog
                                 productDialog.close()
                                 // reset scrollbar

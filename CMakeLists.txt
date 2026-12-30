@@ -472,6 +472,7 @@ set(neroshop_price_src
     ${NEROSHOP_CORE_SRC_DIR}/price_api/cryptorank/cryptorank.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/price_api/cryptowatch/cryptowatch.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/price_api/fawazahmed0/fawazahmed0.cpp 
+    ${NEROSHOP_CORE_SRC_DIR}/price_api/haveno/haveno.cpp
     ${NEROSHOP_CORE_SRC_DIR}/price_api/kraken/kraken.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/price_api/currency_converter.cpp
 )
@@ -553,6 +554,7 @@ endif()
 if(NEROSHOP_BUILD_GUI)
     set(neroshop_gui "neroshop")
     add_executable(${neroshop_gui})
+    target_sources(${neroshop_gui} PRIVATE src/gui/catalog_page_model.hpp)
     install(TARGETS ${neroshop_gui} DESTINATION bin)
     target_sources(${neroshop_gui} PRIVATE ${neroshop_res} ${neroshop_proto_src} src/gui/main.cpp src/gui/settings_manager.cpp src/gui/wallet_manager.cpp src/gui/user_manager.cpp src/gui/image_loader.cpp src/gui/image_provider.cpp src/gui/wallet_qr_provider.cpp src/gui/currency_rate_provider.cpp src/gui/daemon_manager.cpp src/gui/enum_wrapper.cpp src/gui/proxy_manager.cpp src/gui/notification_manager.cpp src/gui/wallet_node_provider.cpp src/gui/backend.cpp src/gui/listings_model.cpp src/gui/value_loader.cpp ${neroshop_client_src})
     if(NOT CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")

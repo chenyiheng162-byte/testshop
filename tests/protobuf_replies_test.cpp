@@ -63,6 +63,7 @@ uint16_t Node::get_port() const { return port_; }
 NodeStatus Node::get_status() const { return NodeStatus::Active; }
 bool Node::is_value_publishable(const std::string&) { return true; }
 bool Node::store(const std::string&, const std::string&) { return mode == Mode::Store; }
+bool Node::put_replica(const std::string& key, const std::string& value) { return store(key, value); }
 bool Node::has_key(const std::string&) const { return false; }
 bool Node::has_key_cached(const std::string&) const { return false; }
 std::string Node::get(const std::string&) const { return {}; }

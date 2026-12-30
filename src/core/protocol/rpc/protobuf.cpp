@@ -195,7 +195,8 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
             std::string key = it_key->second;
             std::string value = it_val->second;
             if (!ipc_mode) {
-                if (!node.store(key, value)) code = DhtResultCode::StoreFailed;
+                // Saved on disk, so it survives a restart
+                if (!node.put_replica(key, value)) code = DhtResultCode::StoreFailed;
             } else {
                 // Save here first. A peer must not get a record that this node failed to keep.
                 if (!node.store(key, value) || !node.cache(key, value)) {

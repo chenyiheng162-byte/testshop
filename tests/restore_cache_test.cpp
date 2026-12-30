@@ -65,6 +65,30 @@ int main() {
     check(!node.has_key(key_soon) && !node.has_key(key_soon2), "expired data is purged");
     check(node.has_key(key_kept), "other data is kept");
 
+    // A copy sent by another node is saved, so it comes back after a restart
+    const std::string replica = R"({"metadata":"message","content":"replica"})";
+    const std::string key_replica = sha3_256(replica);
+    check(node.put_replica(key_replica, replica) && node.get(key_replica) == replica, "a replica is stored");
+    check(node.get_cached(key_replica) == replica, "a replica is saved on disk");
+    node.remove_all(); // What a restart does to the hash table
+    node.restore_cache();
+    check(node.get(key_replica) == replica, "a replica comes back after a restart");
+    check(!node.put_replica(std::string(64, 'd'), "not json") && !node.has_key_cached(std::string(64, 'd')),
+          "an invalid replica is not saved");
+
+    // An older copy must not replace a newer one, in memory or on disk, even before the restore has run
+    const std::string newer = R"({"metadata":"message","content":"new","signature":"2","last_updated":"2026-02-01T00:00:00Z"})";
+    const std::string older = R"({"metadata":"message","content":"old","signature":"1","last_updated":"2026-01-01T00:00:00Z"})";
+    const std::string key_updated(64, 'e');
+    check(node.put_replica(key_updated, older) && node.put_replica(key_updated, newer), "an updated replica is stored");
+    check(node.get_cached(key_updated) == newer, "the update is saved on disk");
+    node.put_replica(key_updated, older);
+    check(node.get(key_updated) == newer && node.get_cached(key_updated) == newer, "an older copy is ignored");
+    node.remove_all();
+    node.put_replica(key_updated, older);
+    check(node.get(key_updated) == newer && node.get_cached(key_updated) == newer,
+          "an older copy is ignored after a restart too");
+
     database->execute("DELETE FROM hash_table;");
     std::cout << failures << " failures\n";
     return failures == 0 ? 0 : 1;

@@ -361,6 +361,23 @@ bool Node::store(const std::string& key, const std::string& value) {
 
 //-----------------------------------------------------------------------------
 
+bool Node::put_replica(const std::string& key, const std::string& value) {
+    const std::string saved = get_cached(key);
+    // Not loaded back after a restart yet: load it, so put() compares the new value against it
+    if(!saved.empty() && !has_key(key)) { put(key, saved); }
+
+    if(!put(key, value)) return false;
+
+    // Save what we hold, not what was sent: put() keeps the newer value when it is sent an older one
+    const std::string held = get(key);
+    if(!held.empty() && held != saved && !cache(key, held)) {
+        log_warn("put_replica: Could not save key {}, it will not survive a restart", key);
+    }
+    return true;
+}
+
+//-----------------------------------------------------------------------------
+
 std::string Node::get(const std::string& key) const {
     std::shared_lock<std::shared_mutex> lock(data_mutex); // read only (shared)
 

@@ -3107,7 +3107,7 @@ void Node::run_tor() {
         FD_SET(listen_fd, &readfds);
         int maxfd = listen_fd;
 
-        bool paused = false;
+        bool paused = false, full = false;
         {
             std::scoped_lock lock(tor_peers_mutex);
             const auto now = TorFrames::Clock::now();
@@ -3122,7 +3122,16 @@ void Node::run_tor() {
                 if (frames.readable(stream, now)) {
                     FD_SET(fd, &readfds);
                     maxfd = std::max(maxfd, fd);
-                } else paused = true;
+                } else {
+                    paused = true;
+                    full = full || frames.full(stream);
+                }
+            }
+            // Someone is waiting for space, so take it back from those barely using it.
+            if (full) {
+                for (const auto& [peer, stream] : tor_buffers) {
+                    if (stream.trickling(now)) expired.push_back(peer);
+                }
             }
             for (const auto& peer : expired) drop_tor_peer(peer);
         }
@@ -3189,6 +3198,7 @@ void Node::run_tor() {
                 tor_unanswered.erase(peer);
                 stream.last = TorFrames::Clock::now();
                 stream.received += n;
+                stream.progressed(stream.last);
                 if (header) {
                     if (stream.received == 4) {
                         stream.length = ntohl(stream.length);

@@ -10,6 +10,7 @@
 
 #include <ctime> // std::time
 
+#include "../core/market/order_store.hpp"
 #include "../core/market/cart.hpp"
 #include "../core/market/category.hpp"
 #include "../core/market/escrow_session_adapter.hpp"
@@ -291,6 +292,8 @@ QVariantList neroshop::UserManager::getOrders() const {
     const auto verify = [&](const std::string& message, const std::string& address, const std::string& signature) {
         return verifySpendKey(message, address, signature);
     };
+    db::Sqlite3 * client_database = neroshop::get_client_database();
+    const auto confirmed = confirmed_orders(client_database->get_handle(), user_id);
     const auto add = [&](const std::string& value, const QString& role) {
         const nlohmann::json order = nlohmann::json::parse(value, nullptr, false);
         if(!order.is_object() || order.value("metadata", "") != "order" || !order.contains("items") || !order["items"].is_array() || order["items"].empty()) return;
@@ -319,9 +322,14 @@ QVariantList neroshop::UserManager::getOrders() const {
             object.insert("payment_option", QString::fromStdString(payment_option));
             if(payment_option == "Finalize" && signature == order_seal::Status::Signed) {
                 // Direct payment. The seller's id is their Monero address, createOrder() checked that they signed
-                // the listing with it, and the buyer's signature protects it since
-                object.insert("pay_amount", total);
-                if(role == "buyer") object.insert("pay_address", QString::fromStdString(seller_id));
+                // the listing with it, and the buyer's signature protects it since.
+                // A buyer is not shown how to pay until the order is known to have been sent
+                if(role == "buyer" && !confirmed.count(order.at("id").get<std::string>())) {
+                    object.insert("unconfirmed", true);
+                } else {
+                    object.insert("pay_amount", total);
+                    if(role == "buyer") object.insert("pay_address", QString::fromStdString(seller_id));
+                }
             }
             object.insert("seller_id", QString::fromStdString(seller_id));
             object.insert("customer_id", QString::fromStdString(customer_id));
@@ -330,7 +338,6 @@ QVariantList neroshop::UserManager::getOrders() const {
     };
 
     // Purchases are kept locally
-    db::Sqlite3 * client_database = neroshop::get_client_database();
     sqlite3_stmt * stmt = nullptr;
     if(client_database->table_exists("my_order") &&
         sqlite3_prepare_v2(client_database->get_handle(), "SELECT value FROM my_order WHERE user_id = ?1;", -1, &stmt, nullptr) == SQLITE_OK) {
@@ -418,6 +425,10 @@ bool neroshop::UserManager::isEscrowEnabled() const {
 //----------------------------------------------------------------
 bool neroshop::UserManager::isEscrowActive() const {
     return static_cast<bool>(escrow_worker);
+}
+//----------------------------------------------------------------
+void neroshop::UserManager::refreshEscrows() {
+    if (escrow_worker) escrow_worker->refresh();
 }
 //----------------------------------------------------------------
 QVariantList neroshop::UserManager::getEscrows() const {
@@ -515,6 +526,13 @@ QString neroshop::UserManager::escrowOpen(const QString& order_id) {
     }
 }
 //----------------------------------------------------------------
+bool neroshop::UserManager::confirmOrder(const QString& order_id) {
+    if (!_user) return false;
+    const std::string id = order_id.toStdString(), user_id = _user->get_id();
+    db::Sqlite3 * database = neroshop::get_client_database();
+    return confirm_order(database, id, user_id) && confirmed_orders(database->get_handle(), user_id).count(id);
+}
+//----------------------------------------------------------------
 QString neroshop::UserManager::escrowAccept(const QString& order_id) {
     return submitEscrow(order_id, [id = order_id.toStdString()](EscrowController& c) { return c.accept(id); });
 }
@@ -561,12 +579,12 @@ bool neroshop::UserManager::verifySpendKey(const std::string& message, const std
     return is_signed_by(*_user->get_wallet()->get_monero_wallet(), monero_utils::is_valid_address, message, address, signature);
 }
 //----------------------------------------------------------------
-neroshop::PaymentChoice neroshop::UserManager::paymentChoice(bool check_options) const {
+neroshop::PaymentChoice neroshop::UserManager::paymentChoice() const {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
     const EscrowArbiter arbiter = configured_escrow_arbiter();
     return Order::get_payment_choice(*_user->get_cart(), [this](const std::string& message, const std::string& address, const std::string& signature) {
         return verifySpendKey(message, address, signature);
-    }, !arbiter.id.empty() && !arbiter.fee_address.empty(), check_options);
+    }, !arbiter.id.empty() && !arbiter.fee_address.empty());
 }
 //----------------------------------------------------------------
 namespace {
@@ -630,15 +648,16 @@ QVariantMap neroshop::UserManager::checkout(const QString& shipping_address, int
         const auto key = item.value("key").toString().toStdString();
         if(key.empty() || !seen.emplace(key, CheckoutItem{key, item.value("seller_id").toString().toStdString(),
                 item.value("currency").toString().toStdString(), item.value("quantity").toUInt(),
-                item.value("stock").toInt(), item.value("price").toDouble(), item.value("rate").toDouble()}).second)
+                item.value("stock").toInt(), item.value("price").toDouble(), item.value("rate").toDouble(),
+                item.value("listing_uuid").toString().toStdString(), item.value("product_name").toString().toStdString()}).second)
             return unknown;
     }
 
     Checkout attempt(experimental_escrow_enabled());
     const auto option = static_cast<PaymentOption>(payment_option);
-    const auto choice = paymentChoice(attempt.escrow);
+    const auto choice = paymentChoice();
     if(!choice.problem.empty()) return _user->is_online() ? paymentDetails(choice) : checkoutReadiness(_user.get());
-    if(!choice.allows(option) || (!attempt.escrow && option != PaymentOption::Escrow))
+    if(!choice.allows(option) || (!attempt.escrow && option != PaymentOption::Finalize))
         return checkoutProblem("payment", "This payment method is no longer available. Choose another one.");
 
     const auto code = attempt.review(cart->get_items(), choice.listings, seen,
@@ -676,12 +695,11 @@ Q_INVOKABLE QString neroshop::UserManager::createOrder(const QString& shipping_a
     if(!_user || !_user->get_wallet() || !_user->get_wallet()->is_opened()) return "Open your wallet first.";
     if (_user->get_cart()->is_empty()) return "Your cart is empty.";
     const auto option = static_cast<PaymentOption>(payment_option);
-    PaymentChoice choice;
-    if (experimental_escrow_enabled()) { // again, the page may be old
-        choice = paymentChoice();
-        if (!choice.problem.empty()) return QString::fromStdString(choice.problem);
-        if (!choice.allows(option)) return "A seller in your cart does not accept this payment option. Choose another one.";
-    }
+    if (!experimental_escrow_enabled() && option != PaymentOption::Finalize)
+        return "Enable escrow in Settings, then sign in again.";
+    const PaymentChoice choice = paymentChoice(); // Check the listings again in case the page is stale.
+    if (!choice.problem.empty()) return QString::fromStdString(choice.problem);
+    if (!choice.allows(option)) return "A seller in your cart does not accept this payment option. Choose another one.";
     _user->create_order(shipping_address.toStdString(), option, choice.listings);
     emit cartQuantityChanged();
     return _user->get_cart()->is_empty() ? "" : "The order could not be placed completely. Look at your orders before you try again.";

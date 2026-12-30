@@ -20,6 +20,7 @@ Page {
     onEscrowMessageChanged: if (escrowMessage) Qt.callLater(cardList.positionViewAtBeginning)
 
     property var backedUp: ({})
+    property string backupRequest: ""
     Connections {
         target: User
         function onEscrowsChanged() {
@@ -28,7 +29,11 @@ Page {
             if (backupDialog.visible && !ordersPage.canBackUp(backupDialog.order)) backupDialog.close()
         }
         function onEscrowBackupReady(order_id, seed) {
-            if (!ordersPage.canBackUp(order_id)) return
+            // Covered pages stay alive in the StackView and hear this too. Show the seed only
+            // on the page that asked for it, and only while the user is still looking at it.
+            if (order_id !== ordersPage.backupRequest) return
+            ordersPage.backupRequest = ""
+            if (!ordersPage.visible || !ordersPage.canBackUp(order_id)) return
             backupDialog.order = order_id
             backupText.text = seed
             backupDialog.open()
@@ -61,7 +66,8 @@ Page {
         return result
     }
 
-    function refresh() {
+    function refresh(retryEscrow) {
+        if (retryEscrow && escrowEnabled) User.refreshEscrows()
         orders = User.getOrders()
         run("")
     }
@@ -110,6 +116,7 @@ Page {
         if (busy(c)) return qsTr("Processing your request…")
         if (!e) {
             if (!o.signed) return qsTr("This older order is unsigned.")
+            if (o.unconfirmed) return qsTr("Not confirmed as sent. Do not pay.")
             if (o.pay_amount) return c.role === "buyer"
                 ? qsTr("Check with the seller before you pay.")
                 : qsTr("Before shipping, check your wallet for %1 XMR.").arg(amount(o.pay_amount))
@@ -146,6 +153,7 @@ Page {
         const e = c.escrow
         const o = c.order
         if (!e) {
+            if (o.unconfirmed) return qsTr("Ask the seller if they have this order. Do not order it again yet.")
             if (o.pay_amount) return c.role === "buyer"
                 ? qsTr("Send exactly %1 XMR once. Direct payments are unprotected and aren’t tracked.").arg(amount(o.pay_amount))
                 : qsTr("The buyer pays your main address directly. Payments aren’t tracked.")
@@ -199,6 +207,7 @@ Page {
             if (escrowEnabled && User.isEscrowEnabled() && c.role === "buyer" && c.order.signed
                     && ["Escrow", "Multisig"].indexOf(c.order.payment_option) >= 0)
                 add("open", qsTr("Open escrow (experimental)"), true)
+            if (c.order.unconfirmed) add("has_order", qsTr("Seller has the order"))
             return list
         }
         if (e.finished || e.alarm) return list
@@ -212,7 +221,7 @@ Page {
         if (e.needs_confirmation) add("confirm", qsTr("Confirm"), true)
         if (e.role === "buyer" && allowed.indexOf("release") >= 0)
             add("release", qsTr("Approve release"), !e.needs_confirmation)
-        if (e.role === "seller" && allowed.indexOf("refund") >= 0) add("refund", qsTr("Request refund"))
+        if (e.role === "seller" && allowed.indexOf("refund") >= 0) add("refund", qsTr("Refund buyer"))
         if (e.mode === "2-of-3" && e.role !== "arbiter" && allowed.indexOf("dispute") >= 0)
             add("dispute", qsTr("Open dispute"))
         if (e.role === "arbiter") {
@@ -246,7 +255,11 @@ Page {
         return false
     }
     function perform(c, verb) {
-        if (verb === "backup") return run(User.escrowBackup(c.ref))
+        if (verb === "backup") {
+            const reason = User.escrowBackup(c.ref)
+            backupRequest = reason ? "" : c.ref
+            return run(reason)
+        }
         pendingAction = verb
         pendingOrder = c.ref
         pendingKey = stateKey(c.ref)
@@ -259,6 +272,9 @@ Page {
         const ref = pendingOrder
         confirmDialog.close()
         switch (verb) {
+        case "has_order":
+            if (!User.confirmOrder(ref)) return run(qsTr("Couldn’t save that. Try again."))
+            return refresh()
         case "open": return run(User.escrowOpen(ref))
         case "accept": return run(User.escrowAccept(ref))
         case "decline": return run(User.escrowDecline(ref))
@@ -383,6 +399,8 @@ Page {
     // getEscrows() gives payout estimates for an exact deposit, before the network fee.
     function question(e, verb) {
         switch (verb) {
+        case "has_order":
+            return qsTr("Did the seller tell you they have this order? Pay only if they did.")
         case "open":
         case "accept":
             const prompt = verb === "open" ? qsTr("Open escrow for %1 XMR?") : qsTr("Accept escrow for %1 XMR?")
@@ -409,7 +427,9 @@ Page {
             return e.state + "\n\n" + (e.phase === "ruling" ? qsTr("For a full deposit, the arbiter fee is %1 XMR. ").arg(amount(e.arbiter_fee)) : "")
                 + qsTr("You can’t undo this.")
         case "cancel":
-            return qsTr("Cancel the pending payout? If you already signed it, the other side can still complete it.")
+            if (e.phase === "broadcasting")
+                return qsTr("Cancel and ask for a new payout with the current fee? The original transaction could still go through.")
+            return qsTr("Cancel this payout attempt? If you already signed it, the other side can still complete it.")
         }
     }
 
@@ -507,7 +527,7 @@ Page {
             }
             NeroshopComponents.EscrowButton {
                 text: qsTr("Refresh")
-                onClicked: ordersPage.refresh()
+                onClicked: ordersPage.refresh(true)
             }
         }
 

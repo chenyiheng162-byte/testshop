@@ -39,7 +39,7 @@ class CartListings(QObject):
 
     @pyqtProperty("QVariantMap", notify=listingsChanged)
     def listings(self):
-        return {k: dict(product_name="Mug", seller_id=k, quantity=6, price=self.prices.get(k, 0.1), currency="XMR")
+        return {k: dict(product_name="Mug", listing_uuid=k, seller_id=k, quantity=6, price=self.prices.get(k, 0.1), currency="XMR")
                 for k in self.items}
 
     @pyqtProperty("QVariantMap", notify=listingsChanged)
@@ -125,6 +125,7 @@ class User(QObject):
         super().__init__()
         self.orders, self.escrows = list(orders), list(escrows)
         self.enabled, self.failure = enabled, failure
+        self.refreshes = 0
         self.order_reads = 0  # each one asks the network for every sale
         self.choice = {"refused": refused or {}, "problem": problem}
         self.account = "Buyer"
@@ -157,6 +158,10 @@ class User(QObject):
         self.order_reads += 1
         return self.orders
 
+    @pyqtSlot()
+    def refreshEscrows(self):
+        self.refreshes += 1
+
     @pyqtSlot(result="QVariantList")
     def getEscrows(self):
         return self.escrows
@@ -174,6 +179,13 @@ class User(QObject):
         seed = "restore height 3210000\n" + "0123456789abcdef" * 30
         QTimer.singleShot(0, lambda: self.escrowBackupReady.emit(order_id, seed))
         return ""
+
+    @pyqtSlot(str, result=bool)
+    def confirmOrder(self, order_id):
+        self._call("confirmOrder", order_id)
+        self.orders = [dict({k: v for k, v in o.items() if k != "unconfirmed"}, pay_amount=o["total"], pay_address=o["seller_id"])
+                       if o["id"] == order_id else o for o in self.orders]
+        return True
 
     def _call(self, *call):
         self.calls.append(list(call))

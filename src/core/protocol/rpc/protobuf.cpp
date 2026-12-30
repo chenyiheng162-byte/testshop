@@ -242,6 +242,7 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
                     error->set_message(get_dht_result_code_as_string(static_cast<DhtResultCode>(code)));
                     response_msg.mutable_response()->set_version(version);
                 } else {
+                    // ...
                     // Searchable now. Its map query waits behind everything the sender announces before it
                     node.map(key, node.get(key)); // get(): put() keeps the newer value when sent an older one
                 }

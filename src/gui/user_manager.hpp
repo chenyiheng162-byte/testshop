@@ -62,7 +62,7 @@ public:
     Q_INVOKABLE void delistProducts(const QStringList& listing_keys);
     Q_INVOKABLE int addToCart(const QString& listing_key, int quantity);
     //Q_INVOKABLE void removeFromCart(const QString& listing_key, int quantity);
-    // Returns why the order was not placed. With escrow switched off the option is always 0, as before
+    // Returns why the order was not placed. With escrow off, only Finalize is allowed.
     Q_INVOKABLE QString createOrder(const QString& shipping_address, int payment_option = 0); // PaymentOption
     // Compare reviewed rows against fresh listings. Return a code and either changes or per-seller results.
     Q_INVOKABLE QVariantMap checkout(const QString& shipping_address, int payment_option, const QVariantList& reviewed);
@@ -76,8 +76,10 @@ public:
     Q_INVOKABLE bool isEscrowActive() const;  // enabled, or escrows from before have to be finished
     // These never wait for the network: they read the worker's snapshot or queue a job
     Q_INVOKABLE QVariantList getEscrows() const;
+    Q_INVOKABLE void refreshEscrows();
     Q_INVOKABLE bool isEscrowPending(const QString& order_id) const;
     Q_INVOKABLE QString escrowError(const QString& order_id) const; // why the last action failed
+    Q_INVOKABLE bool confirmOrder(const QString& order_id); // the buyer says the seller has it
     Q_INVOKABLE QString escrowOpen(const QString& order_id);
     Q_INVOKABLE QString escrowAccept(const QString& order_id);
     Q_INVOKABLE QString escrowDecline(const QString& order_id);
@@ -141,7 +143,7 @@ private:
     std::unique_ptr<neroshop::User> _user;
     mutable OrderInbox order_inbox; // of getOrders()
     bool placing_order = false;
-    PaymentChoice paymentChoice(bool check_options = true) const;
+    PaymentChoice paymentChoice() const;
     bool verifySpendKey(const std::string& message, const std::string& address, const std::string& signature) const;
     void startEscrow(); // after login
     QString submitEscrow(const QString& order_id, EscrowWorker::Action action);

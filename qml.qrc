@@ -19,6 +19,7 @@
         <file>qml/components/EscrowPayment.qml</file>
         <file>qml/components/FilterBox.qml</file>
         <file>qml/components/Hint.qml</file>
+        <file>qml/components/InventoryFilter.qml</file>
         <file>qml/components/InventoryTable.qml</file>
         <file>qml/components/ListingThumbnail.qml</file>
         <file>qml/components/MessageBox.qml</file>

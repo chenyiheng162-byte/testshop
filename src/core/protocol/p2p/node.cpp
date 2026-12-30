@@ -1713,6 +1713,11 @@ void Node::announce() {
         std::scoped_lock lock(announce_mutex);
         announce_log = database->get_rows("SELECT key FROM hash_table ORDER BY rowid;");
     }
+    size_t backlog = 0; // Keys from before this run
+    {
+        std::scoped_lock lock(announce_mutex);
+        backlog = announce_log.size();
+    }
 
     while (running) {
         std::vector<std::shared_ptr<Node>> peers;
@@ -1740,7 +1745,9 @@ void Node::announce() {
             std::string key;
             {
                 std::scoped_lock lock(announce_mutex);
-                if (node->announced < announce_log.size()) key = announce_log[node->announced++];
+                // New keys go first, or they would wait behind everything from before this run
+                if (backlog + node->announced_new < announce_log.size()) key = announce_log[backlog + node->announced_new++];
+                else if (node->announced < backlog) key = announce_log[node->announced++];
             }
             if (key.empty() && node->announce_retries > 0) {
                 node->announce_retries--;

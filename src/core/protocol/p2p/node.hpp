@@ -195,7 +195,8 @@ private:
     std::deque<std::shared_ptr<Node>> announce_extra; // Nodes that pinged us but did not fit in the routing table
     std::mutex announce_mutex; // For the two above
     // (remote node) What this peer still has to be told. Only used by the announce() thread, except for announce_retry
-    size_t announced = 0; // Position in announce_log
+    size_t announced = 0; // Position in the part of announce_log that was loaded at startup
+    size_t announced_new = 0; // How many of the keys cached since then were sent
     std::deque<std::string> unconfirmed; // Keys that were sent without a reply
     size_t announce_retries = 0;
     int announce_misses = 0; // Consecutive

@@ -15,6 +15,7 @@
 
 #include "currency_rate_provider.hpp"
 #include "backend.hpp"
+#include "catalog_page_model.hpp"
 #include "listings_model.hpp"
 #include "daemon_manager.hpp"
 #include "proxy_manager.hpp"
@@ -49,6 +50,11 @@ bool isDesktop = false;
 int main(int argc, char *argv[])
 {
 #if defined(NEROSHOP_USE_QT)
+    #ifdef Q_OS_WIN
+    // There is no console after a double click, and fmt::print() throws when it cannot write
+    if (_fileno(stdout) < 0) freopen("NUL", "w", stdout);
+    if (_fileno(stderr) < 0) freopen("NUL", "w", stderr);
+    #endif
     std::cout << "Using Qt version: " << qVersion() << "\n";
     // platform dependant settings
     #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
@@ -172,14 +178,20 @@ int main(int argc, char *argv[])
     // Register backend
     engine.rootContext()->setContextProperty("Backend", new Backend(&engine));
     // Register user
-    engine.rootContext()->setContextProperty("User", new UserManager(&engine));
+    UserManager * userManager = new UserManager(&engine);
+    // Direct: the login opens the next wallet on another thread and the escrow thread has to be gone before
+    QObject::connect(wallet, &WalletManager::walletAboutToChange, userManager, &UserManager::stopEscrow, Qt::DirectConnection);
+    engine.rootContext()->setContextProperty("User", userManager);
     qRegisterMetaType<UserManager *>();
     // Register all enums within the "neroshop" namespace
     ////qmlRegisterUncreatableMetaObject(neroshop::staticMetaObject, "neroshop.namespace", 1, 0, "Neroshop", "Error: only enums");
     // TableModel
     ////qmlRegisterType<TableModel>("neroshop.TableModel", 1, 0, "TableModel"); // Usage: import neroshop.TableModel  ...  TableModel { id: tableModel }
     // Register enums
+    qmlRegisterType<ProductRatings>("neroshop.ListingsModel", 1, 0, "ProductRatings");
     qmlRegisterType<ListingsModel>("neroshop.ListingsModel", 1, 0, "ListingsModel");
+    qmlRegisterType<SellerProfile>("neroshop.ListingsModel", 1, 0, "SellerProfile");
+    qmlRegisterType<CatalogPageModel>("neroshop.ListingsModel", 1, 0, "CatalogPageModel");
     qmlRegisterUncreatableType<EnumWrapper>("neroshop.Enums", 1, 0, "Enum", "Enums cannot be created.");//neroshop::EnumWrapper::registerEnums(&engine);
 
     engine.addImageProvider(WALLET_QR_PROVIDER, new WalletQrProvider(WALLET_QR_PROVIDER));

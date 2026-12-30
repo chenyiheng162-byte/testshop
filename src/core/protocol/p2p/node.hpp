@@ -22,6 +22,7 @@ class RoutingTable;
 class KeyMapper;
 struct BootstrapNode;
 class TorManager;
+namespace db { class Sqlite3; }
 //class LXMFRouter;
 
 enum class NetworkType { I2P, Tor, Reticulum, Clearnet };
@@ -82,6 +83,9 @@ public:
     bool ping(const std::string& destination, uint16_t port); // A simple query to check if a node is online and responsive.
     std::vector<std::shared_ptr<Node>> find_node(const std::string& target_id, int count) const;// override; // A query to find the contact information for a specific node in the DHT. // Finds the node closest to the target_id
     bool put_replica(const std::string& key, const std::string& value); // Stores a value sent by another node, in memory and on disk
+    void keep_key(const std::string& key); // The local user stored this key
+    void forget_key(const std::string& key); // The local user removed this key
+    std::size_t replica_byte_limit = 64 * 1024 * 1024; // How much of other nodes' data is saved on disk
     bool put(const std::string& key, const std::string& value); // A query to store a value in the DHT.    // Stores the key-value pair in the DHT
     bool store(const std::string& key, const std::string& value);
     std::string get(const std::string& key) const; // A query to get a specific value stored in the DHT.         // Retrieves the value associated with the key from the DHT
@@ -145,6 +149,7 @@ public:
     // Friends
     friend class RoutingTable;
 private:
+    static db::Sqlite3 * create_replica_tables(); // Also returns the database
     std::string get_i2p_address() const; // base32 public key
     std::string get_tor_address() const;
     std::string get_reticulum_address() const;

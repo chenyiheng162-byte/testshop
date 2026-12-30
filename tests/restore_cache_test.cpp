@@ -132,6 +132,13 @@ int main() {
     check(node.get(key_second) == second, "the other one is still held in memory");
     check(ipc(node, "set", key_second, second) && node.get_cached(key_second) == second, "own data has no limit");
 
+    // Space is freed however a replica leaves the disk
+    database->execute("DELETE FROM hash_table;");
+    check(database->get_integer("SELECT bytes FROM replica_total") == 0, "deleted records give their space back");
+    check(node.put_replica(key_first, first) && node.has_key_cached(key_first), "so a new replica is saved");
+    check(ipc(node, "set", key_first, first)
+          && database->get_integer("SELECT bytes FROM replica_total") == 0, "own data is not counted");
+
     database->execute("DELETE FROM hash_table;");
     database->execute("DELETE FROM replicas;");
     database->execute("DELETE FROM removed_keys;");

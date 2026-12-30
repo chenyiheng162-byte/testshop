@@ -380,8 +380,9 @@ bool Node::put_replica(const std::string& key, const std::string& value) {
     const bool is_replica = saved.empty()
         || database->get_integer_params("SELECT EXISTS(SELECT key FROM replicas WHERE key = ?1)", { key });
     if(is_replica) {
-        const std::size_t others = database->get_integer_params("SELECT COALESCE(SUM(LENGTH(CAST(value AS BLOB))), 0) "
-            "FROM hash_table WHERE key IN (SELECT key FROM replicas) AND key != ?1", { key });
+        // The total is kept by triggers, so this stays fast however many replicas are saved
+        const std::size_t others = database->get_integer_params("SELECT bytes - "
+            "COALESCE((SELECT size FROM replicas WHERE key = ?1), 0) FROM replica_total", { key });
         if(others + held.size() > replica_byte_limit) {
             log_debug("put_replica: Replica storage is full, key {} is only kept in memory", key);
             return true;
@@ -390,7 +391,8 @@ bool Node::put_replica(const std::string& key, const std::string& value) {
     if(!cache(key, held)) {
         log_warn("put_replica: Could not save key {}, it will not survive a restart", key);
     } else if(is_replica) {
-        database->execute_params("INSERT OR IGNORE INTO replicas (key) VALUES (?1)", { key });
+        database->execute_params("INSERT INTO replicas (key, size) VALUES (?1, LENGTH(CAST(?2 AS BLOB))) "
+            "ON CONFLICT(key) DO UPDATE SET size = excluded.size", { key, held });
     }
     return true;
 }
@@ -401,7 +403,18 @@ db::Sqlite3 * Node::create_replica_tables() {
     db::Sqlite3 * database = neroshop::get_database();
     if(!database) throw std::runtime_error("database is not opened");
     database->execute("CREATE TABLE IF NOT EXISTS hash_table(key TEXT, value TEXT, UNIQUE(key));");
-    database->execute("CREATE TABLE IF NOT EXISTS replicas(key TEXT PRIMARY KEY);");
+    database->execute("CREATE TABLE IF NOT EXISTS replicas(key TEXT PRIMARY KEY, size INTEGER NOT NULL);");
+    database->execute("CREATE TABLE IF NOT EXISTS replica_total(bytes INTEGER NOT NULL);");
+    database->execute("INSERT INTO replica_total SELECT 0 WHERE NOT EXISTS(SELECT 1 FROM replica_total);");
+    database->execute("CREATE TRIGGER IF NOT EXISTS replica_added AFTER INSERT ON replicas "
+        "BEGIN UPDATE replica_total SET bytes = bytes + NEW.size; END;");
+    database->execute("CREATE TRIGGER IF NOT EXISTS replica_resized AFTER UPDATE OF size ON replicas "
+        "BEGIN UPDATE replica_total SET bytes = bytes + NEW.size - OLD.size; END;");
+    database->execute("CREATE TRIGGER IF NOT EXISTS replica_dropped AFTER DELETE ON replicas "
+        "BEGIN UPDATE replica_total SET bytes = bytes - OLD.size; END;");
+    // Expired and removed records are deleted from hash_table in several places
+    database->execute("CREATE TRIGGER IF NOT EXISTS replica_deleted AFTER DELETE ON hash_table "
+        "BEGIN DELETE FROM replicas WHERE key = OLD.key; END;");
     database->execute("CREATE TABLE IF NOT EXISTS removed_keys(key TEXT PRIMARY KEY);");
     return database;
 }

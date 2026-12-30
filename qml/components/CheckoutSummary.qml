@@ -94,6 +94,7 @@ Control {
                                 compact: true
                                 listingKey: line.item.key
                                 imageName: line.item.image
+                                record: line.item.photo
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true

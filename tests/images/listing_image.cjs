@@ -73,4 +73,7 @@ const gallery = fs.readFileSync('qml/components/ProductGallery.qml', 'utf8')
 assert.match(gallery, /onSelectImage: mainImage\.reload\(true\)/)
 assert.match(gallery, /parent\.reload\(true\)/)
 assert.match(fs.readFileSync('qml/components/CartItemRow.qml', 'utf8'), /manifest: root\.r\.imageManifest/)
+// The checkout summary must pass the record, or other sellers' photos only load from disk
+assert.match(fs.readFileSync('qml/components/CheckoutSummary.qml', 'utf8'), /record: line\.item\.photo\b/)
+assert.match(fs.readFileSync('qml/pages/OrderCheckoutPage.qml', 'utf8'), /photo: photos && photos\.length \? photos\[0\] : null/)
 console.log('listing image bindings passed')

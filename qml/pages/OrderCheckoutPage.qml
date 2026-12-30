@@ -196,7 +196,9 @@ Page {
             group.items.push({
                 key: key, title: listing.product_name || item.name, quantity: qty, xmr: xmr,
                 highlight: key === expiredKey || (!!change && change.first), note: note,
-                image: photos && photos.length ? photos[0].name : listing.product_thumbnail || ""
+                image: photos && photos.length ? photos[0].name : listing.product_thumbnail || "",
+                // Carries the manifest, so the photo can be fetched from the seller
+                photo: photos && photos.length ? photos[0] : null
             })
             reviewed.push({ key: key, seller_id: id, quantity: qty, stock: stock, price: price, currency: currency, rate: rate })
             count += qty

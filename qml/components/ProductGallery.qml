@@ -10,6 +10,8 @@ FocusScope {
     property string fallbackThumbnail: ""
     property int currentImageIndex: 0
     signal selectImage(int idx)
+    // Choosing a photo again retries one that failed to load
+    onSelectImage: mainImage.reload(true)
 
     readonly property bool multi: productImages.length > 1
     readonly property string activeImageName: productImages.length > 0
@@ -30,11 +32,13 @@ FocusScope {
         spacing: 16
 
         NeroshopComponents.ListingThumbnail {
+            id: mainImage
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.preferredHeight: 320
             Layout.minimumHeight: 280
             listingKey: root.listingKey
+            record: root.productImages[root.currentImageIndex] || null
             imageName: root.activeImageName
             fallbackToThumbnail: root.productImages.length > 0 && root.currentImageIndex === 0
             imagePadding: 12
@@ -89,7 +93,7 @@ FocusScope {
                     width: 66
                     height: 66
                     listingKey: root.listingKey
-                    imageName: String(modelData.name || "")
+                    record: modelData
                     fallbackToThumbnail: index === 0
                     imagePadding: 4
                     compact: true
@@ -109,7 +113,7 @@ FocusScope {
                         Keys.onSpacePressed: if (!event.isAutoRepeat) root.selectImage(index)
                         Keys.onReturnPressed: root.selectImage(index)
                         Keys.onEnterPressed: root.selectImage(index)
-                        onClicked: root.selectImage(index)
+                        onClicked: { parent.reload(true); root.selectImage(index) }
                     }
                 }
             }

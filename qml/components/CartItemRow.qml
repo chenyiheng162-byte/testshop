@@ -44,6 +44,7 @@ Rectangle {
             Layout.preferredHeight: 60
             Layout.alignment: Qt.AlignTop
             listingKey: root.hasListing ? root.r.itemKey : ""
+            record: root.r.imageManifest ? { name: root.r.imageName, manifest: root.r.imageManifest } : null
             imageName: root.r.imageName || ""
             fallbackToThumbnail: Boolean(root.r.imageName)
             compact: true

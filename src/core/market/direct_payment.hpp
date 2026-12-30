@@ -12,6 +12,7 @@ struct DirectTransfer {
     uint64_t amount;
     bool unlocked;
     bool confirmed = unlocked; // pool payments count towards receipts, never towards recovery
+    bool failed = false; // a send that never reached the chain. Only listed by outgoing()
 };
 
 // Account zero. No spending operations.

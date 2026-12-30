@@ -368,10 +368,24 @@ int main() {
     bw.fail_scan = true; // syncing again, so keep the last known payments
     CHECK(refresh().direct == "sent");
     bw.fail_scan = false;
+    restart();
+    bw.fail_scan = true; // the wallet is still syncing after login: what it sent before still counts
+    CHECK(refresh().direct == "sent" && card().received == total);
+    bw.fail_scan = false;
     for(auto& tx : bw.sent) tx.unlocked = true;
     CHECK(refresh().direct == "paid");
-    bw.sent.clear();
+    bw.sent.clear(); // synced, but the cache was lost: the rescan doesn't know where the money went
+    CHECK(refresh().direct == "paid");
+    restart();
+    CHECK(refresh().direct == "paid");
+    bw.sent = {{"sub-1", 1, true}}; // and only knows one of two sends
+    CHECK(refresh().direct == "paid" && card().received == total);
+    bw.sent = {{"sub-1", total, false, false, true}}; // dropped from the pool
     CHECK(refresh().direct == "ready");
+    restart();
+    bw.fail_scan = true; // a payment the wallet no longer has must not come back
+    CHECK(refresh().direct == "ready");
+    bw.fail_scan = false;
 
     // Even a valid signature from another account cannot attest to this sale.
     auto receipt = good;
@@ -465,7 +479,7 @@ int main() {
     CHECK(refresh().direct == "partial" && card().received == total-1); // same money
     bw.sent.push_back({"sub-1", 1, false});
     CHECK(refresh().direct == "sent");
-    bw.sent.clear();
+    bw.sent.back().failed = true; // the second send was dropped from the pool
     seller.escrow->poll(); // read the acknowledgement
     restart();
     dht.said.clear();
@@ -506,7 +520,7 @@ int main() {
     bw.sent = {{"sub-1", total, false}};
     seller.escrow->poll();
     CHECK(refresh().direct == "sent");
-    bw.sent.clear();
+    bw.sent = {{"sub-1", total, false, false, true}}; // it failed
     CHECK(refresh().direct == "ready");
 
     send(change("address", "sub-other"), seller.identity.get());

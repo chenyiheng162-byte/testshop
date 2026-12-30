@@ -106,7 +106,8 @@ std::vector<DirectTransfer> UserEscrowIdentity::outgoing() {
     if(!opened || !opened->is_opened() || (opened->is_connected_to_daemon() && !opened->is_synced()))
         throw std::runtime_error("The wallet is still syncing");
     const auto wallet = opened->get_monero_wallet();
-    if(wallet->get_primary_address() != user_id) return {};
+    // Not an empty list: that would forget what this account's own wallet had sent.
+    if(wallet->get_primary_address() != user_id) throw std::runtime_error("Not this account's wallet");
     monero::monero_transfer_query query;
     query.m_is_incoming = false;
     query.m_account_index = 0;
@@ -117,15 +118,16 @@ std::vector<DirectTransfer> UserEscrowIdentity::outgoing() {
         const auto tx = transfer->m_tx;
         transactions.insert(tx);
         const auto out = std::dynamic_pointer_cast<monero::monero_outgoing_transfer>(transfer);
-        if(!out || !out->m_account_index || *out->m_account_index != 0 || (tx->m_is_failed && *tx->m_is_failed)) continue;
+        if(!out || !out->m_account_index || *out->m_account_index != 0) continue;
+        const bool failed = tx->m_is_failed && *tx->m_is_failed;
         const bool pool = tx->m_in_tx_pool && *tx->m_in_tx_pool;
         const bool confirmed = !pool && tx->m_is_confirmed && *tx->m_is_confirmed;
-        if(!confirmed && !pool) continue;
+        if(!confirmed && !pool && !failed) continue;
         const bool unlocked = confirmed && tx->m_is_locked && !*tx->m_is_locked;
         // A seed restore can recover a spend without its destinations. Never use the transfer total.
         for(const auto& dest : out->m_destinations) {
             if(dest && dest->m_address && !dest->m_address->empty() && dest->m_amount && *dest->m_amount)
-                result.push_back({*dest->m_address, *dest->m_amount, unlocked, confirmed});
+                result.push_back({*dest->m_address, *dest->m_amount, unlocked, confirmed, failed});
         }
     }
     for(const auto& tx : transactions) monero_utils::free(std::static_pointer_cast<monero::monero_tx>(tx));

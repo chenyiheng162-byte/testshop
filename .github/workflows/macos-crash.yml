@@ -1,0 +1,64 @@
+name: macos-crash
+on:
+  push:
+    branches: [ci/macos-crash]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  crash:
+    if: github.event.repository.fork
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15]
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: neroshop-macos-arm64
+          run-id: 52672483818
+          github-token: ${{ github.token }}
+      - name: Prepare a clean Mac
+        run: |
+          sw_vers
+          test "$(uname -m)" = arm64
+          mkdir out
+          for dir in /opt/homebrew /usr/local/opt /usr/local/Cellar /usr/local/lib; do
+            if [[ -d "$dir" ]]; then sudo mv "$dir" "$dir.off"; fi
+          done
+          echo "PATH=/usr/bin:/bin:/usr/sbin:/sbin" >> "$GITHUB_ENV"
+      - name: Check and unzip the downloaded copy
+        run: |
+          shasum -a 256 -c neroshop-macos-arm64.zip.sha256
+          xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" neroshop-macos-arm64.zip
+          dest="$RUNNER_TEMP/商店 test"
+          ditto -x -k neroshop-macos-arm64.zip "$dest"
+          app="$dest/neroshop.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          spctl --assess --type execute -vv "$app" || echo "Gatekeeper may block an ad hoc signature"
+          xattr -dr com.apple.quarantine "$app"
+          echo "APP=$app" >> "$GITHUB_ENV"
+      - name: The window without a working neroshopd
+        run: bash packaging/macos/crash.sh
+      - name: Check crash reports
+        if: always()
+        run: |
+          sleep 5
+          shopt -s nullglob
+          reports=("$HOME"/Library/Logs/DiagnosticReports/{neroshop,neroshopd,tor}-*.{ips,crash})
+          if (( ${#reports[@]} )); then
+            printf 'Crash report: %s\n' "${reports[@]}"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crash-${{ matrix.os }}
+          path: out
+          if-no-files-found: warn

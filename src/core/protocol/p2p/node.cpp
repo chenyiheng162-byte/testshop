@@ -3042,6 +3042,16 @@ static bool fits_fd_set(sockets::Handle fd) {
 #endif
 }
 
+// Winsock's FD_SET silently drops sockets once the set is full. One place is the listener's.
+static bool room_in_fd_set(size_t peers) {
+#ifdef _WIN32
+    return peers + 1 < FD_SETSIZE;
+#else
+    (void)peers;
+    return true;
+#endif
+}
+
 void Node::run_tor() {
     log_info("[run] Listening for Tor TCP framed messages...");
 
@@ -3092,16 +3102,6 @@ void Node::run_tor() {
         return;
     }
 
-
-    // Winsock's FD_SET silently drops sockets once the set is full, listener included
-    const auto room_in_fd_set = [this] {
-    #ifdef _WIN32
-        std::scoped_lock lock(tor_peers_mutex);
-        return tor_peers.size() + 1 < FD_SETSIZE;
-    #else
-        return true;
-    #endif
-    };
 
     // --- Step 2: Start main loop ---
     while (running) {
@@ -3159,7 +3159,7 @@ void Node::run_tor() {
             if (client_fd < 0) {
                 log_warn("Failed to accept incoming connection");
                 continue;
-            } else if (!fits_fd_set(client_fd) || !room_in_fd_set()) {
+            } else if (!fits_fd_set(client_fd)) {
                 sockets::close(client_fd);
             } else {
                 auto tm = socks5_client ? socks5_client->get_tor_manager() : nullptr;
@@ -3170,7 +3170,8 @@ void Node::run_tor() {
                     std::scoped_lock lock(tor_peers_mutex); // optional, if multithreaded
                     // Not the fd: it gets reused, and a late reply would go to the wrong peer
                     std::string peer_id = "incoming_" + std::to_string(++tor_connection_count);
-                    tor_peers[peer_id] = std::move(new_client);
+                    // A connection that is not kept is closed with new_client
+                    if (room_in_fd_set(tor_peers.size())) tor_peers[peer_id] = std::move(new_client);
                 }
 
                 log_info("Accepted incoming Tor connection (fd={})", client_fd);

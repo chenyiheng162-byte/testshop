@@ -548,14 +548,16 @@ Page {
                             }
                         }
                         Label {
-                            visible: !page.escrowEnabled
                             readonly property bool required: !!(page.choice && page.choice.refused.Finalize)
+                            // The arbiter refusal hides whether the listing accepts escrow with an arbiter, so it counts as a maybe.
+                            visible: !page.escrowEnabled && !page.placed && (required || (page.option === 2 && !!page.choice
+                                && (!page.choice.refused.Multisig || !/^not accepted/.test(page.choice.refused.Escrow || ""))))
                             font.pointSize: 10
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             color: C.Style.textColor
                             text: required ? qsTr("Enable escrow in Settings, then sign in again.")
-                                : qsTr("To use escrow, turn on experimental escrow in Settings and sign in again.")
+                                : qsTr("Escrow is turned off, so you can only pay the seller directly. To see the escrow options, turn it on in Settings → Escrow, then sign out and in again before you order.")
                         }
                         Label {
                             visible: page.option >= 0

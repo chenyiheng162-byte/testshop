@@ -47,9 +47,9 @@ jobs:
           QT_QPA_PLATFORM=offscreen ctest --test-dir build/listing-image --no-tests=error -V
       - name: negative control, no digest check in the provider
         run: |
-          line='if (expected && !verify(\*expected, bytes)) return {};'
+          line='expected ? verified_format(\*expected, bytes) : inspect(bytes)'
           test "$(grep -c "$line" src/gui/image_loader.cpp)" = 1
-          sed -i "s/$line//" src/gui/image_loader.cpp
+          sed -i "s/$line/inspect(bytes)/" src/gui/image_loader.cpp
           cmake --build build/listing-image -j4
           if QT_QPA_PLATFORM=offscreen ctest --test-dir build/listing-image -V -R listing_image; then echo 'the test did not notice'; exit 1; fi
           git checkout src/gui/image_loader.cpp

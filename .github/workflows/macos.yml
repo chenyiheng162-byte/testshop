@@ -4,7 +4,7 @@ name: macos
 on:
   workflow_dispatch:
   push:
-    branches: [ci/macos-check]
+    branches: [ci/macos-check-26]
 
 permissions:
   contents: read
@@ -16,13 +16,13 @@ env:
   UNBOUND_SHA256: 9a5d920d9bfbfda561a9e14fad286f3d76906d037c5a152c75c895539da5df04 # Homebrew unbound source
   HOMEBREW_NO_AUTO_UPDATE: 1
   HOMEBREW_NO_INSTALL_CLEANUP: 1
-  MACOSX_DEPLOYMENT_TARGET: '15.0'
+  MACOSX_DEPLOYMENT_TARGET: '26.0'
   CMAKE_BUILD_PARALLEL_LEVEL: 3
 
 jobs:
   build:
     if: github.event.repository.fork
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 240
     defaults:
       run:
@@ -50,7 +50,7 @@ jobs:
           path: |
             external/monero-cpp/external/monero-project/build
             ~/unbound
-          key: macos-15-arm64-${{ env.UNBOUND_SHA256 }}-${{ hashFiles('dependencies.txt') }}
+          key: macos-26-arm64-${{ env.UNBOUND_SHA256 }}-${{ hashFiles('dependencies.txt') }}
       - name: Static libunbound with OpenSSL 3
         if: steps.monero.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}
@@ -142,7 +142,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        os: [macos-26]
     timeout-minutes: 15
     defaults:
       run:

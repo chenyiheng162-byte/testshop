@@ -18,6 +18,8 @@ void EscrowController::set_direct(DirectWallet& wallet, OrderSource source) {
     // Each party keeps the last snapshot it sent or accepted. Amounts can exceed SQLite's signed range.
     execute("CREATE TABLE IF NOT EXISTS direct_receipt(user_id TEXT, hash TEXT, address TEXT, seq INTEGER, received TEXT, locked TEXT, "
         "PRIMARY KEY(user_id,hash,address));");
+    // What the wallet last showed as sent. After a restart it can't be asked until it has synced.
+    execute("CREATE TABLE IF NOT EXISTS direct_sent(user_id TEXT, address TEXT, sent TEXT, unlocked TEXT, PRIMARY KEY(user_id,address));");
     direct = &wallet;
     order_source = std::move(source);
 }
@@ -213,20 +215,39 @@ void EscrowController::buyer_payment(OrderView& view, const std::string& hash, u
 
     if(!outgoing_read) {
         outgoing_read = true;
+        outgoing.clear();
+        for(const auto& row : query("SELECT address,sent,unlocked FROM direct_sent WHERE user_id=?1;", {identity.id()}))
+            outgoing[row[0]] = {std::stoull(row[1]), std::stoull(row[2])};
+        std::map<std::string, std::pair<uint64_t, uint64_t>> totals; // sent, unlocked
         try {
-            std::map<std::string, std::vector<DirectTransfer>> latest;
-            for(const auto& tx : direct->outgoing()) latest[tx.address].push_back(tx);
-            outgoing = std::move(latest);
+            std::set<std::string> failed;
+            for(const auto& tx : direct->outgoing()) {
+                if(tx.failed) { failed.insert(tx.address); continue; }
+                auto& total = totals[tx.address];
+                if(tx.amount > UINT64_MAX - total.first) { total.first = UINT64_MAX; continue; }
+                total.first += tx.amount;
+                if(tx.unlocked) total.second += tx.amount;
+            }
+            // A wallet that lost its cache rescans without destinations, so only a failed send takes money away.
+            for(const auto& [address, before] : outgoing) {
+                if(failed.count(address)) continue;
+                auto& total = totals[address];
+                total = {std::max(total.first, before.first), std::max(total.second, before.second)};
+            }
+            if(totals != outgoing) {
+                transaction([&] {
+                    execute("DELETE FROM direct_sent WHERE user_id=?1;", {identity.id()});
+                    for(const auto& [address, total] : totals)
+                        execute("INSERT INTO direct_sent(user_id,address,sent,unlocked) VALUES(?1,?2,?3,?4);",
+                            {identity.id(),address,std::to_string(total.first),std::to_string(total.second)});
+                });
+                outgoing = std::move(totals);
+            }
         } catch(const std::exception&) {} // still syncing. Keep what was there, never offer a sent payment again
     }
     const auto found = outgoing.find(view.address);
     if(found == outgoing.end()) return;
-    uint64_t sent = 0, unlocked = 0;
-    for(const auto& tx : found->second) {
-        if(tx.amount > UINT64_MAX - sent) return;
-        sent += tx.amount;
-        if(tx.unlocked) unlocked += tx.amount;
-    }
+    const auto [sent, unlocked] = found->second;
     // Both sides can see the same payments. Never add the two totals.
     if(sent <= received) return;
     payment_state(view, sent, unlocked, due);

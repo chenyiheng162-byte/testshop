@@ -134,6 +134,17 @@ Page {
                 text: qsTr("Enable escrow in Settings, then sign in again.")
             }
             Label {
+                // With escrow switched off only direct payment is shown, so say that there is more
+                readonly property var refused: checkoutPage.choice && !checkoutPage.choice.problem ? checkoutPage.choice.refused : null
+                visible: !checkoutPage.escrowEnabled && !checkoutPage.placed && !!refused && !refused.Finalize
+                    && (!refused.Multisig || !refused.Escrow || refused.Escrow === "no arbiter is configured")
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: checkoutPage.textColor
+                font.pixelSize: 15
+                text: qsTr("The seller also accepts escrow. It is experimental and switched off. To pay that way, turn on “Escrow (experimental)” in Settings and sign in again before you place this order.")
+            }
+            Label {
                 visible: !checkoutPage.placed && checkoutPage.option >= 0
                 Layout.fillWidth: true
                 Layout.topMargin: 4

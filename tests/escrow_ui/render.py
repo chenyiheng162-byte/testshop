@@ -334,12 +334,14 @@ def main():
         page = Page(CHECKOUT, size, enabled=False)
         record("checkout_escrow_off" + suffix, page)
         assert page.shows("Direct payments have no escrow protection.")
+        assert page.shows("The seller also accepts escrow.")
         assert not page.button("Place order").isEnabled()
         page.click("Place order")
         assert not page.user.calls
         page.click("I trust this seller and accept the risk")
         page.click("Place order")
         assert page.shows("Order placed.") and not page.button("Place order")
+        assert not page.shows("The seller also accepts escrow.")
         report["checkout_escrow_off" + suffix].update(calls=list(page.user.calls), expected_calls=[["createOrder", 2]])
         page.close()
 
@@ -350,6 +352,14 @@ def main():
         page.click("Place order")
         assert not page.user.calls
         page.close()
+
+        # The hint about switched-off escrow only shows if the seller takes it
+        for refused, hint in (({"Escrow": 'not accepted for "Mug"', "Multisig": 'not accepted for "Mug"'}, False),
+                              ({"Escrow": "no arbiter is configured", "Multisig": 'not accepted for "Mug"'}, True),
+                              ({"Escrow": 'not accepted for "Mug"'}, True)):
+            page = Page(CHECKOUT, size, enabled=False, refused=refused)
+            assert page.shows("The seller also accepts escrow.") == hint, refused
+            page.close()
 
         # Which options can be picked, which one is picked first, and what a click on "Place order" does then
         no_escrow, no_multisig, direct = {"Escrow": 'not accepted for "Mug"'}, {"Multisig": 'not accepted for "Lamp"'}, {"Finalize": 'not accepted for "Mug"'}

@@ -308,13 +308,18 @@ neroshop::UserManager::OrderNames neroshop::UserManager::readOrderNames(const st
                 if(image && !item.imageKnown) {
                     item.image = reinterpret_cast<const char *>(image);
                     item.imageKnown = true;
+                    if(sqlite3_column_count(stmt) > 2) { // saved with a purchase
+                        if(const auto * manifest = sqlite3_column_text(stmt, 2))
+                            item.manifest = reinterpret_cast<const char *>(manifest);
+                    }
                 }
             }
             sqlite3_reset(stmt);
         }
     };
     lookup(NEROSHOP_USERDATA_FILENAME,
-        "SELECT substr(json_extract(item.value, '$.name'), 1, 161), substr(json_extract(item.value, '$.image'), 1, 129) "
+        "SELECT substr(json_extract(item.value, '$.name'), 1, 161), substr(json_extract(item.value, '$.image'), 1, 129), "
+        "substr(json_extract(item.value, '$.manifest'), 1, 8400) "
         "FROM my_order_names, json_each(names) AS item WHERE user_id = ?3 AND order_id = ?4 AND json_valid(names) "
         "AND json_extract(item.value, '$.key') = ?1 AND json_extract(item.value, '$.seller') = ?2 "
         "AND json_type(item.value, '$.name') = 'text'", [&](auto stmt) { items(stmt, true); });
@@ -439,6 +444,7 @@ QVariantList neroshop::UserManager::getOrders() const {
                     const auto& info = cached->second;
                     if(!info.name.empty()) row.insert("name", QString::fromStdString(info.name));
                     if(!info.image.empty()) row.insert("image", QString::fromStdString(info.image));
+                    if(!info.manifest.empty()) row.insert("manifest", QString::fromStdString(info.manifest));
                 }
                 items.append(row);
             }

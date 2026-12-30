@@ -194,7 +194,7 @@ static std::string purchase_names(const Order& order, const std::unordered_map<s
         if(!listing.contains("product") || !listing["product"].is_object()) continue;
         const auto name = listing["product"].find("name");
         if(name == listing["product"].end() || !name->is_string()) continue;
-        std::string image;
+        std::string image, manifest;
         const auto images = listing["product"].find("images");
         if(images != listing["product"].end() && images->is_array() && !images->empty()) {
             const auto file = images->front().find("name");
@@ -204,8 +204,25 @@ static std::string purchase_names(const Order& order, const std::unordered_map<s
                         "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-.") == std::string::npos)
                     image = value;
             }
+            // "size:piece_size:hash:..." lets the orders page fetch the photo from the seller.
+            // The image loader checks it again before use (images::parse).
+            const auto& record = images->front();
+            if(!image.empty() && record.contains("size") && record["size"].is_number_unsigned()
+               && record.contains("piece_size") && record["piece_size"].is_number_unsigned()
+               && record.contains("pieces") && record["pieces"].is_array() && record["pieces"].size() <= 128) {
+                manifest = std::to_string(record["size"].get<uint64_t>()) + ":"
+                         + std::to_string(record["piece_size"].get<uint64_t>());
+                for(const auto& piece : record["pieces"]) {
+                    if(!piece.is_string() || piece.get_ref<const std::string&>().size() != 64
+                       || piece.get_ref<const std::string&>().find_first_not_of("0123456789abcdef") != std::string::npos) {
+                        manifest.clear();
+                        break;
+                    }
+                    manifest += ":" + piece.get<std::string>();
+                }
+            }
         }
-        names.push_back({{"key", item.key}, {"seller", item.seller_id}, {"image", image},
+        names.push_back({{"key", item.key}, {"seller", item.seller_id}, {"image", image}, {"manifest", manifest},
                          {"name", display_name_prefix(name->get_ref<const std::string&>())}});
     }
     return names.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace); // never throws, the order comes first

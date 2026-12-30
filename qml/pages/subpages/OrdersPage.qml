@@ -525,7 +525,9 @@ Page {
             const image = typeof item.image === "string" && item.image.length <= 128
                 && /^[A-Za-z0-9_-]{1,128}$/.test(item.key) && /^[A-Za-z0-9_-]+\.(png|jpe?g)$/i.test(item.image)
                 ? item.image : ""
-            out.push({ key: item.key, image: image, name: name || qsTr("Item %1 (unavailable)").arg(item.key.slice(0, 12)),
+            const manifest = image && typeof item.manifest === "string" && /^[0-9a-f:]{1,8400}$/.test(item.manifest)
+                ? item.manifest : ""
+            out.push({ key: item.key, image: image, manifest: manifest, name: name || qsTr("Item %1 (unavailable)").arg(item.key.slice(0, 12)),
                        quantity: qty, quantityText: qsTr("×%1").arg(String(qty)) })
         }
         return out

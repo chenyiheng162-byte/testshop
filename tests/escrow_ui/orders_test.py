@@ -339,6 +339,13 @@ sale.update(counterparty_name="<b>Nora</b>\n\x00\x7f\x85\u202e\u2066\u2029" + "x
 page.user.escrowsChanged.emit()
 wait()
 assert named(page, "orderPhoto") == [tile] and photos.requests == ["id=sale&image_id=tea.png"], photos.requests
+# A purchase saved with piece hashes asks in the form that can fetch from the seller
+manifest = "1:16384:" + "a" * 64
+del photos.requests[:]
+sale.update(items=[dict(product("sale", "tea.png"), manifest=manifest)])
+page.user.escrowsChanged.emit()
+wait()
+assert "sale/tea.png/" + manifest in photos.requests, photos.requests
 line, = named(page, "orderSubline")
 assert line.property("textFormat") == Qt.PlainText and not line.property("truncated")
 assert line.property("text").startswith("Buyer <b>Nora</b>" + " "*7 + "x"*12 + " …" + BUYER[-6:])

@@ -194,8 +194,8 @@ Rectangle {
                     compact: true
                     errorText: emptyText
                     readonly property var item: root.showPhoto && root.detailItems[0]
-                    imageName: item ? item.image : ""
-                    listingKey: item && imageName ? item.key : ""
+                    record: item && item.image ? { "name": item.image, "manifest": item.manifest || "" } : null
+                    listingKey: record ? item.key : ""
                 }
 
                 Column {

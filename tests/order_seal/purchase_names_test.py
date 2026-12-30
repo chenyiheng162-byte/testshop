@@ -75,7 +75,9 @@ int main(int argc, char**) {
         listings["b"]["product"]["name"] = "<b>\u8336</b>\n" + std::string(3000, 'x');
         assert(display_name_prefix(u8"a\r\t\u0085\u2028\u2029\u202e\u2066b") == "a       b");
         assert(display_name_prefix(std::string(160, 'x') + "\u8336\U0001f375") == std::string(160, 'x') + "\u8336");
-        listings["a"]["product"]["images"] = Json::array({{{"name","first.jpg"}},{{"name","second.png"}}});
+        listings["a"]["product"]["images"] = Json::array({
+            {{"name","first.jpg"},{"size",1u},{"piece_size",16384u},{"pieces",{std::string(64,'a')}}},
+            {{"name","second.png"}}});
         listings["b"]["product"]["images"] = Json::array({{{"name","../bad.jpg"}}});
         listings["bad"]["seller_id"] = "other";
         assert(send_order({"first"}, "wire-key", "signed bytes", purchase_names({"first"}, listings)));
@@ -107,6 +109,7 @@ int main(int argc, char**) {
     assert(order_names.users.size() == 3);
     const auto rows = read("first");
     assert(rows[0]["image"] == "first.jpg" && !rows[1].contains("image"));
+    assert(rows[0]["manifest"] == "1:16384:" + std::string(64,'a') && !rows[1].contains("manifest"));
     assert(object.value("counterparty_name","") == (argc == 2 ? "" : "Shop"));
     read("first","seller","buyer",false);
     assert(object.value("counterparty_name","") == (argc == 2 ? "" : "Customer"));

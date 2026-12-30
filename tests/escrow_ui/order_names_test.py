@@ -33,7 +33,7 @@ int main() {
     std::string customer_id;
     OrderNames order_names, retained, missing;
     auto read = [&](std::string seller_id, const nlohmann::json& order) {
-''' + items.replace('row.insert("name", ', 'row["name"] = (').replace('row.insert("image", ', 'row["image"] = (') + r'''
+''' + items.replace('row.insert("name", ', 'row["name"] = (').replace('row.insert("image", ', 'row["image"] = (').replace('row.insert("manifest", ', 'row["manifest"] = (') + r'''
         return items;
     };
     auto order = nlohmann::json::parse(R"({"items":[null,{"listing_key":"bad","quantity":0},

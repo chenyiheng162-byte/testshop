@@ -149,7 +149,7 @@ private:
     QString submitEscrow(const QString& order_id, EscrowWorker::Action action);
     struct OrderNames {
         struct Item {
-            std::string name, image;
+            std::string name, image, manifest;
             bool imageKnown = false; // Older snapshots have no image field.
         };
         // Listing, seller, buyer and order. Sales only use the listing cache.

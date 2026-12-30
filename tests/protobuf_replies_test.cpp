@@ -73,6 +73,8 @@ bool Node::validate(const std::string&, const std::string&) { return false; }
 bool Node::remove(const std::string&) { return false; }
 bool Node::remove_all() { return false; }
 void Node::map(const std::string&, const std::string&) {}
+void Node::keep_key(const std::string&) {}
+void Node::forget_key(const std::string&) {}
 int Node::get_peer_count() const { return 0; }
 int Node::get_active_peer_count() const { return 0; }
 int Node::get_idle_peer_count() const { return 0; }

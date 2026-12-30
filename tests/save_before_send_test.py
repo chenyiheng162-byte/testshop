@@ -21,6 +21,7 @@ struct Node {
     std::vector<std::string> steps;
     bool store(const std::string&, const std::string&) { steps.push_back("store"); return keeps; }
     bool cache(const std::string&, const std::string&) { steps.push_back("save"); return saves; }
+    void keep_key(const std::string&) {}
     void map(const std::string&, const std::string&) {}
     int send_put(const std::string&, const std::string&) { steps.push_back("send"); return peers; }
     static bool is_value_publishable(const std::string&) { return true; }

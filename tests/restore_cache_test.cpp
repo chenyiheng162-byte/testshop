@@ -1,6 +1,8 @@
 // Offline test: cached data comes back after a restart, and expired data can be purged
 #include "core/crypto/sha3.hpp"
 #include "core/protocol/p2p/node.hpp"
+#include "core/protocol/rpc/protobuf.hpp"
+#include "core/version.hpp"
 #include "core/database/database.hpp"
 #include "core/database/sqlite3/sqlite3.hpp"
 #include "core/tools/filesystem.hpp"
@@ -15,6 +17,24 @@ static int failures = 0;
 static void check(bool ok, const char * what) {
     std::cout << (ok ? "PASS " : "FAIL ") << what << "\n";
     if(!ok) failures++;
+}
+
+// A request from the local client, as neroshop sends it to its daemon
+static bool ipc(neroshop::Node& node, const std::string& method, const std::string& key, const std::string& value = "") {
+    neroshop::DhtMessage request;
+    auto * query = request.mutable_query();
+    query->set_query(method);
+    query->set_version(NEROSHOP_DHT_VERSION);
+    query->set_tid("1");
+    (*query->mutable_args())["key"] = key;
+    if(!value.empty()) (*query->mutable_args())["value"] = value;
+    std::vector<uint8_t> bytes(request.ByteSizeLong());
+    request.SerializeToArray(bytes.data(), bytes.size());
+    const std::vector<uint8_t> reply = neroshop::rpc::protobuf_process(bytes, node, true);
+    neroshop::DhtMessage response;
+    if(!response.ParseFromArray(reply.data(), reply.size())) return false;
+    // With no peers to send to, a set reports that only this node stored it
+    return !response.has_error() || method == "set";
 }
 
 int main() {
@@ -89,7 +109,32 @@ int main() {
     check(node.get(key_updated) == newer && node.get_cached(key_updated) == newer,
           "an older copy is ignored after a restart too");
 
+    // What the local user removed must not come back to disk when a peer sends it again
+    const std::string listed = R"({"metadata":"message","content":"listed"})";
+    const std::string key_listed = sha3_256(listed);
+    check(ipc(node, "set", key_listed, listed) && node.get_cached(key_listed) == listed, "own data is saved");
+    check(ipc(node, "remove", key_listed) && !node.has_key_cached(key_listed), "own data is removed");
+    node.put_replica(key_listed, listed); // A peer still has it and republishes it
+    check(!node.has_key_cached(key_listed), "removed data is not saved again when a peer sends it back");
+    node.remove_all();
+    node.restore_cache();
+    check(!node.has_key(key_listed), "removed data stays gone after a restart");
+    check(ipc(node, "set", key_listed, listed) && node.get_cached(key_listed) == listed, "it can be stored again");
+
+    // Data from other nodes only gets so much disk space
     database->execute("DELETE FROM hash_table;");
+    const std::string first = R"({"metadata":"message","content":"first"})";
+    const std::string second = R"({"metadata":"message","content":"second"})";
+    const std::string key_first = sha3_256(first), key_second = sha3_256(second);
+    node.replica_byte_limit = first.size() + second.size() - 1;
+    check(node.put_replica(key_first, first) && node.put_replica(key_second, second), "both replicas are accepted");
+    check(node.has_key_cached(key_first) && !node.has_key_cached(key_second), "only what fits is saved");
+    check(node.get(key_second) == second, "the other one is still held in memory");
+    check(ipc(node, "set", key_second, second) && node.get_cached(key_second) == second, "own data has no limit");
+
+    database->execute("DELETE FROM hash_table;");
+    database->execute("DELETE FROM replicas;");
+    database->execute("DELETE FROM removed_keys;");
     std::cout << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }

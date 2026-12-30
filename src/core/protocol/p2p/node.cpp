@@ -370,10 +370,58 @@ bool Node::put_replica(const std::string& key, const std::string& value) {
 
     // Save what we hold, not what was sent: put() keeps the newer value when it is sent an older one
     const std::string held = get(key);
-    if(!held.empty() && held != saved && !cache(key, held)) {
+    if(held.empty() || held == saved) return true;
+
+    db::Sqlite3 * database = create_replica_tables();
+    // A peer can send back a record the local user removed; it must not come back to disk
+    if(database->get_integer_params("SELECT EXISTS(SELECT key FROM removed_keys WHERE key = ?1)", { key })) return true;
+
+    // The local user's own data is in hash_table but not in replicas, and has no limit
+    const bool is_replica = saved.empty()
+        || database->get_integer_params("SELECT EXISTS(SELECT key FROM replicas WHERE key = ?1)", { key });
+    if(is_replica) {
+        const std::size_t others = database->get_integer_params("SELECT COALESCE(SUM(LENGTH(CAST(value AS BLOB))), 0) "
+            "FROM hash_table WHERE key IN (SELECT key FROM replicas) AND key != ?1", { key });
+        if(others + held.size() > replica_byte_limit) {
+            log_debug("put_replica: Replica storage is full, key {} is only kept in memory", key);
+            return true;
+        }
+    }
+    if(!cache(key, held)) {
         log_warn("put_replica: Could not save key {}, it will not survive a restart", key);
+    } else if(is_replica) {
+        database->execute_params("INSERT OR IGNORE INTO replicas (key) VALUES (?1)", { key });
     }
     return true;
+}
+
+//-----------------------------------------------------------------------------
+
+db::Sqlite3 * Node::create_replica_tables() {
+    db::Sqlite3 * database = neroshop::get_database();
+    if(!database) throw std::runtime_error("database is not opened");
+    database->execute("CREATE TABLE IF NOT EXISTS hash_table(key TEXT, value TEXT, UNIQUE(key));");
+    database->execute("CREATE TABLE IF NOT EXISTS replicas(key TEXT PRIMARY KEY);");
+    database->execute("CREATE TABLE IF NOT EXISTS removed_keys(key TEXT PRIMARY KEY);");
+    return database;
+}
+
+//-----------------------------------------------------------------------------
+
+// The local user stored this key: it is their own data now
+void Node::keep_key(const std::string& key) {
+    db::Sqlite3 * database = create_replica_tables();
+    database->execute_params("DELETE FROM replicas WHERE key = ?1", { key });
+    database->execute_params("DELETE FROM removed_keys WHERE key = ?1", { key });
+}
+
+//-----------------------------------------------------------------------------
+
+// The local user removed this key: don't save it again when a peer sends it back
+void Node::forget_key(const std::string& key) {
+    db::Sqlite3 * database = create_replica_tables();
+    database->execute_params("DELETE FROM replicas WHERE key = ?1", { key });
+    database->execute_params("INSERT OR IGNORE INTO removed_keys (key) VALUES (?1)", { key });
 }
 
 //-----------------------------------------------------------------------------
@@ -412,7 +460,7 @@ bool Node::remove_all() {
 //-----------------------------------------------------------------------------
 
 void Node::map(const std::string& key, const std::string& value) {
-    key_mapper->add(key, value);
+    if(key_mapper) key_mapper->add(key, value); // Only the local node has one
 }
 
 //-----------------------------------------------------------------------------

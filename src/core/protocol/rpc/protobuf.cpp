@@ -202,6 +202,7 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
                 if (!node.store(key, value) || !node.cache(key, value)) {
                     code = DhtResultCode::StoreFailed;
                 } else {
+                    node.keep_key(key);
                     node.map(key, value);
                     int peers_sent = node.send_put(key, value);
                     if (peers_sent <= 0) {
@@ -235,6 +236,7 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
             code = DhtResultCode::ParseError;
         } else {
             std::string key = it_key->second;
+            node.forget_key(key);
             if (node.has_key(key)) {
                 code = (node.remove(key)) ? DhtResultCode::Success : DhtResultCode::RemoveFailed;
             }

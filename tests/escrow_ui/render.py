@@ -469,7 +469,7 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
     def markup(name):
         return 'x <img src="http://127.0.0.1:%d/%s">' % (server.server_port if server else 80, name)
-    sale = dict(order("seller"), **{f: markup("order_" + f) for f in ("id", "status", "created_at", "shipping_address")})
+    sale = dict(order("seller"), **{f: markup("order_" + f) for f in ("id", "status", "created_at", "shipping_address", "tracking")})
     offer = escrow("seller", stage="offered", **{f: markup(f) for f in ("title", "state", "error", "notice", "arbiter_id")})
     page = Page(ORDERS, (1024, 2200), network=network, orders=[sale],
                 escrows=[offer, dict(offer, order_id="alarm", alarm=markup("alarm")),
@@ -479,7 +479,7 @@ def main():
             button.toggle()
             button.toggled.emit()
     wait(400)
-    for field in ("order_id", "order_status", "order_created_at", "order_shipping_address", "title",
+    for field in ("order_id", "order_status", "order_created_at", "order_shipping_address", "order_tracking", "title",
                   "state", "error", "notice", "arbiter_id", "alarm"):
         assert page.shows(markup(field)), field
     for item in page.items():

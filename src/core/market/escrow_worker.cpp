@@ -64,6 +64,10 @@ void EscrowWorker::publish(EscrowController& controller) {
     auto orders = controller.orders_loaded() ? controller.orders() : current.orders;
     for(const auto& o : orders) {
         print += o.purchase ? "buy" : "sell";
+        print += o.shipping_status + ":" + std::to_string(o.tracking.size()) + ":" + o.tracking;
+        print += o.can_ship ? '1' : '0';
+        print += o.can_receive ? '1' : '0';
+        print += o.shipping_pending ? '1' : '0';
         print += std::to_string(o.value.size()) + ":" + o.value + ":" + o.direct + ":" + o.address
             + ":" + std::to_string(o.received) + ":" + std::to_string(o.extra) + ":" + std::to_string(o.locked);
     }

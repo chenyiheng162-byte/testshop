@@ -96,6 +96,14 @@ class User(QObject):
     def escrowError(self, order_id):
         return ""
 
+    @pyqtSlot(str, str, result=str)
+    def markAsShipped(self, content_id, tracking):
+        return self._call("markAsShipped", content_id, tracking)
+
+    @pyqtSlot(str, result=str)
+    def confirmReceived(self, content_id):
+        return self._call("confirmReceived", content_id)
+
     @pyqtSlot(str, result=str)
     def escrowBackup(self, order_id):
         seed = "restore height 3210000\n" + "0123456789abcdef" * 30

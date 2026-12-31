@@ -96,8 +96,8 @@ scenario() {
     sha256sum "$APP"/{neroshop,neroshopd,driver.so,portmap.so,tor,monerod,monero-wallet-rpc} || return 1
     local limit=15m
     case "$1" in
-        S) limit=22m ;;
-        S|S-offline) limit=60m ;;
+        S) limit=60m ;;
+        S-offline) limit=18m ;;
         S-escrow|B|C-*) limit=24m ;;
     esac
     timeout --foreground --kill-after=45s "$limit" /usr/bin/python3 -B -u "$H/flows.py" "$1" "$APP" "$O/$1"

@@ -12,6 +12,7 @@
 
 #include "currency_rate_provider.hpp"
 #include "backend.hpp"
+#include "catalog_page_model.hpp"
 #include "listings_model.hpp"
 #include "daemon_manager.hpp"
 #include "proxy_manager.hpp"
@@ -46,6 +47,11 @@ bool isDesktop = false;
 int main(int argc, char *argv[])
 {
 #if defined(NEROSHOP_USE_QT)
+    #ifdef Q_OS_WIN
+    // There is no console after a double click, and fmt::print() throws when it cannot write
+    if (_fileno(stdout) < 0) freopen("NUL", "w", stdout);
+    if (_fileno(stderr) < 0) freopen("NUL", "w", stderr);
+    #endif
     std::cout << "Using Qt version: " << qVersion() << "\n";
     // platform dependant settings
     #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
@@ -174,6 +180,7 @@ int main(int argc, char *argv[])
     QObject::connect(wallet, &WalletManager::walletAboutToChange, userManager, &UserManager::pauseEscrow, Qt::DirectConnection);
     // Queued: a login that worked starts its own first
     QObject::connect(wallet, &WalletManager::walletChanged, userManager, &UserManager::resumeEscrow, Qt::QueuedConnection);
+    QObject::connect(wallet, &WalletManager::transfersChanged, userManager, &UserManager::refreshEscrows, Qt::QueuedConnection);
     engine.rootContext()->setContextProperty("User", userManager);
     qRegisterMetaType<UserManager *>();
     // Register all enums within the "neroshop" namespace
@@ -181,7 +188,10 @@ int main(int argc, char *argv[])
     // TableModel
     ////qmlRegisterType<TableModel>("neroshop.TableModel", 1, 0, "TableModel"); // Usage: import neroshop.TableModel  ...  TableModel { id: tableModel }
     // Register enums
+    qmlRegisterType<ProductRatings>("neroshop.ListingsModel", 1, 0, "ProductRatings");
     qmlRegisterType<ListingsModel>("neroshop.ListingsModel", 1, 0, "ListingsModel");
+    qmlRegisterType<SellerProfile>("neroshop.ListingsModel", 1, 0, "SellerProfile");
+    qmlRegisterType<CatalogPageModel>("neroshop.ListingsModel", 1, 0, "CatalogPageModel");
     qmlRegisterUncreatableType<EnumWrapper>("neroshop.Enums", 1, 0, "Enum", "Enums cannot be created.");//neroshop::EnumWrapper::registerEnums(&engine);
 
     engine.addImageProvider(WALLET_QR_PROVIDER, new WalletQrProvider(WALLET_QR_PROVIDER));

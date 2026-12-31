@@ -4,8 +4,9 @@
 import re
 import sys
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import QMetaObject, Qt, QUrl
 from PyQt5.QtGui import QGuiApplication
+from PyQt5.QtQml import QQmlComponent
 
 from render import ORDERS, ROOT, Page, wait
 from scenarios import ADDRESS, BUYER, ENABLED, MONEY_BUTTONS, ORDER_ID, PAY_AMOUNT, SCENARIOS, SELLER, escrow, order
@@ -229,6 +230,28 @@ assert page.shows("Conflicting addresses")
 hidden_payment(page)
 page.close()
 
+# Updating a live card must destroy the old QR and both copy buttons.
+for state, label in (("partial", "Received"), ("sent-partial", "Sent")):
+    row = dict(SCENARIOS["31_direct_buyer"]["orders"][0], direct=state, received="1.25", pay_amount="0.000000000003")
+    page = Page(ORDERS, SIZE, orders=[row])
+    assert page.shows(label + " 1.25 XMR. 0.000000000003 XMR left.")
+    check_payment(page, ADDRESS, "0.000000000003")
+    page.close()
+
+for state, text in (("sent", "Payment sent. Don't pay again."), ("pending", "Paid in full. Waiting"),
+                    ("paid", "Paid in full.")):
+    page = Page(ORDERS, SIZE, **SCENARIOS["31_direct_buyer"])
+    assert page.shows("Check with the seller before you pay.")
+    page.qr.requests.clear()
+    page.user.orders[0] = dict(page.user.orders[0], direct=state, payment_address=ADDRESS)
+    page.user.escrowsChanged.emit()
+    wait(300)
+    assert page.shows(text) and not page.shows("Send exactly") and not page.shows("before you pay")
+    hidden_payment(page)
+    page.click("Details")
+    assert page.shows(ADDRESS) and not page.button("Copy address") and not named(page, "paymentQr")
+    page.close()
+
 old = dict(SCENARIOS["31_direct_buyer"]["orders"][0], pay_address=SELLER)
 page = Page(ORDERS, SIZE, orders=[old], enabled=False)
 hidden_payment(page)
@@ -284,5 +307,38 @@ assert page.shows("1.24375") and not page.shows("0.00625")
 update(page, actions=["dispute"])
 assert not page.button("Yes, do it") and not page.button("Approve release")
 assert not page.user.calls
+page.close()
+
+# Leaving the page and coming back keeps the old copy alive underneath (StackView).
+def shown_page(page):
+    return next(i for i in page.items() if i.metaObject().indexOfProperty("backedUp") >= 0)
+
+
+page = Page(ORDERS, SIZE, **SCENARIOS["06_ready_to_pay"])
+component = QQmlComponent(page.engine, QUrl.fromLocalFile(str(ORDERS)))
+covered = component.create()
+assert covered, component.errorString()
+covered.setParentItem(page.window.contentItem())
+covered.setWidth(SIZE[0])
+covered.setHeight(SIZE[1])
+covered.setVisible(False)
+page.click("Back up to see the address")
+page.click("I saved it")
+assert not page.button("I saved it") and page.shows(ADDRESS)
+covered.deleteLater()
+page.close()
+
+# The seed must not open over whatever page the user went to before it arrived.
+page = Page(ORDERS, SIZE, **SCENARIOS["06_ready_to_pay"])
+button, left = page.button("Back up to see the address"), shown_page(page)
+QMetaObject.invokeMethod(button, "clicked")  # does not process the queued answer yet
+left.setVisible(False)
+wait(120)
+assert not page.button("I saved it")
+left.setVisible(True)
+wait(120)
+assert not page.button("I saved it")
+page.click("Back up to see the address")
+assert page.button("I saved it")
 page.close()
 print("orders_test: ok")

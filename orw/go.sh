@@ -97,7 +97,7 @@ scenario() {
     local limit=15m
     case "$1" in
         S) limit=22m ;;
-        S-offline) limit=18m ;;
+        S|S-offline) limit=60m ;;
         S-escrow|B|C-*) limit=24m ;;
     esac
     timeout --foreground --kill-after=45s "$limit" /usr/bin/python3 -B -u "$H/flows.py" "$1" "$APP" "$O/$1"

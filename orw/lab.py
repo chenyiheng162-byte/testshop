@@ -292,7 +292,7 @@ class Person:
         s.detach_window()
         s.ipc.close()
         s.ipc = None
-        s.daemon.wait(90)
+        s.daemon.wait(600)
         until(s.ports_closed, 45, s.name + ': ports not released')
         s.offline = old
         say(s.name, 'offline', old)

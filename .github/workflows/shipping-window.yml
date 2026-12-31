@@ -1,0 +1,22 @@
+name: shipping-window
+# Buyer and seller windows of the full app on a private regtest chain. Throw-away wallets only.
+on:
+  push:
+    branches: ['test/shipping-window*']
+permissions:
+  contents: read
+jobs:
+  window:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo mkdir -p /opt/job && sudo cp -r orw /opt/job/ && df -h / && nproc
+      - run: cd /opt/job && sudo bash orw/go.sh deps fetch monero external build driver test
+      - if: always()
+        run: |
+          sudo tar czf evidence.tgz -C /opt/job/orw out
+          sudo sh -c 'for f in /opt/job/orw/out/*/*/result.json; do echo "== $f"; python3 -c "import json,sys;d=json.load(open(sys.argv[1]));print(d.get(\"status\"),d.get(\"error\"));print(list((d.get(\"results\") or {}).items())[-6:])" $f; done; cat /opt/job/orw/out/*/times.log'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: evidence, path: evidence.tgz, retention-days: 5 }

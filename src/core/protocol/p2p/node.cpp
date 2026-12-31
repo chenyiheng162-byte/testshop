@@ -1,6 +1,7 @@
 #include "node.hpp"
 
 //#include "../../network/reticulum.hpp"
+#include "../../network/socket_compat.hpp"
 #include "../../network/sam_client.hpp"
 #include "../../network/socks5_client.hpp"
 #include "../../network/tor_manager.hpp"
@@ -2706,7 +2707,7 @@ void Node::run_i2p() {
         timeout.tv_sec = 0;
         timeout.tv_usec = 100000; // 100 milliseconds
 
-        int ready = select(sam_client->get_socket() + 1, &readfds, nullptr, nullptr, &timeout);
+        int ready = sockets::select(sam_client->get_socket() + 1, &readfds, nullptr, nullptr, &timeout);
         if (ready < 0) {
             perror("select");
             break; // or continue, depending on our needs
@@ -2718,7 +2719,7 @@ void Node::run_i2p() {
         if (FD_ISSET(sam_client->get_socket(), &readfds)) {
             sockaddr_in from_addr = {};
             socklen_t addr_len = sizeof(from_addr);
-            ssize_t received_bytes = ::recvfrom(sam_client->get_socket(), buffer.data(), buffer.size(), 0, (sockaddr*)&from_addr, &addr_len);
+            ssize_t received_bytes = sockets::recvfrom(sam_client->get_socket(), buffer.data(), buffer.size(), 0, (sockaddr*)&from_addr, &addr_len);
 
             if (received_bytes < 0) {
                 if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -2746,7 +2747,7 @@ void Node::run_i2p() {
             int sender_port = ntohs(from_addr.sin_port);
 
             pool.enqueue([message, sender_ip, sender_port, this] { // Capture by reference (&) modifies the original variable (use 'mutable' to modify variables captured by value)
-                log_info("RECEIVED from {}:{} ({} bytes):\n{}", sender_ip, sender_port, message.size()/*received_bytes*/, message);
+                log_info("RECEIVED from {}:{} ({} bytes)", sender_ip, sender_port, message.size());
 
                 // Parse SAM message format and extract destination and payload
                 std::string dest_b64, sender_i2p;
@@ -2927,7 +2928,7 @@ void Node::run_i2p() {
                     datagram.insert(datagram.end(), response.begin(), response.end());
 
                     // Send back a response to the same from_addr we recvfrom (SAM UDP bridge at port 7655)
-                    int bytes_sent = ::sendto(sam_client->get_socket(), datagram.data(), datagram.size(), 0,
+                    int bytes_sent = sockets::sendto(sam_client->get_socket(), datagram.data(), datagram.size(), 0,
                                     (sockaddr*)&from_addr, addr_len);
                     if (bytes_sent < 0) {
                         perror("sendto");
@@ -2974,7 +2975,9 @@ void Node::run_tor() {
     log_info("[run] Listening for Tor TCP framed messages...");
 
     // Writing to a connection that the other side has closed must fail with EPIPE instead of killing the daemon
+    #if defined(SIGPIPE) // Windows has no SIGPIPE
     std::signal(SIGPIPE, SIG_IGN);
+    #endif
 
     unsigned int threads = std::thread::hardware_concurrency();
     ThreadPool pool(threads);
@@ -2983,22 +2986,24 @@ void Node::run_tor() {
     const size_t max_buf_size = 65536;
 
     // --- Step 1: Setup a listening socket on localhost:50881 ---
-    int listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockets::Handle listen_fd = sockets::socket(AF_INET, SOCK_STREAM, 0);
     if (listen_fd < 0) {
         log_error("Failed to create listening socket");
         return;
     }
 
+    #ifndef _WIN32
     int opt = 1;
     setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    #endif
 
     sockaddr_in listen_addr{};
     listen_addr.sin_family = AF_INET;
     listen_addr.sin_port = htons(get_port()); // Use already-reserved port
     listen_addr.sin_addr.s_addr = inet_addr("127.0.0.1");//INADDR_ANY;
 
-    if (::bind(listen_fd, (sockaddr*)&listen_addr, sizeof(listen_addr)) < 0) {
-        close(listen_fd);
+    if (sockets::bind(listen_fd, (sockaddr*)&listen_addr, sizeof(listen_addr)) < 0) {
+        sockets::close(listen_fd);
         throw std::runtime_error(std::string("Failed to bind to port ") + std::to_string(get_port()));
     } else {
         log_info("Listening on 127.0.0.1:{} for incoming Tor connections...", get_port());
@@ -3006,7 +3011,7 @@ void Node::run_tor() {
 
     if (::listen(listen_fd, SOMAXCONN) < 0) {
         log_error("Failed to listen on 127.0.0.1:{}", static_cast<int>(get_port()));
-        close(listen_fd);
+        sockets::close(listen_fd);
         return;
     }
 
@@ -3017,12 +3022,12 @@ void Node::run_tor() {
         FD_ZERO(&readfds);
 
         FD_SET(listen_fd, &readfds);
-        int maxfd = listen_fd;
+        sockets::Handle maxfd = listen_fd;
 
         {
             std::scoped_lock lock(tor_peers_mutex);
             for (auto& [peer, client] : tor_peers) {
-                int sockfd = client->get_socket();
+                sockets::Handle sockfd = client->get_socket();
                 if (sockfd >= 0) {
                     FD_SET(sockfd, &readfds);
                     if (sockfd > maxfd) maxfd = sockfd;
@@ -3031,7 +3036,7 @@ void Node::run_tor() {
         }
 
         timeval timeout = {0, 100000}; // 100ms
-        int ready = select(maxfd + 1, &readfds, nullptr, nullptr, &timeout);
+        int ready = sockets::select(maxfd + 1, &readfds, nullptr, nullptr, &timeout);
         if (ready < 0) {
             if (errno == EINTR || errno == EBADF) continue; // Interrupted, or a connection was just replaced
             log_error("select() failed: {}", strerror(errno));
@@ -3043,7 +3048,7 @@ void Node::run_tor() {
         if (FD_ISSET(listen_fd, &readfds)) {
             sockaddr_in client_addr{};
             socklen_t client_len = sizeof(client_addr);
-            int client_fd = accept(listen_fd, (sockaddr*)&client_addr, &client_len);
+            sockets::Handle client_fd = sockets::accept(listen_fd, (sockaddr*)&client_addr, &client_len);
             if (client_fd < 0) {
                 log_warn("Failed to accept incoming connection");
                 continue;
@@ -3070,11 +3075,11 @@ void Node::run_tor() {
         {
             std::scoped_lock lock(tor_peers_mutex);
             for (auto& [peer, client] : tor_peers) {
-                int sockfd = client->get_socket();
+                sockets::Handle sockfd = client->get_socket();
                 if (sockfd < 0 || !FD_ISSET(sockfd, &readfds)) continue;
 
                 uint8_t temp[4096];
-                ssize_t received_bytes = recv(sockfd, temp, sizeof(temp), MSG_DONTWAIT);
+                ssize_t received_bytes = sockets::recv_nowait(sockfd, temp, sizeof(temp));
                 if (received_bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) continue; // This fd was replaced after select()
 
                 if (received_bytes <= 0) {
@@ -3138,7 +3143,7 @@ void Node::run_tor() {
         } // Mutex released here
     }
 
-    close(listen_fd);
+    sockets::close(listen_fd);
     log_info("[run] Done listening for Tor TCP framed messages.");
 }
 
@@ -3156,9 +3161,7 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
         return;
     }
 
-    std::string raw(reinterpret_cast<const char*>(message.data()),
-                message.size());
-    log_info("RECEIVED from {}:{} ({} bytes):\n{}", sender_onion, sender_port, message.size(), raw);
+    log_info("RECEIVED from {}:{} ({} bytes)", sender_onion, sender_port, message.size());
 
     if (msg.has_query()) {
         const auto& query = msg.query();
@@ -3226,7 +3229,7 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
 
             // msgpack to JSON string representation
             std::string msgpack_str = rpc::msgpack_object_to_json(&root);
-            log_info("RECEIVED from {}:{}\n{}{}{}", sender_onion, sender_port, "\033[33m", msgpack_str, color_reset);
+            log_info("RECEIVED from {}:{} ({} bytes)", sender_onion, sender_port, message.size());
 
             // Get sender's port from the MessagePack "args" map if present
             const msgpack_object* args_obj = rpc::msgpack_find(&root, "args");
@@ -3266,7 +3269,7 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
     }
 
     if (json_payload.contains("query")) {
-        log_info("RECEIVED from {}:{}\n{}{}{}", sender_onion, sender_port, "\033[33m", json_payload.dump(), color_reset);
+        log_info("RECEIVED from {}:{} ({} bytes)", sender_onion, sender_port, message.size());
 
         // TODO: Get actual onion address from the message (since Tor doesn't show us the sender's .onion address)
         ////sender_onion = json_payload["args"]["address"].get<std::string>();
@@ -3282,7 +3285,7 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
         on_ping(message, sender_onion);
         on_map(message, sender_onion);
     } else if (json_payload.contains("response")) {
-        log_info("RECEIVED from {}:{}\n{}{}{}", sender_onion, sender_port, "\033[32m", json_payload.dump(), color_reset);
+        log_info("RECEIVED from {}:{} ({} bytes)", sender_onion, sender_port, message.size());
 
         std::string tid = json_payload.value("tid", "");
         std::scoped_lock lock(pending_mutex);

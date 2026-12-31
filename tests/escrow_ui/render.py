@@ -75,10 +75,13 @@ def load_resources():
 
 
 class Page:
-    def __init__(self, page, size, dark=True, network=None, **backend):
+    def __init__(self, page, size, dark=True, network=None, listing=None, **backend):
         self.user, self.settings = User(**backend), Settings(dark)
         load_resources()
         self.engine = QQmlApplicationEngine()
+        self.engine.addImportPath("qrc:/assets/fonts")
+        if listing:
+            self.engine.addImageProvider("listing", listing)
         self.backend, self.qr = Backend(), WalletQr()
         self.engine.addImageProvider("wallet_qr", self.qr)
         if network:
@@ -197,16 +200,36 @@ def large_fonts(record):
         return QRectF(item.mapToScene(QPointF()), item.size())
 
     orders = ("06_ready_to_pay", "13_dispute_arbiter", "26_money_stays_behind",
-              "31_direct_buyer", "34_settled_ruling")
+              "31_direct_buyer", "34_settled_ruling", "35_direct_wait", "36_direct_limit",
+              "37_direct_key", "38_direct_reserved", "39_pending_excess")
     cases = {"orders_" + name: (ORDERS, SCENARIOS[name]) for name in orders}
+    cases["orders_photo"] = (ORDERS, {"orders": [
+        order(option="Finalize", direct="paid", total="184467.440737095516",
+              counterparty_name="Kestrel " + "x"*80, items=[dict(key="tea", quantity=1, name="Tea")])]})
+    cases["orders_ship"] = (ORDERS, {"orders": [
+        order("seller", option="Finalize", direct="paid", content_id="sale", canShip=True)]})
+    cases["orders_shipped"] = (ORDERS, {"orders": [
+        order(option="Finalize", direct="paid", content_id="purchase", canReceive=True,
+              shippingStatus="shipped", tracking="Parcel Post\nAA 1234 5678")]})
+    cases["tracking_dialog"] = cases["orders_ship"]
+    cases["receipt_dialog"] = cases["orders_shipped"]
+    dialogs = {"tracking_dialog": "Mark as shipped", "receipt_dialog": "I received it"}
     cases["checkout"] = (CHECKOUT, {})
     for width, scale, dark, name in product((420, 540), (125, 150), (True, False), cases):
         key = f"{name}_{width}_{scale}_{'dark' if dark else 'light'}"
         path, scenario = cases[name]
         page = Page(path, (width, 640), dark=dark, **scenario)
+        # Measure a modal separately from the page it covers.
+        root = None
+        if name in dialogs:
+            page.click(dialogs[name])
+            root = page.button("Go back").parentItem().parentItem()
+            if name == "tracking_dialog":
+                page.window.activeFocusItem().setProperty("text", "Parcel Post\nAA 1234 5678")
+        items = list(page.items(root))
         # Scaling the whole window would leave the same space for each label.
         # Change the rendered text itself, including labels with fixed pixel sizes.
-        labels = [i for i in page.items() if i.property("text") and i.property("textFormat") is not None]
+        labels = [i for i in items if i.property("text") and i.property("textFormat") is not None]
         for item in labels:
             font = item.property("font")
             if font.pixelSize() > 0:
@@ -219,7 +242,11 @@ def large_fonts(record):
         for item in labels:
             painted = item.property("paintedWidth") or item.property("contentWidth") or 0
             assert painted <= item.width() + 1, (key, item.property("text"), painted, item.width())
-        for group in (labels, page.buttons()):
+        buttons = page.buttons()
+        if root:
+            assert QRectF(0, 0, width, 640).contains(box(root)), key
+            buttons = [b for b in buttons if b in items]
+        for group in (labels, buttons):
             for a, b in combinations(group, 2):
                 assert not box(a).intersects(box(b)), (key, a.property("text"), b.property("text"))
         for card in (i for i in page.items() if i.objectName() == "orderCard"):
@@ -300,7 +327,11 @@ def main():
 
     # The address to pay is shown only after the escrow wallet was backed up
     for suffix, size in sizes.items():
-        for name in ("06_ready_to_pay", "07_deposit_too_small", "27_deposit_gone", "19_two_of_two_warning"):
+        page = Page(ORDERS, size, **SCENARIOS["27_deposit_gone"])
+        assert not page.shows(ADDRESS) and not page.button("Back up to see the address")
+        assert not page.shows("Send exactly") and not page.shows("Send only the missing part")
+        page.close()
+        for name in ("06_ready_to_pay", "07_deposit_too_small", "19_two_of_two_warning"):
             page = Page(ORDERS, size, **SCENARIOS[name])
             before = page.shows(ADDRESS)
             page.click("Back up to see the address")
@@ -309,7 +340,7 @@ def main():
             record("backup_" + name + suffix + "_saved", page)
             asked = page.shows("Send exactly") or page.shows("Send only the missing part")
             report["backup_" + name + suffix].update(address_before=before, address_after=page.shows(ADDRESS),
-                                                      asked_to_pay=asked, should_pay=not name.startswith("27"))
+                                                      asked_to_pay=asked, should_pay=True)
             if name.startswith("06"):
                 assert any(i.objectName() == "orderAmount" and i.property("text") == "5000.000000000006 XMR" for i in page.items())
                 texts = ["5000.000000000006 XMR", "2-of-3", "Send exactly 5000.000000000006 XMR"]
@@ -400,14 +431,15 @@ def main():
         report["checkout_failed" + suffix].update(should_show=["The order could not"], missing=[] if page.shows("The order could not") else ["the reason"])
         page.close()
 
-        for name, texts in {"31_direct_buyer": [SELLER, "Send exactly " + PAY_AMOUNT, PAY_AMOUNT + " XMR", "Direct"],
-                            "32_direct_seller": [PAY_AMOUNT, "check your wallet"],
+        for name, texts in {"31_direct_buyer": [ADDRESS, "Send exactly " + PAY_AMOUNT, PAY_AMOUNT + " XMR", "Direct"],
+                            "32_direct_seller": [PAY_AMOUNT, "Partial payment received.", "Received 0.5 XMR."],
                             "33_fee_only_for_rulings": ["After a ruling", "receives 1.25 XMR"],
                             "03_seller_has_offer": ["receives 1.24375 XMR", "0.00625 XMR even without a dispute"],
                             "07_deposit_too_small": ["With the exact deposit", "Short deposits pay no arbiter fee"],
                             "13_dispute_arbiter": ["With the exact deposit", "0.001 XMR or more", "Smaller amounts and late payments can be lost", "network fee"]}.items():
             page = Page(ORDERS, size, **SCENARIOS[name])
             if name[:2] in ("31", "32"):
+                assert not page.shows(SELLER)
                 assert any(i.objectName() == "orderAmount" and i.property("text") == PAY_AMOUNT + " XMR" for i in page.items())
             else:
                 assert not page.shows("With the exact deposit")
@@ -457,15 +489,17 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
     def markup(name):
         return 'x <img src="http://127.0.0.1:%d/%s">' % (server.server_port if server else 80, name)
-    sale = dict(order("seller"), **{f: markup("order_" + f) for f in ("id", "status", "created_at", "shipping_address")})
+    sale = dict(order("seller"), **{f: markup("order_" + f) for f in ("id", "status", "created_at", "shipping_address", "tracking")})
     offer = escrow("seller", stage="offered", **{f: markup(f) for f in ("title", "state", "error", "notice", "arbiter_id")})
     page = Page(ORDERS, (1024, 2200), network=network, orders=[sale],
-                escrows=[offer, dict(offer, alarm=markup("alarm")), dict(offer, stage="active", phase="funded")])
+                escrows=[offer, dict(offer, order_id="alarm", alarm=markup("alarm")),
+                         dict(offer, order_id="active", stage="active", phase="funded", error="")])
     for button in page.buttons():
         if button.property("text") == "Details":
-            button.setProperty("checked", True)
+            button.toggle()
+            button.toggled.emit()
     wait(400)
-    for field in ("order_id", "order_status", "order_created_at", "order_shipping_address", "title",
+    for field in ("order_id", "order_status", "order_created_at", "order_shipping_address", "order_tracking", "title",
                   "state", "error", "notice", "arbiter_id", "alarm"):
         assert page.shows(markup(field)), field
     for item in page.items():

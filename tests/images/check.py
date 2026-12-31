@@ -68,8 +68,10 @@ with tempfile.TemporaryDirectory(dir=root) as d:
                                          + method("void Node::drop_tor_peer("))
     reader = method("void Node::run_tor()")
     loop = reader[reader.index("// --- Step 2: Start main loop"):]
+    loop = loop.replace("sockets::select(", "select(")  # counted by the macro in tor_reader.cpp
     (path / "tor_reader.inc").write_text(
-        method("void Node::drop_tor_peer(")
+        method("static bool fits_fd_set(") + method("static bool room_in_fd_set(")
+        + method("void Node::drop_tor_peer(")
         + "void Node::run_tor() { TorFrames frames; TorUploads uploads(1); ThreadPool bulk(1), pool(1); int listen_fd = wake[0];\n"
         + loop)
     for test in ("images/tor_reader", "image_validation", "images/transfer", "images/receive", "images/image_rpc",

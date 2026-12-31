@@ -130,8 +130,10 @@ void ipc_session(Node& node, Client& client) {
         // There is one outstanding request per IPC connection. Peek for
         // shutdown without consuming bytes from a possible next request.
         response = neroshop::rpc::protobuf_process(request, node, true, [&client] {
+            const int ready = sockets::wait(client.get_socket(), POLLIN, 0); // Winsock has no MSG_DONTWAIT
+            if (ready <= 0) return ready < 0 && errno != EINTR;
             char byte;
-            const auto n = ::recv(client.get_socket(), &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+            const auto n = sockets::recv(client.get_socket(), &byte, 1, MSG_PEEK);
             return n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK);
         });
         #else
@@ -174,8 +176,7 @@ void ipc_server(Node& node) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             continue;
         }
-        struct pollfd pfd = { server.get_socket(), POLLIN, 0 };
-        if (::poll(&pfd, 1, 500) <= 0 || !server.accept()) continue;
+        if (sockets::wait(server.get_socket(), POLLIN, 500) <= 0 || !server.accept()) continue;
         had_client = true;
         ++connections;
         std::thread([&node, &connections, client = server.take_client()]() mutable {

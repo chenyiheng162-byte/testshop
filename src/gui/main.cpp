@@ -47,6 +47,11 @@ bool isDesktop = false;
 int main(int argc, char *argv[])
 {
 #if defined(NEROSHOP_USE_QT)
+    #ifdef Q_OS_WIN
+    // There is no console after a double click, and fmt::print() throws when it cannot write
+    if (_fileno(stdout) < 0) freopen("NUL", "w", stdout);
+    if (_fileno(stderr) < 0) freopen("NUL", "w", stderr);
+    #endif
     std::cout << "Using Qt version: " << qVersion() << "\n";
     // platform dependant settings
     #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
@@ -175,6 +180,7 @@ int main(int argc, char *argv[])
     QObject::connect(wallet, &WalletManager::walletAboutToChange, userManager, &UserManager::pauseEscrow, Qt::DirectConnection);
     // Queued: a login that worked starts its own first
     QObject::connect(wallet, &WalletManager::walletChanged, userManager, &UserManager::resumeEscrow, Qt::QueuedConnection);
+    QObject::connect(wallet, &WalletManager::transfersChanged, userManager, &UserManager::refreshEscrows, Qt::QueuedConnection);
     engine.rootContext()->setContextProperty("User", userManager);
     qRegisterMetaType<UserManager *>();
     // Register all enums within the "neroshop" namespace

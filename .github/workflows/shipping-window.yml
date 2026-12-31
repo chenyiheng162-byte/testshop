@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo mkdir -p /opt/job && sudo cp -r orw /opt/job/ && df -h / && nproc
-      - run: cd /opt/job && sudo bash orw/go.sh deps fetch monero external build driver S
+      - run: cd /opt/job && sudo bash orw/go.sh deps fetch monero external build driver test
       - if: always()
         run: |
           sudo tar czf evidence.tgz -C /opt/job/orw out

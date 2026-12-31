@@ -6,7 +6,7 @@ W="$H/.work"
 S="$W/src"
 M="$S/external/monero-cpp/external/monero-project"
 APP="$W/app"
-REV=7bbeaee28814ac2216d4a56ecebf89eb8e929306
+REV=01789bd456b9d38b41dfbb5df63b889f33e045bb
 CLI=143522112e46ff2a878e96986302da732fa51a34411e4a3a75e75c3775f82978
 export DEBIAN_FRONTEND=noninteractive CMAKE_BUILD_PARALLEL_LEVEL=2
 if [[ ${1:-} != --timed ]]; then

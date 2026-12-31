@@ -4,8 +4,9 @@
 import re
 import sys
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import QMetaObject, Qt, QUrl
 from PyQt5.QtGui import QGuiApplication
+from PyQt5.QtQml import QQmlComponent
 
 from render import ORDERS, ROOT, Page, wait
 from scenarios import ADDRESS, BUYER, ENABLED, MONEY_BUTTONS, ORDER_ID, PAY_AMOUNT, SCENARIOS, SELLER, escrow, order
@@ -20,7 +21,7 @@ def status_messages(display):
     parts = {"buyer", "seller", "arbiter", "the ", " and the ", "release", "refund", "ruling"}
     for name in ("escrow_session.cpp", "escrow_session_adapter.cpp", "escrow_controller.cpp"):
         source = (market / name).read_text(encoding="utf-8")
-        assignments = re.findall(r'\.(?:text|state)\s*\+?=((?:"[^"]*"|[^";])+);', source)
+        assignments = re.findall(r'\b(?:text|state|unverified)\s*\+?=((?:"[^"]*"|[^";])+);', source)
         literals = {part for expr in assignments for part in re.findall(r'"([^"]*)"', expr) if part}
         assert literals, name
         parts.update(literals)
@@ -110,8 +111,12 @@ page.close()
 page = Page(ORDERS, SIZE, **SCENARIOS["09_paid_seller"])
 update(page, hint="ship", state="Updated wording")
 assert page.shows("You can ship the order.") and page.shows("Shipping address")
-update(page, hint="", state="Waiting for the wallet to sync. Do not pay or ship yet.")
-assert page.shows("Waiting for the wallet") and not page.shows("Shipping address")
+update(page, hint="", state="Waiting for the escrow wallet to sync. Do not pay or ship yet.")
+assert page.shows("Waiting for the escrow wallet") and not page.shows("Shipping address")
+reads = page.user.order_reads
+page.click("Refresh")
+assert page.user.refreshes == 1 and page.user.order_reads == reads + 1
+assert not page.shows("Shipping address") and not page.user.calls
 page.close()
 
 # The last digit would be lost if the page used a floating-point amount.
@@ -151,10 +156,11 @@ page = Page(ORDERS, (1024, 1600), orders=[purchase, sale, offer], escrows=[
 cards = ["\n".join(item.property("text") for item in page.items(card) if isinstance(item.property("text"), str))
          for card in named(page, "orderCard")]
 assert len(cards) == 3
-paid, = [texts for texts in cards if "Request refund" in texts]
+paid, = [texts for texts in cards if "Refund buyer" in texts]
 assert "17 Oak Street" in paid and "19 Pine Street" not in paid
 assert page.button("Approve release") and page.button("Accept")
-page.click("Request refund")
+page.click("Refund buyer")
+assert page.shows("Refund the buyer?") and not page.user.calls
 page.click("Yes, do it")
 assert page.user.calls == [["escrowRequestRefund", ORDER_ID + "@" + BUYER]]
 page.close()
@@ -212,5 +218,38 @@ assert page.shows("1.24375") and not page.shows("0.00625")
 update(page, actions=["dispute"])
 assert not page.button("Yes, do it") and not page.button("Approve release")
 assert not page.user.calls
+page.close()
+
+# Leaving the page and coming back keeps the old copy alive underneath (StackView).
+def shown_page(page):
+    return next(i for i in page.items() if i.metaObject().indexOfProperty("backedUp") >= 0)
+
+
+page = Page(ORDERS, SIZE, **SCENARIOS["06_ready_to_pay"])
+component = QQmlComponent(page.engine, QUrl.fromLocalFile(str(ORDERS)))
+covered = component.create()
+assert covered, component.errorString()
+covered.setParentItem(page.window.contentItem())
+covered.setWidth(SIZE[0])
+covered.setHeight(SIZE[1])
+covered.setVisible(False)
+page.click("Back up to see the address")
+page.click("I saved it")
+assert not page.button("I saved it") and page.shows(ADDRESS)
+covered.deleteLater()
+page.close()
+
+# The seed must not open over whatever page the user went to before it arrived.
+page = Page(ORDERS, SIZE, **SCENARIOS["06_ready_to_pay"])
+button, left = page.button("Back up to see the address"), shown_page(page)
+QMetaObject.invokeMethod(button, "clicked")  # does not process the queued answer yet
+left.setVisible(False)
+wait(120)
+assert not page.button("I saved it")
+left.setVisible(True)
+wait(120)
+assert not page.button("I saved it")
+page.click("Back up to see the address")
+assert page.button("I saved it")
 page.close()
 print("orders_test: ok")

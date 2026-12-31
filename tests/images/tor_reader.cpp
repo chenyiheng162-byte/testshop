@@ -1,5 +1,6 @@
 // Exercise run_tor's select/read loop without a listener, wallet or protobuf.
 #include "core/protocol/p2p/node.hpp"
+#include "core/network/socket_compat.hpp"
 #include "core/tools/thread_pool.hpp"
 #include <arpa/inet.h>
 #include <sys/socket.h>

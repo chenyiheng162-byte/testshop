@@ -1,6 +1,7 @@
 #include "node.hpp"
 
 //#include "../../network/reticulum.hpp"
+#include "../../network/socket_compat.hpp"
 #include "../../network/sam_client.hpp"
 #include "../../network/socks5_client.hpp"
 #include "../../network/tor_manager.hpp"
@@ -2812,7 +2813,7 @@ void Node::run_i2p() {
         timeout.tv_sec = 0;
         timeout.tv_usec = 100000; // 100 milliseconds
 
-        int ready = select(sam_client->get_socket() + 1, &readfds, nullptr, nullptr, &timeout);
+        int ready = sockets::select(sam_client->get_socket() + 1, &readfds, nullptr, nullptr, &timeout);
         if (ready < 0) {
             perror("select");
             break; // or continue, depending on our needs
@@ -2824,7 +2825,7 @@ void Node::run_i2p() {
         if (FD_ISSET(sam_client->get_socket(), &readfds)) {
             sockaddr_in from_addr = {};
             socklen_t addr_len = sizeof(from_addr);
-            ssize_t received_bytes = ::recvfrom(sam_client->get_socket(), buffer.data(), buffer.size(), 0, (sockaddr*)&from_addr, &addr_len);
+            ssize_t received_bytes = sockets::recvfrom(sam_client->get_socket(), buffer.data(), buffer.size(), 0, (sockaddr*)&from_addr, &addr_len);
 
             if (received_bytes < 0) {
                 if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -3033,7 +3034,7 @@ void Node::run_i2p() {
                     datagram.insert(datagram.end(), response.begin(), response.end());
 
                     // Send back a response to the same from_addr we recvfrom (SAM UDP bridge at port 7655)
-                    int bytes_sent = ::sendto(sam_client->get_socket(), datagram.data(), datagram.size(), 0,
+                    int bytes_sent = sockets::sendto(sam_client->get_socket(), datagram.data(), datagram.size(), 0,
                                     (sockaddr*)&from_addr, addr_len);
                     if (bytes_sent < 0) {
                         perror("sendto");
@@ -3076,11 +3077,34 @@ void Node::run_i2p() {
 
 //-----------------------------------------------------------------------------
 
+// POSIX fd_set is indexed by descriptor number. Winsock's holds FD_SETSIZE sockets
+// of any value, and a SOCKET is often larger than that.
+static bool fits_fd_set(sockets::Handle fd) {
+#ifdef _WIN32
+    (void)fd;
+    return true;
+#else
+    return fd < FD_SETSIZE;
+#endif
+}
+
+// Winsock's FD_SET silently drops sockets once the set is full. One place is the listener's.
+static bool room_in_fd_set(size_t peers) {
+#ifdef _WIN32
+    return peers + 1 < FD_SETSIZE;
+#else
+    (void)peers;
+    return true;
+#endif
+}
+
 void Node::run_tor() {
     log_info("[run] Listening for Tor TCP framed messages...");
 
     // Writing to a connection that the other side has closed must fail with EPIPE instead of killing the daemon
+    #if defined(SIGPIPE) // Windows has no SIGPIPE
     std::signal(SIGPIPE, SIG_IGN);
+    #endif
 
     unsigned int threads = std::max(1u, std::thread::hardware_concurrency());
     TorFrames frames;
@@ -3090,27 +3114,29 @@ void Node::run_tor() {
     ThreadPool pool(threads);
 
     // --- Step 1: Setup a listening socket on localhost:50881 ---
-    int listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockets::Handle listen_fd = sockets::socket(AF_INET, SOCK_STREAM, 0);
     if (listen_fd < 0) {
         log_error("Failed to create listening socket");
         return;
     }
 
-    if (listen_fd >= FD_SETSIZE) {
-        close(listen_fd);
+    if (!fits_fd_set(listen_fd)) {
+        sockets::close(listen_fd);
         throw std::runtime_error("Tor listener exceeds select descriptor limit");
     }
 
+    #ifndef _WIN32
     int opt = 1;
     setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    #endif
 
     sockaddr_in listen_addr{};
     listen_addr.sin_family = AF_INET;
     listen_addr.sin_port = htons(get_port()); // Use already-reserved port
     listen_addr.sin_addr.s_addr = inet_addr("127.0.0.1");//INADDR_ANY;
 
-    if (::bind(listen_fd, (sockaddr*)&listen_addr, sizeof(listen_addr)) < 0) {
-        close(listen_fd);
+    if (sockets::bind(listen_fd, (sockaddr*)&listen_addr, sizeof(listen_addr)) < 0) {
+        sockets::close(listen_fd);
         throw std::runtime_error(std::string("Failed to bind to port ") + std::to_string(get_port()));
     } else {
         log_info("Listening on 127.0.0.1:{} for incoming Tor connections...", get_port());
@@ -3118,7 +3144,7 @@ void Node::run_tor() {
 
     if (::listen(listen_fd, SOMAXCONN) < 0) {
         log_error("Failed to listen on 127.0.0.1:{}", static_cast<int>(get_port()));
-        close(listen_fd);
+        sockets::close(listen_fd);
         return;
     }
 
@@ -3129,7 +3155,7 @@ void Node::run_tor() {
         FD_ZERO(&readfds);
 
         FD_SET(listen_fd, &readfds);
-        int maxfd = listen_fd;
+        sockets::Handle maxfd = listen_fd;
 
         bool paused = false, full = false;
         {
@@ -3137,9 +3163,9 @@ void Node::run_tor() {
             const auto now = TorFrames::Clock::now();
             std::vector<std::string> expired;
             for (const auto& [peer, client] : tor_peers) {
-                const int fd = client->get_socket();
+                const sockets::Handle fd = client->get_socket();
                 auto& stream = tor_buffers[peer];
-                if (fd < 0 || fd >= FD_SETSIZE || stream.expired(now)) {
+                if (fd < 0 || !fits_fd_set(fd) || stream.expired(now)) {
                     expired.push_back(peer);
                     continue;
                 }
@@ -3163,7 +3189,7 @@ void Node::run_tor() {
         // A paused socket may already be readable. Only poll it again after
         // a worker has had time to free space, even if no new data arrives.
         timeval timeout = {0, paused ? 20000 : 100000};
-        int ready = select(maxfd + 1, &readfds, nullptr, nullptr, &timeout);
+        int ready = sockets::select(maxfd + 1, &readfds, nullptr, nullptr, &timeout);
         if (ready < 0) {
             if (errno == EINTR || errno == EBADF) continue; // Interrupted, or a connection was just replaced
             log_error("select() failed: {}", strerror(errno));
@@ -3175,12 +3201,12 @@ void Node::run_tor() {
         if (FD_ISSET(listen_fd, &readfds)) {
             sockaddr_in client_addr{};
             socklen_t client_len = sizeof(client_addr);
-            int client_fd = accept(listen_fd, (sockaddr*)&client_addr, &client_len);
+            sockets::Handle client_fd = sockets::accept(listen_fd, (sockaddr*)&client_addr, &client_len);
             if (client_fd < 0) {
                 log_warn("Failed to accept incoming connection");
                 continue;
-            } else if (client_fd >= FD_SETSIZE) {
-                close(client_fd);
+            } else if (!fits_fd_set(client_fd)) {
+                sockets::close(client_fd);
             } else {
                 auto tm = socks5_client ? socks5_client->get_tor_manager() : nullptr;
                 auto new_client = std::make_shared<Socks5Client>("127.0.0.1", tm ? tm->get_socks_port() : 9050);
@@ -3190,7 +3216,8 @@ void Node::run_tor() {
                     std::scoped_lock lock(tor_peers_mutex); // optional, if multithreaded
                     // Not the fd: it gets reused, and a late reply would go to the wrong peer
                     std::string peer_id = "incoming_" + std::to_string(++tor_connection_count);
-                    tor_peers[peer_id] = std::move(new_client);
+                    // A connection that is not kept is closed with new_client
+                    if (room_in_fd_set(tor_peers.size())) tor_peers[peer_id] = std::move(new_client);
                 }
 
                 log_info("Accepted incoming Tor connection (fd={})", client_fd);
@@ -3203,8 +3230,8 @@ void Node::run_tor() {
         {
             std::scoped_lock lock(tor_peers_mutex);
             for (auto& [peer, client] : tor_peers) {
-                const int fd = client->get_socket();
-                if (fd < 0 || fd >= FD_SETSIZE || !FD_ISSET(fd, &readfds)) continue;
+                const sockets::Handle fd = client->get_socket();
+                if (fd < 0 || !fits_fd_set(fd) || !FD_ISSET(fd, &readfds)) continue;
                 auto& stream = tor_buffers[peer];
                 if (!frames.start(stream)) continue;
                 // Never consume bytes belonging to the next frame. Each ready
@@ -3213,7 +3240,7 @@ void Node::run_tor() {
                 auto* dest = header ? reinterpret_cast<uint8_t*>(&stream.length) + stream.received
                                     : stream.frame->bytes.data() + (stream.received - 4);
                 const auto remaining = (header ? 4 : stream.length + 4) - stream.received;
-                const auto n = recv(fd, dest, remaining, MSG_DONTWAIT);
+                const auto n = sockets::recv_nowait(fd, dest, remaining);
                 if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) continue;
                 if (n <= 0) {
                     peers_to_remove.push_back(peer);
@@ -3255,7 +3282,7 @@ void Node::run_tor() {
         } // Mutex released here
     }
 
-    close(listen_fd);
+    sockets::close(listen_fd);
     log_info("[run] Done listening for Tor TCP framed messages.");
 }
 

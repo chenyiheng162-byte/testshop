@@ -75,10 +75,9 @@ def buy(p):
     say('cart quantity',p.ev('User.cartQuantity'),'Field Notes 28')
     grab(p,'07-cart')
 def browse(p):
-    say('switching GUI to catalog')
-    p.exe='neroshop'
-    p.reopen()
-    say('catalog login, cart',p.ev('User.cartQuantity'))
+    home(p)
+    need(p.ev('User.cartQuantity')==1, 'cart quantity')
+    say('same GUI after cart')
     until(lambda:recent(p)==[8,2],35,'home cards')
     grab(p,'08-catalog-home')
     enter(p)
@@ -121,6 +120,7 @@ def run():
     p=user('reader',':113')
     p.reopen()
     say('file login, empty')
+    start_size=(OUT/'reader-gui.log').stat().st_size
     check(p)
     need(recent(p)==[0,0],'unexpected data')
     grab(p,'01-empty')
@@ -150,10 +150,7 @@ def run():
     until(lambda:p.find(text='Field Notes 28') and p.find(text='28 listings'),25,'latest item and category')
     check(p)
     grab(p,'03-live')
-    say('switching GUI to home')
-    p.exe='home-gui'
-    p.reopen()
-    say('home login')
+    say('no GUI change after first login')
     until(lambda:recent(p)==[8,2],45,'eight recent cards')
     errors=[]
     for f in [buy,browse]:
@@ -162,6 +159,9 @@ def run():
             errors.append(f.__name__)
             diagnose(ex)
     need(not errors,'route failures '+str(errors))
+    gui = (OUT/'reader-gui.log').read_bytes()[start_size:]
+    say('post-login transport disconnects',gui.count(b'connection to server lost'))
+    need(b'connection to server lost' not in gui, 'buyer disconnect during normal browsing')
 
 def scrub(s):
     return re.sub(r'[A-Za-z0-9_+/=-]{24,}|/home/[^/ ]+','[redacted]',s)[:300]

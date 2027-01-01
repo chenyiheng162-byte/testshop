@@ -30,6 +30,11 @@ jobs:
           git init -q .
           git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
+      - name: Check catalog filter rules and image bindings
+        run: |
+          g++ -std=c++17 tests/catalog_filter_test.cpp -o /tmp/filters
+          /tmp/filters
+          node tests/images/listing_image.cjs
       - name: Install Qt 5 and SQLite
         run: |
           mkdir -p results

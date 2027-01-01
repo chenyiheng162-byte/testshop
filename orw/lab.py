@@ -118,7 +118,7 @@ class Person:
         s.user = tag + name
         s.home = pathlib.Path('/home') / s.user
         need(not s.home.exists(), 'user directory exists')
-        sp.run(['useradd', '-U', '-m', '-d', str(s.home), s.user], check=True, timeout=30)
+        sp.run(['useradd', '-U', '-m', '-d', str(s.home), s.user], check=True, timeout=180)
         users.append(s.user)
         s.off = 1000 * len(users) + SHIFT
         (s.home / 'off').write_text(str(s.off))

@@ -740,6 +740,9 @@ def deposit(address):
         # In-memory seed restore, as in the old window run.
         buyer.click(**button('OK'))
     until(lambda: rpc_pool_size() == 1, 180, 'no deposit in mempool', 2)
+    until(lambda: any('Payment sent.' in t for t in buyer.texts()), 60, 'no payment confirmation')
+    buyer.shot('payment-sent')
+    buyer.click(**button('Close'))
     mine(12)
     level()
     buyer.orders()

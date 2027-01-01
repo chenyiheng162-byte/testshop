@@ -144,6 +144,7 @@ signals:
     void queryChanged();
     void sortingChanged();
     void countChanged();
+    void aboutToBeDestroyed();
 
 private:
     struct Row {
@@ -226,6 +227,7 @@ signals:
 private:
     bool filterAcceptsRow(int row, const QModelIndex& parent) const override;
 
+    QMetaObject::Connection sourceDestruction;
     QStringList conditions;
     bool inStockOnly = false;
     int minimumRating = 0;

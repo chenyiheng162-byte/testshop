@@ -276,6 +276,7 @@ ListingsModel::ListingsModel(QObject * parent) : QAbstractListModel(parent) {
 //-----------------------------------------------------------------------------
 
 ListingsModel::~ListingsModel() {
+    emit aboutToBeDestroyed();
     cancelAll();
 }
 
@@ -852,6 +853,15 @@ bool ListingsModel::isBefore(const Row& a, const Row& b) const {
 //-----------------------------------------------------------------------------
 
 CatalogFilterModel::CatalogFilterModel(QObject * parent) : QSortFilterProxyModel(parent) {
+    // Qt 5 can invalidate proxy indices on source destruction without a reset.
+    // Detach while the source is still usable by views handling modelAboutToBeReset.
+    connect(this, &QAbstractProxyModel::sourceModelChanged, this, [this] {
+        disconnect(sourceDestruction);
+        if(auto * listings = qobject_cast<ListingsModel *>(sourceModel())) {
+            sourceDestruction = connect(listings, &ListingsModel::aboutToBeDestroyed,
+                                        this, [this] { setSourceModel(nullptr); });
+        }
+    });
     connect(this, &CatalogFilterModel::filtersChanged, this, [this] { invalidateFilter(); });
     connect(CurrencyExchangeRatesProvider::instance(), &CurrencyExchangeRatesProvider::ratesUpdated,
             this, [this] { if(minimumPrice >= 0 || maximumPrice >= 0) invalidateFilter(); });

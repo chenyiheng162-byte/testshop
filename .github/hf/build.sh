@@ -18,7 +18,7 @@ cmake --build build --target neroshop neroshopd
 
 
 cp build/neroshop{,d} window-bin/catalog/
-git restore --source=6f0f8305392a144c7104fc77d093c296f8549e30 -- src/gui qml qml.qrc tests
+git restore --source=ce087e97ddd3ca0212c21d12cfd2064e71c926d2 -- src/gui qml qml.qrc tests
 cmake --build build --target neroshop neroshopd
 cp build/neroshop{,d} window-bin/home/
 git diff --stat HEAD

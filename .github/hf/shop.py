@@ -75,6 +75,7 @@ def buy(p):
     say('cart quantity',p.ev('User.cartQuantity'),'Field Notes 28')
     grab(p,'07-cart')
 def browse(p):
+    say('switching GUI to catalog')
     p.exe='neroshop'
     p.reopen()
     say('catalog login, cart',p.ev('User.cartQuantity'))
@@ -92,8 +93,9 @@ def browse(p):
     time.sleep(1)
     check(p)
     need(cards(p)[:3]==['Field Notes 28','Field Notes 26','Field Notes 25'],'sort order')
-    for label in p.find(id='condLabel',text='Used'):
-        need(not label['truncated'],'used badge clipped')
+    badges = [f for f in p.find(id='condLabel') if f['shown']]
+    say('visible condition badges',[(f['text'],f['truncated']) for f in badges])
+    need(len(badges)>=2 and all(f['text']=='Used' and not f['truncated'] for f in badges),'used badge clipped')
     grab(p,'10-filtered')
     p.click(id='forwardButton')
     until(lambda:catalog(p)==[7,26,2,2,True,5],10,'page two')
@@ -133,6 +135,7 @@ def run():
             until(lambda:recent(p)==[i+1,1 if i==0 else 2],15,'stale home '+str(i))
             check(p)
             grab(p,'arrival-%02d'%i)
+            say('card widths', [f['w'] for f in p.find(id='cardMouse')])
             if i==4:
                 enter(p)
                 until(lambda:catalog(p)[:2]==[7,4],15,'first 4 books')
@@ -147,6 +150,7 @@ def run():
     until(lambda:p.find(text='Field Notes 28') and p.find(text='28 listings'),25,'latest item and category')
     check(p)
     grab(p,'03-live')
+    say('switching GUI to home')
     p.exe='home-gui'
     p.reopen()
     say('home login')

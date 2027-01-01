@@ -277,7 +277,7 @@ Page {
                         id: recentRepeater
                         model: recentModel
                         delegate: NeroshopComponents.ListingCard {
-                            Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignLeft
                             Layout.preferredWidth: Math.floor((mainColumn.targetWidth - 12 * (mainColumn.cardCols - 1)) / mainColumn.cardCols)
                             listing: modelData
                             ratings: model.ratings

@@ -3,9 +3,9 @@
 # User "gui" may only use loopback, except the process group "tornet" that Tor runs in.
 name=$1 app=$2 out=$PWD/out/$1; mkdir -p $out; fail=0
 H=/home/gui; C=$H/.config/neroshop
-as(){ sudo -u gui -g "$1" env HOME=$H LD_LIBRARY_PATH=$app DISPLAY=:77 QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 "${@:2}"; }
+as(){ sudo -u gui -g "$1" env HOME=$H USER=gui LOGNAME=gui XDG_RUNTIME_DIR=$H/run LD_LIBRARY_PATH=$app DISPLAY=:77 QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 "${@:2}"; }
 cleanup(){ sudo pkill -u gui; sleep 2; sudo pkill -9 -u gui; sleep 1; }
-fresh(){ cleanup; sudo rm -rf $H/.config $H/.cache; as gui mkdir -p $C/tor/data; printf '%s\n' "DataDirectory $C/tor/data" "SocksPort 127.0.0.1:9052" "ControlPort 127.0.0.1:9053" "CookieAuthentication 1" "Log notice stdout" "Log notice file $C/tor/data/tor.log" | as gui tee $C/tor/torrc >/dev/null; }
+fresh(){ cleanup; sudo rm -rf $H/.config $H/.cache; as gui mkdir -p $C/tor/data; as gui mkdir -p -m 700 $H/run; printf '%s\n' "DataDirectory $C/tor/data" "SocksPort 127.0.0.1:9052" "ControlPort 127.0.0.1:9053" "CookieAuthentication 1" "Log notice stdout" "Log notice file $C/tor/data/tor.log" | as gui tee $C/tor/torrc >/dev/null; }
 tor(){ as tornet tor -f $C/tor/torrc > $out/$1.tor.txt 2>&1 & }
 ready(){ for i in $(seq 1 180); do sudo grep -q 'Bootstrapped 100%' $C/tor/data/tor.log 2>/dev/null && return 0; sleep 1; done; echo "Tor never reached 100%"; exit 3; }
 gui(){ (cd $app && as gui stdbuf -oL ./neroshop > $out/$1.gui.txt 2>&1 &) ; }

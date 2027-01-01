@@ -70,9 +70,7 @@ jobs:
             (cd build && { make -j4 neroshop > make.log 2>&1 || make neroshop > make.log 2>&1 || { grep -n error make.log | head -30; exit 1; }; })
             mkdir -p /opt/t/$v; cp "$(find build -name neroshop -type f -perm -u+x | head -1)" /opt/t/$v/
             for l in $(ldd /opt/t/$v/neroshop | awk '/=> \/home/{print $3}' | sort -u); do cp $l /opt/t/$v/; done
-            printf '#!/bin/bash
-sleep 900
-' > /opt/t/$v/neroshopd; chmod 755 /opt/t/$v/neroshopd
+            { echo '#!/bin/bash'; echo 'sleep 900'; } > /opt/t/$v/neroshopd; chmod 755 /opt/t/$v/neroshopd
           done
           git checkout -q HEAD -- src/gui; sha256sum /opt/t/*/neroshop
       - name: windows

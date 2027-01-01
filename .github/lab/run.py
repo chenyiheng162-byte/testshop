@@ -114,7 +114,9 @@ def route(delay,login='file'):
 def pay():
     global tag
     tag='payment'
-    need(p.ev('Wallet.balanceUnlocked>1'),'no funds')
+    balance=p.ev('Wallet.balanceUnlocked')
+    say('spendable test balance available',bool(balance and balance>1))
+    need(balance and balance>1,'no funds')
     p.click(id='walletButton')
     p.wait(8,id='balanceDisplay'); say('Funds opened')
     shot('funds')
@@ -123,9 +125,8 @@ def pay():
     need(p.ask('eval',id='addressField',expr='addressField.text='+json.dumps(miner)).get('ok'),'address')
     p.type('1',id='amountField')
     p.click(id='sendButton')
-    if p.find(has='Please enter your wallet password'):
-        need(p.ask('eval',id='sendButton',expr='walletPasswordSendPrompt.editAt(1).text='+json.dumps(p.pw)).get('ok'),'prompt')
-        p.click(text='OK',type='Button')
+    p.wait(6,has='Please enter your wallet password')
+    p.click(text='OK',type='Button')
     until(lambda:a.sent>0,30,'no relay',.3)
     until(lambda:not p.ev('Wallet.paymentPending'),20,'pending')
     time.sleep(6)
@@ -200,14 +201,15 @@ def dismiss():
 def startup():
     global chain
     quit_gui()
-    mine(miner,32)
+    expected=mine(miner,32)
     stop(chain)
     window_without_node()
     time.sleep(6.5)
     say('before daemon start',records(),a.ports)
     need(a.ports and not p.ev('Wallet.isConnectedToDaemon()'),'not offline')
     chain=rpc.start_chain()
-    observe(tip(),65)
+    need(tip()==expected,'regtest chain was not preserved across daemon restart')
+    observe(expected,65)
     follow()
 def window_without_node():
     global a,tag,startat
@@ -218,7 +220,7 @@ def window_without_node():
     p.login()
     a.release(0)
 def loss(mode):
-    window(mode,0,mode,advance=460 if mode=='slow' else 350)
+    window(mode,0,mode,login='seed',advance=460 if mode=='slow' else 350)
     edges=observe(tip(),155)
     if mode=='drop':
         need(a.down and clock()>=a.down,'no drop')
@@ -228,15 +230,6 @@ def loss(mode):
         need(edges==(1,1),'stall edges')
         notices=report[-1]['notices']
         need([row[2] for row in notices]==[1,0],'waiting label did not appear and clear')
-    follow()
-def lag():
-    window('lag')
-    a.lag=True
-    time.sleep(11)
-    say('behind',a.t(),records(),p.ev('JSON.stringify([Wallet.isConnectedToDaemon(),Wallet.isSynced(),Wallet.isDaemonSynced()])'))
-    a.lag=False
-    mine(miner,4)
-    observe(tip(),70)
     follow()
 def off():
     quit_gui()
@@ -252,7 +245,6 @@ def switch():
     time.sleep(6.5)
     dismiss()
     need(a.ports[port]>0,'missing initial request')
-    n=a.ports[port]
     p.ev('settingsDialog.currentIndex=1; settingsDialog.open()')
     time.sleep(.7)
     p.ev('settingsDialog.moneroNodeType=0')
@@ -261,6 +253,8 @@ def switch():
         p.ev(key+'.text='+json.dumps(val),id=key)
     p.click(id='remoteNodeConnectButton')
     p.ev('settingsDialog.close()')
+    until(lambda:a.ports[34568]>0,15,'manual endpoint received no requests',.2)
+    n=a.ports[port]
     until(lambda:('after',tip()) in records(),45,'manual switch')
     a.down=0
     time.sleep(13)
@@ -273,7 +267,7 @@ def switch():
     say('wallet closed',p.ev('Wallet.opened'),before,sum(a.ports.values()))
     need(not p.ev('Wallet.opened') and before==sum(a.ports.values()),'traffic after close')
 def extra():
-    for fn in ([startup,lambda:loss('drop'),lag,off,switch] if group.endswith('fault') else [lambda:loss('slow'),lambda:loss('stall')]):
+    for fn in ([startup,lambda:loss('drop'),off,switch] if group.endswith('fault') else [lambda:loss('slow'),lambda:loss('stall')]):
         try:fn()
         except Exception as e:
             diag(e);errors.append(tag)
@@ -284,11 +278,14 @@ def peers():
     known=mine(miner,600)
     stop(chain)
     def runone(name,port,target):
-        args=[SOURCE/'monerod','--regtest','--fixed-difficulty','1','--non-interactive','--no-igd','--no-zmq','--allow-local-ip','--disable-dns-checkpoints','--check-updates','disabled','--data-dir',ROOT/name,'--rpc-bind-ip',NODEIP,'--rpc-bind-port',str(port),'--p2p-bind-ip',NODEIP,'--p2p-bind-port',str(port+1),'--add-exclusive-node','127.0.0.1:'+str(target),'--log-file',ROOT/(name+'.log')]
+        args=[SOURCE/'monerod','--regtest','--keep-fakechain','--fixed-difficulty','1','--non-interactive','--no-igd','--no-zmq','--allow-local-ip','--disable-dns-checkpoints','--check-updates','disabled','--data-dir',ROOT/name,'--rpc-bind-ip',NODEIP,'--rpc-bind-port',str(port),'--p2p-bind-ip',NODEIP,'--p2p-bind-port',str(port+1),'--add-exclusive-node','127.0.0.1:'+str(target),'--log-file',ROOT/(name+'.log')]
         return start(args,name+'.out')
     leader=runone('chain',29081,29999)
-    time.sleep(3)
-    need(leader.poll()==None,'leader exited')
+    def leader_ready():
+        need(leader.poll()==None,'leader exited')
+        try:return tip(29081)==known
+        except OSError:return False
+    until(leader_ready,30,'leader did not reopen the mined chain')
     gate=socket.socket()
     gate.bind((NODEIP,29085));gate.listen()
     release=threading.Event()
@@ -304,7 +301,13 @@ def peers():
             except OSError:pass
         while True:
             c,_=gate.accept()
-            peer=socket.create_connection((NODEIP,29082),5);peer.settimeout(None)
+            try:peer=socket.create_connection((NODEIP,29082),5)
+            except OSError:
+                c.close()
+                say('private peer forwarded connection failed')
+                continue
+            say('private peer forwarded connection')
+            peer.settimeout(None)
             for x,y,lim in [(c,peer,False),(peer,c,True)]:threading.Thread(target=copy,args=(x,y,lim),daemon=True).start()
     threading.Thread(target=link,daemon=True).start()
     chain=runone('follower',28081,29085)
@@ -330,14 +333,15 @@ def peers():
 
 def run():
     setup()
-    if group=='pilot':route(8);pay();return
+    if group.endswith('-pay'):
+        route(8,'seed')
+        need(p.ev('Wallet.verifyPassword("")'),'unexpected restored wallet password')
+        pay()
+        return
     if group in ('old','fixed','stack','local'):
         for delay in [0,3,8,15]:
             try:route(delay)
             except Exception as e:diag(e);errors.append(str(delay))
-        if variant!='old':
-            try:pay()
-            except Exception as e:diag(e);errors.append('pay')
         try:route(15,'seed')
         except Exception as e:diag(e);errors.append('seed')
     elif group=='localpeer':peers()

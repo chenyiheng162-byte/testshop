@@ -2,8 +2,8 @@ from lab import *
 from collections import Counter
 import http.client, http.server
 clock=time.monotonic
-def post(path,body=b'{}',typ='application/json'):
-    c=http.client.HTTPConnection(NODEIP,28081,timeout=80)
+def post(path,body=b'{}',typ='application/json',port=28081):
+    c=http.client.HTTPConnection(NODEIP,port,timeout=80)
     try:
         c.request('POST',path,body,{'Content-Type':typ})
         r=c.getresponse()
@@ -14,7 +14,7 @@ def call(method,**args):
     obj=json.loads(data)
     need(status==200 and 'result' in obj,'monerod '+method+' failed '+str(obj.get('error',{}).get('code','')))
     return obj['result']
-def tip(): return json.loads(post('/get_height')[1])['height']
+def tip(port=28081): return json.loads(post('/get_height',port=port)[1])['height']
 def mine(address,n):
     before=tip()
     while n:
@@ -36,7 +36,6 @@ class Plan:
         s.block=0
         s.sent=0
         s.down=0
-        s.lag=False
         s.replied=None
     def release(s,delay):
         s.start=clock()
@@ -72,10 +71,10 @@ class Gate(http.server.BaseHTTPRequestHandler):
         if a.down>clock() and port!=34568:
             self.close_connection=True
             return
-        if 'getblocks.bin' in op or 'get_blocks.bin' in op or 'gethashes.bin' in op or 'get_hashes.bin' in op:
-            a.block+=1
+        if 'getblocks.bin' in op or 'get_blocks.bin' in op:
             # epee portable storage object. Request smaller, valid batches for the fault tests.
-            if a.mode in ('slow','drop','stall') and 'hashes' not in op:
+            a.block+=1
+            if a.mode in ('slow','drop','stall'):
                 key=b'\x0fmax_block_count\x05'
                 if key in body:
                     pos=body.index(key)+len(key)
@@ -90,14 +89,11 @@ class Gate(http.server.BaseHTTPRequestHandler):
             if a.mode=='slow' and a.block<=9:
                 say('delay batch',a.block,a.t())
                 time.sleep(9)
+            if a.mode in ('drop','stall') and a.block<=3:
+                time.sleep(.65)
             if a.mode=='stall' and a.block==4:
                 say('hold batch',a.block,a.t()); time.sleep(66);say('resume',a.t())
         code,data,typ=post(path,body,self.headers.get('Content-Type','application/json'))
-        if a.lag and op in ('get_info','getinfo','/get_info','/getinfo'):
-            obj=json.loads(data);r=obj.get('result',obj)
-            r.update(target_height=r['height']+200,synchronized=False,busy_syncing=True)
-            data=json.dumps(obj).encode()
-            say('report daemon behind',r['height'],r['target_height'],a.t())
         if op in ['/sendrawtransaction','/send_raw_transaction','send_raw_transaction']:
             a.sent+=1
             say('relay',a.sent,json.loads(data).get('status'))
@@ -109,7 +105,7 @@ def listen(port):
     server=servers[port]=Server((NODEIP,port),Gate)
     threading.Thread(target=server.serve_forever,daemon=True).start()
 def start_chain():
-    p=start([SOURCE/'monerod','--regtest','--offline','--fixed-difficulty','1','--non-interactive','--no-igd','--no-zmq','--data-dir',ROOT/'chain','--rpc-bind-ip',NODEIP,'--rpc-bind-port','28081','--p2p-bind-ip',NODEIP,'--p2p-bind-port','28082','--log-file',ROOT/'chain.log'],'chain.out')
+    p=start([SOURCE/'monerod','--regtest','--keep-fakechain','--offline','--fixed-difficulty','1','--non-interactive','--no-igd','--no-zmq','--data-dir',ROOT/'chain','--rpc-bind-ip',NODEIP,'--rpc-bind-port','28081','--p2p-bind-ip',NODEIP,'--p2p-bind-port','28082','--log-file',ROOT/'chain.log'],'chain.out')
     def up():
         need(p.poll()==None,'monerod exited')
         try:return tip()

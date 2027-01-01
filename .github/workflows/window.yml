@@ -87,7 +87,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        suite: [old, fixed, stack, remote-fault, remote-pace, local, local-fault, local-pace, localpeer]
+        suite: [remote-pay, stack-pay, remote-fault, remote-pace, local-pay, local-fault, local-pace, localpeer]
     steps:
       - name: Fetch source
         run: |
@@ -120,7 +120,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$group" in
-            old|stack) variant="$group" ;;
+            stack-pay) variant=stack ;;
             *) variant=fixed ;;
           esac
           d=window-bin

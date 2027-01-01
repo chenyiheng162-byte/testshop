@@ -35,7 +35,26 @@ jobs:
         run: |
           cd source
           c++ -std=c++17 -fPIC -DNEROSHOP_USE_QT $(pkg-config --cflags Qt5Qml Qt5Network) -c src/gui/proxy_manager.cpp -o /tmp/proxy.o
-          python3 ../tests/tor_log_test.py 2>&1 | tee ../results/normal.log
+          git init -q .
+          set +e
+          python3 ../tests/tor_log_test.py 2>&1 | tee ../results/before.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" = 1
+          grep -E '^registration-ready .* FAIL' ../results/before.log
+          grep -E '^gap-ready .* FAIL' ../results/before.log
+          grep -E '^normal-ready .* PASS' ../results/before.log
+      - name: Verify registration failure and replacement recovery
+        if: always()
+        run: |
+          cd source
+          git init -q .
+          git apply --unidiff-zero ../tests/tor-watch.diff
+          git hash-object src/gui/proxy_manager.cpp | tee ../results/file
+          grep -qx 7ed4158be077b04d384a788e4f4a4e96f5c93945 ../results/file
+          c++ -std=c++17 -fPIC -DNEROSHOP_USE_QT $(pkg-config --cflags Qt5Qml Qt5Network) -c src/gui/proxy_manager.cpp -o /tmp/fixed.o
+          python3 ../tests/tor_log_test.py 2>&1 | tee ../results/after.log
+          test "$(grep -c ' PASS$' ../results/after.log)" = 25
       - uses: actions/upload-artifact@v4
         if: always()
         with:

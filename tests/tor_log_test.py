@@ -111,7 +111,7 @@ int main(int argc, char **argv) {
         View v;
         waitMs(1300);
         check("missing", v, 0, -1);
-        if (::listen(fd, 16) != 0) { perror("listen"); return 2; }
+        if (::listen(fd, 64) != 0) { perror("listen"); return 2; }
         std::ofstream(path) << opening << partial;
         waitMs(1200);
         check("gui-first", v, 0, 30);
@@ -148,6 +148,59 @@ int main(int argc, char **argv) {
         check("repeat", v, 1, 100);
         QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::NoProxy));
     }
+    // Remove the path after QFile opens it but before addPath, with real Qt throughout.
+    struct MoveOnChild : QObject {
+        std::string file;
+        bool moved = false;
+        bool eventFilter(QObject *, QEvent *event) override {
+            if (!moved && event->type() == QEvent::ChildAdded) {
+                std::filesystem::rename(file, file+".held");
+                moved = true;
+            }
+            return false;
+        }
+    };
+    for (std::string mode : {"normal", "registration", "gap", "replace", "truncate"}) {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+        std::ofstream(path) << opening << partial;
+        startup();
+        MoveOnChild hook;
+        hook.file = path;
+        View v;
+        if (mode == "registration") v.manager.installEventFilter(&hook);
+        waitMs(200);
+        auto *watch = v.manager.findChild<QFileSystemWatcher*>();
+        bool attached = watch && !watch->files().isEmpty();
+        std::cout << mode << " moved=" << hook.moved << " attached=" << attached << std::endl;
+        if (!watch || hook.moved != (mode == "registration") || attached == hook.moved)
+            qFatal("did not exercise required QFileSystemWatcher state");
+        check((mode+"-initial").c_str(), v, 0, 30);
+        if (hook.moved) std::filesystem::rename(path+".held", path);
+        if (mode == "gap") {
+            std::filesystem::remove(path);
+            waitMs(350);
+            if (!watch->files().isEmpty()) qFatal("watch survived deletion");
+            std::ofstream(path) << opening;
+            waitMs(1350);
+            std::ofstream(path,std::ios::app) << done;
+        } else if (mode == "replace") {
+            std::ofstream(path+".new") << opening << done;
+            std::filesystem::rename(path+".new", path);
+        } else if (mode == "truncate") {
+            std::ofstream(path) << opening << done;
+        } else {
+            std::ofstream(path,std::ios::app) << done;
+        }
+        waitMs(1550);
+        check((mode+"-ready").c_str(), v, 1, 100);
+        if (mode == "registration") {
+            std::ofstream(path,std::ios::app) << done;
+            waitMs(1250);
+            check("registration-repeat", v, 1, 100);
+            for (auto* timer : watch->findChildren<QTimer*>())
+                if (timer->isActive()) qFatal("continued polling after readiness");
+        }
+    }
     return failed ? 1 : 0;
 }
 '''
@@ -169,4 +222,4 @@ if __name__ == "__main__":
         subprocess.run(["c++", "-std=c++17", "-fPIC", "-Isrc/gui", home / "test.cpp",
                         home / "moc.cpp", "-o", home / "test", *shlex.split(flags)], check=True)
         fd = sock.fileno()
-        raise SystemExit(subprocess.run([home / "test", str(fd)], pass_fds=(fd,), timeout=30).returncode)
+        raise SystemExit(subprocess.run([home / "test", str(fd)], pass_fds=(fd,), timeout=60).returncode)

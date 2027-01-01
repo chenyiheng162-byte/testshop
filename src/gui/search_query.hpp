@@ -37,11 +37,12 @@ inline QList<QByteArray> get_search_words(const QString& search_term) {
 
 // ?1 is the first word, ?2 is the second word, and so on
 // The name, tags, categories, etc. of a listing are separate rows with the same key, so each word is looked up on its own and only the keys that have all of the words are returned
-inline std::string get_search_command(int word_count, int max_results) {
+inline std::string get_search_command(int word_count, int max_results, bool in_category = false) {
     std::string command = "SELECT DISTINCT key FROM mappings WHERE (search_term MATCH ?1 OR search_term MATCH ?1 || '*') AND (content = 'listing')";
     for (int i = 2; i <= word_count; i++) {
         command += " AND key IN (SELECT key FROM mappings WHERE search_term MATCH ?" + std::to_string(i) + " || '*' AND content = 'listing')";
     }
+    if(in_category) command += " AND key IN (SELECT key FROM mappings WHERE search_term = ? AND content = 'listing')";
     return command + " LIMIT " + std::to_string(max_results) + ";";
 }
 

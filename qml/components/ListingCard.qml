@@ -11,6 +11,9 @@ FocusScope {
     property var ratings: []
     property string preferredFiat: "USD"
     property bool compact: false
+    property bool hideDetails: false
+    property bool centered: false
+    property int priceMode: 0
     signal openProduct(var item)
 
     readonly property var item: listing || ({})
@@ -53,6 +56,7 @@ FocusScope {
 
         MouseArea {
             id: cardMouse
+            focus: true
             anchors.fill: parent
             enabled: root.listingKey.length > 0
             hoverEnabled: true
@@ -178,6 +182,7 @@ FocusScope {
                 // Product title (wrapped in fixed-height container so Qt always renders full 2 lines before eliding)
                 Item {
                     Layout.fillWidth: true
+                    visible: !root.hideDetails
                     Layout.preferredHeight: root.compact ? 34 : 38
                     clip: true
 
@@ -186,6 +191,7 @@ FocusScope {
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.top: parent.top
+                        horizontalAlignment: root.centered ? Text.AlignHCenter : Text.AlignLeft
                         text: root.productName
                         textFormat: Text.PlainText
                         color: NeroshopComponents.Style.textColor
@@ -201,6 +207,8 @@ FocusScope {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     clip: true
+                    displayMode: root.priceMode
+                    horizontalAlignment: root.centered ? Text.AlignHCenter : Text.AlignLeft
                     amount: ListingData.price(root.item, Backend)
                     currency: ListingData.text(root.item.currency, 12)
                     preferredFiat: root.preferredFiat
@@ -211,12 +219,14 @@ FocusScope {
 
                 Rectangle {
                     Layout.fillWidth: true
+                    visible: !root.hideDetails
                     height: 1
                     color: NeroshopComponents.Style.subtleBorderColor
                 }
 
                 // Seller + Rating footer
                 ColumnLayout {
+                    visible: !root.hideDetails
                     Layout.fillWidth: true
                     spacing: 3
 

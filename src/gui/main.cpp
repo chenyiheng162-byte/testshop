@@ -202,6 +202,7 @@ int main(int argc, char *argv[])
     qmlRegisterType<CartListings>("neroshop.ListingsModel", 1, 0, "CartListings");
     qmlRegisterType<ListingsModel>("neroshop.ListingsModel", 1, 0, "ListingsModel");
     qmlRegisterType<SellerProfile>("neroshop.ListingsModel", 1, 0, "SellerProfile");
+    qmlRegisterType<CatalogFilterModel>("neroshop.ListingsModel", 1, 0, "CatalogFilterModel");
     qmlRegisterType<CatalogPageModel>("neroshop.ListingsModel", 1, 0, "CatalogPageModel");
     qmlRegisterUncreatableType<EnumWrapper>("neroshop.Enums", 1, 0, "Enum", "Enums cannot be created.");//neroshop::EnumWrapper::registerEnums(&engine);
 

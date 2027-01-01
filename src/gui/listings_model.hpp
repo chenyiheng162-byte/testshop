@@ -13,6 +13,7 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QSortFilterProxyModel>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QSet>
@@ -144,6 +145,7 @@ signals:
     void queryChanged();
     void sortingChanged();
     void countChanged();
+    void aboutToBeDestroyed();
 
 private:
     struct Row {
@@ -205,7 +207,36 @@ private:
     int retryCount = 0;
     int retryFound = 0;
     QHash<QString, int> positions; // The keys of all listings in the search result
+    QTimer ratingTimer;
+    QSet<QString> pendingRatings;
     QHash<QString, QString> ratingListings; // Rating key -> listing key
+};
+
+// Filter the entire sorted result before CatalogPageModel takes a page.
+class CatalogFilterModel : public QSortFilterProxyModel {
+    Q_OBJECT
+    Q_PROPERTY(QStringList conditions MEMBER conditions NOTIFY filtersChanged)
+    Q_PROPERTY(bool inStockOnly MEMBER inStockOnly NOTIFY filtersChanged)
+    Q_PROPERTY(int minimumRating MEMBER minimumRating NOTIFY filtersChanged)
+    Q_PROPERTY(double minimumPrice MEMBER minimumPrice NOTIFY filtersChanged)
+    Q_PROPERTY(double maximumPrice MEMBER maximumPrice NOTIFY filtersChanged)
+    Q_PROPERTY(QString currency MEMBER currency NOTIFY filtersChanged)
+public:
+    explicit CatalogFilterModel(QObject * parent = nullptr);
+
+signals:
+    void filtersChanged();
+
+private:
+    bool filterAcceptsRow(int row, const QModelIndex& parent) const override;
+
+    QMetaObject::Connection sourceDestruction;
+    QStringList conditions;
+    bool inStockOnly = false;
+    int minimumRating = 0;
+    double minimumPrice = -1;
+    double maximumPrice = -1;
+    QString currency;
 };
 
 // One instance per profile page. Listings appear in mapping order as they arrive.

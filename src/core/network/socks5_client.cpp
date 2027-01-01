@@ -185,7 +185,7 @@ uint16_t Socks5Client::reserve_available_port(uint16_t start_port) {
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_port = htons(port);
-        #ifdef _WIN32
+        #if defined(_WIN32) || defined(__APPLE__)
         // Probe the address that run_tor() will bind. A wildcard bind can succeed while loopback is taken.
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         #else

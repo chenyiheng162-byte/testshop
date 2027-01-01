@@ -18,6 +18,8 @@ GridView {
     signal openProductRequested(var item)
     cellWidth: Math.max(1, Math.floor(width / columns))
     cellHeight: cardHeight + cardSpacing
+    // A page reset can invalidate delegates that Qt 5 is still incubating off screen.
+    cacheBuffer: 0
     clip: true
     highlightMoveDuration: 0
     boundsBehavior: Flickable.StopAtBounds

@@ -141,10 +141,12 @@ void connectionLoss() {
         tick();
         assert(!m.isConnectedToDaemon() && !m.isSynced() && !m.isDaemonSynced());
         assert(messages.size() == 1 && !m.getWallet()->session_synced());
+        assert(!m.getWallet()->session_connected());
         t->offline = t->probeError = false;
         refresh();
         until([&] { return m.isSynced(); });
         assert(m.isConnectedToDaemon() && m.isDaemonSynced());
+        assert(m.getWallet()->session_connected());
         assert(connections.size() == 1 && messages.size() == 1);
         finish(m);
     }

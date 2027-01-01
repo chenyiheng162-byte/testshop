@@ -37,6 +37,10 @@ def grab(p,label):
     path=p.shot(label)
     need(path,'no capture')
     shutil.copyfile(path,output/(label+'.png'))
+    messages=(OUT/'reader-gui.log').read_text(errors='replace')
+    say('cumulative QML warnings at',label,Counter(re.findall(r'qrc:/qml/(?:pages|components)/[A-Za-z]+[.]qml:[0-9]+',messages)))
+    if p.find(id='productNameText') or p.find(id='cartPage'):
+        say('visible photos',[(f['id'],f.get('status')) for f in p.find() if f['id'] in ['img','photo']])
 
 def indexed(p):
     return json.loads(p.ev('JSON.stringify([Backend.getCategoryProductCount(7), Backend.getCategoryProductCount(2)])'))
@@ -110,6 +114,23 @@ def browse(p):
     check(p)
     need(catalog(p)==[7,26,2,2,True,5] and cards(p)==['Field Notes 02','Field Notes 01'],'return state')
     grab(p,'13-return')
+    for trial in range(2):
+        p.click(text='Field Notes 02')
+        p.wait(id='productNameText',text='Field Notes 02')
+        p.wait(text='No photos provided by the seller')
+        grab(p,'repeat-empty-%d'%trial)
+        p.click(text='← Back',type='Button')
+        p.wait(id='sortBox')
+        time.sleep(0.8)
+        need(catalog(p)==[7,26,2,2,True,5], 'repeated back')
+        p.click(text='Field Notes 01')
+        p.wait(id='productNameText',text='Field Notes 01')
+        until(lambda:any(f.get('status')==1 for f in p.find(id='photo')),20,'detail photo')
+        grab(p,'repeat-photo-%d'%trial)
+        p.click(text='← Back',type='Button')
+        p.wait(id='sortBox')
+        time.sleep(0.8)
+        need(catalog(p)==[7,26,2,2,True,5], 'repeated back')
 
 def run():
     prepare()

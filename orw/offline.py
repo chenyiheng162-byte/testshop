@@ -1,5 +1,6 @@
 """Offline regression tests for the acceptance scripts. No Qt, daemon or network."""
 import ast
+from contracts import check_patch, check_selectors, check_suite
 import builtins
 from contextlib import closing
 import hashlib
@@ -11,6 +12,7 @@ import subprocess
 import symtable
 import sys
 import tempfile
+import zlib
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -18,6 +20,20 @@ HERE = Path(__file__).resolve().parent
 PRICE = 500_000_000_000
 ADDRESS = '8' + 'x' * 94
 OID = 'sale-1'
+
+# Required step order from the four successful runs on 01789bd. New steps may interleave.
+BASELINE = {
+    'A': '''setup order unpaid name-new half full restart name-restart''',
+    'S': '''setup order unpaid transfer unlocked bind paid tab-control roles ready shipped-before
+        shipped-dialog return shipped-seller shipped edited-before edited-dialog
+        edited-seller edited restart-shipped receive completed restart-completed''',
+    'S-escrow': '''setup order open accept-seller accept-arbiter shared backup-seller backup-buyer deposit
+        funded bind baseline shipped-before shipped-dialog shipped-seller shipped release
+        settled payout completed''',
+    'S-offline': '''setup order unpaid transfer unlocked bind paid buyer-offline shipped-before shipped-dialog
+        shipped-seller offline-ship buyer-online shipped seller-offline receive
+        seller-online completed''',
+}
 
 
 def check_names(path):
@@ -39,35 +55,6 @@ def check_names(path):
     return sum(isinstance(n, (ast.FunctionDef, ast.Lambda)) for n in ast.walk(ast.parse(source)))
 
 
-def check_selectors(repo):
-    qml = '\n'.join(path.read_text() for path in (repo / 'qml').rglob('*.qml'))
-    selectors = {'id': set(), 'obj': set(), 'text': set()}
-    for name in ('flows.py', 'lab.py'):
-        for node in ast.walk(ast.parse((HERE / name).read_text())):
-            if isinstance(node, ast.keyword) and node.arg in selectors and isinstance(node.value, ast.Constant):
-                if isinstance(node.value.value, str):
-                    selectors[node.arg].add(node.value.value)
-    for name in selectors['id']:
-        assert re.search(r'\bid:\s*' + re.escape(name) + r'\b', qml), name
-    orders = (repo / 'qml/pages/subpages/OrdersPage.qml').read_text()
-    for name in selectors['obj']:
-        if name.startswith(('roleTab_', 'filterTab_')):
-            assert 'objectName: (role ? "roleTab_" : "filterTab_") + modelData.key' in orders
-            assert 'key: "' + name.split('_')[1] + '"' in orders, name
-        else:
-            assert re.search(r'objectName:\s*"' + re.escape(name) + '"', qml), name
-    generated = {'', '1', 'Sunlamp', 'Closed (1)', 'Completed (1)', 'Purchases (1)', 'Escrow · 2-of-3'}
-    for text in selectors['text'] - generated:
-        assert text in qml, text
-    for text in ('Mark as shipped', 'Edit tracking', 'I received it', 'Go back', 'Send update',
-                 'Confirm receipt', 'Shipped', 'Completed', 'You confirmed delivery.',
-                 'The buyer confirmed delivery.', 'Confirm once your order arrives.',
-                 'Waiting for the buyer to confirm delivery.', 'Waiting for the buyer to release payment.',
-                 'Approve release', '1 needs attention', 'Purchases', 'Sales', 'Closed', '%1 (%2)', 'Escrow · %1'):
-        assert text in orders, text
-    print('QML selectors', {key: len(vals) for key, vals in selectors.items()})
-
-
 def schema(repo, table):
     for name in ('order_store.hpp', 'direct_payment.cpp', 'escrow_controller.cpp'):
         source = (repo / 'src/core/market' / name).read_text()
@@ -86,6 +73,7 @@ class World:
         self.phase = 'awaiting_deposit'
         self.reverse = False
         self.product = ''
+        self.sales, self.products = [], {}
         self.pool = 0
         self.history = []
         self.pid = 100
@@ -152,16 +140,18 @@ class Window:
         self.dialog = self.focus = self.editor = ''
         self.active = 'buyer'
         self.expanded = self.backed = False
-        self.cfg = world.out / name
+        self.page = 'orders'
+        self.cart = []
+        self.enabled = world.escrow or world.mode == 'M'
+        self.cfg = self.home = world.out / name
         self.data = self.cfg / 'datastore'
         self.data.mkdir(parents=True)
+        (self.home / "pics").mkdir()
+        (self.cfg / 'settings.json').write_text(json.dumps(dict(experimental_escrow=self.enabled)))
         for file, tables in [('client.sqlite3', ['my_order']), ('escrow.db', list(world.schemas)[1:])]:
             with closing(sqlite3.connect(self.data / file)) as db:
                 for table in tables:
                     db.execute(world.schemas[table])
-                if file == 'client.sqlite3':
-                    db.execute('INSERT INTO my_order VALUES(?,?,?)',
-                               (OID, name, json.dumps(dict(world.order, signature='test'))))
                 db.commit()
         with closing(sqlite3.connect(self.data / 'data.sqlite3')) as db:
             db.execute('CREATE TABLE hash_table(key TEXT, value TEXT)')
@@ -212,13 +202,41 @@ class Window:
     def register(self):
         self.w.history.append((self.name, 'register'))
 
-    def sell(self, product, images):
-        assert len(images) == 1
+    def picture(self, name, data):
+        from lab import Person
+        return Person.picture(self, name, data)
+
+    def sell(self, product, images, price, stock, methods):
+        from lab import Person
+        Person.sell(self, product, images, price, stock, methods)
+        saved = self.w.products[product]
+        assert (saved['price'], saved['stock'], saved['methods']) == (price, stock, methods or (self.option,))
+        assert saved['digest'] == hashlib.sha3_256(images[0]).hexdigest()
+
+    def publish(self):
+        product = self.listing['productNameField']
+        price = self.listing['productPriceField']
+        stock = int(self.listing['productQuantityField'])
+        assert self.listing['productDescriptionEdit'] == 'For testing: ' + product
+        assert self.listing['currency'] == 'XMR'
+        assert self.choices[-3:] == ['Monero', 'Shipping', 'Standard']
+        methods = tuple(self.choices[:-3])
+        data = self.listing['image']
         self.w.product = product
+        key = hashlib.sha256(product.encode()).hexdigest()
+        digest = hashlib.sha3_256(data).hexdigest()
+        directory = self.data / 'listings' / key
+        directory.mkdir(parents=True)
+        (directory / (digest + '.png')).write_bytes(data)
+        self.w.products[product] = dict(vendor=self, key=key, digest=digest, size=len(data),
+                                        price=price, stock=stock, methods=methods)
+        self.inventory = product
 
     def shutdown(self):
         assert not self.offline
         self.offline = (self.app.pid, self.daemon.pid)
+        self.app = None
+        self.daemon.poll = lambda: 0
         self.w.history.append((self.name, 'down'))
 
     def resume(self):
@@ -228,11 +246,16 @@ class Window:
         self.app, self.daemon = self.w.process(), self.w.process()
         self.w.history.append((self.name, 'up'))
         self.collect()
+        self.orders()
 
     def reopen(self, daemon=False):
         if daemon:
             self.shutdown()
             self.resume()
+        else:
+            self.app = self.w.process()
+            self.enabled = json.loads((self.cfg / 'settings.json').read_text())['experimental_escrow']
+            self.orders()
 
     def shot(self, what):
         self.w.history.append((self.name, what))
@@ -247,34 +270,76 @@ class Window:
                      order_id=OID, amount='0.5', buyer_id='buyer', arbiter_id='arbiter',
                      finished=w.phase == 'settled', state='Release to the seller', error='', refunded=False)]
 
+    def place(self):
+        w = self.w
+        assert all(self.fields.values()) and (self.option == 0 or self.consent)
+        if any(self.stocks[k] != w.products[k]['stock'] for k in self.cart):
+            self.changed = True
+            self.stocks = {k: w.products[k]['stock'] for k in self.cart}
+            if w.fault == 'hidden':
+                with closing(sqlite3.connect(self.data / 'client.sqlite3')) as db:
+                    db.execute('INSERT INTO my_order VALUES(?,?,?)', ('premature', self.name, '{}'))
+                    db.commit()
+            if w.fault != 'early':
+                return
+        for k in self.cart:
+            product = w.products[k]
+            assert ('Escrow', 'Multisig', 'Finalize')[self.option] in product['methods']
+            oid = 'sale-' + str(len(w.sales) + 1)
+            fields = dict(self.fields, apt_number='', state='')
+            if w.fault == 'address':
+                fields['name'] = 'Jack'
+            if w.fault == 'street':
+                fields['address'] = '12 Robot Street'
+            if w.fault == 'zip':
+                fields['zip_code'] = 'wrong'
+            w.sales.append((oid, k, self.name, fields))
+            order = dict(w.order, id=oid, customer_id=self.name, items=[dict(seller_id=product['vendor'].name)],
+                         total_piconero=int(float(product['price']) * 10**12), signature='test')
+            with closing(sqlite3.connect(self.data / 'client.sqlite3')) as db:
+                db.execute('INSERT INTO my_order VALUES(?,?,?)', (oid, self.name, json.dumps(order)))
+                db.commit()
+            if k == 'Sunlamp':
+                w.reverse = True
+        self.placed = len(self.cart)
+        self.page = 'placed'
+        self.cart = []
+
     def rows(self):
         w = self.w
-        buyer = self.name == 'buyer'
         paid = sum(t['amount'] for t in w.transfers)
         finished = self.done or w.phase == 'settled'
-        direct = 'paid' if paid == PRICE else 'partial' if paid else 'ready' if buyer else 'unpaid'
         status = 'completed' if finished else 'shipped' if self.seq else ''
-        rows = [dict(id=OID, role=self.name, content_id='fixture', signed=True, direct=direct,
-                     total='0.5', payment_option='Escrow' if w.escrow else 'Finalize',
-                     pay_amount=str((PRICE - paid) / 1e12) if paid < PRICE else '',
-                     pay_address=ADDRESS if paid < PRICE else '', payment_address=ADDRESS,
-                     received=str(paid / 1e12), seller_id='seller', customer_id='buyer', items=[{'key': 'test'}],
-                     shippingStatus=status, tracking=self.tracking, shippingError='', shippingBusy=False,
-                     canReceive=buyer and status == 'shipped' and not w.escrow,
-                     canShip=not buyer and not finished)]
-
-        if w.reverse:
-            rows.append(dict(id='control', role='buyer' if self.name == 'seller' else 'seller',
-                             signed=True, total='0.5', payment_option='Finalize', seller_id='buyer',
-                             customer_id='seller', direct='ready' if self.name == 'seller' else 'unpaid'))
+        rows = []
+        for oid, k, customer, fields in w.sales:
+            product = w.products[k]
+            vendor = product['vendor'].name
+            buyer = self.name == customer
+            if not buyer and self.name != vendor:
+                continue
+            direct = 'paid' if paid == PRICE else 'partial' if paid else 'ready' if buyer else 'unpaid'
+            row = dict(id=oid, role='buyer' if buyer else 'seller', content_id='fixture', signed=True, direct=direct,
+                       total=product['price'], payment_option='Escrow' if w.escrow else 'Finalize',
+                       pay_amount=str((PRICE - paid) / 1e12) if paid < PRICE else '',
+                       pay_address=ADDRESS if paid < PRICE else '', payment_address=ADDRESS,
+                       received=str(paid / 1e12), seller_id=vendor, customer_id=customer,
+                       items=[dict(key=product['key'], quantity=1, name=k)],
+                       shippingStatus=status, tracking=self.tracking, shippingError='', shippingBusy=False,
+                       canReceive=buyer and status == 'shipped' and not w.escrow, canShip=not buyer and not finished)
+            if not buyer:
+                row['shipping_address'] = json.dumps(fields)
+            if w.fault == 'amount' and k == 'Bluecup':
+                row['total'] = '0.5'
+            rows.append(row)
         return rows
+
+    def key(self, r):
+        return r['role'] + ':' + r['id'] + ('@' + r['customer_id'] if r['role'] == 'seller' else '') + ':fixture'
 
     def controls(self):
         w, buyer = self.w, self.name == 'buyer'
-        row = self.rows()[0]
-        status = row['shippingStatus']
-        key = self.name + ':' + OID + ('' if buyer else '@buyer') + ':fixture'
         items = []
+        key = ''
         def add(text='', **kwargs):
             obj = dict(text=text, shown=True, whole=True, fullyVisible=True, enabled=True, card=key,
                        activeFocus=False, type='Label', highlighted=False)
@@ -282,11 +347,91 @@ class Window:
             items.append(obj)
         def button(text, **kwargs):
             add(text, type='Button', activeFocus=self.focus == text, **kwargs)
-        add('Escrow with an arbiter', type='RadioButton', checked=True)
-        add('I trust this seller and accept the risk', id='riskAccepted', checked=True)
-        add('1', id='cartButtonText')
-        add('Add to cart')
-        add('Order placed.')
+        def image(k, scope):
+            prod = w.products[k]
+            d = prod['digest']
+            url = f"image://listing/{prod['key']}/{d}.png/{prod['size']}:524288:{d}/cover"
+            if w.fault == 'manifest' and scope == 'productGallery':
+                url = f"image://listing?id={prod['key']}&image_id={d}.png"
+            add(obj=scope)
+            if scope == 'orderPhoto' and w.fault == 'empty':
+                add('No photo', scope=scope)
+            else:
+                add(scope=scope, listingImage=True, status=3 if prod['vendor'].offline else 1,
+                    sw=320, sh=240, sx=20, sy=50, w=60, h=60, source=url)
+        add(str(len(self.cart)), id='cartButtonText')
+        if self.page == 'product':
+            add(self.term, obj='productTitleText')
+            image(self.term, 'productGallery')
+            button('Add to cart')
+        if self.page == 'cart':
+            add(obj='cartList')
+            for k in self.cart:
+                add(obj='cartItemRow')
+                button(k)
+            add('1 order' if len(self.cart) == 1 else '2 orders (by seller)')
+            button('Proceed to Checkout')
+        if self.page == 'checkout':
+            multi = len(self.cart) == 2
+            add(obj='checkoutScroll')
+            for k in self.cart:
+                add(k)
+            for k, v in self.fields.items():
+                add(v, id='editor', obj=k)
+            button('Place orders' if multi else 'Place order', obj='placeOrder', enabled=self.option == 0 or self.consent)
+            if self.enabled:
+                for i, t in enumerate(('Escrow with an arbiter', 'Escrow without an arbiter', 'Pay the seller directly')):
+                    if w.fault != 'missing' or i != 1:
+                        label = 'Pay the sellers directly' if multi and i == 2 else t
+                        add(label, type='RadioButton', obj='payment' + str(i), checked=self.option == i,
+                            enabled=w.mode != 'M' or i != 0)
+            if w.mode == 'E' and (not self.enabled or w.fault == 'hint') and w.fault != 'nohint':
+                add('Escrow is turned off, so you can only pay the seller directly.', obj='escrowOffHint')
+            if self.option == 2:
+                add('I trust these sellers and accept the risk' if multi else 'I trust this seller and accept the risk',
+                    id='riskAccepted', checked=self.consent)
+            if self.changed:
+                add('Your orders changed. Check the highlighted items, then click Place orders again.', obj='checkoutFeedback')
+                add('Stock 3 → 2')
+        if self.page == 'placed':
+            add('Order placed.' if self.placed == 1 else '2 orders placed.')
+        if self.page == 'settings':
+            add(obj='escrowSwitch', checked=self.switched)
+        if self.page == 'inventory' and hasattr(self, 'inventory'):
+            add(str(w.products[self.inventory]['stock']), id='quantityField')
+        if self.page == 'listing':
+            for field in ('productNameField', 'productPriceField', 'productDescriptionEdit', 'productQuantityField'):
+                add(self.listing.get(field, ''), id=field)
+            add(id='chooseFileButton', y=300, window_h=1000)
+            add(id='listProductButton')
+            for label in ('Finalize', 'Multisig', 'Escrow', 'Monero', 'Shipping', 'Standard'):
+                add(label, type='CheckBox', checked=label in self.choices)
+        if self.page != 'orders':
+            return items
+        if w.fault == 'leak' and self.name == 'second' and len(w.sales) == 3:
+            add(w.sales[-1][3]['city'])
+        for r in self.rows():
+            key = self.key(r)
+            product = r['items'][0]['name']
+            add(obj='orderCard', showPayment=r['role'] == 'buyer' and
+                (w.phase == 'awaiting_deposit' and self.backed if w.escrow else r['direct'] != 'paid'), statusTone='neutral')
+            add(product, obj='orderTitle')
+            add(r['total'] + ' XMR', obj='orderAmount', x=20)
+            image(product, 'orderPhoto')
+            add('Hide details' if self.expanded else 'Details', obj='detailsButton')
+            if self.expanded and r['role'] == 'seller':
+                a = json.loads(r['shipping_address'])
+                if w.fault == 'render':
+                    a['city'] = 'bad'
+                add(a['name'] + '\n' + a['address'] + '\n' + a['city'] + ', ' + a['zip_code'] + '\n' + a['country'],
+                    type='TextEdit', readOnly=True, h=80, contentHeight=72)
+        if w.mode in ('M', 'E') or not w.sales:
+            return items
+        row = self.rows()[0] if self.rows() else w.roles['seller'].rows()[0]
+        status = row['shippingStatus']
+        key = self.key(row) if self.name != 'arbiter' else 'arbiter:case'
+        if self.name == 'arbiter':
+            add(obj='orderCard')
         if w.reverse:
             add('Purchases (1)', obj='roleTab_buyer', checked=True, attention=0)
             add('Sales (1)', obj='roleTab_seller', checked=True, attention=0)
@@ -328,17 +473,12 @@ class Window:
             button('Mark as shipped')
         if self.seq and (status == 'shipped' or self.expanded):
             add(self.tracking, obj='orderTracking', h=60, contentHeight=40, readOnly=True, fullyVisible=w.fault != 'clip')
-        add('Hide details' if self.expanded else 'Details', obj='detailsButton')
         add(badge, id='badgeLabel')
         add(headline, obj='orderHeadline')
         add('1 order', obj='ordersSubtitle')
         payment = buyer and (w.phase == 'awaiting_deposit' and self.backed if w.escrow else row['direct'] != 'paid')
-        add(obj='orderCard', showPayment=payment, statusTone='neutral')
-        add('Twobox', obj='orderTitle')
-        add('0.5 XMR', obj='orderAmount', x=20)
         add(obj='moneroIcon', w=10, x=5)
         add('seller …seller', obj='orderSubline')
-        add('No photo')
         if payment:
             add(ADDRESS, obj='paymentAddress')
             add(obj='paymentQr', status=1, source='image://wallet_qr/' + ADDRESS)
@@ -364,24 +504,101 @@ class Window:
     def find(self, **q):
         assert not self.offline
         self.collect()
+        q.pop('texts', None)
         return [x for x in self.controls() if all((v in x['text'] if k == 'has' else x.get(k) == v)
                                                  for k, v in q.items())]
 
-    def wait(self, *args, **q):
-        assert self.find(**q), q
+    def wait(self, *args, enabled=False, **q):
+        found = [f for f in self.find(**q) if not enabled or f['enabled']]
+        assert found, q
+        return found
 
-    reveal = wait
+    def reveal(self, full=False, **q):
+        return self.wait(**q)[0]
 
     def click(self, **q):
-        t = q.get('text')
-        if q.get('id') in ('searchButton', 'cartButton', 'riskAccepted') or t in (
-                'Add to cart', 'checkout', 'Escrow with an arbiter'):
+        t, i, o = q.get('text'), q.get('id'), q.get('obj', '')
+        if i == 'addProductButton':
+            assert self.page == 'inventory'
+            self.page = 'listing'
+            self.listing = {'productQuantityField': '1'}
+            self.choices = []
             return
-        if t == 'Place order':
-            self.w.reverse = self.w.product == 'Sunlamp'
+        if self.page == 'listing':
+            if i == 'currencyBox':
+                self.listing['currency'] = ''
+            elif t == 'XMR':
+                assert self.listing['currency'] == ''
+                self.listing['currency'] = t
+            elif q.get('type') == 'CheckBox':
+                assert self.find(**q)
+                self.choices.append(t)
+            else:
+                assert i == 'listProductButton'
+                self.publish()
+                self.page = 'inventory'
             return
-        if q.get('obj') == 'roleTab_seller':
-            self.active = 'seller'
+        if i == 'searchButton':
+            assert self.term in self.w.products
+            self.page = 'results'
+            return
+        if i == 'productImage':
+            assert self.page == 'results'
+            self.page = 'product'
+            return
+        if t == 'Add to cart':
+            assert self.page == 'product'
+            self.cart.append(self.term)
+            return
+        if i == 'cartButton':
+            self.page = 'cart'
+            return
+        if t == 'Proceed to Checkout':
+            assert self.page == 'cart'
+            self.page = 'checkout'
+            self.fields = dict.fromkeys(('name', 'address', 'city', 'zip_code', 'country'), '')
+            self.stocks = {k: self.w.products[k]['stock'] for k in self.cart}
+            self.changed = self.consent = False
+            self.option = 1 if self.w.mode == 'M' else 0 if self.enabled else 2
+            return
+        if i == 'riskAccepted':
+            assert self.find(**q)
+            self.consent = not self.consent
+            return
+        if o.startswith('payment'):
+            assert self.find(**q)
+            self.option = int(o[-1])
+            self.consent = False
+            return
+        if o == 'placeOrder':
+            assert self.wait(enabled=True, **q)
+            self.place()
+            return
+        if i == 'settingsButton':
+            self.page = 'tabs'
+            return
+        if t == 'Escrow':
+            assert self.page == 'tabs'
+            self.page = 'settings'
+            self.switched = False
+            return
+        if o == 'escrowSwitch':
+            self.switched = True
+            (self.cfg / 'settings.json').write_text('{"experimental_escrow": true}')
+            return
+        if i == 'shopButton' or o == 'refreshButton':
+            return
+        if t == 'Inventory':
+            self.page = 'inventory'
+            return
+        if i == 'editIcon':
+            self.quantity = None
+            return
+        if i == 'saveQuantityButton':
+            self.w.products[self.inventory]['stock'] = self.quantity
+            return
+        if o.startswith('roleTab_'):
+            self.active = o[8:]
             return
         if t == 'Transfer':
             self.w.pool = 1
@@ -419,21 +636,37 @@ class Window:
                            'Approve release': 'to the seller, minus the network fee?'}[t]
 
     def texts(self):
-        return [self.w.product, '(Results: 1)']
+        return [self.term, '(Results: 1)'] if self.page == 'results' else [x['text'] for x in self.controls()]
 
     def orders(self):
+        self.page = 'orders'
         if self.w.pool:
             self.w.pool = 0
             self.w.settle('funded')
 
     def type(self, value, **q):
-        if q.get('obj') == 'trackingEditor':
+        if self.page == 'listing':
+            assert self.find(**q)
+            self.listing[q['id']] = value
+        elif q.get('id') == 'searchField':
+            self.term = value
+        elif q.get('id') == 'quantityField':
+            self.quantity = int(value)
+        elif q.get('id') == 'editor':
+            assert self.page == 'checkout' and q['obj'] in self.fields
+            self.fields[q['obj']] = value
+        elif q.get('obj') == 'trackingEditor':
             assert self.focus == 'editor' and value.count('\n') == 1
             self.editor = value
 
     def ask(self, op, **q):
         if op == 'click':
-            assert q['id'] == 'productImage'
+            assert self.page == 'listing' and q == dict(id='chooseFileButton', nth=0)
+            self.listing['picker'] = True
+            return {'ok': True}
+        if op == 'file':
+            assert self.listing.pop('picker') and Path(q['value']).parent == self.home / 'pics'
+            self.listing['image'] = Path(q['value']).read_bytes()
             return {'ok': True}
         if op == 'clip':
             return {'text': self.clip}
@@ -446,13 +679,30 @@ class Window:
                 if q['key'] == 32 or self.w.fault != 'return':
                     self.click(text='Send update')
         else:
-            assert op == 'park'
+            assert op in ('park', 'ping')
+            if op == 'ping' and self.w.fault == 'crash':
+                raise RuntimeError('buyer crashed')
         return {'ok': True}
 
     def ev(self, expr, **q):
         if expr == 'active':
             return q['obj'] == 'roleTab_' + self.active
-        return {'User.isEscrowEnabled()': self.w.escrow, 'ordersPage.filterCounts.action': int(self.w.fault == 'attention'), 'ordersPage.roleCounts.buyer.attention': 0,
+        if expr == 'listingKey':
+            return self.w.products[self.term]['key']
+        if expr == 'page.option':
+            return self.option
+        if expr == 'page.summary.issue':
+            return ''
+        if expr == 'page.summary.total':
+            return sum(float(self.w.products[k]['price']) for k in self.cart)
+        if expr == 'JSON.stringify(page.summary.reviewed)':
+            return json.dumps([dict(key=self.w.products[k]['key'], stock=self.stocks[k]) for k in self.cart])
+        if expr.startswith('JSON.stringify(ordersPage.cards'):
+            keys = [self.key(r) for r in self.rows()]
+            if self.w.fault == 'extracard' and self.name == 'second':
+                keys.append('third')
+            return json.dumps(keys)
+        return {'User.isEscrowEnabled()': self.enabled, 'User.isEscrowActive()': self.enabled, 'ordersPage.filterCounts.action': int(self.w.fault == 'attention'), 'ordersPage.roleCounts.buyer.attention': 0,
                 'background.color.a': 0, 'Wallet.balanceUnlocked': 3}[expr]
 
 
@@ -470,10 +720,25 @@ def replay(repo, tmp, mode, fault):
         f.people.append(p)
         return p
     def check(fn, seconds, what, *args):
-        return f.need(fn(), what)
+        for _ in range(12):
+            value = fn()
+            if value:
+                return value
+        return f.need(False, what)
     f.Person, f.until = person, check
     f.prepare = f.A.start = f.B.start = f.wallet_tool = f.make_miner = lambda: None
-    f.photo = lambda color, title: b'fixture'
+    def pixels(shot, x, y):
+        assert (x, y) == (42, 72)
+        if fault == 'pixels':
+            return bytes(768)
+        # Decode the actual fixture's single IDAT. No rendering or interpolation here.
+        product = next(v for k, v in w.products.items() if k in shot)
+        png = (product['vendor'].data / 'listings' / product['key'] / (product['digest'] + '.png')).read_bytes()
+        assert png[37:41] == b'IDAT'
+        data = zlib.decompress(png[41:-16])
+        assert len(data) == 961 * 240
+        return b''.join(data[i:i + 48] for i in (y * 961 + 1 + 152 * 3 for y in range(112, 128)))
+    f.pixels = pixels
     f.cleanup = f.level = lambda: None
     f.mine = f.time.sleep = lambda n: None
     f.jrpc = delivery.jrpc = w.rpc
@@ -486,9 +751,21 @@ def replay(repo, tmp, mode, fault):
         assert result['status'] == 'FAIL'
         expected = {'return': 'Return failed', 'money': 'unexpected funds', 'primary': 'primary or disabled',
                     'stale': 'buyer: automatic Shipped revision 2', 'clip': 'tracking clipped',
-                    'attention': 'counts 1/0', 'db': 'buyer: shipment', 'mark': 'marks [', 'receipt': 'unexpected separate receipt'}
+                    'attention': 'counts 1/0', 'db': 'buyer: shipment', 'mark': 'marks [', 'receipt': 'unexpected separate receipt',
+                    'manifest': 'photo failures', 'empty': 'photo failures', 'pixels': 'photo failures', 'address': 'leaked address fragment Jack',
+                    'street': 'leaked address fragment 12 Robot Street', 'zip': 'wrong decrypted shipping address',
+                    'render': 'TextEdit', 'crash': 'photo failures', 'amount': 'Bluecup', 'early': 'checkoutFeedback', 'hidden': 'order during stock warning',
+                    'leak': 'leaked address fragment', 'extracard': 'unexpected cards', 'nohint': 'escrowOffHint',
+                    'hint': 'wrong enabled methods', 'missing': 'wrong enabled methods'}
         if not fault or expected[fault] not in result['error']:
             raise
+        if fault in ('empty', 'pixels', 'manifest'):
+            assert result['results']['name-restart']['status'] == 'ok'
+            msg = {'empty': 'No photo', 'pixels': 'wrong pixels', 'manifest': 'wrong remote photo'}[fault]
+            assert all(msg in result['results'][k]['error'] for k in result['failed_photos'])
+        if fault == 'crash':
+            assert 'buyer crashed' in result['results']['offline-photo']['error']
+            assert result['results']['completed']['status'] == 'ok'
         if fault == 'return':
             assert result['results']['return']['status'] == 'FAIL'
             assert result['results']['restart-completed']['status'] == 'ok'
@@ -497,6 +774,9 @@ def replay(repo, tmp, mode, fault):
     result = json.loads((f.OUT / 'result.json').read_text())
     assert not fault and result['status'] == 'ok'
     assert all(r['status'] == 'ok' for r in result['results'].values())
+    if mode in BASELINE:
+        required = BASELINE[mode].split()
+        assert [k for k in result['results'] if k in required] == required, 'missing or reordered baseline step'
     if mode.startswith('S'):
         assert all(p.done or w.phase == 'settled' for p in f.people)
         assert f.buyer.seq == f.seller.seq == (2 if mode == 'S' else 1)
@@ -511,12 +791,17 @@ def main():
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
             replay(repo, Path(tmp), *sys.argv[2:])
         return
+    check_suite()
+    check_patch(repo)
     check_selectors(repo)
     for path in sorted(HERE.glob('*.py')) + [HERE / 'faketor']:
         print(path.name, check_names(path), 'functions/lambdas checked')
     subprocess.run(['bash', '-n', HERE / 'go.sh'], check=True, timeout=5)
     for mode, faults in [('S', ['', 'return', 'mark', 'primary', 'db', 'money', 'attention', 'stale', 'clip']),
-                         ('S-offline', ['']), ('S-escrow', ['', 'receipt']), ('A', [''])]:
+                         ('S-offline', ['', 'crash']), ('S-escrow', ['', 'receipt']),
+                         ('A', ['', 'empty', 'pixels', 'manifest', 'address', 'street', 'zip', 'render']),
+                         ('M', ['', 'early', 'hidden', 'amount', 'leak', 'extracard']),
+                         ('E', ['', 'nohint', 'hint', 'missing'])]:
         for fault in faults:
             r = subprocess.run([sys.executable, '-B', __file__, repo, mode, fault],
                                text=True, stdout=subprocess.PIPE, timeout=20)

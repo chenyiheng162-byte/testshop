@@ -18,6 +18,8 @@ def edit(path, old, new, count=1, *, regex=False):
 wallet = 'src/core/wallet/wallet.cpp'
 edit(wallet, 'Wallet::network_type(WalletNetworkType::Stagenet);', 'Wallet::network_type(WalletNetworkType::Mainnet);')
 network = 'wallet_config_obj.m_network_type = static_cast<monero::monero_network_type>(Wallet::network_type);'
+edit(wallet, 'config.m_network_type = full.get_network_type();',
+     'config.m_network_type = full.get_network_type(); config.m_regtest = true;')
 edit(wallet, network, network + '\n    wallet_config_obj.m_regtest = true;', 5)
 node = 'src/core/protocol/p2p/node.cpp'
 edit(node, 'wallet_config_obj.m_network_type = monero_network_type::STAGENET;',
@@ -42,7 +44,7 @@ wownero = { nodes = { mainnet = {} } }''', regex=True)
 for file, expected in [('src/core/network/tor_manager.cpp', 4), ('src/gui/proxy_manager.cpp', 8)]:
     edit(file, r'/usr/(?:local/)?bin/(?:\./)?tor"', './tor"', expected, regex=True)
 provider = 'src/gui/wallet_node_provider.cpp'
-edit(provider, 'fetchBannedNodes(); // once at startup', '// No online ban list in the private lab.')
+edit(provider, 'fetchBannedNodes(); // once at startup', 'fetchNodes(); // Use only local nodes in the private lab.')
 edit(provider, 'm_networkManager.get(QNetworkRequest(url));',
      'processNodesData(QByteArray()); setLoadingNodes(false); emit nodesUpdated();')
 for path, content in changes.items():

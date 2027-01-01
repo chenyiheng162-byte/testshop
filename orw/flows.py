@@ -2,6 +2,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 import sqlite3
+import hashlib
+import secrets
 import json
 import re
 import signal
@@ -9,7 +11,7 @@ import subprocess as sp
 import time
 import traceback
 
-from delivery import Delivery
+from delivery import Delivery, database, order_hash
 from lab import (MODE, OUT, R, A, B, Person, people, prepare, cleanup, say, save, need,
                  until, photo, mine, level, wallet_tool, make_miner, wallet, jrpc)
 
@@ -75,7 +77,7 @@ def register(name, display, config):
 
 
 def setup():
-    global buyer, seller, arbiter, seed
+    global buyer, seller, arbiter, seed, second, guest
     prepare()
     A.start()
     B.start()
@@ -83,17 +85,20 @@ def setup():
     make_miner()
     seed = Person('seed')
     seed.start_daemon()
-    config = {'experimental_escrow': ESCROW}
-    if ESCROW:
+    config = {'experimental_escrow': ESCROW or MODE == 'M'}
+    if ESCROW or MODE == 'E':
         arbiter = register('arbiter', ':113', config)
         config['escrow_arbiter'] = dict(id=arbiter.address, fee_address=arbiter.address)
         (arbiter.cfg / 'settings.json').write_text(json.dumps(config))
     seller = register('seller', ':111', config)
     buyer = register('buyer', ':112', config)
+    if MODE == 'M':
+        second = register('second', ':113', config)
+        guest = register('guest', ':114', config)
     need(len({p.address for p in people}) == len(people), 'wallet collision')
     for p in people:
         p.reopen()
-        need(p.ev('User.isEscrowEnabled()') == ESCROW, 'settings not applied')
+        need(p.ev('User.isEscrowEnabled()') == config['experimental_escrow'], 'settings not applied')
     fact('accounts', {p.name: p.address for p in people})
 
 
@@ -120,47 +125,445 @@ def poll(p, condition, message, seconds=420):
     return until(check, seconds, p.name + ': ' + message, 6)
 
 
-def buy(vendor, customer, product):
+METHODS = ('Escrow with an arbiter', 'Escrow without an arbiter', 'Pay the seller directly')
+COLORS = {'Twobox': (60, 120, 60), 'Sunlamp': (203, 90, 22), 'Bluecup': (27, 65, 197)}
+IMAGES = {}
+ADDRESSES = {}
+
+
+def publish(vendor, product, price='0.5', stock=1, methods=()):
     vendor.option = 'Escrow' if ESCROW else 'Finalize'
-    vendor.sell(product, [photo((60, 120, 60), product)])
+    data = photo(COLORS[product], product + secrets.token_hex(8))
+    IMAGES[product] = (vendor, hashlib.sha3_256(data).hexdigest(), len(data))
+    vendor.sell(product, [data], price, stock, methods)
     vendor.shot('listed-' + product)
     vendor.orders()
-    customer.reopen()
-    customer.type(product, id='searchField')
-    customer.click(id='searchButton')
-    until(lambda: any('(Results: 1)' in t for t in customer.texts())
-          and any(product in t for t in customer.texts()), 180, 'no unique search result')
+
+
+def pixels(shot, x, y):
+    # X root capture, not the QML texture. Sample the interior to avoid letterboxing.
+    return sp.check_output(['convert', str(shot), '-crop', f'16x16+{x}+{y}', '+repage',
+                            '-colorspace', 'sRGB', '-depth', '8', 'rgb:-'], timeout=10)
+
+
+def check_photo(p, product, key, card, label):
+    gallery = not card
+    q = dict(scope='productGallery' if gallery else 'orderPhoto', card=card)
+    vendor, digest, size = IMAGES[product]
+    need(re.fullmatch('[0-9a-f]{64}', key), 'invalid listing key')
+    source = vendor.cfg / 'datastore/listings' / key / (digest + '.png')
+    need(source.is_file() and hashlib.sha3_256(source.read_bytes()).hexdigest() == digest,
+         'seller fixture missing or changed')
+    if gallery:
+        need(not (p.cfg / 'datastore/listings' / key).exists(), 'unexpected local buyer fixture')
+    p.reveal(full=True, **({'obj': 'productGallery'} if gallery else dict(obj='orderPhoto', card=card)))
+    p.ask('park')
+    empty_samples = 0
+    def ready():
+        nonlocal empty_samples
+        images = visible(p, listingImage=True, **q)
+        if not gallery and visible(p, text='No photo', **q):
+            # Names and images can arrive in separate snapshots.
+            empty_samples += 1
+            return 'empty' if empty_samples >= 11 else None
+        empty_samples = 0
+        return [f for f in images if f.get('status') == 1 and f['fullyVisible']]
+    hits = until(ready, 150 if gallery else 40, label + ': image did not load', 0.5)
+    shot = p.shot(label)
+    need(hits != 'empty' and not visible(p, text='No photo', **q), label + ': No photo')
+    f, = hits
+    url = f['source']
+    if gallery:
+        need(url == f'image://listing/{key}/{digest}.png/{size}:524288:{digest}/cover'
+             and (f['sw'], f['sh']) == (320, 240), 'wrong remote photo: ' + str(f))
+    need(key in url and f['sw'] > 0 and f['sh'] > 0 and min(f['w'], f['h']) >= 26, str(f))
+    x, y = (round(f['sx'] + f['w']/2) - 8, round(f['sy'] + f['h']/2) - 8)
+    data = pixels(shot, x, y)
+    need(len(data) == 768, 'incomplete screenshot crop')
+    rgb = [round(sum(data[i::3])/256, 2) for i in range(3)]
+    expected = [c + 15.5 for c in COLORS[product]]
+    fact(label, dict(key=key, card=card, source=url, crop=[x, y, 16, 16], mean=rgb, expected=expected,
+                     seller=vendor.address, digest=digest))
+    need(all(abs(c - e) <= 8 for c, e in zip(rgb, expected)), label + ': wrong pixels')
+    return url
+
+
+def photo_step(label, fn, *args):
+    # Keep collecting independent shipping and settlement evidence after a visual failure.
+    try:
+        return step(label, fn, *args)
+    except Exception:
+        R.setdefault('failed_photos', []).append(label)
+        say('FAIL', label, R['results'][label]['error'])
+        save()
+
+
+def verify_photo(p, product, key, card=''):
+    label = f'{p.name}-{"card" if card else "product"}-{product}-{len(R["results"])}'
+    return photo_step(label, check_photo, p, product, key, card, label)
+
+
+def search(p, product):
+    p.type(product, id='searchField')
+    p.click(id='searchButton')
+    until(lambda: any('(Results: 1)' in t for t in p.texts())
+          and any(product in t for t in p.texts()), 180, 'no unique search result')
     time.sleep(2)
-    customer.shot('search-' + product)
-    if not customer.ask('click', id='productImage', nth=0).get('ok'):
-        customer.click(text=product)
-    customer.wait(text='Add to cart')
-    time.sleep(1)
-    customer.click(text='Add to cart')
-    customer.wait(id='cartButtonText', text='1')
-    customer.click(id='cartButton', text='')
-    customer.click(text='checkout')
+    p.shot('search-' + product)
+    p.click(id='productImage')
+    p.wait(obj='productTitleText', text=product)
+    p.wait(obj='productGallery')
+
+
+def add(p, product, count):
+    search(p, product)
+    p.wait(120, enabled=True, **button('Add to cart'))
+    key = p.ev('listingKey', obj='productGallery')
+    verify_photo(p, product, key)
+    p.click(**button('Add to cart'))
+    p.wait(id='cartButtonText', text=str(count))
+    return key
+
+
+def checkout(p, products):
+    p.click(id='cartButton', text='')
+    p.wait(obj='cartList')
+    p.wait(120, enabled=True, **button('Proceed to Checkout'))
+    need(len(visible(p, obj='cartItemRow')) == len(products), 'wrong cart rows')
+    for name in products:
+        p.reveal(**button(name))
+        one(p, **button(name))
+    one(p, text='1 order' if len(products) == 1 else '2 orders (by seller)')
+    p.shot('cart-' + '-'.join(products))
+    p.click(**button('Proceed to Checkout'))
+    p.wait(obj='checkoutScroll')
+    p.wait(obj='placeOrder', text='Place orders' if len(products) > 1 else 'Place order')
+    until(lambda: p.ev('page.option', obj='checkoutScroll') >= 0 and
+          not p.ev('page.summary.issue', obj='checkoutScroll'), 120, 'checkout not ready')
+    for name in products:
+        p.reveal(text=name)
+
+
+def enter_address(p):
+    token = secrets.token_hex(6)
+    address = dict(name='Mira ' + token, address=str(secrets.randbelow(900)+100) + ' Orbit Lane ' + token,
+                   city='Lunaport ' + token, zip_code='Z' + str(secrets.randbelow(900000)+100000),
+                   country='Testland ' + token)
+    for field, value in address.items():
+        q = dict(id='editor', obj=field)
+        p.type(value, **q)
+        need(one(p, **q)['text'] == value, 'keyboard mismatch: ' + field)
+    p.shot('address-' + token)
+    fact('input.' + token, address)
+    return address
+
+
+def select_method(p, index, multiple=False):
+    label = 'Pay the sellers directly' if index == 2 and multiple else METHODS[index]
+    q = dict(obj='payment' + str(index), type='RadioButton', text=label)
+    p.click(**q)
+    need(one(p, **q)['checked'] and p.ev('page.option', obj='checkoutScroll') == index,
+         'wrong payment method')
+
+
+def consent(p, multiple=False):
     if ESCROW:
-        method = dict(type='RadioButton', text='Escrow with an arbiter')
-        customer.click(**method)
-        need(one(customer, **method)['checked'], 'wrong escrow method')
+        select_method(p, 0)
+        need(not p.find(id='riskAccepted'), 'unexpected 2-of-3 consent')
     else:
-        customer.click(id='riskAccepted', text='I trust this seller and accept the risk')
-        need(one(customer, id='riskAccepted')['checked'], 'risk not accepted')
-    customer.shot('checkout-' + product)
-    customer.click(**button('Place order'))
-    customer.wait(120, text='Order placed.')
-    customer.shot('placed-' + product)
-    customer.orders()
+        if MODE == 'M':
+            select_method(p, 2, multiple)
+        need(p.ev('page.option', obj='checkoutScroll') == 2, 'direct payment not selected')
+        q = dict(id='riskAccepted', text='I trust these sellers and accept the risk' if multiple
+                 else 'I trust this seller and accept the risk')
+        need(not one(p, obj='placeOrder')['enabled'], 'can submit before consent')
+        p.click(**q)
+        need(one(p, **q)['checked'], 'risk not accepted')
+    p.wait(obj='placeOrder', enabled=True)
+
+
+def submit(p, multiple=False):
+    p.shot('checkout')
+    p.click(obj='placeOrder', **button('Place orders' if multiple else 'Place order'))
+    p.wait(120, text='2 orders placed.' if multiple else 'Order placed.')
+    p.wait(id='cartButtonText', text='0')
+    p.shot('placed')
+    p.orders()
+
+
+def card_key(row):
+    ref = row['id'] + ('@' + row['customer_id'] if row['role'] == 'seller' else '')
+    return row['role'] + ':' + ref + ':' + row['content_id']
+
+
+def no_leak(p, forbidden=(), card=None):
+    query = {} if card is None else dict(card=card)
+    values = [f['text'] for f in p.find(texts=True, **query)]
+    rows = [r for r in p.rows() if card is None or card_key(r) == card]
+    values.append(json.dumps(rows))
+    for token in ('Jack', '12 Robot Street', *forbidden):
+        need(not any(token in v for v in values), f'{p.name}: leaked address fragment {token}')
+
+
+def show_order(p, row):
+    key = card_key(row)
+    if not p.find(obj='orderCard', card=key):
+        p.wait(obj='ordersList')
+        tab = 'roleTab_' + row['role']
+        until(lambda: p.find(obj=tab) or p.find(obj='orderCard', card=key)
+              or key in json.loads(p.ev('JSON.stringify(ordersPage.cards.map(function(c){return c.key}))',
+                                        obj='ordersList')), 60, 'order missing from list')
+        if p.find(obj=tab) and not p.ev('active', obj=tab):
+            choose(p, row['role'])
+    if not p.find(obj='orderCard', card=key):
+        # Use the actual sorted ListModel, including delegates outside the viewport.
+        expr = ('(function(k){for(var i=0;i<model.count;++i) if(model.get(i).cardKey===k)'
+                '{positionViewAtIndex(i,ListView.Center); return true} return false})(' + json.dumps(key) + ')')
+        until(lambda: p.ev(expr, obj='ordersList'), 60, 'missing card ' + key)
+        time.sleep(0.4)
+    p.reveal(obj='orderTitle', card=key)
+    return key
+
+
+def seller_address(p, row, address, forbidden=()):
+    key = show_order(p, row)
+    no_leak(p)
+    fields = json.loads(row['shipping_address'])
+    need(fields == dict(address, state='', apt_number=''), 'wrong decrypted shipping address')
+    expected = '{name}\n{address}\n{city}, {zip_code}\n{country}'.format(**address)
+    q = dict(card=key, type='TextEdit', text=expected)
+    opened = not p.find(**q)
+    if opened:
+        p.click(card=key, obj='detailsButton')
+    p.wait(15, **q)
+    f = p.reveal(full=True, **q)
+    need(f['readOnly'] and f['contentHeight'] <= f['h'] + 1, 'address clipped or editable')
+    no_leak(p)
+    no_leak(p, forbidden, card=key)
+    need(p.shot('shipping-' + row['id']), 'missing address evidence')
+    fact('shipping.' + row['id'], dict(card=key, displayed=f['text'], customer=row['customer_id']))
+    if opened:
+        p.click(card=key, obj='detailsButton')
+
+
+def confirm(vendor, customer, product, key, address, price='0.5'):
     def placed():
         return [r for r in customer.rows() if r['role'] == 'buyer' and r['seller_id'] == vendor.address]
     rows = poll(customer, placed, 'order missing')
     need(len(rows) == 1, 'duplicate order')
     r = rows[0]
     need(r['signed'] and not r.get('unconfirmed') and r['payment_option'] == vendor.option
-         and Decimal(r['total']) == Decimal('0.5') and r['customer_id'] == customer.address, str(r))
-    fact(product + '.id', r['id'])
-    return r['id']
+         and Decimal(r['total']) == Decimal(price) and r['customer_id'] == customer.address, str(r))
+    oid = r['id']
+    need(oid not in ADDRESSES, 'duplicate order id')
+    ADDRESSES[oid] = address
+    fact(product + '.' + customer.name + '.id', oid)
+    if customer.name != 'guest':
+        fact(product + '.id', oid)
+    def incoming():
+        return [s for s in vendor.rows() if s['role'] == 'seller' and s['id'] == oid]
+    sale, = poll(vendor, incoming, 'sale missing')
+    need(sale['content_id'] == r['content_id'] and sale['signed'] and sale['customer_id'] == customer.address
+         and sale['seller_id'] == vendor.address and sale['payment_option'] == vendor.option
+         and Decimal(sale['total']) == Decimal(price), 'wrong seller order')
+    for person, row in [(customer, r), (vendor, sale)]:
+        item, = row['items']
+        need(item['key'] == key and item['quantity'] == 1, 'wrong order item')
+        card = show_order(person, row)
+        title_query = dict(obj='orderTitle', card=card, text=product)
+        poll(person, lambda: person.find(**title_query), 'missing order title', 90)
+        person.reveal(**title_query)
+        one(person, card=card, obj='orderAmount', text=price + ' XMR')
+        no_leak(person)
+        if person is vendor:
+            seller_address(person, row, address)
+        else:
+            need(not row.get('shipping_address'), 'seller-only address on purchase')
+            verify_photo(person, product, key, card)
+    fact('amount.' + oid, dict(price=price, key=key, seller=vendor.address))
+    return oid
+
+
+def buy(vendor, customer, product):
+    publish(vendor, product)
+    customer.reopen()
+    key = add(customer, product, 1)
+    checkout(customer, [product])
+    address = enter_address(customer)
+    consent(customer)
+    submit(customer)
+    return confirm(vendor, customer, product, key, address)
+
+
+def stored_ids(p):
+    with database(p, 'client.sqlite3') as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='my_order'").fetchone():
+            return []
+        return sorted(x[0] for x in db.execute('SELECT order_id FROM my_order WHERE user_id=?', (p.address,)))
+
+
+def stock_review(address, changed_key):
+    reviewed = json.loads(buyer.ev('JSON.stringify(page.summary.reviewed)', obj='checkoutScroll'))
+    need(len(reviewed) == 2 and [r['stock'] for r in reviewed if r['key'] == changed_key] == [3],
+         'wrong initial stock review')
+    second.click(id='shopButton')
+    second.click(text='Inventory', type='Button')
+    second.wait(id='quantityField', text='3')
+    second.click(id='editIcon')
+    second.type('2', id='quantityField')
+    second.click(id='saveQuantityButton', text='Save')
+    second.wait(id='quantityField', text='2')
+    second.shot('stock-2')
+    second.orders()
+    time.sleep(2)
+    buyer.click(obj='placeOrder', **button('Place orders'))
+    warning = 'Your orders changed. Check the highlighted items, then click Place orders again.'
+    buyer.wait(90, obj='checkoutFeedback', text=warning)
+    buyer.reveal(obj='checkoutFeedback', text=warning)
+    buyer.reveal(text='Stock 3 → 2')
+    after = json.loads(buyer.ev('JSON.stringify(page.summary.reviewed)', obj='checkoutScroll'))
+    expected = [dict(r, stock=2) if r['key'] == changed_key else r for r in reviewed]
+    need(after == expected, 'stock change on wrong item')
+    for p in (seller, second):
+        p.click(obj='refreshButton')
+    time.sleep(3)
+    need(not stored_ids(buyer) and all(not p.rows() for p in people), 'order during stock warning')
+    one(buyer, id='cartButtonText', text='2')
+    for k, value in address.items():
+        need(buyer.find(id='editor', obj=k, text=value), 'shipping draft changed')
+    need(buyer.find(id='riskAccepted')[0]['checked'], 'consent lost')
+    fact('stock', dict(before=reviewed, after=after, warning=warning, orders=stored_ids(buyer)))
+
+
+def exact_orders(p, expected):
+    rows = p.rows()
+    need(sorted(r['id'] for r in rows) == sorted(expected), f'{p.name}: wrong order set {rows}')
+    keys = {card_key(r) for r in rows}
+    shown = json.loads(p.ev('JSON.stringify(ordersPage.cards.map(function(c){return c.key}))', obj='ordersList'))
+    need(len(keys) == len(expected) and sorted(shown) == sorted(keys), p.name + ': unexpected cards')
+    for r in rows:
+        show_order(p, r)
+        one(p, obj='orderTitle', card=card_key(r))
+    fact(p.name + '.orders.' + str(len(rows)), sorted(keys))
+
+
+def multi():
+    methods = ('Multisig', 'Finalize')
+    step('first-listing', publish, seller, 'Twobox', '0.5', 3, methods)
+    step('second-listing', publish, second, 'Bluecup', '0.75', 3, methods)
+    buyer.reopen()
+    first = step('add-first', add, buyer, 'Twobox', 1)
+    other = step('add-second', add, buyer, 'Bluecup', 2)
+    need(first != other, 'same listing twice')
+    step('checkout', checkout, buyer, ['Twobox', 'Bluecup'])
+    need(buyer.ev('page.summary.total', obj='checkoutScroll') == 1.25, 'wrong combined total')
+    address = step('address', enter_address, buyer)
+    step('accept-risk', consent, buyer, True)
+    step('changed-stock', stock_review, address, other)
+    step('place-both', submit, buyer, True)
+    a = step('first-order', confirm, seller, buyer, 'Twobox', first, address)
+    b = step('second-order', confirm, second, buyer, 'Bluecup', other, address, '0.75')
+    def split():
+        need(a != b and stored_ids(buyer) == sorted([a, b]), 'wrong stored split')
+        for vendor, oid, price in [(seller, a, PRICE), (second, b, 3 * XMR // 4)]:
+            fact(oid + '.digest', order_hash(buyer, vendor, oid, price))
+            exact_orders(vendor, [oid])
+        exact_orders(buyer, [a, b])
+    step('split', split)
+
+    # A distinct recipient, visible only to the first seller. No new listing.
+    guest.reopen()
+    need(step('control-cart', add, guest, 'Twobox', 1) == first, 'wrong control listing')
+    step('control-checkout', checkout, guest, ['Twobox'])
+    control = step('control-address', enter_address, guest)
+    need(control != address, 'address collision')
+    consent(guest)
+    step('control-submit', submit, guest)
+    c = step('control-order', confirm, seller, guest, 'Twobox', first, control)
+    def privacy():
+        for p in people:
+            p.click(obj='refreshButton')
+        time.sleep(3)
+        for p, ids in [(buyer, [a, b]), (guest, [c]), (seller, [a, c]), (second, [b])]:
+            exact_orders(p, ids)
+        for vendor in (seller, second):
+            for row in vendor.rows():
+                own = ADDRESSES[row['id']]
+                foreign = control if own == address else address
+                seller_address(vendor, row, own, foreign.values())
+        no_leak(second, control.values())
+        no_leak(guest, address.values())
+        no_leak(buyer, control.values())
+        fact('privacy', dict(first=[a, c], second=[b], excluded=c))
+    step('privacy', privacy)
+
+
+def settings():
+    step('all-methods', publish, seller, 'Twobox', '0.5', 1, ('Escrow', 'Multisig', 'Finalize'))
+    buyer.reopen()
+    step('add', add, buyer, 'Twobox', 1)
+    def disabled():
+        checkout(buyer, ['Twobox'])
+        hint = buyer.reveal(full=True, obj='escrowOffHint', has='Escrow is turned off')
+        need('only pay the seller directly' in hint['text'] and
+             not buyer.find(type='RadioButton') and not buyer.ev('User.isEscrowActive()'),
+             'expected only direct payment')
+        buyer.shot('off-hint')
+        enter_address(buyer)
+        consent(buyer)
+        fact('off', hint['text'])
+    step('escrow-off', disabled)
+    def enable():
+        buyer.click(id='settingsButton')
+        buyer.click(type='TabButton', text='Escrow')
+        switch = buyer.reveal(obj='escrowSwitch')
+        need(not switch['checked'], 'switch already on')
+        buyer.click(obj='escrowSwitch')
+        need(one(buyer, obj='escrowSwitch')['checked'] and
+             json.loads((buyer.cfg / 'settings.json').read_text())['experimental_escrow'] is True,
+             'setting not saved')
+    step('enable', enable)
+    def relogin():
+        pid = buyer.app.pid
+        buyer.reopen()
+        need(buyer.app.pid != pid and buyer.ev('User.isEscrowEnabled()') and
+             buyer.ev('User.isEscrowActive()'), 'escrow not active after login')
+        fact('relogin', [pid, buyer.app.pid])
+    step('sign-in-again', relogin)
+    def enabled():
+        checkout(buyer, ['Twobox'])
+        need(not buyer.find(obj='escrowOffHint') and not buyer.find(has='Escrow is turned off') and
+             len(buyer.find(type='RadioButton')) == 3, 'wrong enabled methods or stale hint')
+        for field in ('name', 'address', 'city', 'zip_code', 'country'):
+            need(buyer.find(id='editor', obj=field, text=''), 'address survived logout: ' + field)
+        for i in (1, 2, 0):
+            select_method(buyer, i)
+            need([j for j in range(3) if buyer.find(obj='payment' + str(j))[0]['checked']] == [i],
+                 'non-exclusive payment choice')
+            buyer.shot('selected-' + str(i))
+        need(not stored_ids(buyer) and not buyer.rows(), 'unexpected order')
+        fact('on', METHODS)
+    step('escrow-on', enabled)
+
+
+def offline_gallery():
+    # Resuming the buyer after shipping discarded the provider's in-memory image cache.
+    need(seller.offline and seller.daemon.poll() is not None, 'seller still online')
+    before = [buyer.app.pid, buyer.daemon.pid]
+    search(buyer, 'Twobox')
+    q = dict(scope='productGallery', listingImage=True)
+    images = buyer.wait(**q)
+    digest = IMAGES['Twobox'][1]
+    need(any(digest + '.png/' in f['source'] for f in images), 'no remote request while offline')
+    statuses = []
+    for _ in range(10):
+        time.sleep(2)
+        need(buyer.ask('ping').get('ok') and buyer.daemon.poll() is None, 'offline image froze buyer')
+        statuses.append([f['status'] for f in buyer.find(**q)])
+    buyer.shot('offline-gallery')
+    buyer.orders()
+    need(before == [buyer.app.pid, buyer.daemon.pid] and not seller.app, 'unexpected restart')
+    fact('offline.gallery', dict(pids=before, statuses=statuses))
 
 
 def transfer(address, amount):
@@ -224,6 +627,7 @@ def direct_state(oid, status, received, label, address=None):
             need(Decimal(row['received']) * XMR == received and not row.get('extra'), str(row))
             if status == 'paid':
                 need(not row.get('locked'), str(row))
+                seller_address(p, row, ADDRESSES[oid])
         elif status != 'paid':
             current = payment_panel(p, PRICE - received, label)
             need(re.fullmatch(r'8[A-Za-z0-9]{94}', current) and current == row['pay_address']
@@ -508,7 +912,7 @@ def title(p, product):
     poll(p, lambda: visible(p, obj='orderTitle', text=product), 'wrong product title', 90)
     t = one(p, obj='orderTitle', text=product)
     need(not t.get('truncated') and t['card'].startswith('seller:'), str(t))
-    card_extras(p, t['card'], next(r for r in p.rows() if r['role'] == 'seller')['customer_id'])
+    card_extras(p, t['card'], next(r for r in p.rows() if r['role'] == 'seller')['customer_id'], product)
     p.click(obj='detailsButton')
     p.reveal(text='Items')
     until(lambda: len(visible(p, text=product, card=t['card'])) >= 2, 10, 'wrong item name in details')
@@ -516,7 +920,7 @@ def title(p, product):
     p.click(obj='detailsButton')
 
 
-def card_extras(p, card, peer):
+def card_extras(p, card, peer, product):
     """The photo, the name of the other side and the Monero sign, as in the mockup"""
     name = next(q.name for q in people if q.address == peer)
     line = until(lambda: [f for f in visible(p, obj='orderSubline', card=card) if name + ' …' + peer[-6:] in f['text']],
@@ -524,15 +928,9 @@ def card_extras(p, card, peer):
     icon = one(p, obj='moneroIcon', card=card)
     amount = one(p, obj='orderAmount', card=card)
     need(icon['w'] > 5 and icon['x'] < amount['x'], 'Monero sign: ' + str(icon))
-    # Photos stay on the seller's computer until PR 412. The buyer has to see the empty frame.
-    img = lambda: [f for f in p.find(id='img', card=card) if 'Image' in f['type'] and f['status'] == 1 and f['shown'] and f['sw'] > 0]
-    if card.startswith('seller:'):
-        found = until(img, 30, f'{p.name}: photo not shown')[0]
-        fact(f'{p.name}.photo.{card[:20]}', dict(source=found['source'], line=line['text']))
-    else:
-        until(lambda: visible(p, text='No photo', card=card), 30, f'{p.name}: no empty frame')
-        need(not img(), 'photo on the wrong computer')
-        fact(f'{p.name}.photo.{card[:20]}', dict(source='No photo', line=line['text']))
+    row, = [r for r in p.rows() if card_key(r) == card]
+    source = verify_photo(p, product, row['items'][0]['key'], card)
+    fact(f'{p.name}.photo.{card[:20]}', dict(source=source, line=line['text'], card=card))
 
 
 def purchase_title(p, product):
@@ -550,7 +948,7 @@ def purchase_title(p, product):
     expected = product  # the name is kept with the order, cached or not
     poll(p, lambda: visible(p, obj='orderTitle', text=expected), 'wrong purchase title', 60)
     fact(p.name + '.purchase_title', expected)
-    card_extras(p, one(p, obj='orderTitle', text=expected)['card'], row['seller_id'])
+    card_extras(p, one(p, obj='orderTitle', text=expected)['card'], row['seller_id'], product)
 
 
 def focus_state():
@@ -781,6 +1179,8 @@ def shipping_card(d, p, seq, completed, label):
          and row['canReceive'] == (p is buyer and not d.escrow and status == 'shipped')
          and row['canShip'] == (p is seller and not completed), str(row))
     card = one(p, obj='orderCard', card=key)
+    if p is seller and not seq:
+        seller_address(p, row, ADDRESSES[d.oid])
     need(not card['showPayment'] and not p.find(obj='paymentAddress', card=key), 'payment panel returned')
     if d.escrow:
         e = record(p)
@@ -884,8 +1284,9 @@ def show_roles():
 
 
 def restart_pair(d, label, completed):
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda p: p.shutdown(), (buyer, seller)))
     for p in (buyer, seller):
-        p.shutdown()
         p.shot(label + '-offline')
     checkpoint(d, label + '-on-disk', 2, completed)
     for p in (buyer, seller):
@@ -918,6 +1319,10 @@ def shipping():
         step('seller-offline', seller.shutdown)
     step('receive', receive, d, seq)
     if seller.offline:
+        photo_step('offline-photo', offline_gallery)
+        if R['results']['offline-photo']['status'] == 'FAIL':
+            if buyer.app.poll() is None and buyer.daemon.poll() is None:
+                buyer.orders()
         step('seller-online', seller.resume)
     step('completed', checkpoint, d, 'completed', seq, True)
     if MODE == 'S':
@@ -937,7 +1342,8 @@ def interrupted(signum, frame):
 def run():
     step('setup', setup)
     {'S': shipping, 'S-offline': shipping, 'S-escrow': escrow,
-     'A': direct, 'B': escrow, 'C-refund': escrow, 'C-dispute': escrow, 'D': mixed}[MODE]()
+     'M': multi, 'E': settings, 'A': direct, 'B': escrow, 'C-refund': escrow, 'C-dispute': escrow, 'D': mixed}[MODE]()
+    need(not R.get('failed_photos'), 'photo failures: ' + str(R.get('failed_photos')))
 
 
 def main():

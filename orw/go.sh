@@ -6,7 +6,7 @@ W="$H/.work"
 S="$W/src"
 M="$S/external/monero-cpp/external/monero-project"
 APP="$W/app"
-REV=01789bd456b9d38b41dfbb5df63b889f33e045bb
+REV=c336bbba42b69d4972d50596f35cefe0176e8418
 CLI=143522112e46ff2a878e96986302da732fa51a34411e4a3a75e75c3775f82978
 export DEBIAN_FRONTEND=noninteractive CMAKE_BUILD_PARALLEL_LEVEL=2
 if [[ ${1:-} != --timed ]]; then
@@ -14,7 +14,7 @@ if [[ ${1:-} != --timed ]]; then
     mkdir -p out "$APP"
     exec 9>"$W/lock"
     flock -n 9 || { echo 'Another run is active'; exit 1; }
-    exec timeout --kill-after=45s 149m bash "$H/go.sh" --timed "$@"
+    exec timeout --kill-after=45s 169m bash "$H/go.sh" --timed "$@"
 fi
 shift
 O=$(mktemp -d "$H/out/$(date -u +%Y%m%dT%H%M%SZ)-XXXX")
@@ -24,8 +24,9 @@ export CCACHE_DIR="$W/ccache"
 export PATH="/usr/lib/ccache:/usr/bin:/usr/sbin:$PATH"
 deps() {
     apt-get -o Acquire::Retries=3 update -q
-    apt-get -o Acquire::Retries=3 install -yq build-essential cmake git ccache curl libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev libprotobuf-dev protobuf-compiler libudev-dev libboost-{chrono,date-time,filesystem,locale,program-options,regex,serialization,system,thread}-dev bison flex qtbase5-dev qtdeclarative5-dev qttools5-dev qttools5-dev-tools qtquickcontrols2-5-dev libqt5test5 nlohmann-json3-dev \
+    apt-get -o Acquire::Retries=3 install -yq build-essential cmake git ccache curl libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev libprotobuf-dev protobuf-compiler libudev-dev libboost-{chrono,date-time,filesystem,locale,program-options,regex,serialization,system,thread}-dev bison flex qtbase5-dev qtdeclarative5-dev qttools5-dev qttools5-dev-tools qtquickcontrols2-5-dev libqt5network5t64 libqt5concurrent5t64 libqt5test5t64 qt5-image-formats-plugins libqt5svg5 nlohmann-json3-dev \
   qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtquick-window2 qml-module-qtquick-templates2 qml-module-qtgraphicaleffects xvfb openbox imagemagick x11-utils libgl1-mesa-dri fonts-dejavu-core python3 libsqlite3-dev iproute2 util-linux procps passwd bzip2 ca-certificates zbar-tools
+    pkg-config --modversion Qt5Widgets Qt5Quick Qt5Qml Qt5Network Qt5Concurrent Qt5Test
 }
 fetch() {
     if [[ ! -d $S/.git ]]; then
@@ -33,7 +34,7 @@ fetch() {
     fi
     cd "$S"
     if ! git cat-file -e "$REV^{commit}" 2>/dev/null; then
-        git fetch --no-tags https://github.com/chenyiheng162-byte/testshop.git refs/heads/feat/order-shipping
+        git fetch --no-tags https://github.com/chenyiheng162-byte/testshop.git refs/heads/check/r416
         git merge-base --is-ancestor "$REV" FETCH_HEAD
     fi
     # The previous acceptance run may have patched the old checkout.
@@ -44,7 +45,7 @@ fetch() {
         git restore --source=HEAD -- "${patched[@]}"
     fi
     git checkout -q --detach "$REV"
-    [[ $(git rev-parse HEAD^) == f498d7facb17c3a976c48a5b89814b69e718e6a3 ]] || return 1
+    [[ $(git rev-parse HEAD^) == ccc11e4679c03e4df1bb462f20fe6670a71f716c ]] || return 1
     git diff --quiet "$REV" -- qml qml.qrc
     [[ $(git rev-parse "$REV:external/monero-cpp") == 4cd4dbe929f9b16f0946df03e48e81bb986fb980 ]] || return 1
     [[ $(git rev-parse HEAD) == "$REV" ]] || return 1
@@ -96,9 +97,12 @@ scenario() {
     sha256sum "$APP"/{neroshop,neroshopd,driver.so,portmap.so,tor,monerod,monero-wallet-rpc} || return 1
     local limit=15m
     case "$1" in
-        S) limit=60m ;;
-        S-offline) limit=18m ;;
-        S-escrow|B|C-*) limit=24m ;;
+        S) limit=38m ;;
+        S-offline) limit=28m ;;
+        S-escrow|B|C-*) limit=25m ;;
+        A) limit=26m ;;
+        M) limit=18m ;;
+        E) limit=12m ;;
     esac
     timeout --foreground --kill-after=45s "$limit" /usr/bin/python3 -B -u "$H/flows.py" "$1" "$APP" "$O/$1"
 }
@@ -114,14 +118,14 @@ stage() (
           if ((rc)) && [[ -f $O/$name.log ]]; then tail -35 "$O/$name.log"; fi' EXIT
     case "$name" in
         deps|fetch|monero|external|build|driver) "$name" >"$O/$name.log" 2>&1 ;;
-        S|S-offline|S-escrow|A|B|C-refund|C-dispute|D) scenario "$name" >"$O/$name.log" 2>&1 ;;
+        S|S-offline|S-escrow|A|M|E|B|C-refund|C-dispute|D) scenario "$name" >"$O/$name.log" 2>&1 ;;
         *) echo "Unknown stage $name"; exit 2 ;;
     esac
 )
 suite() {
     local s pid
     # Keep ephemeral connections off client ports even for a single scenario.
-    echo 50880-55999 > /proc/sys/net/ipv4/ip_local_reserved_ports || echo "cannot reserve ports"
+    echo 50880-56999 > /proc/sys/net/ipv4/ip_local_reserved_ports || echo "cannot reserve ports"
     for s in "$@"; do
         # Keep errexit inside stage and collect every independent result.
         stage "$s" & pid=$!
@@ -130,8 +134,21 @@ suite() {
         else
             # Preserve an earlier failure even after later cases succeed.
             status=$?
-            if [[ ! -f $O/$s/result.json ]]; then
-                mkdir -p "$O/$s"
+            mkdir -p "$O/$s/shots"
+            if [[ -f $O/$s/result.json ]]; then
+                # A forced stop can leave an intact checkpoint without a final status.
+                /usr/bin/python3 -B - "$O/$s/result.json" "$status" <<'PYFAIL' || echo "Invalid result for $s"
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+report = json.loads(path.read_text())
+report.update(status="FAIL", exit_code=int(sys.argv[2]))
+report.setdefault("error", "Scenario exited before completion. See scenario log.")
+for step in report.get("results", {}).values():
+    if step.get("status") == "running":
+        step.update(status="FAIL", error=report["error"])
+path.write_text(json.dumps(report, indent=1))
+PYFAIL
+            else
                 printf '{"mode":"%s","status":"FAIL","steps":[],"results":{},"facts":{},"error":"Exit %s before first save. See %s.log"}\n' \
                     "$s" "$status" "$s" > "$O/$s/result.json"
             fi
@@ -156,9 +173,9 @@ fi
 status=0
 for task in "$@"; do
     case "$task" in
-        test) suite S S-offline S-escrow A ;;
+        test) suite S S-offline S-escrow A M E ;;
         C) suite C-refund C-dispute ;;
-        S|S-offline|S-escrow|A|B|C-refund|C-dispute|D) suite "$task" ;;
+        S|S-offline|S-escrow|A|M|E|B|C-refund|C-dispute|D) suite "$task" ;;
         *) stage "$task" ;;
     esac
 done

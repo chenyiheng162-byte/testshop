@@ -20,6 +20,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QTimer>
+#include <QUrl>
 #include <QWheelEvent>
 #include <QtTest/qtestkeyboard.h>
 #include <QtTest/qtestmouse.h>
@@ -49,6 +50,8 @@ QList<Found> everything() {
 }
 QString ancestor(QQuickItem *p, const QString &property) {
     for (; p; p = p->parentItem()) {
+        if (property == "scope" && (p->objectName() == "productGallery" || p->objectName() == "orderPhoto"))
+            return p->objectName();
         if (property == "tab" && p->objectName().startsWith("roleTab_")) return p->objectName();
         if (property == "card" && p->objectName() == "orderCard") return p->property("cardKey").toString();
     }
@@ -56,8 +59,10 @@ QString ancestor(QQuickItem *p, const QString &property) {
 }
 bool matches(const Found& f, const QJsonObject& want) {
     if (want.contains("obj") && f.item->objectName() != want["obj"].toString()) return false;
-    for (const auto &k : {QString("tab"), QString("card")})
+    for (const auto &k : {QString("tab"), QString("card"), QString("scope")})
         if (want.contains(k) && ancestor(f.item, k) != want[k].toString()) return false;
+    if (want.contains("listingImage") && !(f.item->inherits("QQuickImage") &&
+        f.item->property("source").toUrl().toString().startsWith("image://listing"))) return false;
     if (want.contains("id") && f.id != want["id"].toString()) return false;
     if (want.contains("text") && text_of(f.item, "text") != want["text"].toString()) return false;
     if (want.contains("has") && !text_of(f.item, "text").contains(want["has"].toString())) return false;
@@ -81,7 +86,7 @@ QJsonObject describe(const Found& f) {
     o["instance"] = QString::number(reinterpret_cast<quintptr>(f.item), 16);
     const QPoint screen = f.window->mapToGlobal(f.rect.topLeft().toPoint());
     o["sx"] = screen.x(); o["sy"] = screen.y();
-    if (f.item->property("status").isValid() && QString(f.item->metaObject()->className()).contains("Image")) {
+    if (f.item->property("status").isValid() && f.item->property("sourceSize").isValid()) {
         o["status"] = f.item->property("status").toInt(); // Image: 0 null, 1 ready, 2 loading, 3 error
         o["source"] = f.item->property("source").toString();
         o["sw"] = f.item->property("sourceSize").toSize().width(); o["sh"] = f.item->property("sourceSize").toSize().height();
@@ -191,6 +196,7 @@ QJsonObject answer(const QJsonObject& q) {
             if (c != QLatin1Char('\n') && (c.unicode() < 32 || c.unicode() > 126))
                 return { { "error", "type expects printable ASCII or LF" } };
         QPointer<QQuickItem> target(f.item);
+        const bool address = f.id == "editor" && !f.item->objectName().isEmpty();
         if (tracking) {
             // The shipping dialog itself must focus this editor on opening.
             if (!focused(f)) return { { "error", "tracking editor lacks focus" } };
@@ -198,12 +204,12 @@ QJsonObject answer(const QJsonObject& q) {
         QTest::keyClick(f.window, Qt::Key_A, Qt::ControlModifier);
         QTest::keyClick(f.window, Qt::Key_Delete);
         for (QChar c : value) {
-            if (!target || (tracking && !focused(f))) return { { "error", "lost keyboard target" } };
+            if (!target || ((tracking || address) && !focused(f))) return { { "error", "lost keyboard target" } };
             if (c == QLatin1Char('\n')) QTest::keyClick(f.window, Qt::Key_Return);
             else QTest::keyClick(f.window, c.toLatin1());
         }
         const QString typed = target ? text_of(target.data(), "text") : QString();
-        if (tracking && (!target || typed != value)) return { { "error", "tracking text mismatch" } };
+        if ((tracking || address) && (!target || typed != value)) return { { "error", "keyboard text mismatch" } };
         return { { "ok", true }, { "length", target ? typed.size() : -1 } };
     }
     if (op == "key") {

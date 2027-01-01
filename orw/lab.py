@@ -1,4 +1,4 @@
-"""Linux users + Xvfb + port offsets. Run by flows.py on disposable Colab only."""
+"""Linux users + Xvfb + port offsets. Run by flows.py on disposable Linux hosts only."""
 import ctypes, datetime, json, os, pathlib, pty, random, re, secrets, shutil, signal
 import socket, struct, subprocess as sp, sys, tempfile, threading, time, zlib
 import urllib.request
@@ -21,11 +21,16 @@ private.mkdir(mode=0o700)
 PORTMAP = str(APP / 'portmap.so')
 SEED = 'a'*56 + '.onion'
 NODEIP = '127.0.0.1'
-R = dict(mode=MODE, steps=[], results={}, facts={})
+R = dict(mode=MODE, status='running', steps=[], results={}, facts={})
 running, users, people = [], [], []
 tag = 'ow' + secrets.token_hex(4)
 # Every scenario gets its own ports, the previous one may leave some in TIME_WAIT.
-SHIFT = 100 * ['A', 'B', 'C-refund', 'C-dispute', 'D', 'S', 'S-offline', 'S-escrow'].index(MODE)
+SHIFT = 100 * ['A', 'B', 'C-refund', 'C-dispute', 'D', 'S', 'S-offline', 'S-escrow', 'M', 'E'].index(MODE)
+# Distinct X and chain endpoints even after a forced stop. The GUI still sees
+# its configured local node at 18081 via portmap.so.
+OFFSET = 4 * (SHIFT // 100)
+R['endpoints'] = dict(rpc=[18081 + OFFSET, 28081 + OFFSET], wallet=18090 + OFFSET,
+                      displays=[i + OFFSET for i in range(111, 115)], app_shift=SHIFT)
 shots = [0]
 
 def now(): return datetime.datetime.now(datetime.timezone.utc).strftime('%H:%M:%S.%f')[:10]
@@ -70,10 +75,10 @@ def prepare():
     need(SEED.encode() in daemon and
          b'k33yv63yezwur5n2mbuqrb64iwdovnpw7lsuuursu35hvvj24myx2ryd.onion' not in daemon,
          'unexpected daemon bootstrap')
-    for screen in (111, 112, 113):
+    for screen in R['endpoints']['displays']:
         need(not pathlib.Path(f'/tmp/.X11-unix/X{screen}').exists(), f'display {screen} in use')
-    for port in [18081, 18180, 28081, 28180, 18090] + [
-            p + off + SHIFT for p in (9052, 50880, 50881, 50882) for off in range(1000, 5000, 1000)]:
+    for port in [base + OFFSET for base in (18081, 18180, 28081, 28180, 18090)] + [
+            p + off + SHIFT for p in (9052, 50880, 50881, 50882) for off in range(1000, 6000, 1000)]:
         with socket.socket() as s:
             need(s.connect_ex((NODEIP, port)) != 0, f'port already in use: {port}')
 
@@ -105,6 +110,7 @@ def cleanup():
 
 class Person:
     def __init__(s, name, screen=None, settings=None):
+        if screen: screen = ':' + str(int(screen[1:]) + OFFSET)
         s.name, s.screen = name, screen
         s.app = s.daemon = s.sock = s.words = s.ipc = s.offline = None
         s.log = OUT / f'{name}-daemon.log'
@@ -140,7 +146,7 @@ class Person:
                 'sh', '-c', 'cd "$HOME" && exec "$@"', 'sh', *args]
     def env(s):
         return {'HOME': str(s.home), 'USER': s.user, 'XDG_RUNTIME_DIR': str(s.home / 'run'),
-                'PORT_OFF': str(s.off), 'LD_PRELOAD': PORTMAP, 'NONET_SO': PORTMAP}
+                'PORT_OFF': str(s.off), 'CHAIN_OFF': str(OFFSET), 'LD_PRELOAD': PORTMAP, 'NONET_SO': PORTMAP}
     def listens(s, port):
         return f':{port+s.off} ' in sp.run(['ss', '-Hltn'], capture_output=True, text=True, check=True, timeout=5).stdout
 
@@ -197,12 +203,12 @@ class Person:
     def texts(s): return list(dict.fromkeys(f['text'] for f in s.find(texts=True) if f['shown'] and len(f['text']) > 1))
     def wait(s, sec=60, enabled=False, **q): return until(lambda: [f for f in s.find(**q) if f['enabled'] or not enabled], sec, f'{s.name}: {q} not on the screen', 0.3)
 
-    def reveal(s, **q):
+    def reveal(s, full=False, **q):
         nth = q.get('nth', 0)
         for _ in range(8):
             f = s.wait(**q)[nth]
-            if f['whole'] and f['shown']: return f
-            s.ask('eval', expr='(function(){var a=[],p=parent; while(p){ if(p.contentY!==undefined && p.contentHeight>p.height) a.unshift(p); p=p.parent} for(var i=0;i<a.length;i++){var q=a[i]; var d=mapToItem(q,0,0).y-q.height/2; q.contentY=Math.max(q.originY||0,Math.min(q.contentY+d,(q.originY||0)+q.contentHeight-q.height))} return a.length})()', **{**q, 'nth': nth}); time.sleep(0.6)
+            if f['whole'] and f['shown'] and (not full or f['fullyVisible']): return f
+            s.ask('eval', expr='(function(){var a=[],p=parent; while(p){ if(p.contentY!==undefined && p.contentHeight>p.height) a.unshift(p); p=p.parent} for(var i=0;i<a.length;i++){var q=a[i]; var d=mapToItem(q,0,height/2).y-q.height/2; q.contentY=Math.max(q.originY||0,Math.min(q.contentY+d,(q.originY||0)+q.contentHeight-q.height))} return a.length})()', **{**q, 'nth': nth}); time.sleep(0.6)
         raise RuntimeError(f'cannot scroll to {q}: {s.wait(**q)[nth]}')
 
     def click(s, sec=60, **q):
@@ -240,12 +246,13 @@ class Person:
         s.click(id='restoreFromSeedButton'); s.type(s.words, id='seedInput'); s.type('1', id='walletRestoreHeightField')
         s.click(id='loginButton'); s.wait(180, id='searchField'); time.sleep(3)
     # --- listings
-    def sell(s, name, pictures):
+    def sell(s, name, pictures, price='0.5', stock=1, methods=()):
         ext = ['png' if d[:4] == b'\x89PNG' else 'jpg' for d in pictures]
         paths = [s.picture(f'p{i}.{ext[i]}', data) for i, data in enumerate(pictures)]
         s.click(id='shopButton'); s.click(text='Inventory', type='Button'); s.click(id='addProductButton'); s.wait(id='productNameField')
         s.type(name, id='productNameField'); s.click(id='currencyBox'); time.sleep(0.6); s.click(text='XMR')
-        s.type('0.5', id='productPriceField')
+        s.type(price, id='productPriceField')
+        if stock != 1: s.type(str(stock), id='productQuantityField')
         s.type('For testing: ' + name, id='productDescriptionEdit')
         for i in range(len(pictures)):
             f = s.reveal(id='chooseFileButton') # the row; the later slots are to the right of the first
@@ -256,8 +263,7 @@ class Person:
             need(s.ask('click', id='chooseFileButton', nth=i).get('ok'), f'choose file {i}'); time.sleep(1)
             r = s.ask('file', value=paths[i]); need(r.get('ok'), f'file dialog: {r}'); time.sleep(1.5)
             until(lambda: s.find(id='chooseFileButton')[i]['enabled'], 60, 'photo not prepared', 0.5)
-        option = s.option
-        for t in (option, 'Monero', 'Shipping', 'Standard'): # the dialog unchecks all of them after each listing
+        for t in (*(methods or (s.option,)), 'Monero', 'Shipping', 'Standard'): # the dialog unchecks all of them after each listing
             if not s.reveal(text=t, type='CheckBox').get('checked'): s.click(text=t, type='CheckBox')
         s.reveal(id='listProductButton'); s.click(id='listProductButton')
         until(lambda: not s.find(id='productNameField'), 90, 'the item window did not close: ' + str(s.texts())[:600]); time.sleep(1.5)
@@ -326,7 +332,7 @@ class Person:
         s.orders()
 
 def rpc(port, path, body=None, timeout=60):
-    r = urllib.request.urlopen(urllib.request.Request(f'http://{NODEIP}:{port}/{path}',
+    r = urllib.request.urlopen(urllib.request.Request(f'http://{NODEIP}:{port+OFFSET}/{path}',
         data=json.dumps(body or {}).encode(), headers={'Content-Type': 'application/json'}), timeout=timeout)
     return json.loads(r.read())
 def jrpc(port, method, params=None, timeout=600):
@@ -337,8 +343,8 @@ class Node:
     def __init__(s, name, port, p2p, peer): s.name, s.port, s.p2p, s.peer, s.p = name, port, p2p, peer, None
     def start(s):
         s.p = start([APP / 'monerod', '--regtest', '--fixed-difficulty', '1', '--non-interactive', '--no-igd', '--no-zmq', '--hide-my-port',
-            '--data-dir', private / s.name, '--p2p-bind-ip', '127.0.0.1', '--p2p-bind-port', s.p2p, '--add-exclusive-node', f'127.0.0.1:{s.peer}', '--allow-local-ip',
-            '--rpc-bind-ip', NODEIP, '--rpc-bind-port', s.port, '--confirm-external-bind', '--disable-dns-checkpoints', '--check-updates', 'disabled',
+            '--data-dir', private / s.name, '--p2p-bind-ip', '127.0.0.1', '--p2p-bind-port', s.p2p + OFFSET, '--add-exclusive-node', f'127.0.0.1:{s.peer+OFFSET}', '--allow-local-ip',
+            '--rpc-bind-ip', NODEIP, '--rpc-bind-port', s.port + OFFSET, '--confirm-external-bind', '--disable-dns-checkpoints', '--check-updates', 'disabled',
             '--log-file', OUT / f'monerod-{s.name}.log'], f'monerod-{s.name}.out', {'LD_PRELOAD': PORTMAP})
         def ok():
             need(s.p.poll() is None, f'monerod {s.name} exited')
@@ -359,8 +365,8 @@ def mine(n, node=None):
 # --- wallet tool for funding and for reading the result (the official monero-wallet-rpc)
 def wallet_tool():
     (private / 'wr').mkdir(exist_ok=True)
-    proc = start([APP / 'monero-wallet-rpc', '--wallet-dir', private / 'wr', '--daemon-address', f'{NODEIP}:18081', '--trusted-daemon', '--allow-mismatched-daemon-version',
-           '--rpc-bind-ip', NODEIP, '--disable-rpc-login', '--rpc-bind-port', '18090', '--log-file', OUT / 'wallet-rpc.log'], 'wallet-rpc.out', {'LD_PRELOAD': PORTMAP})
+    proc = start([APP / 'monero-wallet-rpc', '--wallet-dir', private / 'wr', '--daemon-address', f'{NODEIP}:{18081+OFFSET}', '--trusted-daemon', '--allow-mismatched-daemon-version',
+           '--rpc-bind-ip', NODEIP, '--disable-rpc-login', '--rpc-bind-port', 18090 + OFFSET, '--log-file', OUT / 'wallet-rpc.log'], 'wallet-rpc.out', {'LD_PRELOAD': PORTMAP})
     def ok():
         need(proc.poll() is None, 'wallet RPC exited')
         try: return jrpc(18090, 'get_version', timeout=5)
@@ -371,7 +377,7 @@ def wallet(name, seed=None, height=0):
     except Exception: pass
     if ((private / 'wr') / f'{name}.keys').exists(): jrpc(18090, 'open_wallet', {'filename': name, 'password': ''})
     else: jrpc(18090, 'restore_deterministic_wallet', {'filename': name, 'password': '', 'seed': seed, 'restore_height': height, 'language': 'English'})
-    jrpc(18090, 'set_daemon', {'address': f'{NODEIP}:18081', 'trusted': True}); jrpc(18090, 'refresh', {'start_height': height})
+    jrpc(18090, 'set_daemon', {'address': f'{NODEIP}:{18081+OFFSET}', 'trusted': True}); jrpc(18090, 'refresh', {'start_height': height})
 def make_miner():
     global MINER
     jrpc(18090, 'create_wallet', {'filename': 'first', 'password': '', 'language': 'English'})

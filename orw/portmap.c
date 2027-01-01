@@ -17,6 +17,8 @@ static const struct sockaddr *map(const struct sockaddr *a, struct sockaddr_stor
     memcpy(copy, a, len);
     in_port_t *port = a->sa_family == AF_INET ? &((struct sockaddr_in *)copy)->sin_port
                     : a->sa_family == AF_INET6 ? &((struct sockaddr_in6 *)copy)->sin6_port : 0;
+    const char *chain = getenv("CHAIN_OFF");
+    if (port && chain && ntohs(*port) == 18081) *port = htons(18081 + atoi(chain));
     if (port && shifted(ntohs(*port))) *port = htons(ntohs(*port) + atoi(off));
     return (struct sockaddr *)copy;
 }

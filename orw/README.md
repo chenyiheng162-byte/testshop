@@ -1,52 +1,61 @@
-# neroshop 发货真窗口验收
+# neroshop 真窗口验收
 
-把 `orw.tgz` 上传至一次性 Colab CPU 运行时，在本地磁盘执行以下单元格。
+目标为 [testshop 的 check/r416](https://github.com/chenyiheng162-byte/testshop/tree/check/r416)，固定提交 `c336bbba42b69d4972d50596f35cefe0176e8418`。只在一次性 Ubuntu 24.04 x86_64 主机用 root 跑，使用 Qt 5.15、Xvfb、Openbox 和软件渲染。建议至少 2 核、12 GB 内存、20 GB 本地磁盘，并允许创建用户和在临时目录执行程序。安装、取源码和首次构建需要网络。只用测试账户和私链资金，禁止发布这些二进制文件。
+
+在包含 `orw/` 的目录执行。首次或从旧版切换时运行全部阶段。
 
 ```bash
-!tar xzf orw.tgz && bash orw/go.sh deps fetch monero external build driver test
+bash orw/go.sh deps fetch monero external build driver test
 ```
 
-已解压时也可用 `!bash orw/go.sh`。无参数和 `all` 会在工具齐全时并行安装依赖、取源码。显式列出的阶段按给定顺序运行。两种方式都只默认跑 **S、S-offline、S-escrow、A**。
+无参数或 `all` 在工具齐备时并行执行 deps 和 fetch。显式列出的阶段按顺序执行。复用构建时先确认应用和驱动都已更新。以下命令分别跑六场、只跑两场、重编驱动后跑一场。
 
-适用 Ubuntu 24.04 x86_64、root、2 核、12 GB RAM，建议留 20 GB 本地空间。需要 apt、GitHub、Monero 下载站、创建临时用户和执行临时目录内的程序。无需 GPU、systemd 或嵌套容器。仅限无真实账户的一次性环境，运行时会安装系统包并尝试预留本机端口。不要分发测试二进制。
+```bash
+bash orw/go.sh test
+bash orw/go.sh M E
+bash orw/go.sh driver S-offline
+```
 
-## 分阶段执行
-
-源码来自 [testshop 的 feat/order-shipping](https://github.com/chenyiheng162-byte/testshop/tree/feat/order-shipping)，锁定 `01789bd456b9d38b41dfbb5df63b889f33e045bb`，父提交 `f498d7facb17c3a976c48a5b89814b69e718e6a3`。工作副本、ccache 和二进制保留在 `orw/.work/`。重新 fetch 会还原测试补丁涉及的八个源码文件，禁止在测试副本上做开发。订单 QML 保持原样。
-
-| 参数 | 作用 |
+| 阶段 | 作用 |
 |---|---|
-| `deps` | 安装构建、Qt 5、Xvfb、Openbox、抓屏和二维码依赖 |
-| `fetch` | 校验提交、父提交和 monero-cpp gitlink，取子模块，应用 regtest 补丁，校验并提取 Monero CLI 0.18.5.5 |
-| `monero` | 静态构建 wallet 和 cryptonote_protocol |
-| `external` | 生成 protobuf 并构建 monero-cpp 等依赖 |
-| `build` | 构建并暂存 neroshopd、neroshop |
-| `driver` | 构建 Qt 测试驱动和端口库，安装 Tor 替身 |
-| `test` | 按表中默认顺序串行运行四场 |
-| `S` | 直付一次付清、键盘发货、改号、收货、两轮重启 |
-| `S-offline` | 买家离线期间发货，卖家离线期间收货，分别重开验证 |
-| `S-escrow` | 2-of-3 存款后发货，验证不动款，再放款、核对到账 |
-| `A` | 保留直付半款、尾款、标题和双端完整重启回归 |
-| `B`、`C-refund`、`C-dispute`、`D` | 可单跑原放款、退款、争议裁决、互买与焦点场景，`C` 连跑两个 C 场景 |
+| `deps` | 安装构建工具、Qt 5 开发包和运行库、QML 模块、X11、ImageMagick 与 zbar。用 pkg-config 检查 Widgets、Quick、Qml、Network、Concurrent、Test |
+| `fetch` | 检查提交、父提交和 monero-cpp gitlink，取子模块，应用私链补丁，校验 Monero CLI 0.18.5.5 的 SHA-256 |
+| `monero`、`external` | 静态构建 wallet 和 cryptonote_protocol，生成 protobuf，构建 monero-cpp 等依赖 |
+| `build`、`driver` | 构建 neroshopd、neroshop、Qt 驱动、端口映射库，安装本机 Tor 替身 |
+| `test` | 依次执行下表六场。单场失败继续下一场，整轮返回非零 |
 
-已编译后可执行 `!bash orw/go.sh S` 或 `!bash orw/go.sh S-offline S-escrow`。只改 Python 时无需重编。改驱动后用 `!bash orw/go.sh driver test`，改补丁后用 `!bash orw/go.sh fetch build test`。同一工作目录禁止并发。
+工作副本、ccache 和程序在 `orw/.work/`。fetch 会还原测试补丁涉及的八个文件，切到指定提交后重新打补丁。不要在测试副本上开发。只改 Python 可直接运行 test。改补丁后重新执行 fetch、build、driver。一个工作目录同时只运行一轮。
 
-每次调用共用 149 分钟，超时后最多再给 45 秒清理。编译并行度为 2。四场各自限时 22、18、24、15 分钟，单场超时后最多再给 45 秒清理，仍受总时限约束。每场独立创建临时用户、家目录、链、钱包、进程和显示环境。用不同的应用端口偏移，基础 RPC 和 X 显示号在清理后复用。一场出错会继续下一场，整轮返回非零。全局超时会中止整轮。系统 OOM、强杀或笔记本断开可能留下进程，遇到端口冲突请换新运行时。
+## 六场与时限
 
-## 怎么看证据
+| 场景 | 上限 | 关键步骤 |
+|---|---:|---|
+| S | 38 分钟 | 直付 0.5 XMR，反向下未付单以显示真实角色标签，键盘发货、改号、重启、确认收货、再重启 |
+| S-offline | 28 分钟 | 买家离线时发货，买家重开后让卖家离线，确认收货并请求商品图，卖家重开后验证完成 |
+| S-escrow | 25 分钟 | 2-of-3 开单、接受、备份、存款、发货、不动款、放款、核对分账 |
+| A | 26 分钟 | 0.25 XMR 半款和尾款，核对收款、标题和照片，双端完整重启 |
+| M | 18 分钟 | 两店各一件，改库存触发复核，再提交拆成两单。另一个买家只向第一店下单，验证订单和地址隔离 |
+| E | 12 分钟 | 关闭托管时只可直付，打开设置开关，重登后核对三种选择。全程不发单 |
 
-每轮打印 `orw/out/<UTC时间>-<随机串>/`。检查本次的 `revision`、`times.log`、各阶段日志和场景目录。补丁 `regtest.diff` 在执行 fetch 的那轮。仅当请求的全部阶段通过才有 `PASS`，单跑的标记仅覆盖本次参数。
+所有阶段共用 169 分钟，到期最多再给 45 秒清理。各场另有表中上限及最多 45 秒清理，受总时限约束。完整关窗后等待每个 neroshopd 正常退出的上限为 600 秒。系统强杀、整轮超时或主机中断可能来不及清理。另保留 B、C-refund、C-dispute、D 单跑入口和 C 组合入口。
 
-- 每场 `result.json` 中 `status` 是总结果，`results` 记录步骤、耗时与错误，`steps` 对应 `shots/`，`facts` 保存订单、卡片、数据库和资金证据。完整重启的进程号见 `restarts`。常规失败先看 `FAIL-*.png`、对应场景日志以及 GUI 和 daemon 日志。窗口创建前或超时强停时可能没有截图。
-- S 使用矿工 RPC 向页面二维码地址一次转入 0.5 XMR。额外反向下一笔不付款的 Sunlamp 订单，使单角色时隐藏的 Purchases 标签可见。按订单 ID、角色、对方和内容标识定位目标卡。卖家点发货，QTest 向当前窗口逐键输入两行，用两次 Tab 验证 Go back、Send update 焦点，再发 Return。若回车未关窗，保留 `return` 失败，只在原按钮仍有焦点时尝试空格继续采证，整场仍失败。改号先核对预填值，再键入新两行并点击提交。
-- 发货和改号后只读买家窗口的可见卡片，先等实显的状态和单号，再读后台快照。期间不点刷新、不切页。核对副标题、两种提醒计数、实际标签及感叹号、按钮高亮与背景。完成后单号默认折叠，点 Details 复核。每轮完整重启先让两端同时退出并查盘，再恢复登录验证。
-- S-offline 等离线一端 GUI、neroshopd 都退出且端口释放，记录空桌面和旧 PID。对照两端落盘差异后才重开。S-escrow 复用 B 的开单、接受、备份、转账、确认、放款和分账核对。两场发货均通过键盘录入并点击 Send update。
-- `*.db` 事实来自只读 SQLite。用买家 `client.sqlite3/my_order` 计算订单签名正文的摘要，再查两端 `escrow.db`。直付核对收款地址、收款额、锁定额和 `order_shipping` 的序号、两行文本与完成位。托管完成看 `escrow_session.phase=settled`、`done=1` 和放款结果，发货表的收货位始终为零。
-- `*.funds` 用独立 wallet-rpc 副本读取两端总额、可用额、交易方向、金额和交易号，单位是 piconero。直付比较从解锁到最后重启，托管比较从存款确认到放款前。期间不挖块，要求链尖相同、交易池为空。放款后另查 `credits` 中卖家及仲裁者同笔到账与买家单次存款。
-- 旧场景 B、D 各保留一项故意改坏界面的检查，结果见 `B.primary.rejected` 和 `D.focus.rejected`。D 还写 `focus.jsonl`。退款按新版 Refunded 和 Closed (1) 验证。
+## 验收与证据
 
-## 隔离与本地自检
+每轮打印 `orw/out/<UTC时间>-<随机串>/`。先看 `revision`、`times.log` 和 `<场景>.log`。fetch 保存 `regtest.diff`。每场子目录内有 `result.json`、`shots/`、GUI、daemon 和钱包日志。只有本次请求的全部阶段成功才写整轮 `PASS`。失败先看 `results`、`FAIL-*.png` 和 `failed_photos`。进程未启动或被强杀时可能没有截图。
 
-两台 monerod 使用 fakechain、固定难度、回环地址和唯一对等节点。RPC 端口为 18081、28081，P2P 为 18180、28180。wallet-rpc 仅在 127.0.0.1:18090 无登录运行。卖家、买家、仲裁者用 Xvfb 111、112、113。Tor 替身只转发本轮本机 Unix 套接字，端口库拒绝外部 IP 连接。隔离措施限于测试进程。仅使用随机私链钱包，常规截图跳过密语页，分享前检查异常截图和日志。此套件不验证法币行情、公网、真实 Tor 或真实资金。
+- `steps` 对应截图，`restarts` 保存完整重启前后的 PID，`endpoints` 记录本场端口和显示号。每场使用独立用户、家目录、钱包、链、回环端口、X 显示号和 Unix 套接字。两台 monerod 使用 fakechain，钱包 RPC 仅监听回环地址。Tor 替身只转发本轮本机服务，测试进程使用端口库限制外连。
+- `facts` 的 `input.*` 和 `shipping.*` 可对照 QTest 逐键填写的虚构地址与卖家卡片四行正文。收货地址只从卖家订单解密。按角色、对方、订单 ID 和内容标识定位卡片，检查默认假地址、串单和裁切。
+- 卖家上传带随机纹理的测试 PNG。买家商品页核对清单与尺寸，商品页和订单卡都核对 Qt 加载状态、截图中心 16×16 像素的 RGB 均值和商品键。每通道误差上限为 8。照片失败会保留证据，尽可能继续发货和资金检查，最终判失败。当前提交的买家订单卡可能仍显示 `No photo`。
+- S 用两次 Tab 核对焦点，再按 Return 发货。回车无效时只在原按钮仍有焦点时尝试空格继续采证，保留失败。改号核对预填后输入两行并点击提交。发货和改号后等待买家实显更新，不刷新、不切页。核对副标题、提醒计数、角色标签、感叹号、按钮样式与详情折叠。
+- `*.db` 来自只读 SQLite。用买家订单签名正文的摘要查询两端发货记录，核对序号、单号和完成位。托管收货位始终为零。用独立 wallet-rpc 副本对比 `*.funds` 中的余额和交易明细，发货期间链尖不变、交易池为空。放款后检查 `credits` 中的金额与交易号。金额单位为 piconero。
+- 常规截图跳过助记词和备份页。异常截图和日志分享前须检查敏感信息。
 
-无 Qt 且已有目标源码时可在上级目录执行 `python3 -B orw/offline.py repo`。仅使用 Python 标准库、Bash 和本地源码。该命令检查函数名称、QML 锚点和四场模拟流程，临时 SQLite 表取自源码。模拟窗口与 RPC 不运行真实程序，不写窗口验收的 PASS。逐项文字和选择器对照见 [SELECTORS.md](SELECTORS.md)。
+## 离线自检
+
+有目标源码时可在上级目录运行，无须 Qt 或网络。需要 Python 3.9+、Bash 及本地 Git 仓库对应的 Git 程序。
+
+```bash
+python3 -B orw/offline.py repo
+```
+
+脚本在当前目录创建临时副本，检查补丁、选择器、语法和调度，使用假窗口、模拟 RPC、实际 PNG 测试数据及源码中的 SQLite 表结构演练六场和故障分支。它不会生成真实窗口验收的 PASS。逐项定位见 [SELECTORS.md](SELECTORS.md)。

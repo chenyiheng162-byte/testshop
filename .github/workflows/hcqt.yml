@@ -1,0 +1,69 @@
+name: Catalog Qt 5
+"on":
+  workflow_dispatch:
+  push:
+    branches: [ci/hcqt]
+
+permissions:
+  contents: read
+
+jobs:
+  catalog:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [address, undefined]
+    defaults:
+      run:
+        shell: bash
+    env:
+      QT_QPA_PLATFORM: offscreen
+      QT_QUICK_BACKEND: software
+      QML_DISABLE_DISK_CACHE: "1"
+      ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Qt 5 and SQLite
+        run: |
+          mkdir -p results
+          {
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends \
+              build-essential cmake ninja-build libsqlite3-dev qtbase5-dev qtdeclarative5-dev \
+              qml-module-qtquick2 qml-module-qtquick-window2 qml-module-qtquick-layouts \
+              qml-module-qtquick-controls2 qml-module-qtquick-templates2 qml-module-qtgraphicaleffects \
+              qml-module-qtqml qml-module-qtqml-models2 fonts-dejavu-core
+          } 2>&1 | tee results/install.log
+      - name: Build catalog tests
+        id: compile
+        run: |
+          cmake -S tests/hcqt -B build-hcqt -G Ninja -DSANITIZER=${{ matrix.sanitizer }} 2>&1 | tee results/configure.log
+          cmake --build build-hcqt --parallel 2 2>&1 | tee results/build.log
+      - name: Render pages
+        run: |
+          cd results
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          timeout --kill-after=5s 60s ../build-hcqt/hcqt -v1 qmlPages 2>&1 | tee pages.log
+          # Also catch Qt Quick warnings printed outside QQmlEngine::warnings.
+          if grep -E '^(QWARN|QSYSTEM)' pages.log; then exit 1; fi
+      - name: Test models
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          cd results
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          timeout --kill-after=5s 120s ../build-hcqt/hcqt -v1 \
+            filters pageBoundaries lateRatings currencies frequentUpdates destruction 2>&1 | tee models.log
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hcqt-${{ matrix.sanitizer }}
+          path: |
+            results/*.log
+            results/*.png
+          if-no-files-found: warn

@@ -66,6 +66,8 @@ public:
     //Q_INVOKABLE void removeFromCart(const QString& listing_key, int quantity);
     // Returns why the order was not placed. With escrow off, only Finalize is allowed.
     Q_INVOKABLE QString createOrder(const QString& shipping_address, int payment_option = 0); // PaymentOption
+    // Compare reviewed rows against fresh listings. Return a code and either changes or per-seller results.
+    Q_INVOKABLE QVariantMap checkout(const QString& shipping_address, int payment_option, const QVariantList& reviewed);
     // { "refused": { option name: reason }, "problem": why nothing can be ordered }. Downloads the listings in the cart
     Q_INVOKABLE QVariantMap getPaymentChoice() const;
     Q_INVOKABLE QVariantList getOrders() const; // own purchases and incoming sales
@@ -146,6 +148,7 @@ signals:
     void escrowBackupReady(const QString& order_id, const QString& seed); // secret
 private:
     std::unique_ptr<neroshop::User> _user;
+    bool placing_order = false;
     bool escrow_active = false;
     PaymentChoice paymentChoice() const;
     bool verifySpendKey(const std::string& message, const std::string& address, const std::string& signature) const;

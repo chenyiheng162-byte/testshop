@@ -6,7 +6,7 @@ W="$H/.work"
 S="$W/src"
 M="$S/external/monero-cpp/external/monero-project"
 APP="$W/app"
-REV=01789bd456b9d38b41dfbb5df63b889f33e045bb
+REV=bd67fa8aaf9c0d98c7eeb140281b47a56cdbae21
 CLI=143522112e46ff2a878e96986302da732fa51a34411e4a3a75e75c3775f82978
 export DEBIAN_FRONTEND=noninteractive CMAKE_BUILD_PARALLEL_LEVEL=2
 if [[ ${1:-} != --timed ]]; then
@@ -33,7 +33,7 @@ fetch() {
     fi
     cd "$S"
     if ! git cat-file -e "$REV^{commit}" 2>/dev/null; then
-        git fetch --no-tags https://github.com/chenyiheng162-byte/testshop.git refs/heads/feat/order-shipping
+        git fetch --no-tags https://github.com/chenyiheng162-byte/testshop.git refs/heads/check/r412
         git merge-base --is-ancestor "$REV" FETCH_HEAD
     fi
     # The previous acceptance run may have patched the old checkout.
@@ -44,7 +44,7 @@ fetch() {
         git restore --source=HEAD -- "${patched[@]}"
     fi
     git checkout -q --detach "$REV"
-    [[ $(git rev-parse HEAD^) == f498d7facb17c3a976c48a5b89814b69e718e6a3 ]] || return 1
+    [[ $(git rev-parse HEAD^) == 2a65702ddab2849e12056e4b356dba47a028c328 ]] || return 1
     git diff --quiet "$REV" -- qml qml.qrc
     [[ $(git rev-parse "$REV:external/monero-cpp") == 4cd4dbe929f9b16f0946df03e48e81bb986fb980 ]] || return 1
     [[ $(git rev-parse HEAD) == "$REV" ]] || return 1

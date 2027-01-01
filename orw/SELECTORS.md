@@ -1,6 +1,6 @@
 # 窗口控件与源码对照
 
-核对版本 `01789bd456b9d38b41dfbb5df63b889f33e045bb`。下文数字是这个提交里的行号。P 指 `qml/pages/`，S 指 `qml/pages/subpages/`，C 指 `qml/components/`，省略扩展名 `.qml`。驱动按 QML 上下文查 `id`，按 `objectName` 查 `obj`，按父链查 `card` 与 `tab`，`type` 匹配 Qt 类型名中的子串。源码可核对声明与绑定，实际焦点、渲染和时序仍要跑窗口。
+核对版本 `bd67fa8aaf9c0d98c7eeb140281b47a56cdbae21`。下文数字是这个提交里的行号。P 指 `qml/pages/`，S 指 `qml/pages/subpages/`，C 指 `qml/components/`，省略扩展名 `.qml`。驱动按 QML 上下文查 `id`，按 `objectName` 查 `obj`，按父链查 `card` 与 `tab`，`type` 匹配 Qt 类型名中的子串。源码可核对声明与绑定，实际焦点、渲染和时序仍要跑窗口。
 
 ## 登录、上架、搜索、下单
 

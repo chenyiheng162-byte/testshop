@@ -12,7 +12,7 @@
 
 ## 分阶段执行
 
-源码来自 [testshop 的 feat/order-shipping](https://github.com/chenyiheng162-byte/testshop/tree/feat/order-shipping)，锁定 `01789bd456b9d38b41dfbb5df63b889f33e045bb`，父提交 `f498d7facb17c3a976c48a5b89814b69e718e6a3`。工作副本、ccache 和二进制保留在 `orw/.work/`。重新 fetch 会还原测试补丁涉及的八个源码文件，禁止在测试副本上做开发。订单 QML 保持原样。
+源码来自 [testshop 的 feat/order-shipping](https://github.com/chenyiheng162-byte/testshop/tree/feat/order-shipping)，锁定 `bd67fa8aaf9c0d98c7eeb140281b47a56cdbae21`，父提交 `f498d7facb17c3a976c48a5b89814b69e718e6a3`。工作副本、ccache 和二进制保留在 `orw/.work/`。重新 fetch 会还原测试补丁涉及的八个源码文件，禁止在测试副本上做开发。订单 QML 保持原样。
 
 | 参数 | 作用 |
 |---|---|

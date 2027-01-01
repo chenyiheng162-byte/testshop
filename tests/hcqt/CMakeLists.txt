@@ -4,7 +4,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
-find_package(Qt5 5.15 REQUIRED COMPONENTS Quick Qml Concurrent Test)
+find_package(Qt5 5.15 REQUIRED COMPONENTS Quick QuickWidgets Widgets Qml Concurrent Test)
 find_package(SQLite3 REQUIRED)
 
 get_filename_component(root ../.. ABSOLUTE)
@@ -28,7 +28,7 @@ add_executable(hcqt
 target_include_directories(hcqt PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${gui}"
     "${root}/external/json/single_include")
 target_compile_definitions(hcqt PRIVATE NEROSHOP_USE_QT)
-target_link_libraries(hcqt PRIVATE Qt5::Quick Qt5::Qml Qt5::Concurrent Qt5::Test SQLite::SQLite3)
+target_link_libraries(hcqt PRIVATE Qt5::Quick Qt5::QuickWidgets Qt5::Widgets Qt5::Qml Qt5::Concurrent Qt5::Test SQLite::SQLite3)
 if(SANITIZER)
     target_compile_options(hcqt PRIVATE -fsanitize=${SANITIZER} -fno-omit-frame-pointer -g1 -O1)
     target_link_options(hcqt PRIVATE -fsanitize=${SANITIZER} -no-pie)

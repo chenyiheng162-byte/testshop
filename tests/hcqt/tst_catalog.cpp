@@ -13,7 +13,8 @@
 #include <QQmlEngine>
 #include <QQmlError>
 #include <QQuickItem>
-#include <QQuickView>
+#include <QQuickWidget>
+#include <QPixmap>
 #include <QThread>
 #include <QtTest>
 #include <memory>
@@ -440,6 +441,8 @@ private slots:
         QCOMPARE(page.currentPage(), 0);
         QCOMPARE(page.rowCount(), 0);
         QVERIFY(!saved.isValid());
+        // As in CatalogPage, interpret the price floor in the user's currency.
+        QVERIFY(proxy->setProperty("currency", "USD"));
         QVERIFY(proxy->setProperty("minimumPrice", 1));
         quote(100);
 
@@ -451,7 +454,10 @@ private slots:
         proxy->setSourceModel(&replacement);
         old.reset();
         QCOMPARE(proxy->sourceModel(), static_cast<QAbstractItemModel *>(&replacement));
+        QCOMPARE(ids(replacement), range(1, 28));
+        QCOMPARE(ids(*proxy), range(1, 28));
         QTRY_COMPARE(page.total(), 28);
+        QCOMPARE(ids(page), range(1, 24));
         reply(key(1), {}, true); // destroy the proxy with a page refresh pending
         proxy.reset();
         QVERIFY(!page.sourceModel());
@@ -479,7 +485,8 @@ private slots:
         context.logged = logged;
         QStringList warnings;
         {
-            QQuickView view;
+            QQuickWidget view;
+            view.setAttribute(Qt::WA_DontShowOnScreen);
             auto *engine = view.engine();
             connect(engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
                 for(const auto &error : errors) warnings.append(error.toString());
@@ -494,17 +501,24 @@ private slots:
                 {"lastUsedListingSorting", 0}, {"gridDetailsAlignCenter", false},
                 {"hideProductDetails", false}, {"hideNsfwProducts", true}, {"hideIllicitProducts", true}
             });
-            view.setResizeMode(QQuickView::SizeRootObjectToView);
+            view.setResizeMode(QQuickWidget::SizeRootObjectToView);
             view.resize(1280, 900);
             view.setSource(QUrl("qrc:/qml/pages/" + name + ".qml"));
             view.show();
-            QTRY_VERIFY(view.status() != QQuickView::Loading);
+            QTRY_VERIFY(view.status() != QQuickWidget::Loading);
             QTest::qWait(250);
-            const auto shot = view.grabWindow();
+            // The offscreen platform has no native screen to capture.
+            const QImage shot = view.grab().toImage();
+            QCOMPARE(shot.size(), QSize(1280, 900));
+            bool painted = false;
+            for(int y = 0; y < shot.height() && !painted; y += 8)
+                for(int x = 0; x < shot.width(); x += 8)
+                    if(shot.pixel(x,y) != shot.pixel(0,0)) { painted = true; break; }
+            QVERIFY(painted);
             const auto file = QString::fromLatin1(QTest::currentDataTag()) + ".png";
             const bool saved = !shot.isNull() && shot.save(file);
             for(const auto &error : view.errors()) qInfo().noquote() << error.toString();
-            QCOMPARE(view.status(), QQuickView::Ready);
+            QCOMPARE(view.status(), QQuickWidget::Ready);
             QVERIFY2(saved, qPrintable(file));
             auto *root = view.rootObject();
             QVERIFY(root);

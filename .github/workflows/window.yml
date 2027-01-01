@@ -89,9 +89,12 @@ jobs:
       matrix:
         suite: [old, fixed, stack, remote-fault, remote-pace, local, local-fault, local-pace, localpeer]
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      - name: Fetch source
+        run: |
+          git init -q .
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
       - uses: actions/cache/restore@v4
         with:
           path: window-bin

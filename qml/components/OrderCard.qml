@@ -281,7 +281,7 @@ Rectangle {
                             objectName: "orderAmount"
                             readonly property real available: body.width - monero.width - parent.spacing
                             width: Math.min(implicitWidth, available)
-                            wrapMode: implicitWidth > available ? Text.Wrap : Text.NoWrap
+                            wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                             text: root.amountText
                             color: NeroshopComponents.Style.textColor

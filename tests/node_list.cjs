@@ -116,3 +116,32 @@ ctx.startWalletSync()
 assert.deepEqual(calls.pop(), ['https://127.0.0.1','443','',''])
 assert.equal(calls.length, 0)
 console.log('Selection, add, save, refresh, missing node and automatic connection passed')
+// Auto-sync runs shortly after login, possibly before the node list has arrived.
+method(settings, 'retryAutoConnect')
+const opened = messages.length
+ctx.moneroDaemonAutoSync = true
+ctx.lastSelectedNode = a
+refresh([], -1)
+ctx.WalletNodeProvider.loadingNodes = true
+ctx.startWalletSync()
+assert.equal(ctx.autoConnectPending, true)
+assert.equal(calls.length, 0)
+assert.equal(messages.length, opened)
+ctx.WalletNodeProvider.loadingNodes = false
+refresh([row(a)], 0)
+ctx.WalletNodeProvider.loadingNodes = false
+ctx.retryAutoConnect()
+assert.deepEqual(calls.pop(), ['127.0.0.1','38081','',''])
+assert.equal(ctx.autoConnectPending, false)
+ctx.retryAutoConnect()
+assert.equal(calls.length, 0)
+for (const [name, value] of [['moneroDaemonAutoSync', false], ['moneroNodeType', 1], ['manualConnection', true]]) {
+    const before = ctx[name]
+    ctx.autoConnectPending = true
+    ctx[name] = value
+    ctx.retryAutoConnect()
+    assert.equal(calls.length, 0)
+    assert.equal(ctx.autoConnectPending, false)
+    ctx[name] = before
+}
+console.log('Automatic connection after a late node list passed')

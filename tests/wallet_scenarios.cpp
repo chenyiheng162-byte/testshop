@@ -354,13 +354,14 @@ void accessTest() {
             assert(m.paymentPending() && t->broadcasts == 0);
             messages.clear();
             const auto limit = Clock::now() + 9s;
-            while (messages.empty() && Clock::now() < limit) {
+            while (m.isSynced() && Clock::now() < limit) {
                 gui(tick);
                 std::this_thread::sleep_for(10ms);
             }
             tick();
-            assert(messages.size() == 1 && messages[0].find("waiting") != std::string::npos);
-            assert(!m.isSynced() && !m.isConnectedToDaemon() && m.paymentPending());
+            // A slow node is not a lost connection: no popup, the wallet page stays usable.
+            assert(messages.empty());
+            assert(!m.isSynced() && !m.isDaemonSynced() && m.isConnectedToDaemon() && m.paymentPending());
             assert(!u.has_wallet_synced() && m.verifyPassword("correct"));
             t->release = true;
             until([&] { return !m.paymentPending(); });

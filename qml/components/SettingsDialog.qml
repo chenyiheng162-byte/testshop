@@ -58,6 +58,7 @@ Popup {
     property int lastUsedListingSorting: 0
     
     property bool manualConnection: false
+    property bool autoConnectPending: false
 
     function nodeAddress(host, port) {
         // Keep the scheme and bracketed IPv6 host together. Reject inline logins.
@@ -81,10 +82,16 @@ Popup {
     }
 
     function connectRemoteNode(automatic) {
+        autoConnectPending = false
         if (!Wallet.opened || (automatic && manualConnection)) return
         const custom = !automatic && moneroNodeIPField.text.length > 0
         const address = custom ? nodeAddress(moneroNodeIPField.text, moneroNodePortField.text)
                                : nodeAddress(moneroRemoteNodeList.selectedNode, "")
+        // The node list is downloaded after launch and may not have arrived yet
+        if (automatic && !address && WalletNodeProvider.loadingNodes) {
+            autoConnectPending = true
+            return
+        }
         if (!address || (automatic && lastSelectedNode && nodeKey(lastSelectedNode) !== nodeKey(address))) {
             messageBox.text = qsTr("Choose a remote node or enter a valid address and port.")
             messageBox.open()
@@ -99,7 +106,23 @@ Popup {
 
     Connections {
         target: Wallet
-        function onIsOpenedChanged() { settingsDialog.manualConnection = false }
+        function onIsOpenedChanged() {
+            settingsDialog.manualConnection = false
+            settingsDialog.autoConnectPending = false
+        }
+    }
+
+    Connections {
+        target: WalletNodeProvider
+        function onNodesUpdated() {
+            // callLater: let the node list select the saved node first
+            if (settingsDialog.autoConnectPending) Qt.callLater(settingsDialog.retryAutoConnect)
+        }
+    }
+
+    function retryAutoConnect() {
+        if (autoConnectPending && moneroNodeType == 0 && moneroDaemonAutoSync) connectRemoteNode(true)
+        autoConnectPending = false
     }
 
     function resetScrollBar() {

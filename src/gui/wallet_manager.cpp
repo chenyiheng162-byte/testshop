@@ -458,8 +458,10 @@ void neroshop::WalletManager::collect() {
             emit walletError(tr("Could not detach the previous node. The wallet may remain open until exit."));
             break;
         case Event::Waiting:
-            connected = synced = daemonSynced = false;
-            emit walletError(tr("Still waiting for the node. Your balance may be out of date."));
+            // A slow node is still connected. Only report a connection attempt that has
+            // not answered; a dead connection ends in SyncError.
+            synced = daemonSynced = false;
+            if (!connected) emit walletError(tr("Still waiting for the node. Your balance may be out of date."));
             break;
         case Event::SyncError:
             connected = synced = daemonSynced = false;

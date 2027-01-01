@@ -482,9 +482,26 @@ void ListingsModel::cancelAll() {
 
 //-----------------------------------------------------------------------------
 
+bool ListingsModel::refreshIndex() {
+    if(!active || !complete) return false;
+    // The daemon writes the mappings through a different SQLite connection.
+    // Don't rescan the table or restart pending reads on an idle page.
+    const auto version = selectKeys("PRAGMA data_version", {}).value(0);
+    if(version.isEmpty() || version == indexVersion) return false;
+    auto next = findKeys();
+    next.removeDuplicates();
+    if(next != keys) loadKeys(std::move(next));
+    indexVersion = version;
+    return true; // Other categories may have changed even if this query didn't.
+}
+
 void ListingsModel::reload() {
-    QStringList newKeys = findKeys();
-    newKeys.removeDuplicates(); // Different bytes can still become the same QString. Subscribe only once
+    auto next = findKeys();
+    next.removeDuplicates(); // Different bytes can still become the same QString. Subscribe only once
+    loadKeys(std::move(next));
+}
+
+void ListingsModel::loadKeys(QStringList newKeys) {
     QHash<QString, int> newPositions;
     for(int i = 0; i < newKeys.size(); i++) newPositions.insert(newKeys[i], i);
 

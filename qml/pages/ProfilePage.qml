@@ -292,7 +292,7 @@ Page {
             
             onAccepted: {
                 console.log("Ok clicked")
-                if(messageTextArea.text.length > 0) {
+                if (messageTextArea.canSend) {
                     User.sendMessage(userModel.monero_address, messageTextArea.text, userModel.public_key)
                     messageTextArea.text = "" // clear message after sending it
                 }
@@ -391,6 +391,8 @@ Page {
                         Layout.fillWidth: true
                         implicitHeight: 40
                         text: "Send"
+                        enabled: messageTextArea.canSend
+                        opacity: enabled ? 1 : 0.5
                         background: Rectangle {
                             color: "#e0c0e0"//"#e0e0e0"
                             radius: 18
@@ -439,7 +441,13 @@ Page {
                         wrapMode: Text.Wrap
                         selectByMouse: true
                         focus: true // will receive focus when the Popup is shown (messageDialog must have focus set to true as well for this to work)
-                        property int maximumLength: 470
+                        // The message limit applies to the UTF-8 text sent to the seller.
+                        readonly property int maxBytes: 470
+                        readonly property int byteCount: {
+                            try { return encodeURIComponent(text).replace(/%../g, "_").length }
+                            catch (_) { return -1 }
+                        }
+                        readonly property bool canSend: byteCount > 0 && byteCount <= maxBytes
                     
                         background: Rectangle {
                             color: "lightblue"
@@ -449,8 +457,14 @@ Page {
                     
                     Label {
                         id: characterCountLabel
-                        text: "Characters: " + messageTextArea.text.length
-                        color: (messageTextArea.text.length > messageTextArea.maximumLength) ? "red" : "black"
+                        text: {
+                            const bytes = messageTextArea.byteCount
+                            const limit = messageTextArea.maxBytes
+                            if (bytes < 0) return qsTr("Check the message for invalid characters.")
+                            if (bytes > limit) return qsTr("Message too long. %1 / %2 bytes").arg(bytes).arg(limit)
+                            return qsTr("%1 / %2 bytes").arg(bytes).arg(limit)
+                        }
+                        color: messageTextArea.byteCount === 0 || messageTextArea.canSend ? "black" : "red"
                     }
                 }
             }

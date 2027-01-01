@@ -1,0 +1,149 @@
+name: Private wallet windows
+
+"on":
+  workflow_dispatch:
+  push:
+    branches: [ci/e401stop]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 65
+    outputs:
+      cache-key: private-sync401-v1-${{ steps.tree.outputs.id }}
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      CMAKE_BUILD_PARALLEL_LEVEL: '3'
+    steps:
+      - name: Install build and runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git ca-certificates curl pkg-config file patchelf desktop-file-utils \
+            python3 python3-protobuf libprotobuf-dev protobuf-compiler libcurl4-openssl-dev \
+            libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev liblzma-dev \
+            libreadline-dev libexpat1-dev libpgm-dev zlib1g-dev libhidapi-dev libusb-1.0-0-dev libudev-dev \
+            libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev \
+            libboost-program-options-dev libboost-regex-dev libboost-serialization-dev \
+            libboost-system-dev libboost-thread-dev qtbase5-dev qtdeclarative5-dev qttools5-dev-tools \
+            qt5-image-formats-plugins libqt5svg5 qtwayland5 qml-module-qt-labs-platform \
+            qml-module-qtgraphicaleffects qml-module-qtquick2 qml-module-qtquick-controls \
+            qml-module-qtquick-controls2 qml-module-qtquick-dialogs qml-module-qtquick-layouts \
+            qml-module-qtquick-shapes qml-module-qtquick-window2 fonts-dejavu-core procps xvfb openbox iproute2 xauth x11-utils libqt5test5 imagemagick ccache
+      - name: Fetch source
+        run: |
+          git init -q .
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch -q --depth=32 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+
+      - name: Identify build
+        id: tree
+        run: |
+          echo "id=$(git ls-tree HEAD -- .github/lab/prepare.py .github/lab/build.sh src external CMakeLists.txt | sha256sum | cut -c1-24)" >> "$GITHUB_OUTPUT"
+          test ! -e /usr/bin/tor
+          sudo unshare --net bash -ec 'ip link set lo up; ip -br link; test "$(ip -o link show | cut -d: -f2)" = " lo"; test -z "$(ip route)"'
+      - uses: actions/cache/restore@v4
+        id: bins
+        with:
+          path: window-bin
+          key: private-sync401-v1-${{ steps.tree.outputs.id }}
+      - uses: actions/cache/restore@v4
+        if: steps.bins.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/ccache
+          key: private-sync401-obj-${{ steps.tree.outputs.id }}
+          restore-keys: private-sync401-obj-
+      - name: Build with local-only bootstrap
+        if: steps.bins.outputs.cache-hit != 'true'
+        run: |
+          git submodule update --init --recursive -- external/monero-cpp
+          ccache -M 2G
+          export PATH=/usr/lib/ccache:$PATH
+          bash .github/lab/build.sh
+          ccache -s
+      - uses: actions/cache/save@v4
+        if: steps.bins.outputs.cache-hit != 'true'
+        with:
+          path: window-bin
+          key: private-sync401-v1-${{ steps.tree.outputs.id }}
+      - uses: actions/cache/save@v4
+        if: always() && steps.bins.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/ccache
+          key: private-sync401-obj-${{ steps.tree.outputs.id }}
+      - name: Verify builds
+        run: |
+          sha256sum window-bin/*/neroshop*
+          for d in window-bin/*/; do grep -qa "$(printf 'a%.0s' {1..56}).onion" "$d/neroshopd"; done
+  windows:
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        suite: [prior-cancel, fixed-cancel, stack-cancel, fixed, stack, remote-fault, remote-pace, local, local-fault, local-pace, localpeer]
+    steps:
+      - name: Fetch source
+        run: |
+          git init -q .
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - uses: actions/cache/restore@v4
+        with:
+          path: window-bin
+          key: ${{ needs.build.outputs.cache-key }}
+          fail-on-cache-miss: true
+      - name: Install runtime and window driver dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ pkg-config python3 libprotobuf-dev libcurl4-openssl-dev libssl-dev libzmq3-dev \
+            libunbound-dev libsodium-dev libunwind-dev liblzma-dev libreadline-dev libhidapi-dev \
+            libusb-1.0-0-dev libudev-dev libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev \
+            libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev \
+            libboost-system-dev libboost-thread-dev qtbase5-dev qtdeclarative5-dev libqt5test5 \
+            qt5-image-formats-plugins libqt5svg5 qml-module-qt-labs-platform \
+            qml-module-qtgraphicaleffects qml-module-qtquick2 qml-module-qtquick-controls \
+            qml-module-qtquick-controls2 qml-module-qtquick-dialogs qml-module-qtquick-layouts \
+            qml-module-qtquick-shapes qml-module-qtquick-window2 fonts-dejavu-core procps xvfb openbox iproute2 xauth x11-utils imagemagick
+      - name: Exercise real windows with only loopback
+        timeout-minutes: 40
+        env:
+          group: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          case "$group" in
+            stack) variant="$group" ;;
+            *-cancel) variant="${group%-cancel}" ;;
+            *) variant=fixed ;;
+          esac
+          d=window-bin
+          gcc -O2 -shared -fPIC .github/lab/portmap.c -ldl -o "$d/portmap.so"
+          g++ -std=c++17 -O1 -shared -fPIC .github/lab/driver.cpp -o "$d/driver.so" $(pkg-config --cflags --libs Qt5Widgets Qt5Quick Qt5Qml Qt5Network Qt5Test) -ldl
+          install -m755 .github/lab/faketor "$d/tor"
+          mkdir result
+          sudo env -i group="$group" variant="$variant" PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 unshare --mount --net --pid --fork --mount-proc bash -ec '
+            set -eu
+            ip link set lo up
+            ip -br link
+            test "$(ip -o link show | cut -d: -f2)" = " lo"
+            test -z "$(ip route)"
+            test -z "$(ip -6 route show default)"
+            test ! -e /usr/bin/tor
+            mount -t tmpfs tmpfs /usr/local/bin
+            install -m755 window-bin/tor /usr/local/bin/tor
+            python3 -B .github/lab/run.py "$variant" window-bin /tmp/shop-private "$group"
+          ' 2>&1 | tee result/run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sync-${{ matrix.suite }}
+          path: result/
+          retention-days: 3

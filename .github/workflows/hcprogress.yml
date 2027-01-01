@@ -1,0 +1,26 @@
+name: Check package build status
+"on":
+  push:
+    branches: [ci/hcprogress]
+permissions:
+  contents: read
+jobs:
+  status:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 3
+    steps:
+      - name: Report the package build steps
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          root = "https://api.github.com/repos/" + os.environ["GITHUB_REPOSITORY"] + "/actions/runs"
+          def read(url):
+              with urllib.request.urlopen(url,timeout=15) as reply:
+                  return json.load(reply)
+          for r in read(root + "?per_page=60")["workflow_runs"]:
+              if r["head_branch"] not in ("ci/hchomebuild","ci/hccatbuild","ci/hcbasemac"): continue
+              print("PACKAGE",r["head_sha"],r["name"],r["html_url"],r["conclusion"] or r["status"])
+              for job in read(root + "/" + str(r["id"]) + "/jobs")["jobs"]:
+                  notes = [(s["name"],s["conclusion"] or s["status"]) for s in job["steps"] if s["status"]=="in_progress" or s["conclusion"]=="failure"]
+                  print("STEP",job["name"],job["conclusion"] or job["status"],notes)
+          PY

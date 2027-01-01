@@ -17,10 +17,15 @@ jobs:
           def read(url):
               with urllib.request.urlopen(url,timeout=15) as reply:
                   return json.load(reply)
-          for r in read(root + "?per_page=60")["workflow_runs"]:
-              if r["head_branch"] not in ("ci/hchomebuild","ci/hccatbuild","ci/hcbasemac"): continue
-              print("PACKAGE",r["head_sha"],r["name"],r["html_url"],r["conclusion"] or r["status"])
+          runs = [r for r in read(root + "?per_page=70")["workflow_runs"] if r["name"] == "macos"]
+          for r in runs[:7]:
+              print("MAC",r["head_branch"],r["head_sha"],r["html_url"],r["conclusion"] or r["status"])
               for job in read(root + "/" + str(r["id"]) + "/jobs")["jobs"]:
-                  notes = [(s["name"],s["conclusion"] or s["status"]) for s in job["steps"] if s["status"]=="in_progress" or s["conclusion"]=="failure"]
-                  print("STEP",job["name"],job["conclusion"] or job["status"],notes)
+                  print("DETAIL",job["labels"],job["runner_name"],job["started_at"],job["completed_at"],"steps",len(job["steps"]),job["conclusion"] or job["status"])
+                  if job["conclusion"] and job["conclusion"]!="success":
+                      try:
+                          for a in read(job["check_run_url"]+"/annotations"):
+                              print("NOTE",a["annotation_level"],a["message"][:450])
+                      except Exception as e:
+                          print(e)
           PY

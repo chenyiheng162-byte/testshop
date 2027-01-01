@@ -8,7 +8,6 @@
 #include <memory>
 
 namespace {
-constexpr int LOADER_MAX_BACKGROUND = 10; // Threads that may wait for other nodes in the background. The rest is for pages
 constexpr int LOADER_MAX_UNREAD = 16; // Background reads pause while the GUI is behind
 constexpr std::chrono::minutes LOADER_REFRESH_INTERVAL{5}; // Values from other nodes are requested again after this time
 }
@@ -17,8 +16,8 @@ namespace neroshop {
 
 //-----------------------------------------------------------------------------
 
-ValueLoader::ValueLoader(Callback callback, uint16_t port, int threadCount, size_t maxValues, int timeout)
-    : callback(std::move(callback)), port(port), maxValues(maxValues), timeout(timeout) {
+ValueLoader::ValueLoader(Callback callback, uint16_t port, int threadCount, size_t maxValues, int timeout, int backgroundLimit)
+    : callback(std::move(callback)), port(port), maxValues(maxValues), timeout(timeout), backgroundLimit(backgroundLimit) {
     // The first thread never waits for other nodes. At least one more is needed for network requests.
     for (int i = 0; i < std::max(2, threadCount); ++i) {
         threads.emplace_back([this, i] { run(i == 0); });
@@ -62,6 +61,22 @@ std::string ValueLoader::load(const std::string& key, bool background, Callback 
     std::scoped_lock lock(mutex);
     if (onReply) replies[key] = std::move(onReply);
     ++(background ? wanted[key].background : wanted[key].pages);
+    schedule(key, background);
+    auto it = values.find(key);
+    return (it != values.end()) ? it->second.text : "";
+}
+
+void ValueLoader::promote(const std::string& key) {
+    std::scoped_lock lock(mutex);
+    auto it = wanted.find(key);
+    if (it == wanted.end() || !it->second.background) return;
+    --it->second.background;
+    ++it->second.pages;
+    // The reply may already be decoding. Don't start a second download.
+    if (pending.count(key)) schedule(key, false);
+}
+
+void ValueLoader::schedule(const std::string& key, bool background) {
     auto [entry, added] = pending.try_emplace(key, Pending{background});
     const bool sooner = !added && !background && entry->second.background;
     if (sooner) entry->second.background = false; // run() skips the old place in the queue
@@ -69,8 +84,6 @@ std::string ValueLoader::load(const std::string& key, bool background, Callback 
         local_queue.push({key, 0, background});
         cv.notify_all();
     }
-    auto it = values.find(key);
-    return (it != values.end()) ? it->second.text : "";
 }
 
 //-----------------------------------------------------------------------------
@@ -107,7 +120,7 @@ std::deque<ValueLoader::Request> * ValueLoader::nextQueue(bool is_first) {
     if (!local_queue.page.empty()) return &local_queue.page;
     if (!local_queue.catalog.empty()) return &local_queue.catalog;
     if (!is_first && !network_queue.catalog.empty()) return &network_queue.catalog;
-    if (!is_first && !network_queue.background.empty() && background_requests < LOADER_MAX_BACKGROUND) return &network_queue.background;
+    if (!is_first && !network_queue.background.empty() && background_requests < backgroundLimit) return &network_queue.background;
     if (!local_queue.background.empty() && unread < LOADER_MAX_UNREAD) return &local_queue.background;
     return nullptr;
 }
@@ -169,7 +182,9 @@ void ValueLoader::run(bool is_first) {
                 clients.erase(client.get());
                 client.reset();
                 if (wanted.count(key)) {
-                    pending.at(key).queued = true;
+                    auto& state = pending.at(key);
+                    state.queued = true;
+                    item.background = state.background; // Reopened as a page during shutdown
                     local_queue.push(std::move(item));
                 } else pending.erase(key);
                 cv.notify_all();
@@ -281,6 +296,8 @@ bool ValueLoader::request(std::unique_ptr<Client>& client, const std::string& ke
             if (it != data_map.end()) {
                 value = it->second;
                 result = Result::Found;
+            } else if (!local && !maxValues && data_map.count("image_status")) {
+                result = data_map.at("image_status") == "busy" ? Result::Busy : Result::Unavailable;
             }
         }
     }

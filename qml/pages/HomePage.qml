@@ -17,15 +17,18 @@ Page {
         color: "transparent" // Make transparent to blend in with theme
     }
 
-    ScrollView {
+    Flickable {
         id: scrollView
         anchors.fill: parent
         anchors.margins: 20        
-        ScrollBar.vertical.policy: ScrollBar.AsNeeded//ScrollBar.AlwaysOn
+        contentWidth: width
+        contentHeight: homeGrid.implicitHeight
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         clip: true
         
         GridLayout {
-            anchors.fill: parent
+            id: homeGrid
+            width: scrollView.width
             // Banner
             NeroshopComponents.Banner {
                 id: homeBanner
@@ -202,25 +205,20 @@ Page {
                                 hideIllicit: settingsDialog.hideIllicitProducts
                             }
                             delegate: Rectangle {
+                                id: productBox
                                 implicitWidth: 200
                                 implicitHeight: implicitWidth
                                 color: NeroshopComponents.Style.getColorsFromTheme()[1]
                                 radius: 3
-                                Image {
-                                    readonly property string photo: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images && modelData.product_images.length ? modelData.product_images[0].name : "thumbnail.jpg")
-                                    property string failedPhoto: ""
-                                    source: photo === failedPhoto ? "image://listing?id=%1&image_id=thumbnail.jpg".arg(modelData.key) : photo
+                                NeroshopComponents.CardImage {
+                                    id: productImage
+                                    listing: modelData
+                                    tile: productBox
+                                    viewport: scrollView
+                                    automatic: settingsDialog.loadThumbnails
                                     anchors.centerIn: parent
-                                    width: parent.width - 10; height: parent.height - 10//width: 128; height: 128
-                                    fillMode: Image.PreserveAspectFit
-                                    mipmap: true
-                                    //asynchronous: true
-                                    onStatusChanged: {
-                                        if (status === Image.Error) {
-                                            // Handle the error by displaying a fallback or placeholder image
-                                            failedPhoto = photo
-                                        }
-                                    }
+                                    width: parent.width - 10; height: parent.height - 10
+
                                     MouseArea {
                                         Accessible.role: Accessible.Button
                                         Accessible.name: modelData.product_name
@@ -283,5 +281,5 @@ Page {
                 }    
             }*/
         } // GridLayout
-    } // ScrollView
+    } // Flickable
 }

@@ -1257,6 +1257,13 @@ void neroshop::Backend::requestNetworkStatus() {
         statusPending = false;
         const auto status = watcher->result();
         watcher->deleteLater();
+        // Reuse the existing status poll, including when the daemon restarts.
+        const bool ready = status.contains("network_type") &&
+                           status.value("tor_bootstrap_percent", 100).toInt() >= 100;
+        if (ready != imageReady) {
+            imageReady = ready;
+            emit imageNetworkReadyChanged();
+        }
         emit networkStatusReady(status);
     });
     watcher->setFuture(QtConcurrent::run(&Backend::getNetworkStatus));
@@ -1310,6 +1317,9 @@ QVariantMap neroshop::Backend::getNetworkStatus() {
         return std::nullopt;
     };
     
+    if (auto progress = get_int("tor_bootstrap_percent")) {
+        network_status["tor_bootstrap_percent"] = *progress;
+    }
     if (auto connected_peers = get_int("connected_peers")) {
         network_status["connected_peers"] = *connected_peers;
     }

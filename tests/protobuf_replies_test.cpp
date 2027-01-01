@@ -100,7 +100,19 @@ constexpr auto NEROSHOP_CATALOG_FOLDER_NAME = "listings";
 std::string get_default_database_path() { return {}; }
 namespace images {
 bool provider_address(const std::string&, uint16_t) { return false; }
-template<class... T> std::string dispatch(T&&...) { return {}; }
+enum class PreviewFailure { Missing, Unavailable, Busy };
+struct DownloadPool {};
+DownloadPool& daemon_downloads() {
+    static DownloadPool pool;
+    return pool;
+}
+PreviewFailure failure = PreviewFailure::Missing;
+template<class Args>
+std::string dispatch(Node&, const std::string&, const Args&, bool, const std::filesystem::path&,
+                     const std::function<bool()>&, DownloadPool&, PreviewFailure* result) {
+    *result = failure;
+    return {};
+}
 }
 namespace rpc {
 std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>&, Node&, bool,
@@ -210,6 +222,24 @@ int main() {
     expect_error(encode(msg), "abc", "Key not found");
     query->set_query("get_image");
     expect_error(encode(msg), "abc", get_dht_result_code_as_string(DhtResultCode::RetrieveFailed), true);
+    // Peers still get an empty response with the original tid. Only the GUI
+    // sees the distinction between busy, unavailable and a confirmed miss.
+    (*query->mutable_args())["key"] = "image:preview";
+    auto imageReply = [&](bool ipc) {
+        const auto bytes = rpc::protobuf_process(encode(msg), sender, ipc);
+        DhtMessage parsed;
+        assert(parsed.ParseFromArray(bytes.data(), bytes.size()) && parsed.has_response());
+        assert(parsed.response().tid() == "abc");
+        return parsed.response().response().data();
+    };
+    const auto peer = imageReply(false);
+    check(!peer.count("value") && !peer.count("image_status"), "peer photo miss retains tid");
+    query->set_query("get");
+    expect_error(encode(msg), "abc", get_dht_result_code_as_string(DhtResultCode::RetrieveFailed), true);
+    images::failure = images::PreviewFailure::Busy;
+    check(imageReply(true).at("image_status") == "busy", "busy preview over IPC");
+    images::failure = images::PreviewFailure::Unavailable;
+    check(imageReply(true).at("image_status") == "unavailable", "unavailable preview over IPC");
     query->set_query("clear");
     expect_error(encode(msg), "abc", "Remove failed", true);
     return failures != 0;

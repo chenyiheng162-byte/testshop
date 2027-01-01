@@ -29,6 +29,8 @@ public:
     enum class Result {
         Found,
         NotFound, // Neither we nor any provider has it
+        Busy, // Preview provider already exhausted the short busy retries
+        Unavailable, // Preview discovery or transport failed
         NoReply, // The daemon did not answer, so we don't know
     };
     using Callback = std::function<void(const std::string& key, const std::string& value, Result result)>;
@@ -39,12 +41,14 @@ public:
     uint64_t loadFresh(const std::string& key, FreshCallback done);
     void cancelFresh(uint64_t ticket);
 
-    explicit ValueLoader(Callback callback, uint16_t port, int threadCount = 13, size_t maxValues = 5000, int timeout = 60000);
+    explicit ValueLoader(Callback callback, uint16_t port, int threadCount = 13, size_t maxValues = 5000,
+                         int timeout = 60000, int backgroundLimit = 10);
     ~ValueLoader(); // Does not wait for unanswered requests
 
     // Returns the last known value or an empty string. The callback follows in both cases
     // Background requests wait until no page needs anything
     std::string load(const std::string& key, bool background = false, Callback onReply = {});
+    void promote(const std::string& key); // Change one background subscription into a page subscription
     void cancel(const std::string& key, bool background = false); // Undoes one load(). The last photo viewer can interrupt its request
     void acknowledge(); // Call once for each callback of load() that was handled
 
@@ -55,6 +59,7 @@ private:
         bool local; // It came from our own node
     };
 
+    void schedule(const std::string& key, bool background);
     void run(bool is_first);
     bool request(std::unique_ptr<Client>& client, const std::string& key, bool local, std::string& value, Result& result);
 
@@ -88,6 +93,7 @@ private:
     uint16_t port;
     size_t maxValues;
     int timeout; // Milliseconds to wait for the daemon to answer a network request
+    int backgroundLimit;
     std::mutex mutex; // Guards everything below
     std::condition_variable cv;
     uint64_t lastTicket = 0;

@@ -164,12 +164,17 @@ inline DownloadPool& daemon_downloads() {
     return pool;
 }
 
+// Only a peer's empty reply confirms a missing preview. Discovery and
+// circuit failures can leave us with no reply at all.
+enum class PreviewFailure { Missing, Unavailable, Busy };
+
 // Only our own GUI can initiate a download. A peer can read one published chunk.
 template<class Node, class Args>
 std::string dispatch(Node& node, const std::string& method, const Args& args, bool ipc,
                      const std::filesystem::path& listings,
                      const std::function<bool()>& cancelled = {},
-                     DownloadPool& pool = daemon_downloads()) {
+                     DownloadPool& pool = daemon_downloads(), PreviewFailure* failure = nullptr) {
+    if (failure) *failure = PreviewFailure::Missing;
     const auto key = args.find("key");
     Request request;
     if (key == args.end() || !parse_key(key->second, request)) return {};
@@ -182,6 +187,8 @@ std::string dispatch(Node& node, const std::string& method, const Args& args, bo
         return serve(request, offset->second, node.get_cached(request.listing), listings);
     }
     if (method != "get") return {};
+    const bool preview = request.manifest.thumbnail && !args.count("local");
+    if (preview && failure) *failure = PreviewFailure::Unavailable;
     auto image = local(request, node.get_cached(request.listing), listings);
     if (!image.empty() || !tor || args.count("local")) return image;
 
@@ -240,8 +247,14 @@ std::string dispatch(Node& node, const std::string& method, const Args& args, bo
                         break;
                     }
                     // A non-base64 marker keeps a busy response distinct from a miss.
-                    if (*reply != "!busy") return std::move(*reply);
-                    if (++busy > 3) break;
+                    if (*reply != "!busy") {
+                        if (preview && failure && reply->empty()) *failure = PreviewFailure::Missing;
+                        return std::move(*reply);
+                    }
+                    if (++busy > (preview ? 2 : 3)) {
+                        if (preview && failure) *failure = PreviewFailure::Busy;
+                        break;
+                    }
                     thread_local std::mt19937 rng(std::random_device{}());
                     const auto retry = steady_clock::now() + milliseconds(
                         std::uniform_int_distribution<int>(250, 500)(rng) * busy);

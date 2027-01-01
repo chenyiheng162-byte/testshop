@@ -132,15 +132,20 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
         }
     }
     else if (image_request) {
+        auto failure = images::PreviewFailure::Missing;
         try {
             const auto listings = std::filesystem::path(get_default_database_path()) / NEROSHOP_CATALOG_FOLDER_NAME;
-            auto image = images::dispatch(node, method, args_map, ipc_mode, listings, cancelled);
+            auto image = images::dispatch(node, method, args_map, ipc_mode, listings, cancelled,
+                                          images::daemon_downloads(), &failure);
             if (!image.empty()) (*data_map)["value"] = std::move(image);
         } catch (const std::exception&) {
-            // An unavailable file or a closed database is also a miss.
+            // Local misses still fall through to a network lookup in the GUI.
         }
-        // Keep empty responses for photo misses on the peer protocol.
-        if (ipc_mode && !data_map->count("value")) code = DhtResultCode::RetrieveFailed;
+        // Keep empty peer responses and report transient preview failures only over IPC.
+        if (ipc_mode && !data_map->count("value")) {
+            if (failure == images::PreviewFailure::Missing) code = DhtResultCode::RetrieveFailed;
+            else (*data_map)["image_status"] = failure == images::PreviewFailure::Busy ? "busy" : "unavailable";
+        }
     }
     else if (method == "get") {
         auto it = args_map.find("key");

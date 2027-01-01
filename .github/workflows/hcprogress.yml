@@ -17,15 +17,10 @@ jobs:
           def read(url):
               with urllib.request.urlopen(url,timeout=15) as reply:
                   return json.load(reply)
-          runs = [r for r in read(root + "?per_page=70")["workflow_runs"] if r["name"] == "macos"]
-          for r in runs[:7]:
-              print("MAC",r["head_branch"],r["head_sha"],r["html_url"],r["conclusion"] or r["status"])
-              for job in read(root + "/" + str(r["id"]) + "/jobs")["jobs"]:
-                  print("DETAIL",job["labels"],job["runner_name"],job["started_at"],job["completed_at"],"steps",len(job["steps"]),job["conclusion"] or job["status"])
-                  if job["conclusion"] and job["conclusion"]!="success":
-                      try:
-                          for a in read(job["check_run_url"]+"/annotations"):
-                              print("NOTE",a["annotation_level"],a["message"][:450])
-                      except Exception as e:
-                          print(e)
+          r=read(root+"/53177040688")
+          assert r["head_sha"]=="7d5cb32871dfb7285c2d843ba0d56918f90fa999"
+          print(r["html_url"],r["conclusion"] or r["status"])
+          for j in read(root+"/53177040688/jobs")["jobs"]:
+              for step in j["steps"]:
+                  print("STEP",step["name"],step["started_at"],step["completed_at"],step["conclusion"] or step["status"])
           PY

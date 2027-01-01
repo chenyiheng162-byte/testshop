@@ -125,14 +125,19 @@ FocusScope {
                         color: NeroshopComponents.Style.surfaceColor
                         border.color: NeroshopComponents.Style.borderColor
                         border.width: 1
-                        implicitWidth: Math.max(10, Math.min(Math.ceil(condLabel.implicitWidth) + 12, cardFrame.width - 70))
+                        implicitWidth: condLabel.implicitWidth + 10
                         implicitHeight: condLabel.implicitHeight + 4
+                        TextMetrics {
+                            id: conditionMetrics
+                            font: condLabel.font
+                            text: root.conditionText === "Refurbished/Renewed" ? qsTr("Refurbished") : root.conditionText
+                            elide: Text.ElideRight
+                            elideWidth: Math.max(0, cardFrame.width - 80)
+                        }
                         Text {
                             id: condLabel
-                            width: parent.width - 10
-                            elide: Text.ElideRight
                             anchors.centerIn: parent
-                            text: root.conditionText === "Refurbished/Renewed" ? qsTr("Refurbished") : root.conditionText
+                            text: conditionMetrics.elidedText
                             textFormat: Text.PlainText
                             font.bold: true
                             font.pointSize: 7.5

@@ -1,0 +1,24 @@
+name: ipc
+on: { push: { branches: ['ci/ipc16'] } }
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy: { fail-fast: false, matrix: { limit: [old, new, with412] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: false, fetch-depth: 0 }
+      - run: |
+          git submodule update --init --depth 1 external/fmt external/json 2>/dev/null || true
+          sudo apt-get update -q && sudo apt-get install -qy protobuf-compiler libprotobuf-dev cmake g++ >/dev/null
+          if [ ${{ matrix.limit }} != with412 ]; then git checkout -q a0f2eaed9907101037f1cbab289a90b76643eb8c; fi
+          if [ ${{ matrix.limit }} = old ]; then sed -i 's/CONNECTIONS      = 32;/CONNECTIONS      = 16;/' src/neroshop_config.hpp; fi
+          grep IPC_MAX src/neroshop_config.hpp
+          cmake -S tests/ipc -B b >/dev/null && cmake --build b -j4 2>&1 | tail -3
+          sysctl net.core.somaxconn net.ipv4.tcp_abort_on_overflow net.ipv4.tcp_syn_retries
+      - run: for i in 1 2 3; do ./b/status_capacity_test; echo "exit $?"; done || true
+        shell: bash {0}
+      - run: ./b/status_capacity_test --busy; echo "exit $?"; ./b/late_answer_test; echo "late $?"
+        shell: bash {0}
+      - run: time ./b/status_capacity_test --backlog; echo "exit $?"
+        shell: bash {0}

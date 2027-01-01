@@ -1,0 +1,319 @@
+from lab import *
+import rpc, traceback
+from rpc import clock,tip,mine
+output=pathlib.Path('result').resolve()
+report=[]
+variant=MODE
+group=sys.argv[4]
+local=group.startswith('local')
+port=18081 if local else 18089
+gui=OUT/'river-gui.log'
+p=None
+def quit_gui():
+    if not p.app:return
+    if p.app.poll()==None:
+        try:
+            p.ask('quitWindow')
+            say('window exit',p.app.wait(10))
+        except Exception: say('forced close')
+    p.close_window()
+def conf(auto=True):
+    path=p.cfg/'neroshop.conf'
+    path.write_text('[monero]\ndaemon\\auto_sync='+str(auto).lower()+'\ndaemon\\node_type='+str(int(local))+'\ndaemon\\last_selected_node=http://127.0.0.1:18089\n')
+    sp.run(['chown',p.user,path],check=True)
+def window(label,delay=0,mode='ok',login='file'):
+    global startat,a,tag
+    tag=label
+    quit_gui()
+    say('OPEN',variant,group,label,login,delay,'tip',tip())
+    startat=gui.stat().st_size if gui.exists() else 0
+    a=rpc.plan=rpc.Plan(mode)
+    p.open()
+    if login=='register':
+        p.register()
+    elif login=='file':
+        p.login()
+    elif login=='seed':
+        p.click(id='restoreFromSeedButton')
+        p.wait(id='seedInput')
+        need(p.ask('eval',id='seedInput',expr='seedInput.text='+json.dumps(p.words)).get('ok'),'seed input')
+        p.type('1',id='walletRestoreHeightField')
+        p.click(id='loginButton'); p.wait(50,id='searchField')
+    else:
+        a.release(0)
+        return
+    need(p.ev('User.logged'),'logged')
+    a.release(delay)
+    say('login settings',p.ev('JSON.stringify([settingsDialog.moneroDaemonAutoSync,settingsDialog.moneroNodeType,settingsDialog.lastSelectedNode,Wallet.getNetworkTypeString()])'))
+    p.size()
+def records():
+    return [(k,int(v)) for k,v in re.findall(r'LAB401 (\w+) (\d+)',gui.read_bytes()[startat:].decode(errors='replace'))]
+def shot(label):
+    if p.find(id='walletButton') and not p.find(id='newUserButton') and p.ev('User.logged'):
+        if variant!='old':p.ask('park')
+        file=p.shot(label)
+        if file:shutil.copyfile(file,output/(group+'-'+label+'.png'))
+def observe(goal,duration=54,negative=False):
+    last=None; old=0; wait=False; rises=0; falls=0; end=clock()+duration
+    while True:
+        rec=records()
+        state=json.loads(p.ev('JSON.stringify([Wallet.isConnectedToDaemon(),Wallet.isSynced(),Wallet.isDaemonSynced(),!!Wallet.syncWaiting,Wallet.getSyncHeight()])'))
+        if state[3]!=wait:
+            wait=state[3]; rises+=int(wait);falls+=int(not wait)
+            say('notice',a.t(),wait,'label',bool(p.find(has='Still waiting for the node')))
+            if wait:shot(tag+'-waiting')
+        levels=[v for k,v in rec if k in ('initial','after','failed','before')]
+        h=levels[-1] if levels else None
+        if last!=state or len(rec)!=old:
+            say(tag,a.t(),'wallet',h,'connected/synced/daemon/wait/block',state,'trace',rec[old:][-10:])
+            last=state;old=len(rec)
+        if not negative and h==goal and state[:2]==[True,True] and ('after',goal) in rec:break
+        if clock()>end:break
+        time.sleep(.4)
+    say('END',tag,'tip',goal,'wallet',h,'wait edges',rises,falls,'ports',dict(a.ports),'calls',dict(a.ops))
+    report.append(dict(case=tag,tip=goal,height=h,state=state,trace=rec,edges=[rises,falls],ports=dict(a.ports),ops=dict(a.ops),directory=a.replied))
+    (output/'results.json').write_text(json.dumps(report,indent=1))
+    if negative:
+        need(not state[0] and not a.ports and not any(k=='request' for k,v in rec),'unexpected connect')
+    else:
+        need(h==goal and state[:2]==[True,True] and ('after',goal) in rec,'failed catch-up')
+        need(list(a.ports)==[port],'wrong endpoint')
+    return rises,falls
+def follow():
+    global tag
+    tag+='-new'
+    goal=mine(miner,3)
+    observe(goal,52)
+def route(delay,login='file'):
+    window(login+str(delay),delay,login=login)
+    if variant=='old' and delay>5:
+        observe(tip(),delay+10,True)
+        need(a.replied!=None,'no directory reply')
+        say('choose message',bool(p.find(has='Choose a remote node')))
+        dismiss()
+        p.ask('hover',id='moneroDaemonSyncBar')
+        time.sleep(1)
+        say('disconnect tooltip',bool(p.find(has='Disconnected')))
+        shot(tag)
+    else:
+        observe(tip())
+        need(a.replied!=None or local,'missing directory')
+        follow()
+        if delay==15:shot(tag)
+def pay():
+    global tag
+    tag='payment'
+    need(p.ev('Wallet.balanceUnlocked>1'),'no funds')
+    p.click(id='walletButton')
+    p.wait(8,id='balanceDisplay'); say('Funds opened')
+    shot('funds')
+    p.click(text='Send',type='Button')
+    p.wait(6,id='addressField')
+    need(p.ask('eval',id='addressField',expr='addressField.text='+json.dumps(miner)).get('ok'),'address')
+    p.type('1',id='amountField')
+    p.click(id='sendButton')
+    if p.find(has='Please enter your wallet password'):
+        need(p.ask('eval',id='sendButton',expr='walletPasswordSendPrompt.editAt(1).text='+json.dumps(p.pw)).get('ok'),'prompt')
+        p.click(text='OK',type='Button')
+    until(lambda:a.sent>0,30,'no relay',.3)
+    until(lambda:not p.ev('Wallet.paymentPending'),20,'pending')
+    time.sleep(6)
+    pool=rpc.call('get_info')['tx_pool_size']
+    say('relay attempts',a.sent,'pool',pool)
+    need(pool==1 and a.sent==1,'expected one payment')
+    follow()
+    need(a.sent==1 and rpc.call('get_info')['tx_pool_size']==0,'mining or repeat relay')
+    say('one confirmed relay across refresh')
+def diag(e):
+    lines=[f.lineno for f in traceback.extract_tb(e.__traceback__)]
+    msg=str(e) if isinstance(e,RuntimeError) else ''
+    say('FAIL',type(e).__name__,lines,re.sub('[A-Za-z0-9_/+=-]{24,}','...',msg[:100]))
+    if (OUT/'chain.out').exists():
+        line=(OUT/'chain.out').read_text(errors='replace')
+        say('monerod diagnostic',re.findall(r'unrecognised option .{1,40}|[Ee]rror [a-z ]{1,34}',line)[-3:])
+    if gui.exists():
+        data=gui.read_text(errors='replace')
+        say('recent',re.findall(r'LAB401 \w+ \d+|loginError \d+|Auto-sync is turned (?:on|off)|Could not initialize local wallet keys|qrc:/[A-Za-z0-9/_.]+:\d+',data)[-18:])
+    if p and p.app and p.app.poll()==None:
+        try:say('visible controls',list(dict.fromkeys(x['id'] for x in p.find() if x['id']))[:48])
+        except Exception:pass
+def setup():
+    global p,miner,chain
+    prepare()
+    chain=rpc.start_chain()
+    for x in [19001,18081,18089,34568]:rpc.listen(x)
+    Person('seed').start_daemon()
+    p=Person('river',':111',{'experimental_escrow':False})
+    p.start_daemon()
+    p.ipc=socket.create_connection((NODEIP,50880+p.off),10)
+    conf()
+    window('setup',login='setup')
+    p.click(id='newUserButton');p.type('quartz',id='walletNameField')
+    pw=token_hex(12)
+    for key in ['walletPasswordField','walletPasswordConfirmField']:p.type(pw,id=key)
+    p.click(id='generateKeysButton');p.wait(40,id='walletPageNextButton')
+    miner=p.ev('Wallet.getPrimaryAddress()',id='walletPageNextButton')
+    need(len(miner)==95,'miner')
+    p.ev('settingsDialog.save()',id='walletPageNextButton')
+    quit_gui()
+    mine(miner,320)
+    window('register',8,login='register')
+    p.words=p.ev('Wallet.getSeed()')
+    addr=p.ev('Wallet.getPrimaryAddress()')
+    need(len(p.words.split())==25 and len(addr)==95 and miner!=addr,'account')
+    if variant=='old':
+        observe(tip(),18,True)
+    else:
+        observe(tip());follow()
+    quit_gui()
+    mine(addr,20)
+    mine(miner,135)
+def dismiss():
+    for _ in range(3):
+        if not p.find(id='titleBarCloseButton'): break
+        p.click(id='titleBarCloseButton')
+def startup():
+    global chain
+    quit_gui()
+    stop(chain)
+    window_without_node()
+    time.sleep(6.5)
+    say('before daemon start',records(),a.ports)
+    need(a.ports and not p.ev('Wallet.isConnectedToDaemon()'),'not offline')
+    chain=rpc.start_chain()
+    observe(tip(),65)
+    follow()
+def window_without_node():
+    global a,tag,startat
+    tag='startup'
+    a=rpc.plan=rpc.Plan()
+    startat=gui.stat().st_size
+    p.open()
+    p.login()
+    a.release(0)
+def loss(mode):
+    window(mode,0,mode)
+    edges=observe(tip(),155)
+    if mode=='drop':need(a.down and clock()>=a.down,'no drop')
+    if mode=='slow':need(a.block>=8 and edges==(0,0) and a.t()>64,'slow coverage')
+    if mode=='stall':need(edges==(1,1),'stall edges')
+    follow()
+def lag():
+    window('lag')
+    a.lag=True
+    time.sleep(11)
+    say('behind',a.t(),records(),p.ev('JSON.stringify([Wallet.isConnectedToDaemon(),Wallet.isSynced(),Wallet.isDaemonSynced()])'))
+    a.lag=False
+    mine(miner,4)
+    observe(tip(),70)
+    follow()
+def off():
+    quit_gui()
+    conf(False)
+    try:
+        window('off',8)
+        observe(tip(),15,True)
+    finally:quit_gui();conf(True)
+def switch():
+    global port,tag
+    window('switch')
+    a.down=clock()+30
+    time.sleep(6.5)
+    dismiss()
+    need(a.ports[port]>0,'missing initial request')
+    n=a.ports[port]
+    p.ev('settingsDialog.currentIndex=1; settingsDialog.open()')
+    time.sleep(.7)
+    p.ev('settingsDialog.moneroNodeType=0')
+    time.sleep(.3)
+    for key,val in [('moneroNodeIPField','127.0.0.1'),('moneroNodePortField','34568')]:
+        p.ev(key+'.text='+json.dumps(val),id=key)
+    p.click(id='remoteNodeConnectButton')
+    p.ev('settingsDialog.close()')
+    until(lambda:('after',tip()) in records(),45,'manual switch')
+    a.down=0
+    time.sleep(13)
+    say('switch',records(),a.ports,n,'tip',tip())
+    need(a.ports[34568]>0 and a.ports[port]==n,'stale retry')
+    p.ev('Wallet.close(false)')
+    time.sleep(1)
+    before=sum(a.ports.values())
+    time.sleep(11)
+    say('wallet closed',p.ev('Wallet.opened'),before,sum(a.ports.values()))
+    need(not p.ev('Wallet.opened') and before==sum(a.ports.values()),'traffic after close')
+def extra():
+    for fn in ([startup,lambda:loss('drop'),lag,off,switch] if group.endswith('fault') else [lambda:loss('slow'),lambda:loss('stall')]):
+        try:fn()
+        except Exception as e:
+            diag(e);errors.append(tag)
+            if 'chain' in globals() and chain.poll()!=None:return
+def peers():
+    global chain
+    quit_gui()
+    known=mine(miner,260)
+    stop(chain)
+    def runone(name,port,target):
+        args=[SOURCE/'monerod','--regtest','--fixed-difficulty','1','--non-interactive','--no-igd','--no-zmq','--allow-local-ip','--disable-dns-checkpoints','--check-updates','disabled','--data-dir',ROOT/name,'--rpc-bind-ip',NODEIP,'--rpc-bind-port',str(port),'--p2p-bind-ip',NODEIP,'--p2p-bind-port',str(port+1),'--add-exclusive-node','127.0.0.1:'+str(target),'--log-file',ROOT/(name+'.log')]
+        return start(args,name+'.out')
+    leader=runone('chain',29081,29999)
+    time.sleep(3)
+    need(leader.poll()==None,'leader exited')
+    gate=socket.socket()
+    gate.bind((NODEIP,29085));gate.listen()
+    release=threading.Event()
+    def link():
+        def copy(r,w,limit):
+            sent=0
+            try:
+                while buf:=r.recv(4096):
+                    w.sendall(buf);sent+=len(buf)
+                    if limit and sent>=32000:release.wait(65)
+            except OSError:pass
+            try:w.shutdown(socket.SHUT_WR)
+            except OSError:pass
+        while True:
+            c,_=gate.accept()
+            peer=socket.create_connection((NODEIP,29082),5);peer.settimeout(None)
+            for x,y,lim in [(c,peer,False),(peer,c,True)]:threading.Thread(target=copy,args=(x,y,lim),daemon=True).start()
+    threading.Thread(target=link,daemon=True).start()
+    chain=runone('follower',28081,29085)
+    def behind():
+        need(chain.poll()==None,'follower exited')
+        try:r=rpc.call('get_info')
+        except Exception:return
+        say('peer target',known,r['height'],r['target_height'],r['synchronized'])
+        return r['height']<r['target_height'] and r['target_height']>=known
+    until(behind,38,'private peer sync not started',2)
+    window('p2p')
+    time.sleep(9)
+    say('local before release',records(),p.ev('JSON.stringify([Wallet.isConnectedToDaemon(),Wallet.isSynced(),Wallet.isDaemonSynced()])'))
+    need(behind(),'missed peer gap')
+    release.set()
+    until(lambda:tip()==known,90,'peer still behind')
+    say('peer caught up',tip())
+    observe(known,85)
+    follow()
+
+def run():
+    setup()
+    if group=='pilot':route(8);pay();return
+    if group in ('old','fixed','stack','local'):
+        for delay in [0,3,8,15]:
+            try:route(delay)
+            except Exception as e:diag(e);errors.append(str(delay))
+        if variant!='old':
+            try:pay()
+            except Exception as e:diag(e);errors.append('pay')
+        try:route(15,'seed')
+        except Exception as e:diag(e);errors.append('seed')
+    elif group=='localpeer':peers()
+    else:extra()
+errors=[]
+try:
+    run()
+    need(not errors,'cases '+str(errors))
+    say('PASS',group)
+except Exception as e:
+    diag(e);sys.exit(1)
+finally:
+    cleanup()

@@ -2,10 +2,9 @@ set -euo pipefail
 mkdir -p build/pb window-bin
 cpu=default
 monero=external/monero-cpp/external/monero-project
-# Limit replies to exercise genuine multi-batch refresh on a short chain.
-grep -E 'BLOCKS.*(SYNCHRONIZING|SYNC)' "$monero/src/cryptonote_config.h"
-sed -i -E '/^#define (BLOCKS_SYNCHRONIZING_DEFAULT_COUNT|BLOCKS_SYNCHRONIZING_MAX_COUNT|BLOCKS_IDS_SYNCHRONIZING_DEFAULT_COUNT) /s/[0-9]+/64/' "$monero/src/cryptonote_config.h"
-grep -E 'BLOCKS.*(SYNCHRONIZING|SYNC)' "$monero/src/cryptonote_config.h"
+# Use the original Monero source. Batch sizes are requested by the fault proxy.
+grep -nE 'm_is_synced|is_daemon_synced\(' external/monero-cpp/src/wallet/monero_wallet_full.cpp
+grep -n -C3 'max_block_count' "$monero/src/rpc/core_rpc_server_commands_defs.h"
 cmake -S "$monero" -B "$monero/build/release" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG" \
     -DARCH="$cpu" -DBUILD_SHARED_LIBS=OFF -DSTATIC=OFF -DBUILD_TESTS=OFF \
     -DMANUAL_SUBMODULES=ON -DSTACK_TRACE=OFF

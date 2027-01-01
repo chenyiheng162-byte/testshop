@@ -1,34 +1,106 @@
-name: Check pinned wallet APIs and window driver
-on:
+name: Private wallet windows
+
+"on":
+  workflow_dispatch:
   push:
     branches: [ci/e401lab]
+
 permissions:
   contents: read
+
 jobs:
-  inspect:
+  build:
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 65
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      CMAKE_BUILD_PARALLEL_LEVEL: '3'
     steps:
-      - name: Check driver, test patches and pinned daemon parameters
+      - name: Install build and runtime dependencies
         run: |
-          set -eu
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git ca-certificates curl pkg-config file patchelf desktop-file-utils \
+            python3 python3-protobuf libprotobuf-dev protobuf-compiler libcurl4-openssl-dev \
+            libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev liblzma-dev \
+            libreadline-dev libexpat1-dev libpgm-dev zlib1g-dev libhidapi-dev libusb-1.0-0-dev libudev-dev \
+            libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev \
+            libboost-program-options-dev libboost-regex-dev libboost-serialization-dev \
+            libboost-system-dev libboost-thread-dev qtbase5-dev qtdeclarative5-dev qttools5-dev-tools \
+            qt5-image-formats-plugins libqt5svg5 qtwayland5 qml-module-qt-labs-platform \
+            qml-module-qtgraphicaleffects qml-module-qtquick2 qml-module-qtquick-controls \
+            qml-module-qtquick-controls2 qml-module-qtquick-dialogs qml-module-qtquick-layouts \
+            qml-module-qtquick-shapes qml-module-qtquick-window2 fonts-dejavu-core procps xvfb openbox iproute2 xauth x11-utils libqt5test5 imagemagick ccache
+      - name: Fetch source
+        run: |
           git init -q .
-          git fetch --depth=8 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch -q --depth=32 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
-          git submodule update --init --depth=1 external/monero-cpp
-          git -C external/monero-cpp submodule update --init --depth=1 external/monero-project
-          python3 -m compileall .github/lab
-          python3 .github/lab/prepare.py
-          cd external/monero-cpp
-          file=src/wallet/monero_wallet_full.cpp
-          grep -n -A13 -E 'monero_wallet_full::(is_synced|is_daemon_synced|sync_aux|get_daemon_height|get_daemon_max_peer_height|get_height|sync\()' "$file" | head -180
-          cd external/monero-project
-          git log -1 --format=%H
-          grep -E 'BLOCKS.*(SYNCHRONIZING|SYNC)' src/cryptonote_config.h
-          grep -nE 'get_blocks_fast|MAX_BLOCK_COUNT|DEFAULT_MAX_BLOCKS|MAX_BLOCKS|BLOCKS_SYNCHRONIZING|req.max_block_count' src/rpc/core_rpc_server.cpp src/cryptonote_core/blockchain.cpp
-          grep -nE 'regtest|offline' src/daemon/*.cpp | head -35
-          cd ../../../..
-          sudo apt-get update -q > /dev/null
-          sudo apt-get install -y --no-install-recommends qtbase5-dev qtdeclarative5-dev libqt5test5 > /dev/null
-          gcc -O2 -shared -fPIC .github/lab/portmap.c -ldl -o portmap.so
-          g++ -std=c++17 -O1 -shared -fPIC .github/lab/driver.cpp -o driver.so $(pkg-config --cflags --libs Qt5Widgets Qt5Quick Qt5Qml Qt5Network Qt5Test) -ldl
+
+      - name: Identify build
+        id: tree
+        run: |
+          echo "id=$(git ls-tree HEAD -- .github/lab/prepare.py .github/lab/build.sh src external CMakeLists.txt | sha256sum | cut -c1-24)" >> "$GITHUB_OUTPUT"
+          test ! -e /usr/bin/tor
+          sudo unshare --net bash -ec 'ip link set lo up; ip -br link; test "$(ip -o link show | cut -d: -f2)" = " lo"; test -z "$(ip route)"'
+      - uses: actions/cache/restore@v4
+        id: bins
+        with:
+          path: window-bin
+          key: private-sync401-v1-${{ steps.tree.outputs.id }}
+      - uses: actions/cache/restore@v4
+        if: steps.bins.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/ccache
+          key: private-sync401-obj-${{ steps.tree.outputs.id }}
+          restore-keys: private-sync401-obj-
+      - name: Build with local-only bootstrap
+        if: steps.bins.outputs.cache-hit != 'true'
+        run: |
+          git submodule update --init --recursive -- external/monero-cpp
+          ccache -M 2G
+          export PATH=/usr/lib/ccache:$PATH
+          bash .github/lab/build.sh
+          ccache -s
+      - uses: actions/cache/save@v4
+        if: steps.bins.outputs.cache-hit != 'true'
+        with:
+          path: window-bin
+          key: private-sync401-v1-${{ steps.tree.outputs.id }}
+      - uses: actions/cache/save@v4
+        if: always() && steps.bins.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/ccache
+          key: private-sync401-obj-${{ steps.tree.outputs.id }}
+      - name: Verify builds
+        run: |
+          sha256sum window-bin/*/neroshop*
+          for d in window-bin/*/; do grep -qa "$(printf 'a%.0s' {1..56}).onion" "$d/neroshopd"; done
+      - name: Exercise real windows with only loopback
+        timeout-minutes: 40
+        run: |
+          set -euo pipefail
+          d=window-bin
+          gcc -O2 -shared -fPIC .github/lab/portmap.c -ldl -o "$d/portmap.so"
+          g++ -std=c++17 -O1 -shared -fPIC .github/lab/driver.cpp -o "$d/driver.so" $(pkg-config --cflags --libs Qt5Widgets Qt5Quick Qt5Qml Qt5Network Qt5Test) -ldl
+          install -m755 .github/lab/faketor "$d/tor"
+          mkdir result
+          sudo env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 unshare --mount --net --pid --fork --mount-proc bash -ec '
+            set -eu
+            ip link set lo up
+            ip -br link
+            test "$(ip -o link show | cut -d: -f2)" = " lo"
+            test -z "$(ip route)"
+            test -z "$(ip -6 route show default)"
+            test ! -e /usr/bin/tor
+            mount -t tmpfs tmpfs /usr/local/bin
+            install -m755 window-bin/tor /usr/local/bin/tor
+            python3 -B .github/lab/run.py fixed window-bin /tmp/shop-private pilot
+          ' 2>&1 | tee result/run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sync
+          path: result/
+          retention-days: 3

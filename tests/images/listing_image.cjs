@@ -41,7 +41,11 @@ for (const change of ['ImageIndex', 'Listing']) {
     assert.equal(state.retry.running, false)
 }
 
-for (const page of ['pages/HomePage', 'components/CatalogGrid', 'components/CatalogList', 'pages/ProfilePage']) {
+const home = fs.readFileSync('qml/pages/HomePage.qml', 'utf8')
+assert.match(home, /ListingCard \{[^}]*listing: modelData/)
+const card = fs.readFileSync('qml/components/ListingCard.qml', 'utf8')
+assert.match(card, /ListingThumbnail \{[^}]*listing: root.item/)
+for (const page of ['components/CatalogGrid', 'components/CatalogList', 'pages/ProfilePage']) {
     const text = fs.readFileSync('qml/' + page + '.qml', 'utf8')
     const expression = text.match(/\.arg\((modelData\.product_images.*)\)/)[1]
     for (const product_images of [undefined, [], [{name}]]) {

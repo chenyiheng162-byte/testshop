@@ -1,0 +1,43 @@
+name: Tor progress Qt
+"on":
+  push:
+    branches: [ci/torsignal]
+permissions:
+  contents: read
+jobs:
+  progress:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fetch source
+        run: |
+          git init -q .
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          mkdir results
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" refs/heads/fix/tor-already-running
+          git rev-parse FETCH_HEAD | tee results/sha
+          git cat-file commit FETCH_HEAD > results/parent.txt
+          git rev-parse 'FETCH_HEAD^{tree}' | tee results/tree
+          grep -q '^4ca246a' results/sha
+          grep -qx 84b4cadc7c84230a7607e2fc26a60797fbfa2fcc results/tree
+          mkdir source
+          git archive FETCH_HEAD | tar -x -C source
+      - name: Install Qt
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qtbase5-dev qtdeclarative5-dev qml-module-qtqml
+          pkg-config --modversion Qt5Core
+      - name: Check proxy manager with Qt and moc
+        run: |
+          cd source
+          c++ -std=c++17 -fPIC -DNEROSHOP_USE_QT $(pkg-config --cflags Qt5Qml Qt5Network) -c src/gui/proxy_manager.cpp -o /tmp/proxy.o
+          python3 ../tests/tor_log_test.py 2>&1 | tee ../results/normal.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tor-qt
+          path: results

@@ -137,6 +137,7 @@ public:
 
     int getCount() const;
     Q_INVOKABLE QVariantMap get(int row) const;
+    Q_INVOKABLE bool refreshIndex();
 
 signals:
     void activeChanged(); // Not queryChanged(), so that it can be bound to the search term
@@ -157,6 +158,8 @@ private:
         bool ratingsRequested = false;
     };
 
+    QString indexVersion;
+    void loadKeys(QStringList newKeys);
     void reload(); // Forgets the old results
     void cancelAll();
     bool sortsByPrice() const;

@@ -76,4 +76,4 @@ jobs:
       - name: Verify builds
         run: |
           sha256sum window-bin/*/neroshop*
-          for d in window-bin/*; do grep -qa "$(printf 'a%.0s' {1..56}).onion" "$d/neroshopd"; done
+          for d in window-bin/*/; do grep -qa "$(printf 'a%.0s' {1..56}).onion" "$d/neroshopd"; done

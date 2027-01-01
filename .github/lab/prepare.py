@@ -18,8 +18,8 @@ patch('src/gui/wallet_node_provider.cpp',[
  ('url.host() == "monero.fail"', 'url.path() == "/health"'),
  ('https://raw.githubusercontent.com/Boog900/monero-ban-list/refs/heads/main/ban_list.txt','http://127.0.0.1:19001/ban'),
  ('https://monero.fail/health.json','http://127.0.0.1:19001/health')])
-trace='fprintf(stderr, "\\nLAB401 %s %llu\\n", "%s", (unsigned long long)(%s)); fflush(stderr);'
-def log(tag,x): return trace%('%s','%llu',tag,x)
+trace='fprintf(stderr, "\\nLAB401 %%s %%llu\\n", "%s", (unsigned long long)(%s)); fflush(stderr);'
+def log(tag,x): return trace%(tag,x)
 patch('src/gui/wallet_manager.cpp',[
  ('auto jobs = WalletSession::create(next);',log('initial','next->get_monero_wallet()->get_height()')+' auto jobs = WalletSession::create(next);'),
  ('local = isLocal;',log('request','isLocal')+' local = isLocal;')])

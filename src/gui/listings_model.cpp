@@ -1,4 +1,5 @@
 #include "listings_model.hpp"
+#include "catalog_filter.hpp"
 #include "image_loader.hpp"
 
 #include "../core/database/database.hpp"
@@ -152,7 +153,9 @@ static bool parseRating(const QString& key, const QByteArray& json, QVariantMap&
         rating.insert("rater_id", QString::fromStdString(value_obj["rater_id"].get<std::string>()));
         rating.insert("comments", QString::fromStdString(value_obj["comments"].get<std::string>()));
         rating.insert("signature", QString::fromStdString(value_obj["signature"].get<std::string>()));
-        rating.insert("stars", value_obj["stars"].get<int>());
+        const auto& stars = value_obj["stars"];
+        if(!stars.is_number_integer() || stars < 1 || stars > 5) return false;
+        rating.insert("stars", stars.get<int>());
         if (value_obj.contains("expiration_date") && value_obj["expiration_date"].is_string()) {
             rating.insert("expiration_date", QString::fromStdString(value_obj["expiration_date"].get<std::string>()));
         }
@@ -253,6 +256,17 @@ ListingsModel::ListingsModel(QObject * parent) : QAbstractListModel(parent) {
         retrying.clear(); // Don't start another round before the reload
         if(complete) timer->start();
     });
+    // A rating threshold can expose many candidates at once. Spread the
+    // mapping lookups across frames, coalescing repeated reads of one key.
+    ratingTimer.setInterval(16);
+    connect(&ratingTimer, &QTimer::timeout, this, [this] {
+        for(int i = 0; i < 8 && !pendingRatings.isEmpty(); ++i) {
+            const QString key = *pendingRatings.cbegin();
+            pendingRatings.remove(key);
+            requestRatings(findRow(key));
+        }
+        if(pendingRatings.isEmpty()) ratingTimer.stop();
+    });
     connect(this, &ListingsModel::sortingChanged, this, &ListingsModel::sort);
     connect(CurrencyExchangeRatesProvider::instance(), &CurrencyExchangeRatesProvider::ratesUpdated,
             this, [this] { if(sortsByPrice()) sort(); });
@@ -262,6 +276,7 @@ ListingsModel::ListingsModel(QObject * parent) : QAbstractListModel(parent) {
 //-----------------------------------------------------------------------------
 
 ListingsModel::~ListingsModel() {
+    emit aboutToBeDestroyed();
     cancelAll();
 }
 
@@ -297,10 +312,10 @@ QVariant ListingsModel::data(const QModelIndex& index, int role) const {
     const Row& row = rows[index.row()];
     if(role == ModelDataRole) return row.listing;
     if(role == RatingsRole) {
-        if(!row.ratingsRequested) { // Only for listings that are on the screen
-            const QString key = row.key;
+        if(!row.ratingsRequested) { // Visible cards or candidates for a rating filter
             auto * model = const_cast<ListingsModel *>(this);
-            QTimer::singleShot(0, model, [model, key] { model->requestRatings(model->findRow(key)); });
+            model->pendingRatings.insert(row.key);
+            if(!model->ratingTimer.isActive()) model->ratingTimer.start();
         }
         return QVariant(row.ratings.values());
     }
@@ -317,14 +332,16 @@ QVariantMap ListingsModel::get(int row) const {
 
 QStringList ListingsModel::findKeys() const {
     if(!active) return {};
-    if(categoryId >= 0) {
+    if(categoryId >= 0 && searchTerm.isEmpty()) {
         return selectKeys("SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'listing';",
             { QByteArray::fromStdString(get_category_name_by_id(categoryId)) });
     }
     if(!searchTerm.isEmpty()) {
-        const QList<QByteArray> words = get_search_words(searchTerm);
+        auto words = get_search_words(searchTerm);
         if(words.isEmpty()) return {};
-        return selectKeys(get_search_command(words.size(), NEROSHOP_MAX_SEARCH_RESULTS), words);
+        const auto command = get_search_command(words.size(), NEROSHOP_MAX_SEARCH_RESULTS, categoryId >= 0);
+        if(categoryId >= 0) words.append(QByteArray::fromStdString(get_category_name_by_id(categoryId)));
+        return selectKeys(command, words);
     }
     return selectKeys("SELECT DISTINCT key FROM mappings WHERE content = 'listing';", {});
 }
@@ -536,6 +553,11 @@ void ListingsModel::loadKeys(QStringList newKeys) {
         row.date = old.date;
         next.append(row);
     }
+    // A retained row may have a queued read but no dataChanged notification.
+    for(auto it = pendingRatings.begin(); it != pendingRatings.end();) {
+        if(positions.contains(*it)) ++it;
+        else it = pendingRatings.erase(it);
+    }
     for(const auto& row : next) hasRow.setBit(row.position);
     publish(std::move(next));
 }
@@ -614,8 +636,8 @@ void ListingsModel::onLoaded(const QString& key, const QByteArray& value, bool l
         }
         if(retried && retrying.isEmpty()) finishRetry();
         else if(!missing.empty()) scheduleRetry();
-    } else if(!value.isEmpty() && ratingListings.contains(key)) {
-        setRating(key, value);
+    } else if(ratingListings.contains(key) && (lost || !value.isEmpty())) {
+        setRating(key, lost ? QByteArray() : value);
     }
 }
 
@@ -629,7 +651,7 @@ bool ListingsModel::accepted(const Row& row) const {
 bool ListingsModel::readRow(const QString& key, const QByteArray& value, Row& row) const {
     row.key = key;
     row.position = positions.value(key);
-    if(!parseListing(key, value, row.listing)) return false;
+    if(!parseListing(key, value, row.listing) || !catalog::validPrice(row.listing.value("price").toDouble())) return false;
     row.date = QDateTime::fromString(row.listing["date"].toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
     return true;
 }
@@ -639,14 +661,19 @@ void ListingsModel::setListing(const QString& key, const QByteArray& value) {
     if(!readRow(key, value, row)) return;
     const int old = hasRow.testBit(row.position) ? findRow(key) : -1;
     if(!accepted(row)) {
+        if(old >= 0) dropRatings(old);
         removeRow(old);
         return;
     }
     if(old >= 0) {
         if(rows[old].listing == row.listing) return;
-        row.ratingKeys = rows[old].ratingKeys;
-        row.ratings = rows[old].ratings;
-        row.ratingsRequested = rows[old].ratingsRequested;
+        if(row.listing.value("listing_uuid") == rows[old].listing.value("listing_uuid")) {
+            row.ratingKeys = rows[old].ratingKeys;
+            row.ratings = rows[old].ratings;
+            row.ratingsRequested = rows[old].ratingsRequested;
+        } else {
+            dropRatings(old);
+        }
         auto next = rows;
         next[old] = row;
         publish(std::move(next));
@@ -661,7 +688,9 @@ void ListingsModel::setListing(const QString& key, const QByteArray& value) {
 void ListingsModel::requestRatings(int row) {
     if(row < 0 || rows[row].ratingsRequested) return;
     rows[row].ratingsRequested = true;
-    rows[row].ratingKeys = findRatingKeys(rows[row].listing["listing_uuid"].toString());
+    const QString uuid = rows[row].listing.value("listing_uuid").toString();
+    if(uuid.isEmpty()) return;
+    rows[row].ratingKeys = findRatingKeys(uuid);
     const QStringList keys = rows[row].ratingKeys;
     for(const QString& key : keys) {
         if(ratingListings.contains(key)) continue;
@@ -686,8 +715,13 @@ void ListingsModel::dropRatings(int row) {
 void ListingsModel::setRating(const QString& key, const QByteArray& value) {
     const int row = findRow(ratingListings.value(key));
     QVariantMap rating;
-    if(row < 0 || !parseRating(key, value, rating) || rows[row].ratings.value(key) == rating) return;
-    rows[row].ratings.insert(key, rating);
+    if(row < 0) return;
+    if(value.isEmpty() || !parseRating(key, value, rating)) {
+        if(!rows[row].ratings.remove(key)) return;
+    } else {
+        if(rows[row].ratings.value(key) == rating) return;
+        rows[row].ratings.insert(key, rating);
+    }
     if(row < visibleCount) emit dataChanged(index(row), index(row), { RatingsRole });
 }
 
@@ -824,18 +858,61 @@ bool ListingsModel::isBefore(const Row& a, const Row& b) const {
         }
         case EnumWrapper::Sorting::SortByPriceLowest:
         case EnumWrapper::Sorting::SortByPriceHighest:
-            // Unquoted prices follow comparable prices in both directions.
-            if(a.unconvertedCurrency != b.unconvertedCurrency)
-                return a.unconvertedCurrency < b.unconvertedCurrency;
-            if(std::isfinite(a.amount) != std::isfinite(b.amount)) return std::isfinite(a.amount);
-            if(std::isfinite(a.amount) && a.amount != b.amount)
-                return static_cast<EnumWrapper::Sorting>(sorting) == EnumWrapper::Sorting::SortByPriceLowest
-                    ? a.amount < b.amount : a.amount > b.amount;
-            break;
+            return catalog::priceBefore(a.unconvertedCurrency, a.amount, a.position,
+                                        b.unconvertedCurrency, b.amount, b.position,
+                                        static_cast<EnumWrapper::Sorting>(sorting) == EnumWrapper::Sorting::SortByPriceLowest);
         default:
             break;
     }
     return a.position < b.position; // Otherwise keep the order of the search result
+}
+
+//-----------------------------------------------------------------------------
+
+CatalogFilterModel::CatalogFilterModel(QObject * parent) : QSortFilterProxyModel(parent) {
+    // Qt 5 can invalidate proxy indices on source destruction without a reset.
+    // Detach while the source is still usable by views handling modelAboutToBeReset.
+    connect(this, &QAbstractProxyModel::sourceModelChanged, this, [this] {
+        disconnect(sourceDestruction);
+        if(auto * listings = qobject_cast<ListingsModel *>(sourceModel())) {
+            sourceDestruction = connect(listings, &ListingsModel::aboutToBeDestroyed,
+                                        this, [this] { setSourceModel(nullptr); });
+        }
+    });
+    connect(this, &CatalogFilterModel::filtersChanged, this, [this] { invalidateFilter(); });
+    connect(CurrencyExchangeRatesProvider::instance(), &CurrencyExchangeRatesProvider::ratesUpdated,
+            this, [this] { if(minimumPrice >= 0 || maximumPrice >= 0) invalidateFilter(); });
+}
+
+bool CatalogFilterModel::filterAcceptsRow(int row, const QModelIndex& parent) const {
+    if(!inStockOnly && conditions.isEmpty() && minimumPrice < 0 && maximumPrice < 0 && minimumRating <= 0) return true;
+    const auto index = sourceModel()->index(row, 0, parent);
+    const auto item = index.data(ListingsModel::ModelDataRole).toMap();
+    if(inStockOnly && item.value("quantity").toInt() <= 0) return false;
+    if(!conditions.isEmpty()) {
+        const auto condition = item.value("condition").toString().trimmed().toStdString();
+        if(std::none_of(conditions.cbegin(), conditions.cend(), [&](const QString& choice) {
+            return catalog::matchesCondition(condition, choice.toStdString());
+        })) return false;
+    }
+    if(minimumPrice >= 0 || maximumPrice >= 0) {
+        const auto code = item.value("currency").toString().toUpper();
+        const auto rate = [](const QString& unit) {
+            return unit == "XMR" ? 1.0 : CurrencyExchangeRatesProvider::instance()->getPrice("XMR", unit);
+        };
+        const double amount = item.value("price").toDouble();
+        const bool convert = code != currency && amount != 0;
+        if(!catalog::matchesPrice(amount, convert ? rate(code) : 1, convert ? rate(currency) : 1,
+                                  minimumPrice, maximumPrice)) return false;
+    }
+    if(minimumRating <= 0) return true;
+
+    // Reading this role requests missing ratings asynchronously. The source's
+    // dataChanged signal re-evaluates this row as each answer arrives.
+    const auto ratings = index.data(ListingsModel::RatingsRole).toList();
+    qint64 sum = 0;
+    for(const auto& rating : ratings) sum += rating.toMap().value("stars").toInt();
+    return catalog::matchesRating(minimumRating, sum, ratings.size());
 }
 
 //-----------------------------------------------------------------------------

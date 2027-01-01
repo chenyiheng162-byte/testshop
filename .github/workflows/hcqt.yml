@@ -1,0 +1,65 @@
+name: Search suggestion regression
+"on":
+  workflow_dispatch:
+  push:
+    branches: [ci/hcquery]
+
+permissions:
+  contents: read
+
+jobs:
+  catalog:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      QT_QPA_PLATFORM: offscreen
+      QT_QUICK_BACKEND: software
+      QML_DISABLE_DISK_CACHE: "1"
+      ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - name: Fetch source
+        run: |
+          git init -q .
+          git fetch -q --depth=2 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: Install Qt 5 and SQLite
+        run: |
+          mkdir -p results
+          {
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends \
+              build-essential cmake ninja-build libsqlite3-dev qtbase5-dev qtdeclarative5-dev \
+              qml-module-qtquick2 qml-module-qtquick-window2 qml-module-qtquick-layouts \
+              qml-module-qtquick-controls2 qml-module-qtquick-templates2 qml-module-qtgraphicaleffects \
+              qml-module-qtqml qml-module-qtqml-models2 fonts-dejavu-core
+          } 2>&1 | tee results/install.log
+      - name: Verify prior and corrected search popup against FTS5
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          for state in before after; do
+            rev=HEAD
+            if [[ "$state" = before ]]; then rev=HEAD^; fi
+            git restore --source="$rev" --worktree -- qml/components/SearchBar.qml
+            git diff --exit-code "$rev" -- qml/components/SearchBar.qml
+            cmake -S tests/hcqt -B query -G Ninja
+            cmake --build query --parallel 2
+            code=0
+            timeout 30s query/hcqt -v1 search >results/$state.log 2>&1 || code=$?
+            cat results/$state.log
+            if [[ "$state" = before ]]; then
+              test "$code" = 1
+              grep -F 'old suggestion replaced new input' results/before.log
+            else
+              test "$code" = 0
+              if grep -E '^(QWARN|QSYSTEM)' results/after.log; then exit 1; fi
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: query
+          path: results/

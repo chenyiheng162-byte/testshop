@@ -88,7 +88,9 @@ Item {
         height: Math.min(suggestionsList.contentHeight, (suggestionsList.delegateHeight * suggestionsPopup.maxSuggestions))
         y: searchField.height + 1
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        visible: (searchField.activeFocus && searchField.text.length > 0 && suggestionsList.count > 0) ? true : false
+        // A suggestion can replace the input. Hide old matches during the typing delay.
+        visible: searchField.activeFocus && searchField.text.length > 0
+                 && searchField.text === searchBar.searchTerm && suggestionsList.count > 0
         background: Rectangle {
             color: suggestionsList.interactive ? "transparent" : "red"
         }

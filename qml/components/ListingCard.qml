@@ -125,7 +125,7 @@ FocusScope {
                         color: NeroshopComponents.Style.surfaceColor
                         border.color: NeroshopComponents.Style.borderColor
                         border.width: 1
-                        implicitWidth: Math.min(condLabel.implicitWidth + 10, cardFrame.width - 70)
+                        implicitWidth: Math.max(10, Math.min(Math.ceil(condLabel.implicitWidth) + 12, cardFrame.width - 70))
                         implicitHeight: condLabel.implicitHeight + 4
                         Text {
                             id: condLabel

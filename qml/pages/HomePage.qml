@@ -66,7 +66,16 @@ Page {
         hideIllicit: homePage.hideIllicitFlag
     }
 
-    readonly property var categoryData: {
+    Timer {
+        interval: 4000
+        repeat: true
+        running: homePage.visible
+        onTriggered: if (recentModel.refreshIndex()) ++homePage.indexRevision
+    }
+
+    property int indexRevision: 0
+    readonly property var categoryData: categoriesForIndex(indexRevision)
+    function categoriesForIndex(revision) {
         const raw = Backend.getCategoryList(false) || []
         let active = []
         let empty = []
@@ -90,7 +99,7 @@ Page {
         id: homeFlickable
         anchors.fill: parent
         contentWidth: width
-        contentHeight: mainColumn.implicitHeight + 36
+        contentHeight: mainColumn.height + 36
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }

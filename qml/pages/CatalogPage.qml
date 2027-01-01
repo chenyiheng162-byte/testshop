@@ -68,6 +68,13 @@ Page {
         onSortingChanged: catalogPage.resetPage()
     }
 
+    Timer {
+        interval: 4000
+        repeat: true
+        running: catalogPage.visible
+        onTriggered: if (catalogPage.model.refreshIndex()) ++filterBox.indexRevision
+    }
+
     function resetPage() {
         pageModel.currentPage = 1
         Qt.callLater(scrollToTop)

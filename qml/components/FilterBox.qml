@@ -35,7 +35,9 @@ Rectangle {
 
     readonly property int maxDefaultCategories: 5
     readonly property var allCategories: Backend.getCategoryList(false) || []
-    readonly property var visibleCategories: {
+    property int indexRevision: 0
+    readonly property var visibleCategories: categoriesForIndex(indexRevision)
+    function categoriesForIndex(revision) {
         let activeList = []
         let emptyList = []
         for (let i = 0; i < allCategories.length; ++i) {

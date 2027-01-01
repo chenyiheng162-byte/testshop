@@ -45,7 +45,7 @@ def recent(p):
 def catalog(p):
     return json.loads(p.ev('JSON.stringify([catalogPage.categoryId,catalogPage.activeTotal,catalogPage.activeCurrentPage,gridView.count,filterBox.inStockOnly,sortBox.currentIndex])',id='sortBox'))
 def cards(p):
-    return [f['text'] for f in p.find(id='titleText') if f['shown'] and f['text'].startswith(('Radio','Field Notes'))]
+    return [f['text'] for f in sorted(p.find(id='titleText'), key=lambda f:(round(f['sy']/8),f['sx'])) if f['shown'] and f['text'].startswith(('Radio','Field Notes'))]
 def enter(p):
     p.wait(id='homeFlickable')
     p.click(text='Books')
@@ -92,6 +92,8 @@ def browse(p):
     time.sleep(1)
     check(p)
     need(cards(p)[:3]==['Field Notes 28','Field Notes 26','Field Notes 25'],'sort order')
+    for label in p.find(id='condLabel',text='Used'):
+        need(not label['truncated'],'used badge clipped')
     grab(p,'10-filtered')
     p.click(id='forwardButton')
     until(lambda:catalog(p)==[7,26,2,2,True,5],10,'page two')
@@ -128,12 +130,21 @@ def run():
         listing([a,b][i%2],i)
         if i in [0,1,4]:
             until(lambda:indexed(p)==[i,1],45,'arrival '+str(i))
-            time.sleep(4)
+            until(lambda:recent(p)==[i+1,1 if i==0 else 2],15,'stale home '+str(i))
             check(p)
             grab(p,'arrival-%02d'%i)
-        else: time.sleep(0.25)
+            if i==4:
+                enter(p)
+                until(lambda:catalog(p)[:2]==[7,4],15,'first 4 books')
+                grab(p,'books-04')
+        elif i==6:
+            until(lambda:catalog(p)[:2]==[7,6],20,'stale catalog')
+            check(p)
+            grab(p,'books-06')
+            home(p)
+        else: time.sleep(0.35)
     until(lambda:indexed(p)==[28,1],60,'category indexes')
-    time.sleep(5)
+    until(lambda:p.find(text='Field Notes 28') and p.find(text='28 listings'),25,'latest item and category')
     check(p)
     grab(p,'03-live')
     p.exe='home-gui'
@@ -166,11 +177,16 @@ def logs():
         warnings=Counter(scrub(l[l.find('qrc:/'):]) for l in data.splitlines() if re.search(r'qrc:/.*\.qml:\d+',l))
         say(path.name,len(data),'chars','QML',sum(warnings.values()),'errors',len(re.findall('error|failed',data,re.I)))
         for w,n in warnings.most_common(35): say(n,w)
+        for line in data.splitlines():
+            if re.search('error|failed|warning',line,re.I) and not re.search('pass(word)?|keys?|seed|wallet|mnemonic',line,re.I):
+                say(path.name,scrub(line)[:130])
         for pattern in ['loginError [0-9]+','Q[A-Za-z]+: [^\n]{1,100}','[A-Za-z]+Error: [^\n]{1,100}','cannot load [^\n]{1,90}', 'not found','Permission denied','[Ff]atal [^\n]{1,100}']:
             hits=re.findall(pattern,data)
             if hits: say(len(hits),scrub(hits[-1]))
 try:
     run()
+    for path in OUT.glob('*-gui.log'):
+        need(not re.search(r'qrc:/.*[.]qml:[0-9]+', path.read_text(errors='replace')), 'QML warnings')
     say('all routes passed')
 except Exception as ex:
     diagnose(ex)

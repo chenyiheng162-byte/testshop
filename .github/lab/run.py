@@ -257,7 +257,7 @@ def cancel_retry(action):
         need(a.ports[port]>0 and ('request',0) in records(),'no remote probe')
         time.sleep(.3)
         dismiss()
-        p.ev('settingsDialog.currentIndex=1; settingsDialog.open()')
+        p.ev('(settingsDialog.currentIndex=1, settingsDialog.open())')
         time.sleep(.6)
         if action=='local':
             p.click(sec=3,id='localNodeButton')
@@ -287,6 +287,7 @@ def cancel_retry(action):
         new=records()[len(rec):]
         row=dict(case=tag,variant=variant,settings=selected,tip=goal,seconds=round(clock()-t,2),
                  portsBefore=before,portsAfter=after,trace=rec,eventsAfter=new,state=state)
+        shot(tag)
         say('CANCEL',row)
         report.append(row)
         (output/'results.json').write_text(json.dumps(report,indent=1))
@@ -308,7 +309,7 @@ def switch():
     dismiss()
     need(a.ports[port]>0,'missing initial request')
     n=a.ports[port]
-    p.ev('settingsDialog.currentIndex=1; settingsDialog.open()')
+    p.ev('(settingsDialog.currentIndex=1, settingsDialog.open())')
     time.sleep(.7)
     p.ev('settingsDialog.moneroNodeType=0')
     time.sleep(.3)

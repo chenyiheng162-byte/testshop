@@ -30,7 +30,7 @@ jobs:
             qt5-image-formats-plugins libqt5svg5 qtwayland5 qml-module-qt-labs-platform \
             qml-module-qtgraphicaleffects qml-module-qtquick2 qml-module-qtquick-controls \
             qml-module-qtquick-controls2 qml-module-qtquick-dialogs qml-module-qtquick-layouts \
-            qml-module-qtquick-shapes qml-module-qtquick-window2 fonts-dejavu-core procps xvfb openbox iproute2 xauth x11-utils libqt5test5 python3-pil ccache
+            qml-module-qtquick-shapes qml-module-qtquick-window2 fonts-dejavu-core procps xvfb openbox iproute2 xauth x11-utils libqt5test5 imagemagick ccache
       - name: Fetch source
         run: |
           git init -q .
@@ -77,3 +77,31 @@ jobs:
         run: |
           sha256sum window-bin/*/neroshop*
           for d in window-bin/*; do grep -qa "$(printf 'a%.0s' {1..56}).onion" "$d/neroshopd"; done
+      - name: Exercise real windows with only loopback
+        timeout-minutes: 16
+        run: |
+          set -eu
+          d=window-bin/catalog
+          cp window-bin/home/neroshop "$d/home-gui"
+          gcc -O2 -shared -fPIC .github/hf/portmap.c -ldl -o "$d/portmap.so"
+          g++ -std=c++17 -O1 -shared -fPIC .github/hf/driver.cpp -o "$d/driver.so" $(pkg-config --cflags --libs Qt5Widgets Qt5Quick Qt5Qml Qt5Network Qt5Test) -ldl
+          install -m755 .github/hf/faketor "$d/tor"
+          mkdir result
+          sudo env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 unshare --mount --net --pid --fork --mount-proc bash -ec '
+            set -eu
+            ip link set lo up
+            ip -br link
+            test "$(ip -o link show | cut -d: -f2)" = " lo"
+            test -z "$(ip route)"
+            test -z "$(ip -6 route show default)"
+            test ! -e /usr/bin/tor
+            mount -t tmpfs tmpfs /usr/local/bin
+            install -m755 window-bin/catalog/tor /usr/local/bin/tor
+            python3 -B .github/hf/shop.py shop window-bin/catalog /tmp/shop-private
+          ' 2>&1 | tee result/run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shop
+          path: result/
+          retention-days: 3

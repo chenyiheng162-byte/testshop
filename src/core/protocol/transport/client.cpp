@@ -20,6 +20,7 @@ Client::Client() : sockfd(-1), socket_type(SocketType::Socket_TCP) {
 Client::Client(sockets::Handle sockfd, struct sockaddr_in client_addr) : socket_type(SocketType::Socket_TCP) {
     this->sockfd = sockfd;
     this->addr = client_addr;
+    accepted = true;
 }
 
 //-----------------------------------------------------------------------------
@@ -208,7 +209,7 @@ ssize_t Client::receive(std::vector<uint8_t>& message, int timeout_ms) {
         ssize_t recv_bytes = sockets::recv(sockfd, buffer.data(), buffer.size(), 0);
         if (recv_bytes <= 0) {
             if (recv_bytes < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
-            neroshop::log_error("Client::receive: connection to server lost");
+            if (!accepted) neroshop::log_error("Client::receive: connection to server lost");
             connection_lost = true;
             break;
         }
@@ -292,9 +293,9 @@ void Client::request(const std::string& method, const std::vector<std::pair<std:
         // Parse the response
         neroshop::DhtMessage resp_msg;
         if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) return;
-        // The daemon echoes the tid in responses. Errors carry none, but with one request in flight
-        // at a time, an error read here can only be the answer to this request
-        if (resp_msg.has_response() && !resp_msg.response().tid().empty() && resp_msg.response().tid() != std::to_string(last_tid)) continue;
+        // Older daemons can omit the tid. There is only one request in flight.
+        const auto& tid = resp_msg.has_error() ? resp_msg.error().tid() : resp_msg.response().tid();
+        if (!tid.empty() && tid != std::to_string(last_tid)) continue;
         reply = response;
         return;
     }

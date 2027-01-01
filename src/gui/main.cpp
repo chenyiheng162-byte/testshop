@@ -3,6 +3,9 @@
 #include <QApplication> // For QWidget based Qt applications (QWidget depends on QApplication), but we will be using QML so no need for this
 #endif
 #include <QGuiApplication>
+#include <QEvent>
+#include <QWindow>
+#include <QTimer>
 #include <QQmlApplicationEngine>
 #include <QQmlContext> // QQmlContext *	QQmlApplicationEngine::rootContext()
 ////#include <QQuickView> // we're not using QQuickView for now//#include <QQmlComponent>
@@ -16,6 +19,7 @@
 #include "listings_model.hpp"
 #include "daemon_manager.hpp"
 #include "proxy_manager.hpp"
+#include "openalias_resolver.hpp"
 #include "wallet_manager.hpp"
 #include "settings_manager.hpp"
 #include "user_manager.hpp"
@@ -23,6 +27,7 @@
 #include "wallet_node_provider.hpp"
 #include "wallet_qr_provider.hpp"
 #include "image_provider.hpp"
+#include "identicon.hpp"
 #include "notification_manager.hpp"
 #include "../neroshop_config.hpp"
 #include "../core/tools/filesystem.hpp"
@@ -152,6 +157,7 @@ int main(int argc, char *argv[])
     auto walletType = static_cast<neroshop::WalletType>(wallet->getWalletType());
     engine.rootContext()->setContextProperty("Wallet", wallet);//qmlRegisterUncreatableType<WalletProxy>("neroshop.WalletManager", 1, 0, "Wallet", "Wallet cannot be instantiated directly.");//qmlRegisterType<WalletManager>("neroshop.Wallet", 1, 0, "Wallet"); // Usage: import neroshop.Wallet  ...  Wallet { id: wallet }
     qRegisterMetaType<WalletManager*>(); // Wallet can now be used as an argument in function parameters
+    qmlRegisterType<OpenAliasResolver>("neroshop.OpenAlias", 1, 0, "OpenAliasResolver");
     // Register WalletNodeProvider
     WalletNodeProvider* walletNodeProvider = WalletNodeProvider::instance();//QQmlEngine::setObjectOwnership(walletNodeProvider, QQmlEngine::CppOwnership);
     QString coinName;
@@ -177,7 +183,10 @@ int main(int argc, char *argv[])
     // Register user
     UserManager * userManager = new UserManager(&engine);
     // Direct: the login opens the next wallet on another thread and the escrow thread has to be gone before
-    QObject::connect(wallet, &WalletManager::walletAboutToChange, userManager, &UserManager::stopEscrow, Qt::DirectConnection);
+    QObject::connect(wallet, &WalletManager::walletAboutToChange, userManager, &UserManager::pauseEscrow, Qt::DirectConnection);
+    // Queued: a login that worked starts its own first
+    QObject::connect(wallet, &WalletManager::walletChanged, userManager, &UserManager::resumeEscrow, Qt::QueuedConnection);
+    QObject::connect(wallet, &WalletManager::transfersChanged, userManager, &UserManager::refreshEscrows, Qt::QueuedConnection);
     engine.rootContext()->setContextProperty("User", userManager);
     qRegisterMetaType<UserManager *>();
     // Register all enums within the "neroshop" namespace
@@ -192,6 +201,7 @@ int main(int argc, char *argv[])
     qmlRegisterType<CatalogPageModel>("neroshop.ListingsModel", 1, 0, "CatalogPageModel");
     qmlRegisterUncreatableType<EnumWrapper>("neroshop.Enums", 1, 0, "Enum", "Enums cannot be created.");//neroshop::EnumWrapper::registerEnums(&engine);
 
+    engine.addImageProvider("identicon", new neroshop::IdenticonProvider);
     engine.addImageProvider(WALLET_QR_PROVIDER, new WalletQrProvider(WALLET_QR_PROVIDER));
     engine.addImageProvider(AVATAR_IMAGE_PROVIDER, new ImageProvider(AVATAR_IMAGE_PROVIDER));
     engine.addImageProvider(CATALOG_IMAGE_PROVIDER, new ImageProvider(CATALOG_IMAGE_PROVIDER));    
@@ -212,7 +222,31 @@ int main(int argc, char *argv[])
     NotificationManager::instance(toastObject);
     // Usage: NotificationManager::instance()->showToast("Message");
     
-    return app.exec(); // starts 'event loop'
+    // A file dialog can be the last QWidget while the Quick window is still open.
+    app.setQuitOnLastWindowClosed(false);
+    auto* mainWindow = qobject_cast<QWindow*>(rootObject);
+    if (!mainWindow) return -1;
+    struct CloseCheck final : QTimer {
+        bool eventFilter(QObject*, QEvent* event) override {
+            // Give Quick a chance to reject the close. A hide alone is not a close.
+            if (event->type() == QEvent::Close) start(0);
+            return false;
+        }
+    } closeCheck;
+    closeCheck.setSingleShot(true);
+    mainWindow->installEventFilter(&closeCheck);
+
+    QTimer drain;
+    QObject::connect(&closeCheck, &QTimer::timeout, mainWindow, [&] {
+        if (mainWindow->isVisible() || drain.isActive()) return;
+        wallet->shutdown();
+        drain.start(40);
+        QTimer::singleShot(2000, &app, &QCoreApplication::quit);
+    });
+    QObject::connect(&drain, &QTimer::timeout, wallet, [&] {
+        if (wallet->drained()) app.quit();
+    });
+    return app.exec();
     #endif
     return 0;
 }

@@ -1,6 +1,5 @@
 #include "backend.hpp"
 #include "product_photo.hpp"
-#include <QtConcurrent>
 
 #include <QClipboard>
 #include <QFile>
@@ -977,6 +976,7 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     if (!client->is_connected()) return { false, "Not connected to local daemon IPC server" };
     // Serialize user object
     auto data = Serializer::serialize(*user_manager->_user);
+    if (data.second.empty()) return { false, "Could not sign the account." };
     // Old versions ignore the additional signature
     nlohmann::json record = nlohmann::json::parse(data.second);
     if(!order_seal::sign_user_record(record, [&](const std::string& message) {

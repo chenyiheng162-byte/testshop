@@ -18,6 +18,7 @@ class CatalogPageModel : public QAbstractListModel {
     Q_PROPERTY(int currentPage READ currentPage WRITE setCurrentPage NOTIFY currentPageChanged)
     Q_PROPERTY(int pageCount READ pageCount NOTIFY totalChanged)
     Q_PROPERTY(int total READ total NOTIFY totalChanged)
+    Q_PROPERTY(int pageSize READ pageSize CONSTANT)
 
 public:
     explicit CatalogPageModel(QObject * parent = nullptr) : QAbstractListModel(parent) {
@@ -52,6 +53,7 @@ public:
 
     int currentPage() const { return page.number; }
     int pageCount() const { return page.count(); }
+    int pageSize() const { return CatalogPage::pageSize; }
     int total() const { return page.total; }
     void setCurrentPage(int number) { refresh(number); }
 
@@ -81,24 +83,16 @@ private:
         const auto previous = page;
         const bool samePage = !newSource && next.number == previous.number;
 
-        int first = next.offset();
-        bool sorted = false; // Listings came or went, but the rest is still in order
-        if(samePage) {
-            int before = -1;
-            for(int i = 0; i < rows.size(); ++i) {
-                if(!rows.at(i).isValid()) continue;
-                const int row = rows.at(i).row();
-                if(before < 0) {
-                    // Listings that arrive before a later page must not push away what is on it
-                    if(next.number > 1) first = std::max(first, std::min(row - i - droppedAbove, next.total - CatalogPage::pageSize));
-                    sorted = true;
-                }
-                sorted = sorted && row > before;
-                before = row;
-            }
+        // Always use the advertised page boundaries, even if rows arrived
+        // ahead of this page while a filter was active.
+        const int first = next.offset();
+        const int last = first + next.size();
+        bool sorted = samePage;
+        int before = -1;
+        for(const auto& index : rows) {
+            if(!index.isValid() || index.row() <= before) sorted = false;
+            before = index.row();
         }
-        const int last = std::min(first + CatalogPage::pageSize, next.total);
-        droppedAbove = 0;
 
         page = next;
         if(!sorted) {
@@ -128,11 +122,6 @@ private:
     }
 
     void dropRows(const QModelIndex&, int first, int last) {
-        // The next listing is not where the page began. A replaced one gets its place back
-        for(const auto& index : rows) {
-            if(index.row() < first || index.row() > last) break;
-            ++droppedAbove;
-        }
         for(int i = rows.size() - 1; i >= 0; --i) {
             const int row = rows.at(i).row();
             if(row < first || row > last) continue;
@@ -159,7 +148,6 @@ private:
     QAbstractItemModel * source = nullptr;
     QTimer pending;
     CatalogPage page;
-    int droppedAbove = 0; // Cards removed from the top of the page since the last refresh
     QVector<QPersistentModelIndex> rows;
 };
 

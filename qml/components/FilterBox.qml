@@ -1,552 +1,645 @@
 import QtQuick 2.12
+import QtQuick.Window 2.12
+import "ListingData.js" as ListingData
 import QtQuick.Controls 2.12
 import QtQuick.Layouts 1.12
-
 import FontAwesome 1.0
-
 import "." as NeroshopComponents
 
-Pane {
-    width: 250; height: (parent.height - 100)//1000
-    background: Rectangle { 
-        color: "transparent"////(NeroshopComponents.Style.darkTheme) ? "#2e2e2e"/*"#121212"*/ : "#a0a0a0"
-        radius: 3
+Rectangle {
+    id: filterBox
+    property int selectedCategoryId: -1
+    property var selectedConditions: []
+    property string minPriceText: ""
+    property string maxPriceText: ""
+    property int minRating: 0 // 0 = any, 3 = 3+, 4 = 4+
+    property bool inStockOnly: false
+    property string currencyCode: "USD"
+    property string currencySign: "$"
+    property bool showEmptyCategories: false
+    property bool collapsibleCloseVisible: false
+
+    readonly property var focusedItem: Window.window ? Window.window.activeFocusItem : null
+    onFocusedItemChanged: ListingData.reveal(filterScroll, focusedItem)
+    function focusCloseButton() { closeButton.forceActiveFocus() }
+
+    signal categoryPicked(int categoryId)
+    signal clearAllRequested()
+    signal closeRequested()
+
+    readonly property int activeFilterCount: (selectedCategoryId >= 0 ? 1 : 0)
+        + selectedConditions.length
+        + (minPriceText.trim().length > 0 || maxPriceText.trim().length > 0 ? 1 : 0)
+        + (minRating > 0 ? 1 : 0)
+        + (inStockOnly ? 1 : 0)
+
+    readonly property int maxDefaultCategories: 5
+    readonly property var allCategories: Backend.getCategoryList(false) || []
+    readonly property var visibleCategories: {
+        let activeList = []
+        let emptyList = []
+        for (let i = 0; i < allCategories.length; ++i) {
+            const cat = allCategories[i]
+            if (!cat || !cat.name || cat.id == null) continue
+            const cnt = Backend.getCategoryProductCount(cat.id)
+            const entry = { id: cat.id, name: ListingData.text(cat.name, 80), count: cnt }
+            if (cnt > 0 || cat.id === selectedCategoryId) activeList.push(entry)
+            else emptyList.push(entry)
+        }
+        activeList.sort(function(a, b) { return b.count - a.count })
+        if (showEmptyCategories || activeList.length === 0) return activeList.concat(emptyList)
+        let top = activeList.slice(0, maxDefaultCategories)
+        if (selectedCategoryId >= 0) {
+            const hasSel = top.some(function(c) { return c.id === selectedCategoryId })
+            if (!hasSel) {
+                for (let j = 0; j < activeList.length; ++j) {
+                    if (activeList[j].id === selectedCategoryId) {
+                        top.push(activeList[j])
+                        break
+                    }
+                }
+            }
+        }
+        return top
     }
-    // conditionGroup
-    ButtonGroup {
-        id: conditionButtonGroup
-        buttons: conditionColumn.children
-        exclusive: false // more than one button in the group can be checked at any given time
-        checkState: conditionParentBox.checkState
-        onClicked: {
-            console.log("Selected condition:", button.text)
-            if(checkState == Qt.Unchecked) {
-                console.log("checkState: NO button is checked")
-            }
-            if(checkState == Qt.Checked) {
-                console.log("checkState: All buttons are checked")
-            }            
-            if(checkState == Qt.PartiallyChecked) {
-                console.log("checkState: One or more buttons are checked")
-            }
-        }
+    readonly property int hiddenEmptyCount: Math.max(0, allCategories.length - visibleCategories.length)
+
+    function toggleCondition(cond) {
+        let next = selectedConditions.slice()
+        const idx = next.indexOf(cond)
+        if (idx >= 0) next.splice(idx, 1)
+        else next.push(cond)
+        selectedConditions = next
     }
-    // priceGroup
-    ButtonGroup {
-        id: priceButtonGroup
-        buttons: priceColumn.children
-        exclusive: false // more than one button in the group can be checked at any given time
-        checkState: priceParentBox.checkState
-        onClicked: {
-            console.log("Selected price range:", button.text)
-            if(checkState == Qt.Unchecked) {
-                console.log("checkState: NO button is checked")
-            }
-            if(checkState == Qt.Checked) {
-                console.log("checkState: All buttons are checked")
-            }            
-            if(checkState == Qt.PartiallyChecked) {
-                console.log("checkState: One or more buttons are checked")
-            }
-        }
+    function hasCondition(cond) {
+        return selectedConditions.indexOf(cond) >= 0
     }
-    // ratingsGroup
-    ButtonGroup {
-        id: ratingsButtonGroup
-        //buttons: ratingsColumn.children
-        exclusive: false // more than one button in the group can be checked at any given time
-        checkState: ratingsParentBox.checkState
-        onClicked: {
-            console.log("Selected ratings option:", button.text)
-        }
-    }  
-    /*// brandGroup
-    ButtonGroup {
-        id: ?ButtonGroup
-        //buttons: ?Column.children
-        exclusive: false // more than one button in the group can be checked at any given time
-        checkState: ?ParentBox.checkState
-        onClicked: {
-            console.log("Selected ?:", button.text)
-        }
-    }*/  
-    // colorGroup
-    ButtonGroup {
-        id: colorButtonGroup
-        //buttons: ?Column.children
-        exclusive: false // more than one button in the group can be checked at any given time
-        checkState: colorParentBox.checkState
-        onClicked: {
-            console.log("Selected color:", button.text)
-        }
-    }       
-    // sizeGroup
-    /*ButtonGroup {
-        id: ?ButtonGroup
-        buttons: ?Column.children
-        exclusive: false // more than one button in the group can be checked at any given time
-        checkState: ?ParentBox.checkState
-        onClicked: {
-            console.log("Selected ?:", button.text)
-        }
-    }*/           
-        
+    function applyPricePreset(minVal, maxVal) {
+        minPriceText = minVal
+        maxPriceText = maxVal
+    }
+
+    implicitWidth: 248
+    implicitHeight: filterScroll.contentHeight + 24
+    radius: 6
+    color: NeroshopComponents.Style.surfaceColor
+    border.color: NeroshopComponents.Style.borderColor
+    border.width: 1
+    clip: true
+
     Flickable {
-        id: flickable
+        id: filterScroll
         anchors.fill: parent
-        clip: true // The area in which the contents of the filterBox will be bounded to (set width and height) // If clip is false then the contents will go beyond/outside of the filterBox's bounds
-        contentWidth: columnLayout.width
-        contentHeight: columnLayout.height
+        anchors.margins: 12
+        contentWidth: width
+        contentHeight: filterColumn.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
         ColumnLayout {
-            id: columnLayout//filterOptions
-            width: flickable.width// - 10//- 20
-            Frame {
+            id: filterColumn
+            width: filterScroll.width - (filterScroll.ScrollBar.vertical.visible ? 10 : 0)
+            spacing: 10
+
+            // Header
+            RowLayout {
                 Layout.fillWidth: true
-                background: Rectangle {
-                    color: "transparent"
-                    border.color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" :  "#000000"//"#21be2b"
-                    radius: 2
-                    opacity: 0.1
-                }                
-                ColumnLayout {
-                    id: conditionColumn
-                    width: parent.width
-                    Label { 
-                        text: qsTr("Condition") 
+                spacing: 8
+
+                Text {
+                    text: qsTr("Filters")
+                    textFormat: Text.PlainText
+                    font.bold: true
+                    font.pointSize: 12
+                    color: NeroshopComponents.Style.textColor
+                    Accessible.role: Accessible.Heading
+                }
+
+                Rectangle {
+                    visible: filterBox.activeFilterCount > 0
+                    radius: 9
+                    color: NeroshopComponents.Style.neroshopPurpleColor
+                    implicitWidth: Math.max(18, countBadgeText.implicitWidth + 10)
+                    implicitHeight: 18
+                    Text {
+                        id: countBadgeText
+                        anchors.centerIn: parent
+                        text: String(filterBox.activeFilterCount)
+                        textFormat: Text.PlainText
                         font.bold: true
-                        color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"                    
+                        font.pointSize: 8
+                        color: "#ffffff"
                     }
-                    CheckBox { 
-                        id: conditionParentBox
-                        checkState: conditionButtonGroup.checkState
+                }
+
+                Item { Layout.fillWidth: true }
+
+                NeroshopComponents.ActionButton {
+                    visible: filterBox.activeFilterCount > 0
+                    variant: "link"
+                    fontPointSize: 9
+                    text: qsTr("Reset")
+                    Accessible.name: qsTr("Reset all filters")
+                    onClicked: filterBox.clearAllRequested()
+                }
+
+                NeroshopComponents.ActionButton {
+                    id: closeButton
+                    visible: filterBox.collapsibleCloseVisible
+                    variant: "ghost"
+                    compact: true
+                    implicitWidth: 26
+                    implicitHeight: 26
+                    iconText: FontAwesome.xmark
+                    Accessible.name: qsTr("Close filters")
+                    onClicked: filterBox.closeRequested()
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: NeroshopComponents.Style.subtleBorderColor }
+
+            // 1. Category
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+
+                Text {
+                    text: qsTr("Category")
+                    textFormat: Text.PlainText
+                    font.bold: true
+                    font.pointSize: 9.5
+                    color: NeroshopComponents.Style.textColor
+                }
+
+                // "All categories" row
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 25
+                    radius: 4
+                    color: filterBox.selectedCategoryId < 0
+                        ? (NeroshopComponents.Style.darkTheme ? NeroshopComponents.Style.neroshopPurpleShadedColor : "#e6dff5")
+                        : (allCatMouse.containsMouse ? NeroshopComponents.Style.surfaceAltColor : "transparent")
+                    border.color: allCatMouse.activeFocus
+                        ? (NeroshopComponents.Style.darkTheme ? "#b5a5ff" : NeroshopComponents.Style.neroshopPurpleColor)
+                        : "transparent"
+                    border.width: allCatMouse.activeFocus ? 2 : 0
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        spacing: 6
                         Text {
-                            text: qsTr("Any")
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                        
+                            Layout.fillWidth: true
+                            text: qsTr("All categories")
+                            textFormat: Text.PlainText
+                            font.pointSize: 9
+                            font.bold: filterBox.selectedCategoryId < 0
+                            color: filterBox.selectedCategoryId < 0
+                                ? (NeroshopComponents.Style.darkTheme ? "#ffffff" : NeroshopComponents.Style.neroshopPurpleShadedColor)
+                                : NeroshopComponents.Style.textColor
+                            elide: Text.ElideRight
+                        }
                     }
-                    CheckBox { 
-                        ButtonGroup.group: conditionButtonGroup
-                        Text {
-                            text: qsTr("New")
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                        
+                    MouseArea {
+                        id: allCatMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        activeFocusOnTab: true
+                        cursorShape: Qt.PointingHandCursor
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.name: qsTr("All categories")
+                        Keys.onReturnPressed: if (!event.isAutoRepeat) filterBox.categoryPicked(-1)
+                        Keys.onEnterPressed: if (!event.isAutoRepeat) filterBox.categoryPicked(-1)
+                        Keys.onSpacePressed: if (!event.isAutoRepeat) filterBox.categoryPicked(-1)
+                        onClicked: filterBox.categoryPicked(-1)
                     }
-                    CheckBox { 
-                        ButtonGroup.group: conditionButtonGroup
-                        Text {
-                            text: qsTr("Used")
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                        
+                }
+
+                Repeater {
+                    model: filterBox.visibleCategories
+                    delegate: Rectangle {
+                        readonly property bool selected: filterBox.selectedCategoryId === modelData.id
+                        Layout.fillWidth: true
+                        implicitHeight: 25
+                        radius: 4
+                        color: selected
+                            ? (NeroshopComponents.Style.darkTheme ? NeroshopComponents.Style.neroshopPurpleShadedColor : "#e6dff5")
+                            : (catRowMouse.containsMouse ? NeroshopComponents.Style.surfaceAltColor : "transparent")
+                        border.color: catRowMouse.activeFocus
+                            ? (NeroshopComponents.Style.darkTheme ? "#b5a5ff" : NeroshopComponents.Style.neroshopPurpleColor)
+                            : "transparent"
+                        border.width: catRowMouse.activeFocus ? 2 : 0
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            spacing: 6
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.name
+                                textFormat: Text.PlainText
+                                font.pointSize: 9
+                                font.bold: selected
+                                color: selected
+                                    ? (NeroshopComponents.Style.darkTheme ? "#ffffff" : NeroshopComponents.Style.neroshopPurpleShadedColor)
+                                    : (modelData.count > 0 ? NeroshopComponents.Style.textColor : NeroshopComponents.Style.mutedTextColor)
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                text: String(modelData.count)
+                                textFormat: Text.PlainText
+                                font.pointSize: 8.5
+                                color: selected
+                                    ? (NeroshopComponents.Style.darkTheme ? "#dcd5f2" : NeroshopComponents.Style.neroshopPurpleShadedColor)
+                                    : NeroshopComponents.Style.mutedTextColor
+                            }
+                        }
+                        MouseArea {
+                            id: catRowMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            activeFocusOnTab: true
+                            cursorShape: Qt.PointingHandCursor
+                            Accessible.role: Accessible.RadioButton
+                            Accessible.name: qsTr("%1 (%2)").arg(modelData.name).arg(modelData.count)
+                            Keys.onReturnPressed: if (!event.isAutoRepeat) filterBox.categoryPicked(modelData.id)
+                            Keys.onEnterPressed: if (!event.isAutoRepeat) filterBox.categoryPicked(modelData.id)
+                            Keys.onSpacePressed: if (!event.isAutoRepeat) filterBox.categoryPicked(modelData.id)
+                            onClicked: filterBox.categoryPicked(modelData.id)
+                        }
                     }
-                    CheckBox { 
-                        ButtonGroup.group: conditionButtonGroup
-                        Text {
-                            text: qsTr("Refurbished/Renewed")
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                        
+                }
+
+                NeroshopComponents.ActionButton {
+                    visible: filterBox.hiddenEmptyCount > 0 || filterBox.showEmptyCategories
+                    variant: "link"
+                    boldText: false
+                    fontPointSize: 8.5
+                    Layout.topMargin: 2
+                    Layout.leftMargin: 8
+                    text: filterBox.showEmptyCategories
+                        ? qsTr("Show fewer categories")
+                        : qsTr("Show %1 more categories").arg(filterBox.hiddenEmptyCount)
+                    onClicked: filterBox.showEmptyCategories = !filterBox.showEmptyCategories
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: NeroshopComponents.Style.subtleBorderColor }
+
+            // 2. Condition
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                Text {
+                    text: qsTr("Condition")
+                    textFormat: Text.PlainText
+                    font.bold: true
+                    font.pointSize: 9.5
+                    color: NeroshopComponents.Style.textColor
+                }
+
+                Repeater {
+                    model: [
+                        { value: "New", label: qsTr("New") },
+                        { value: "Used", label: qsTr("Used") },
+                        { value: "Refurbished/Renewed", label: qsTr("Refurbished / Renewed") }
+                    ]
+                    delegate: Rectangle {
+                        readonly property bool isChecked: filterBox.hasCondition(modelData.value)
+                        Layout.fillWidth: true
+                        implicitHeight: 26
+                        radius: 4
+                        color: condMouse.containsMouse ? NeroshopComponents.Style.surfaceAltColor : "transparent"
+                        border.color: condMouse.activeFocus
+                            ? (NeroshopComponents.Style.darkTheme ? "#b5a5ff" : NeroshopComponents.Style.neroshopPurpleColor)
+                            : "transparent"
+                        border.width: condMouse.activeFocus ? 2 : 0
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 4
+                            anchors.rightMargin: 6
+                            spacing: 8
+
+                            Rectangle {
+                                width: 16
+                                height: 16
+                                radius: 3
+                                color: isChecked ? NeroshopComponents.Style.neroshopPurpleColor : "transparent"
+                                border.color: isChecked ? NeroshopComponents.Style.neroshopPurpleColor : NeroshopComponents.Style.borderColor
+                                border.width: 1.5
+                                Text {
+                                    visible: isChecked
+                                    anchors.centerIn: parent
+                                    text: FontAwesome.check
+                                    Accessible.ignored: true
+                                    font.family: FontAwesome.fontFamilySolid
+                                    font.weight: Font.Black
+                                    font.pixelSize: 10
+                                    color: "#ffffff"
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.label
+                                textFormat: Text.PlainText
+                                font.pointSize: 9
+                                color: NeroshopComponents.Style.textColor
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        MouseArea {
+                            id: condMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            activeFocusOnTab: true
+                            cursorShape: Qt.PointingHandCursor
+                            Accessible.role: Accessible.CheckBox
+                            Accessible.name: modelData.label
+                            Keys.onReturnPressed: if (!event.isAutoRepeat) filterBox.toggleCondition(modelData.value)
+                            Keys.onEnterPressed: if (!event.isAutoRepeat) filterBox.toggleCondition(modelData.value)
+                            Keys.onSpacePressed: if (!event.isAutoRepeat) filterBox.toggleCondition(modelData.value)
+                            onClicked: filterBox.toggleCondition(modelData.value)
+                        }
                     }
                 }
             }
-            Frame {
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: NeroshopComponents.Style.subtleBorderColor }
+
+            // 3. Price Range
+            ColumnLayout {
                 Layout.fillWidth: true
-                background: Rectangle {
-                    color: "transparent"
-                    border.color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" :  "#000000"//"#21be2b"
-                    radius: 2
-                    opacity: 0.1
-                }                
-                ColumnLayout {
-                    id: priceColumn
-                    width: parent.width
-                    Label { 
-                        text: qsTr("Price") 
-                        font.bold: true
-                        color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
+                spacing: 8
+
+                Text {
+                    text: qsTr("Price (%1)").arg(filterBox.currencyCode)
+                    textFormat: Text.PlainText
+                    font.bold: true
+                    font.pointSize: 9.5
+                    color: NeroshopComponents.Style.textColor
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    TextField {
+                        id: minField
+                        Layout.fillWidth: true
+                        implicitHeight: 30
+                        placeholderText: qsTr("Min")
+                        placeholderTextColor: NeroshopComponents.Style.mutedTextColor
+                        color: NeroshopComponents.Style.textColor
+                        font.pointSize: 9
+                        selectByMouse: true
+                        activeFocusOnTab: true
+                        inputMethodHints: Qt.ImhFormattedNumbersOnly
+                        maximumLength: 18
+                        validator: RegExpValidator { regExp: /[0-9]+(\.[0-9]{0,8})?/ }
+                        Accessible.name: qsTr("Minimum price in %1").arg(filterBox.currencyCode)
+                        text: filterBox.minPriceText
+                        onTextEdited: filterBox.minPriceText = text
+                        background: Rectangle {
+                            radius: 4
+                            color: NeroshopComponents.Style.darkTheme ? "#121218" : "#ffffff"
+                            border.color: minField.activeFocus
+                                ? (NeroshopComponents.Style.darkTheme ? "#b5a5ff" : NeroshopComponents.Style.neroshopPurpleColor)
+                                : NeroshopComponents.Style.borderColor
+                            border.width: minField.activeFocus ? 2 : 1
+                        }
                     }
-                    // todo: maybe use a slider to set the price range instead?
-                    CheckBox { 
-                        id: priceParentBox
-                        checkState: priceButtonGroup.checkState
-                        Text {
-                            text: qsTr("Any")
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                        
+
+                    Text {
+                        text: "–"
+                        textFormat: Text.PlainText
+                        color: NeroshopComponents.Style.mutedTextColor
+                        font.pointSize: 9.5
                     }
-                    CheckBox { 
-                        ButtonGroup.group: priceButtonGroup       
-                        Text {
-                            text: qsTr("%1 1.00 and under").arg(Backend.getCurrencySign(priceDisplayText.currency))
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
+
+                    TextField {
+                        id: maxField
+                        Layout.fillWidth: true
+                        implicitHeight: 30
+                        placeholderText: qsTr("Max")
+                        placeholderTextColor: NeroshopComponents.Style.mutedTextColor
+                        color: NeroshopComponents.Style.textColor
+                        font.pointSize: 9
+                        selectByMouse: true
+                        activeFocusOnTab: true
+                        inputMethodHints: Qt.ImhFormattedNumbersOnly
+                        maximumLength: 18
+                        validator: RegExpValidator { regExp: /[0-9]+(\.[0-9]{0,8})?/ }
+                        Accessible.name: qsTr("Maximum price in %1").arg(filterBox.currencyCode)
+                        text: filterBox.maxPriceText
+                        onTextEdited: filterBox.maxPriceText = text
+                        background: Rectangle {
+                            radius: 4
+                            color: NeroshopComponents.Style.darkTheme ? "#121218" : "#ffffff"
+                            border.color: maxField.activeFocus
+                                ? (NeroshopComponents.Style.darkTheme ? "#b5a5ff" : NeroshopComponents.Style.neroshopPurpleColor)
+                                : NeroshopComponents.Style.borderColor
+                            border.width: maxField.activeFocus ? 2 : 1
+                        }
                     }
-                    CheckBox { 
-                        ButtonGroup.group: priceButtonGroup       
-                        Text {
-                            text: qsTr("%1 5.00 to %1 10.00").arg(Backend.getCurrencySign(priceDisplayText.currency))
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 5
+                    Repeater {
+                        model: [
+                            { label: qsTr("Up to %1%2").arg(filterBox.currencySign).arg("25"), min: "", max: "25" },
+                            { label: qsTr("%1%2–%1%3").arg(filterBox.currencySign).arg("25").arg("100"), min: "25", max: "100" },
+                            { label: qsTr("%1%2+").arg(filterBox.currencySign).arg("100"), min: "100", max: "" }
+                        ]
+                        delegate: Rectangle {
+                            readonly property bool active: filterBox.minPriceText === modelData.min && filterBox.maxPriceText === modelData.max
+                            radius: 4
+                            implicitWidth: chipLabel.implicitWidth + 12
+                            implicitHeight: 24
+                            color: active ? NeroshopComponents.Style.neroshopPurpleColor
+                                : (chipMouse.containsMouse ? NeroshopComponents.Style.surfaceAltColor : "transparent")
+                            border.color: chipMouse.activeFocus
+                                ? (NeroshopComponents.Style.darkTheme ? "#b5a5ff" : NeroshopComponents.Style.neroshopPurpleColor)
+                                : (active ? NeroshopComponents.Style.neroshopPurpleColor : NeroshopComponents.Style.borderColor)
+                            border.width: chipMouse.activeFocus ? 2 : 1
+                            Text {
+                                id: chipLabel
+                                anchors.centerIn: parent
+                                text: modelData.label
+                                textFormat: Text.PlainText
+                                font.pointSize: 8
+                                font.bold: active
+                                color: active ? "#ffffff" : NeroshopComponents.Style.mutedTextColor
+                            }
+                            MouseArea {
+                                id: chipMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                activeFocusOnTab: true
+                                cursorShape: Qt.PointingHandCursor
+                                Accessible.role: Accessible.Button
+                                Accessible.name: modelData.label
+                                Keys.onReturnPressed: if (!event.isAutoRepeat) togglePreset()
+                                Keys.onEnterPressed: if (!event.isAutoRepeat) togglePreset()
+                                Keys.onSpacePressed: if (!event.isAutoRepeat) togglePreset()
+                                onClicked: togglePreset()
+                                function togglePreset() {
+                                    if (active) filterBox.applyPricePreset("", "")
+                                    else filterBox.applyPricePreset(modelData.min, modelData.max)
+                                }
+                            }
+                        }
                     }
-                    CheckBox { 
-                        ButtonGroup.group: priceButtonGroup       
-                        Text {
-                            text: qsTr("%1 15.00 to %1 20.00").arg(Backend.getCurrencySign(priceDisplayText.currency))
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }                             
-                    CheckBox { 
-                        ButtonGroup.group: priceButtonGroup       
-                        Text {
-                            text: qsTr("%1 25.00 to %1 30.00").arg(Backend.getCurrencySign(priceDisplayText.currency))
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: priceButtonGroup       
-                        Text {
-                            text: qsTr("%1 35.00 to %1 40.00").arg(Backend.getCurrencySign(priceDisplayText.currency))
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }                             
-                    CheckBox { 
-                        ButtonGroup.group: priceButtonGroup       
-                        Text {
-                            text: qsTr("%1 45.00 to %1 50.00").arg(Backend.getCurrencySign(priceDisplayText.currency))
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: priceButtonGroup       
-                        Text {
-                            text: qsTr("%1 55.00 and over").arg(Backend.getCurrencySign(priceDisplayText.currency))
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }                                                              
                 }
             }
-            Frame {
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: NeroshopComponents.Style.subtleBorderColor }
+
+            // 4. Minimum Rating
+            ColumnLayout {
                 Layout.fillWidth: true
-                background: Rectangle {
-                    color: "transparent"
-                    border.color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" :  "#000000"//"#21be2b"
-                    radius: 2
-                    opacity: 0.1
-                }                
-                ColumnLayout {
-                    id: ratingsColumn
-                    width: parent.width
-                    Label { 
-                        text: qsTr("Ratings") 
-                        font.bold: true
-                        color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
+                spacing: 4
+
+                Text {
+                    text: qsTr("Rating")
+                    textFormat: Text.PlainText
+                    font.bold: true
+                    font.pointSize: 9.5
+                    color: NeroshopComponents.Style.textColor
+                }
+
+                Repeater {
+                    model: [
+                        { stars: 0, label: qsTr("Any rating") },
+                        { stars: 4, label: qsTr("4 & up") },
+                        { stars: 3, label: qsTr("3 & up") }
+                    ]
+                    delegate: Rectangle {
+                        readonly property bool active: filterBox.minRating === modelData.stars
+                        Layout.fillWidth: true
+                        implicitHeight: 26
+                        radius: 4
+                        color: active
+                            ? (NeroshopComponents.Style.darkTheme ? NeroshopComponents.Style.neroshopPurpleShadedColor : "#e6dff5")
+                            : (rateMouse.containsMouse ? NeroshopComponents.Style.surfaceAltColor : "transparent")
+                        border.color: rateMouse.activeFocus
+                            ? (NeroshopComponents.Style.darkTheme ? "#b5a5ff" : NeroshopComponents.Style.neroshopPurpleColor)
+                            : "transparent"
+                        border.width: rateMouse.activeFocus ? 2 : 0
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            spacing: 6
+
+                            NeroshopComponents.StarRating {
+                                visible: modelData.stars > 0
+                                average: modelData.stars
+                                count: 1
+                                starSize: 10
+                                showLabel: false
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.label
+                                textFormat: Text.PlainText
+                                font.pointSize: 9
+                                font.bold: active
+                                color: active
+                                    ? (NeroshopComponents.Style.darkTheme ? "#ffffff" : NeroshopComponents.Style.neroshopPurpleShadedColor)
+                                    : NeroshopComponents.Style.textColor
+                            }
+                        }
+                        MouseArea {
+                            id: rateMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            activeFocusOnTab: true
+                            cursorShape: Qt.PointingHandCursor
+                            Accessible.role: Accessible.RadioButton
+                            Accessible.name: modelData.label
+                            Keys.onReturnPressed: if (!event.isAutoRepeat) selectRating()
+                            Keys.onEnterPressed: if (!event.isAutoRepeat) selectRating()
+                            Keys.onSpacePressed: if (!event.isAutoRepeat) selectRating()
+                            onClicked: selectRating()
+                            function selectRating() {
+                                filterBox.minRating = modelData.stars
+                            }
+                        }
                     }
-                    // todo: maybe use a slider to set the . range instead?
-                    CheckBox { 
-                        id: ratingsParentBox
-                        checkState: ratingsButtonGroup.checkState
-                        Text {
-                            text: qsTr("Any")
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                        
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: ratingsButtonGroup       
-                        Text {
-                            text: qsTr(FontAwesome.star)//qsTr("1 stars")
-                            color: "#ffb344"
-                            font.bold: true
-                            font.family: FontAwesome.fontFamily
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: ratingsButtonGroup       
-                        Text {
-                            text: qsTr(FontAwesome.star + FontAwesome.star)//qsTr("2 stars")
-                            color: "#ffb344"
-                            font.bold: true
-                            font.family: FontAwesome.fontFamily                            
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: ratingsButtonGroup       
-                        Text {
-                            text: qsTr(FontAwesome.star + FontAwesome.star + FontAwesome.star)//qsTr("3 stars")
-                            color: "#ffb344"
-                            font.bold: true
-                            font.family: FontAwesome.fontFamily                            
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: ratingsButtonGroup       
-                        Text {
-                            text: qsTr(FontAwesome.star + FontAwesome.star + FontAwesome.star + FontAwesome.star)//qsTr("4 stars")
-                            color: "#ffb344"
-                            font.bold: true
-                            font.family: FontAwesome.fontFamily                            
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: ratingsButtonGroup       
-                        Text {
-                            text: qsTr(FontAwesome.star + FontAwesome.star + FontAwesome.star + FontAwesome.star + FontAwesome.star)//qsTr("5 stars")
-                            color: "#ffb344"
-                            font.bold: true
-                            font.family: FontAwesome.fontFamily                            
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }                                                                                                    
                 }
             }
-            Frame {
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: NeroshopComponents.Style.subtleBorderColor }
+
+            // 5. Availability
+            Rectangle {
                 Layout.fillWidth: true
-                background: Rectangle {
-                    color: "transparent"
-                    border.color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" :  "#000000"//"#21be2b"
-                    radius: 2
-                    opacity: 0.1
-                }                
-                ColumnLayout {
-                    id: colorColumn
-                    width: parent.width
-                    Label { 
-                        text: qsTr("Color") 
-                        font.bold: true
-                        color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                    }
-                    // todo: maybe use a slider to set the . range instead?
-                    CheckBox { 
-                        id: colorParentBox
-                        checkState: colorButtonGroup.checkState
+                implicitHeight: 28
+                radius: 4
+                color: stockMouse.containsMouse ? NeroshopComponents.Style.surfaceAltColor : "transparent"
+                border.color: stockMouse.activeFocus
+                    ? (NeroshopComponents.Style.darkTheme ? "#b5a5ff" : NeroshopComponents.Style.neroshopPurpleColor)
+                    : "transparent"
+                border.width: stockMouse.activeFocus ? 2 : 0
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 4
+                    anchors.rightMargin: 6
+                    spacing: 8
+                    Rectangle {
+                        width: 16
+                        height: 16
+                        radius: 3
+                        color: filterBox.inStockOnly ? NeroshopComponents.Style.neroshopPurpleColor : "transparent"
+                        border.color: filterBox.inStockOnly ? NeroshopComponents.Style.neroshopPurpleColor : NeroshopComponents.Style.borderColor
+                        border.width: 1.5
                         Text {
-                            text: qsTr("Any")
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                        
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: colorButtonGroup       
-                        Text {
-                            text: qsTr(FontAwesome.square)
-                            color: "#ff0000"
-                            font.bold: true
-                            //font.family: FontAwesome.fontFamily                            
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: colorButtonGroup       
-                        Text {
-                            text: qsTr(FontAwesome.square)
-                            color: "#ffa500"
-                            font.bold: true
-                            //font.family: FontAwesome.fontFamily                            
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: colorButtonGroup       
-                        Text {
-                            text: qsTr(FontAwesome.square)
-                            color: "#ffff00"
-                            font.bold: true
-                            //font.family: FontAwesome.fontFamily                            
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: colorButtonGroup       
-                        Text {
-                            text: qsTr(FontAwesome.square)
-                            color: "#008000"
-                            font.bold: true
-                            //font.family: FontAwesome.fontFamily                            
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: colorButtonGroup       
-                        Text {
-                            text: qsTr(FontAwesome.square)
-                            color: "#1560bd"//"#0000ff"
-                            font.bold: true
-                            //font.family: FontAwesome.fontFamily                            
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: colorButtonGroup       
-                        Text {
-                            text: qsTr(FontAwesome.square)
-                            color: "#4b0082"//"#800080"
-                            font.bold: true
-                            //font.family: FontAwesome.fontFamily                            
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: colorButtonGroup       
-                        Text {
-                            text: qsTr(FontAwesome.square)
-                            color: "#ffc0cb"
-                            font.bold: true
-                            //font.family: FontAwesome.fontFamily                            
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: colorButtonGroup       
-                        Text {
-                            text: qsTr(FontAwesome.square)
-                            color: "#664c28"
-                            font.bold: true
-                            //font.family: FontAwesome.fontFamily                            
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: colorButtonGroup       
-                        Text {
-                            text: qsTr(FontAwesome.square)
-                            color: "#808080"
-                            font.bold: true
-                            //font.family: FontAwesome.fontFamily                            
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: colorButtonGroup       
-                        Text {
-                            text: qsTr(FontAwesome.square)
-                            color: "#000000"
-                            font.bold: true
-                            //font.family: FontAwesome.fontFamily                            
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }
-                    CheckBox { 
-                        ButtonGroup.group: colorButtonGroup       
-                        Text {
-                            text: qsTr(FontAwesome.square)
+                            visible: filterBox.inStockOnly
+                            anchors.centerIn: parent
+                            text: FontAwesome.check
+                            Accessible.ignored: true
+                            font.family: FontAwesome.fontFamilySolid
+                            font.weight: Font.Black
+                            font.pixelSize: 10
                             color: "#ffffff"
-                            font.bold: true
-                            //font.family: FontAwesome.fontFamily                            
-                            anchors.left: parent.right
-                            anchors.leftMargin: 0
-                            anchors.top: parent.top
-                            anchors.topMargin: (parent.height - this.contentHeight) / 2
-                        }                    
-                    }                                                                                                                                                                                                                            
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("In stock only")
+                        textFormat: Text.PlainText
+                        font.pointSize: 9
+                        font.bold: true
+                        color: NeroshopComponents.Style.textColor
+                    }
                 }
-            }            
+                MouseArea {
+                    id: stockMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    activeFocusOnTab: true
+                    cursorShape: Qt.PointingHandCursor
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: qsTr("In stock only")
+                    Keys.onReturnPressed: if (!event.isAutoRepeat) toggleStock()
+                    Keys.onEnterPressed: if (!event.isAutoRepeat) toggleStock()
+                    Keys.onSpacePressed: if (!event.isAutoRepeat) toggleStock()
+                    onClicked: toggleStock()
+                    function toggleStock() {
+                        filterBox.inStockOnly = !filterBox.inStockOnly
+                    }
+                }
+            }
         }
-        // CatalogPage has a scrollbar so there's no longer any need for this
-        /*ScrollBar.vertical: ScrollBar {
-            //width: 20
-            policy: ScrollBar.AsNeeded//ScrollBar.AlwaysOn
-        }*/
     }
-    // todo: sort by category, brand, price, ratings, color, material, size, popularity, etc.
 }

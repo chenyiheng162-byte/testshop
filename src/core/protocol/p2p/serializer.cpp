@@ -1,6 +1,7 @@
 #include "serializer.hpp"
 
 #include "signed_text.hpp"
+#include "../../market/image_record.hpp"
 #include "../../crypto/sha3.hpp"
 #include "../../tools/logger.hpp"
 #include "../../tools/string.hpp"
@@ -215,25 +216,7 @@ std::pair<std::string, std::string/*std::vector<uint8_t>*/> Serializer::serializ
             }
             product_obj["tags"] = tags_array;
         }
-        std::vector<Image> images = product.get_images();
-        if (!images.empty()) {
-            nlohmann::json images_array = {};
-            for (const auto& image : images) {
-                nlohmann::json image_obj = {};
-                image_obj["name"] = image.name;
-                image_obj["size"] = image.size;
-                image_obj["id"] = image.id;
-                bool is_thumbnail = ((images.size() == 1) || (image.id == 0));
-                if(is_thumbnail) { 
-                    std::cout << image.name << " \033[1;35mwill be used as thumbnail\033[0m\n";
-                }
-                image_obj["pieces"] = image.pieces;
-                image_obj["piece_size"] = image.piece_size;
-                
-                images_array.push_back(image_obj);
-            }
-            product_obj["images"] = images_array;
-        }
+        images::write_product_images(product_obj, product.get_images(), product.get_thumbnail());
         //------------------------------
         json_object["product"] = product_obj;
         json_object["metadata"] = "listing";

@@ -199,7 +199,7 @@ Page {
             group.items.push({
                 key: key, title: listing.product_name || item.name, quantity: qty, xmr: xmr,
                 highlight: key === expiredKey || (!!change && change.first), note: note,
-                image: photos && photos.length ? photos[0].name : listing.product_thumbnail || ""
+                listing: listing, image: photos && photos.length ? photos[0].name : listing.product_thumbnail || ""
             })
             reviewed.push({ key: key, seller_id: id, quantity: qty, stock: stock, price: price, currency: currency,
                             rate: rate, listing_uuid: listing.listing_uuid, product_name: listing.product_name })
@@ -386,8 +386,9 @@ Page {
                         if (!page.placed) return qsTr("Add items to your cart before checking out.")
                         const multiple = page.outcomes.length > 1
                         if (page.option === 2) return multiple
-                            ? qsTr("Go to Orders for each seller’s address and the exact amount to pay.")
-                            : qsTr("Go to Orders for the seller’s address and the exact amount to pay.")
+                            ? qsTr("Go to Orders for each seller’s address and the exact amount to pay.") + " "
+                                + qsTr("Wait for each order’s payment address. Sellers may need to come online or update the app. Do not pay yet.")
+                            : qsTr("Wait for the seller’s payment address in Orders. The seller may need to come online or update the app. Do not pay yet.")
                         return multiple ? qsTr("Open escrow for each order in Orders. Wait for its payment address before you pay.")
                             : qsTr("Open escrow in Orders. Wait for the payment address before you pay.")
                     }

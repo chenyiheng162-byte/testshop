@@ -126,7 +126,8 @@ class User(QObject):
         self.orders, self.escrows = list(orders), list(escrows)
         self.enabled, self.failure = enabled, failure
         self.refreshes = 0
-        self.order_reads = 0  # each one asks the network for every sale
+        self.orders_failed = False
+        self.order_reads = 0
         self.choice = {"refused": refused or {}, "problem": problem}
         self.account = "Buyer"
         self.items = [dict(key="Oak", seller_id="Oak", quantity=2, name="Mug")]
@@ -153,6 +154,10 @@ class User(QObject):
     def isEscrowActive(self):
         return self.enabled or bool(self.escrows)
 
+    @pyqtSlot(result=bool)
+    def ordersFailed(self):
+        return self.orders_failed
+
     @pyqtSlot(result="QVariantList")
     def getOrders(self):
         self.order_reads += 1
@@ -174,6 +179,22 @@ class User(QObject):
     def escrowError(self, order_id):
         return ""
 
+    def _submit_shipping(self, method, content_id, *args):
+        # A successful submit reserves the order before the queued change signal arrives.
+        reason = self._call(method, content_id, *args)
+        if not reason:
+            self.orders = [dict(o, shippingBusy=True) if o.get("content_id") == content_id else o
+                           for o in self.orders]
+        return reason
+
+    @pyqtSlot(str, str, result=str)
+    def markAsShipped(self, content_id, tracking):
+        return self._submit_shipping("markAsShipped", content_id, tracking)
+
+    @pyqtSlot(str, result=str)
+    def confirmReceived(self, content_id):
+        return self._submit_shipping("confirmReceived", content_id)
+
     @pyqtSlot(str, result=str)
     def escrowBackup(self, order_id):
         seed = "restore height 3210000\n" + "0123456789abcdef" * 30
@@ -183,7 +204,7 @@ class User(QObject):
     @pyqtSlot(str, result=bool)
     def confirmOrder(self, order_id):
         self._call("confirmOrder", order_id)
-        self.orders = [dict({k: v for k, v in o.items() if k != "unconfirmed"}, pay_amount=o["total"], pay_address=o["seller_id"])
+        self.orders = [dict({k: v for k, v in o.items() if k != "unconfirmed"}, direct="waiting")
                        if o["id"] == order_id else o for o in self.orders]
         return True
 

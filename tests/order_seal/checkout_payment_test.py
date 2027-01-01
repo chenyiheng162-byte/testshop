@@ -31,7 +31,7 @@ bool experimental_escrow_enabled() { return enabled; }
 struct User {
     OrderListings listings;
     int placed = -1;
-    bool verified_listings = false;
+    bool verified_listings = false, refreshed = false;
     User* get_wallet() { return this; }
     bool is_opened() const { return true; }
     User* get_cart() { return this; }
@@ -45,6 +45,7 @@ struct UserManager {
     User* _user;
     bool placing_order = false;
     void cartQuantityChanged() {}
+    void refreshEscrows() { _user->refreshed = true; }
     QString createOrder(const QString&, int);
     PaymentChoice paymentChoice() const {
         struct Item { std::string key, seller_id; };
@@ -72,7 +73,7 @@ int main() {
             const auto reason = UserManager{&user}.createOrder("shipping", option).text;
             const bool blocked = !on && option != 2;
             const bool ok = !blocked && allowed.find("EMF"[option]) != std::string::npos;
-            if(user.placed != (ok ? option : -1) || reason.empty() != ok || user.verified_listings != ok ||
+            if(user.placed != (ok ? option : -1) || reason.empty() != ok || user.verified_listings != ok || user.refreshed != ok ||
                (blocked && reason != "Enable escrow in Settings, then sign in again.")) {
                 std::cerr << "FAIL cart=" << nlohmann::json(cart) << " enabled=" << on << " option=" << option
                           << " placed=" << user.placed << " checked=" << user.verified_listings << " reason=" << reason << '\n';

@@ -1,0 +1,25 @@
+name: Check the Cocoa build queue
+"on":
+  push:
+    branches: [ci/hcmacstate]
+permissions:
+  contents: read
+jobs:
+  status:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 3
+    steps:
+      - name: Cocoa progress
+        run: |
+          python3 - <<'PY'
+          import json,os,urllib.request
+          api='https://api.github.com/repos/'+os.environ['GITHUB_REPOSITORY']+'/actions/runs'
+          def read(path):
+              with urllib.request.urlopen(api+path,timeout=15) as f: return json.load(f)
+          for r in read('?head_sha=fdb92cab0c80be2efbc05543737c78d7a2bc74b2')['workflow_runs']:
+              print('RUN',r['html_url'],r['created_at'],r['conclusion'] or r['status'])
+              for j in read('/%s/jobs'%r['id'])['jobs']:
+                  print('JOB',j['labels'],j['runner_name'],j['status'])
+                  for s in j['steps']:
+                      if s['status']!='pending': print('STEP',s['name'],s['started_at'],s['conclusion'] or s['status'])
+          PY

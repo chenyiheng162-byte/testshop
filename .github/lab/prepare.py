@@ -13,6 +13,12 @@ patch('src/core/wallet/wallet.cpp',[
  ('monero::monero_wallet_config wallet_config_obj;', 'monero::monero_wallet_config wallet_config_obj; wallet_config_obj.m_regtest = true;'),
  ('(Wallet::network_type)));','(Wallet::network_type), true));'),
  ('return monero_wallet_obj->is_connected_to_daemon();','return monero_wallet_obj->is_connected_to_daemon();')])
+# Regtest uses mainnet address encoding. Keep the real DHT signature validation
+# and configure its address parser and verifier for the same network as the GUI.
+patch('src/core/protocol/p2p/node.cpp',[
+ ('monero_network_type::STAGENET','monero_network_type::MAINNET'),
+ ('wallet_config_obj.m_network_type = monero_network_type::MAINNET;',
+  'wallet_config_obj.m_network_type = monero_network_type::MAINNET; wallet_config_obj.m_regtest = true;')])
 patch('src/gui/wallet_node_provider.cpp',[
  ('url.host() == "raw.githubusercontent.com"', 'url.path() == "/ban"'),
  ('url.host() == "monero.fail"', 'url.path() == "/health"'),

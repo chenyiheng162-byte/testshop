@@ -73,6 +73,7 @@ public:
         // The GUI can report a stalled RPC even while the worker is inside it.
         if (waitingSince && Clock::now() - *waitingSince >= std::chrono::seconds(8)) {
             waitingSince.reset();
+            wallet->node_connected = false;
             wallet->ready = false;
             events.emplace_back(Event::Waiting, generation);
         }
@@ -199,6 +200,7 @@ private:
         std::lock_guard<std::mutex> lock(mutex);
         if (closing || id != generation) return;
         waitingSince.reset();
+        wallet->node_connected = event.kind == Event::Updated;
         wallet->ready = event.synced;
         events.push_back(std::move(event));
         if (!wallet->ready) cancelQueuedPayment();
@@ -220,6 +222,7 @@ private:
             if (online) changed.wait_for(lock, std::chrono::seconds(5), requested);
             else changed.wait(lock, [&] { return closing || probe; });
             if (closing || probe) {
+                wallet->node_connected = false;
                 wallet->ready = online = false;
                 cancelQueuedPayment();
                 if (id) {
@@ -246,6 +249,7 @@ private:
                 if (attempt && !wallet->cancel_payment) {
                     on_sync_progress(0, 0, 0, 0, "");
                     try { online = attempt(*wallet); } catch (...) { online = false; }
+                    wallet->node_connected = online;
                     post({online ? Event::Connected : Event::Offline, id});
                     attempt = {};
                 }

@@ -514,6 +514,9 @@ add_executable(${test_sign_verify} sign_verify_test.cpp)
 target_sources(${test_sign_verify} PUBLIC ${neroshop_crypto_src})
 target_link_libraries(${test_sign_verify} ${monero_cpp_src} ${monero_src} ${fmt_src})
 
+add_executable(catalog_filter_test catalog_filter_test.cpp)
+add_test(NAME catalog_filter_test COMMAND catalog_filter_test)
+
 # haveno.markets price parsing test (offline)
 add_executable(haveno_price_test haveno_price_test.cpp ${NEROSHOP_CORE_SRC_DIR}/price_api/haveno/haveno.cpp)
 add_test(NAME haveno_price_test COMMAND haveno_price_test)

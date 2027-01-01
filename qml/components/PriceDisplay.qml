@@ -11,6 +11,7 @@ Column {
     property real amount: 0
     property string currency: "USD"
     property string preferredFiat: "USD"
+    property int displayMode: 0 // All, fiat only, XMR only
     property bool emphasized: false
     property bool compact: false
     property bool inline: false
@@ -23,10 +24,11 @@ Column {
         const _tick = CurrencyExchangeRatesProvider.reevaluate
         return PriceFormat.resolvePrice(amount, currency, preferredFiat, CurrencyExchangeRates, Backend)
     }
-    readonly property string primaryLabel: info.primary
-    readonly property string exactXmrTooltip: info.tooltip
+    readonly property bool fiatOnly: displayMode === 1 && info.fiatText.length > 0
+    readonly property string primaryLabel: fiatOnly ? info.fiatText : info.primary
+    readonly property string exactXmrTooltip: fiatOnly ? "" : info.tooltip
     readonly property string fiatText: info.fiatText
-    readonly property bool showSecondary: (info.hasXmr && info.fiatText.length > 0) || (info.rateMissing && showUnavailableNote)
+    readonly property bool showSecondary: (displayMode <= 0 && info.hasXmr && info.fiatText.length > 0) || (info.rateMissing && showUnavailableNote)
     readonly property color secondaryColor: (info.rateMissing && !info.inXmr)
         ? NeroshopComponents.Style.warningColor : NeroshopComponents.Style.mutedTextColor
     readonly property real primaryWidth: primaryRow.implicitWidth
@@ -34,6 +36,7 @@ Column {
 
     Item {
         visible: root.info.valid
+        anchors.horizontalCenter: root.horizontalAlignment === Text.AlignHCenter ? parent.horizontalCenter : undefined
         anchors.right: root.horizontalAlignment === Text.AlignRight ? parent.right : undefined
         anchors.left: root.horizontalAlignment === Text.AlignRight ? undefined : parent.left
         width: primaryRow.implicitWidth
@@ -42,7 +45,7 @@ Column {
             id: primaryRow
             spacing: root.compact ? 4 : 5
             Text {
-                visible: root.showIcon && root.info.hasXmr
+                visible: root.showIcon && !root.fiatOnly && root.info.hasXmr
                 width: Math.max(root.emphasized ? 20 : (root.compact ? 13 : 17), implicitWidth)
                 height: width
                 horizontalAlignment: Text.AlignHCenter

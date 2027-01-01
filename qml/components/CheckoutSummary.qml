@@ -38,13 +38,19 @@ Control {
                     implicitHeight: header.implicitHeight + (root.compact ? 8 : 14)
                     color: C.Style.surfaceAltColor
                     border.color: C.Style.borderColor
-                    RowLayout {
+                    GridLayout {
                         id: header
+                        // The total moves below the seller when both don't fit side by side.
+                        readonly property bool wrapped: seller.group.priced
+                            && storeIcon.implicitWidth + sellerName.implicitWidth + sellerTotal.primaryWidth + 2 * columnSpacing > width
                         anchors.fill: parent
                         anchors.leftMargin: 10
                         anchors.rightMargin: 10
-                        spacing: 8
+                        columns: wrapped ? 2 : 3
+                        columnSpacing: 8
+                        rowSpacing: 2
                         Text {
+                            id: storeIcon
                             text: FontAwesome.store
                             font.family: FontAwesome.fontFamilySolid
                             font.weight: Font.Black
@@ -53,6 +59,7 @@ Control {
                             Accessible.ignored: true
                         }
                         Text {
+                            id: sellerName
                             Layout.fillWidth: true
                             text: seller.group.display
                             textFormat: Text.PlainText
@@ -62,6 +69,8 @@ Control {
                             elide: Text.ElideMiddle
                         }
                         C.PriceDisplay {
+                            id: sellerTotal
+                            Layout.columnSpan: header.wrapped ? 2 : 1
                             visible: seller.group.priced
                             amount: seller.group.total
                             currency: "XMR"

@@ -22,6 +22,8 @@ Rectangle {
         spacing: root.contentSpacing
         Text {
             visible: root.title.length > 0
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
             text: root.title
             textFormat: Text.PlainText
             font.bold: true

@@ -350,6 +350,8 @@ Page {
                     Accessible.role: Accessible.Heading
                 }
                 Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
                     visible: !page.empty && !page.placed
                     text: page.summary.count === 1 ? qsTr("1 item · 1 order")
                         : qsTr("%1 items · One order per seller").arg(page.summary.count)

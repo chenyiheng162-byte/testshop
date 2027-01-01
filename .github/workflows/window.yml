@@ -1,0 +1,79 @@
+name: Private wallet windows
+
+"on":
+  workflow_dispatch:
+  push:
+    branches: [ci/e401lab]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 65
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      CMAKE_BUILD_PARALLEL_LEVEL: '3'
+    steps:
+      - name: Install build and runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git ca-certificates curl pkg-config file patchelf desktop-file-utils \
+            python3 python3-protobuf libprotobuf-dev protobuf-compiler libcurl4-openssl-dev \
+            libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev liblzma-dev \
+            libreadline-dev libexpat1-dev libpgm-dev zlib1g-dev libhidapi-dev libusb-1.0-0-dev libudev-dev \
+            libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev \
+            libboost-program-options-dev libboost-regex-dev libboost-serialization-dev \
+            libboost-system-dev libboost-thread-dev qtbase5-dev qtdeclarative5-dev qttools5-dev-tools \
+            qt5-image-formats-plugins libqt5svg5 qtwayland5 qml-module-qt-labs-platform \
+            qml-module-qtgraphicaleffects qml-module-qtquick2 qml-module-qtquick-controls \
+            qml-module-qtquick-controls2 qml-module-qtquick-dialogs qml-module-qtquick-layouts \
+            qml-module-qtquick-shapes qml-module-qtquick-window2 fonts-dejavu-core procps xvfb openbox iproute2 xauth x11-utils libqt5test5 imagemagick ccache
+      - name: Fetch source
+        run: |
+          git init -q .
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch -q --depth=32 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+
+      - name: Identify build
+        id: tree
+        run: |
+          echo "id=$(git ls-tree HEAD -- .github/lab/prepare.py .github/lab/build.sh src external CMakeLists.txt | sha256sum | cut -c1-24)" >> "$GITHUB_OUTPUT"
+          test ! -e /usr/bin/tor
+          sudo unshare --net bash -ec 'ip link set lo up; ip -br link; test "$(ip -o link show | cut -d: -f2)" = " lo"; test -z "$(ip route)"'
+      - uses: actions/cache/restore@v4
+        id: bins
+        with:
+          path: window-bin
+          key: private-sync401-v1-${{ steps.tree.outputs.id }}
+      - uses: actions/cache/restore@v4
+        if: steps.bins.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/ccache
+          key: private-sync401-obj-${{ steps.tree.outputs.id }}
+          restore-keys: private-sync401-obj-
+      - name: Build with local-only bootstrap
+        if: steps.bins.outputs.cache-hit != 'true'
+        run: |
+          git submodule update --init --recursive -- external/monero-cpp
+          ccache -M 2G
+          export PATH=/usr/lib/ccache:$PATH
+          bash .github/lab/build.sh
+          ccache -s
+      - uses: actions/cache/save@v4
+        if: steps.bins.outputs.cache-hit != 'true'
+        with:
+          path: window-bin
+          key: private-sync401-v1-${{ steps.tree.outputs.id }}
+      - uses: actions/cache/save@v4
+        if: steps.bins.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/ccache
+          key: private-sync401-obj-${{ steps.tree.outputs.id }}
+      - name: Verify builds
+        run: |
+          sha256sum window-bin/*/neroshop*
+          for d in window-bin/*; do grep -qa "$(printf 'a%.0s' {1..56}).onion" "$d/neroshopd"; done

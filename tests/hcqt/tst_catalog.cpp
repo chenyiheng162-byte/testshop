@@ -597,9 +597,13 @@ private slots:
                 QVERIFY(box->setProperty("minRating", 4));
                 QVERIFY(box->setProperty("inStockOnly", true));
                 const IDs expected{4,8,14};
-                QTRY_COMPARE(ids(*page), expected);
-                QCOMPARE(root->property("activeTotal").toInt(), 3);
+                // Removal invalidates the affected indexes immediately. The page
+                // publishes its total on the queued refresh after rowsRemoved.
+                QTRY_VERIFY_WITH_TIMEOUT(ids(*page) == expected && root->property("activeTotal").toInt() == 3, 1000);
                 QTest::qWait(100);
+                QCOMPARE(ids(*page), expected);
+                QCOMPARE(root->property("activeTotal").toInt(), 3);
+                QCOMPARE(page->currentPage(), 1);
                 QVERIFY(view.grab().save("filtered-" + file));
                 QVERIFY(QMetaObject::invokeMethod(root, "clearAllFilters"));
                 QTRY_COMPARE(root->property("activeTotal").toInt(), 28);

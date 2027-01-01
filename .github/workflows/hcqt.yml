@@ -50,7 +50,9 @@ jobs:
         run: |
           cd results
           export XDG_RUNTIME_DIR="$(mktemp -d)"
-          timeout --kill-after=5s 60s ../build-hcqt/hcqt -v1 qmlPages 2>&1 | tee pages.log
+          for n in 1 2 3; do
+            timeout --kill-after=5s 60s ../build-hcqt/hcqt -v1 qmlPages 2>&1 | tee -a pages.log
+          done
           # Also catch Qt Quick warnings printed outside QQmlEngine::warnings.
           if grep -E '^(QWARN|QSYSTEM)' pages.log; then exit 1; fi
       - name: Test models

@@ -4,7 +4,7 @@ name: macos
 on:
   workflow_dispatch:
   push:
-    tags: ['v*']
+    branches: [ci/hchomebuild]
 
 permissions:
   contents: read
@@ -27,7 +27,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - name: Fetch source
+        run: |
+          git init -q .
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
       - name: Dependencies
         run: |
           test "$(uname -m)" = arm64

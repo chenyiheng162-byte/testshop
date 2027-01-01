@@ -229,6 +229,7 @@ private:
         if (closing || id != generation) return;
         waitingSince.reset();
         online = event.kind == Event::Updated;
+        wallet->node_connected = online;
         if (sync && event.synced) {
             // An already current wallet can finish without a progress callback.
             std::lock_guard<std::mutex> data(wallet->wallet_data_mutex);
@@ -261,6 +262,7 @@ private:
             else changed.wait(lock, requested);
             const bool first = bool(probe);
             if (closing || first) {
+                wallet->node_connected = false;
                 wallet->ready = online = false;
                 cancelQueuedPayment();
                 if (id) {
@@ -290,6 +292,7 @@ private:
                 if (attempt && !wallet->cancel_payment) {
                     if (first) on_sync_progress(0, 0, 0, 0, "");
                     try { online = endpoint(*wallet); } catch (...) { online = false; }
+                    wallet->node_connected = online;
                     if (first || (online && !announced))
                         post({online ? Event::Connected : Event::Offline, id});
                     announced = announced || online;

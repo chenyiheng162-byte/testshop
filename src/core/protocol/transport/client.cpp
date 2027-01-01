@@ -20,6 +20,7 @@ Client::Client() : sockfd(-1), socket_type(SocketType::Socket_TCP) {
 Client::Client(sockets::Handle sockfd, struct sockaddr_in client_addr) : socket_type(SocketType::Socket_TCP) {
     this->sockfd = sockfd;
     this->addr = client_addr;
+    accepted = true;
 }
 
 //-----------------------------------------------------------------------------
@@ -35,7 +36,7 @@ Client::~Client() {
 //-----------------------------------------------------------------------------
 
 void Client::create() {
-    #if (defined(__gnu_linux__) || defined(_WIN32)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
+    #if (defined(__gnu_linux__) || defined(_WIN32) || defined(__APPLE__)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
     if(sockfd > 0) return; // socket must be -1 before a new one can be created (if socket is not null then it means it was never closed)
 	sockfd = sockets::socket(AF_INET, (socket_type == SocketType::Socket_UDP) ? SOCK_DGRAM : SOCK_STREAM, 0);
 	if(sockfd < 0) {
@@ -123,7 +124,7 @@ bool Client::connect(uint16_t port, std::string address) {
 //-----------------------------------------------------------------------------
 
 void Client::write(const std::string& text) {
-    #if (defined(__gnu_linux__) || defined(_WIN32)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
+    #if (defined(__gnu_linux__) || defined(_WIN32) || defined(__APPLE__)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
 	ssize_t write_result = sockets::write(sockfd, text.c_str(), text.length());
 	if(write_result < 0) { // -1 = error
 		std::cerr << "Could not write to server" << std::endl;
@@ -135,7 +136,7 @@ void Client::write(const std::string& text) {
 
 std::string Client::read()
 {
-    #if (defined(__gnu_linux__) || defined(_WIN32)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
+    #if (defined(__gnu_linux__) || defined(_WIN32) || defined(__APPLE__)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
     char buffer[1024];
 	memset(buffer, 0, 1024); // clear buffer (fills buffer with 0's) before reading into buffer//bzero(buffer, 1024); // bzero is deprecated
 	ssize_t read_result = sockets::read(sockfd, buffer, 1023);
@@ -208,7 +209,7 @@ ssize_t Client::receive(std::vector<uint8_t>& message, int timeout_ms) {
         ssize_t recv_bytes = sockets::recv(sockfd, buffer.data(), buffer.size(), 0);
         if (recv_bytes <= 0) {
             if (recv_bytes < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
-            neroshop::log_error("Client::receive: connection to server lost");
+            if (!accepted) neroshop::log_error("Client::receive: connection to server lost");
             connection_lost = true;
             break;
         }
@@ -292,9 +293,9 @@ void Client::request(const std::string& method, const std::vector<std::pair<std:
         // Parse the response
         neroshop::DhtMessage resp_msg;
         if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) return;
-        // The daemon echoes the tid in responses. Errors carry none, but with one request in flight
-        // at a time, an error read here can only be the answer to this request
-        if (resp_msg.has_response() && !resp_msg.response().tid().empty() && resp_msg.response().tid() != std::to_string(last_tid)) continue;
+        // Older daemons can omit the tid. There is only one request in flight.
+        const auto& tid = resp_msg.has_error() ? resp_msg.error().tid() : resp_msg.response().tid();
+        if (!tid.empty() && tid != std::to_string(last_tid)) continue;
         reply = response;
         return;
     }
@@ -382,6 +383,9 @@ void Client::clear(std::vector<uint8_t>& reply) {
 
 void Client::close() {
 	sockets::close(sockfd);
+    #ifdef __APPLE__
+    sockfd = -1; // A later create() must open a fresh socket after a failed connect().
+    #endif
 }
 
 //-----------------------------------------------------------------------------

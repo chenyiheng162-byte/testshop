@@ -27,6 +27,7 @@
 #include "wallet_node_provider.hpp"
 #include "wallet_qr_provider.hpp"
 #include "image_provider.hpp"
+#include "identicon.hpp"
 #include "notification_manager.hpp"
 #include "../neroshop_config.hpp"
 #include "../core/tools/filesystem.hpp"
@@ -146,7 +147,11 @@ int main(int argc, char *argv[])
     }
     // Create an instance of DaemonManager and expose it to QML
     DaemonManager * daemonManager = new DaemonManager(&engine);
+    #ifdef Q_OS_MACOS
+    daemonManager->startDaemonProcess();
+    #else
     daemonManager->startDaemonProcessDetached();
+    #endif
     engine.rootContext()->setContextProperty("DaemonManager", daemonManager);
     ProxyManager * proxyManager = new ProxyManager(&engine);
     engine.rootContext()->setContextProperty("ProxyManager", proxyManager);
@@ -194,11 +199,13 @@ int main(int argc, char *argv[])
     ////qmlRegisterType<TableModel>("neroshop.TableModel", 1, 0, "TableModel"); // Usage: import neroshop.TableModel  ...  TableModel { id: tableModel }
     // Register enums
     qmlRegisterType<ProductRatings>("neroshop.ListingsModel", 1, 0, "ProductRatings");
+    qmlRegisterType<CartListings>("neroshop.ListingsModel", 1, 0, "CartListings");
     qmlRegisterType<ListingsModel>("neroshop.ListingsModel", 1, 0, "ListingsModel");
     qmlRegisterType<SellerProfile>("neroshop.ListingsModel", 1, 0, "SellerProfile");
     qmlRegisterType<CatalogPageModel>("neroshop.ListingsModel", 1, 0, "CatalogPageModel");
     qmlRegisterUncreatableType<EnumWrapper>("neroshop.Enums", 1, 0, "Enum", "Enums cannot be created.");//neroshop::EnumWrapper::registerEnums(&engine);
 
+    engine.addImageProvider("identicon", new neroshop::IdenticonProvider);
     engine.addImageProvider(WALLET_QR_PROVIDER, new WalletQrProvider(WALLET_QR_PROVIDER));
     engine.addImageProvider(AVATAR_IMAGE_PROVIDER, new ImageProvider(AVATAR_IMAGE_PROVIDER));
     engine.addImageProvider(CATALOG_IMAGE_PROVIDER, new ImageProvider(CATALOG_IMAGE_PROVIDER));    

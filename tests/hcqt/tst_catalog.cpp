@@ -487,6 +487,8 @@ private slots:
         {
             QQuickWidget view;
             view.setAttribute(Qt::WA_DontShowOnScreen);
+            // In the app these transparent pages inherit the DefaultDark window.
+            view.setClearColor(QColor("#131415"));
             auto *engine = view.engine();
             connect(engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
                 for(const auto &error : errors) warnings.append(error.toString());
@@ -510,6 +512,7 @@ private slots:
             // The offscreen platform has no native screen to capture.
             const QImage shot = view.grab().toImage();
             QCOMPARE(shot.size(), QSize(1280, 900));
+            QCOMPARE(shot.pixelColor(0,0), QColor("#131415"));
             bool painted = false;
             for(int y = 0; y < shot.height() && !painted; y += 8)
                 for(int x = 0; x < shot.width(); x += 8)
@@ -555,6 +558,28 @@ private slots:
             }
             QCOMPARE(buttons, 1);
             QTRY_VERIFY(card && card->property("ratingsCount").toInt() == 1);
+            if(name == "CatalogPage") {
+                auto *page = root->findChild<CatalogPageModel *>();
+                auto *box = root->findChild<QObject *>("filterBox");
+                QVERIFY(page && box);
+                page->setCurrentPage(2);
+                QCOMPARE(ids(*page), range(25,28));
+                QVERIFY(QMetaObject::invokeMethod(box, "toggleCondition", Q_ARG(QVariant, QVariant("Used"))));
+                QTRY_COMPARE(root->property("activeTotal").toInt(), 14);
+                QCOMPARE(page->currentPage(), 1);
+                QVERIFY(box->setProperty("minPriceText", "4"));
+                QVERIFY(box->setProperty("maxPriceText", "24"));
+                QVERIFY(box->setProperty("minRating", 4));
+                QVERIFY(box->setProperty("inStockOnly", true));
+                const IDs expected{4,8,14};
+                QTRY_COMPARE(ids(*page), expected);
+                QCOMPARE(root->property("activeTotal").toInt(), 3);
+                QTest::qWait(100);
+                QVERIFY(view.grab().save("filtered-" + file));
+                QVERIFY(QMetaObject::invokeMethod(root, "clearAllFilters"));
+                QTRY_COMPARE(root->property("activeTotal").toInt(), 28);
+                QCOMPARE(ids(*page), range(1,24));
+            }
         }
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }

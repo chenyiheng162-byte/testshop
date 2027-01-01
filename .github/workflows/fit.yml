@@ -1,0 +1,55 @@
+name: Verify large text in order cards and checkout
+on:
+  push:
+    branches: [ci/pagesfit]
+permissions:
+  contents: read
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [normal]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    env:
+      QT_QPA_PLATFORM: offscreen
+      QT_QUICK_BACKEND: software
+      ASAN_OPTIONS: halt_on_error=1:detect_leaks=0
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+      MODE: ${{ matrix.mode }}
+    steps:
+      - name: Fetch source
+        run: |
+          git init -q .
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          mkdir results
+          git rev-parse HEAD
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake clang qtbase5-dev qtdeclarative5-dev qt5-image-formats-plugins libssl-dev libprotobuf-dev protobuf-compiler python3-pyqt5 python3-pyqt5.qtquick pyqt5-dev-tools qml-module-qtquick-controls2 qml-module-qtquick-controls qml-module-qtquick-layouts qml-module-qtgraphicaleffects qml-module-qt-labs-platform qml-module-qtquick-dialogs qml-module-qtquick-shapes fonts-dejavu-core libqt5svg5
+      - name: Qt page tests
+        if: always() && matrix.mode == 'normal'
+        run: |
+          set -eo pipefail
+          node tests/images/listing_image.cjs
+          for f in tests/escrow_ui/*_test.py; do echo "$f"; /usr/bin/python3 "$f"; done | tee results/qt.log
+      - name: Review payment and stock states
+        if: always() && matrix.mode == 'normal'
+        run: /usr/bin/python3 .github/page-test/review.py results/views | tee results/page.log
+        shell: bash
+      - name: Regular and large fonts
+        if: always() && matrix.mode == 'normal'
+        run: |
+          /usr/bin/python3 tests/escrow_ui/render.py --out large --large-fonts
+          cp large/orders_photo_420_150_dark.png large/orders_photo_420_125_dark.png large/checkout_420_150_dark.png results/
+          /usr/bin/python3 tests/escrow_ui/render.py --out normal
+          cp normal/report.json results/normal.json
+          cp large/report.json results/large.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: page-${{ matrix.mode }}
+          path: results/

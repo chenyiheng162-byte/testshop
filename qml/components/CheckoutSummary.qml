@@ -67,7 +67,7 @@ Control {
                             currency: "XMR"
                             preferredFiat: root.preferredFiat
                             compact: true
-                            inline: true
+                            inline: header.width >= 420
                             showIcon: false
                         }
                     }

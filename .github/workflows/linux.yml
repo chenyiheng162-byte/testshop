@@ -3,7 +3,7 @@ name: Linux AppImage
 "on":
   workflow_dispatch:
   push:
-    tags: ['v*']
+    branches: [ci/pagesbuild]
 
 permissions:
   contents: read
@@ -38,7 +38,12 @@ jobs:
             qml-module-qtgraphicaleffects qml-module-qtquick2 qml-module-qtquick-controls \
             qml-module-qtquick-controls2 qml-module-qtquick-dialogs qml-module-qtquick-layouts \
             qml-module-qtquick-shapes qml-module-qtquick-window2 fonts-dejavu-core procps tor
-      - uses: actions/checkout@v4
+      - name: Fetch source
+        run: |
+          git init -q .
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
       - name: Fetch Monero sources
         run: git -c safe.directory="$GITHUB_WORKSPACE" submodule update --init --recursive -- external/monero-cpp
       - name: Build AppImage

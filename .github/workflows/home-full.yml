@@ -80,7 +80,7 @@ jobs:
       - name: Exercise real windows with only loopback
         timeout-minutes: 16
         run: |
-          set -eu
+          set -euo pipefail
           d=window-bin/catalog
           cp window-bin/home/neroshop "$d/home-gui"
           gcc -O2 -shared -fPIC .github/hf/portmap.c -ldl -o "$d/portmap.so"

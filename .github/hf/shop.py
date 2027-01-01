@@ -39,11 +39,11 @@ def grab(p,label):
     shutil.copyfile(path,output/(label+'.png'))
 
 def indexed(p):
-    return p.ev('[Backend.getCategoryProductCount(7), Backend.getCategoryProductCount(2)]')
+    return json.loads(p.ev('JSON.stringify([Backend.getCategoryProductCount(7), Backend.getCategoryProductCount(2)])'))
 def recent(p):
-    return p.ev('[recentModel.count,homePage.categoryData.activeCount]',id='homeFlickable')
+    return json.loads(p.ev('JSON.stringify([recentModel.count,homePage.categoryData.activeCount])',id='homeFlickable'))
 def catalog(p):
-    return p.ev('[catalogPage.categoryId,catalogPage.activeTotal,catalogPage.activeCurrentPage,gridView.count,filterBox.inStockOnly,sortBox.currentIndex]',id='sortBox')
+    return json.loads(p.ev('JSON.stringify([catalogPage.categoryId,catalogPage.activeTotal,catalogPage.activeCurrentPage,gridView.count,filterBox.inStockOnly,sortBox.currentIndex])',id='sortBox'))
 def cards(p):
     return [f['text'] for f in p.find(id='titleText') if f['shown'] and f['text'].startswith(('Radio','Field Notes'))]
 def enter(p):

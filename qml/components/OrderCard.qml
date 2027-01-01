@@ -278,10 +278,18 @@ Rectangle {
                             Accessible.ignored: true
                         }
                         Label {
+                            id: amountLabel
                             objectName: "orderAmount"
                             readonly property real available: body.width - monero.width - parent.spacing
-                            width: Math.min(implicitWidth, available)
-                            wrapMode: implicitWidth > available ? Text.Wrap : Text.NoWrap
+                            // Not implicitWidth: sizing a wrapping label from itself can leave its layout stale
+                            width: Math.min(Math.ceil(amountMetrics.advanceWidth) + 2, available)
+                            wrapMode: Text.Wrap
+
+                            TextMetrics {
+                                id: amountMetrics
+                                text: amountLabel.text
+                                font: amountLabel.font
+                            }
                             textFormat: Text.PlainText
                             text: root.amountText
                             color: NeroshopComponents.Style.textColor

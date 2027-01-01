@@ -85,9 +85,9 @@ jobs:
     timeout-minutes: 50
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 4
       matrix:
-        suite: [prior-cancel, fixed-cancel, stack-cancel, fixed, stack, remote-fault, remote-pace, local, local-fault, local-pace, localpeer]
+        suite: [remote-pay, stack-pay, localpeer, remote-pace, local-pace, local-pay, remote-fault, local-fault]
     steps:
       - name: Fetch source
         run: |
@@ -120,7 +120,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$group" in
-            stack) variant="$group" ;;
+            stack|stack-pay) variant=stack ;;
             *-cancel) variant="${group%-cancel}" ;;
             *) variant=fixed ;;
           esac

@@ -170,7 +170,13 @@ def check_photo(p, product, key, card, label):
         return [f for f in images if f.get('status') == 1 and f['fullyVisible']]
     hits = until(ready, 150 if gallery else 40, label + ': image did not load', 0.5)
     shot = p.shot(label)
-    need(hits != 'empty' and not visible(p, text='No photo', **q), label + ': No photo')
+    if hits == 'empty':
+        # Order cards only read local files. A buyer without one gets the placeholder, never a warning.
+        need(p is not vendor, label + ': the seller has this photo')
+        need(not visible(p, text='Image unavailable', **q), label + ': warning on a missing photo')
+        fact(label, 'placeholder')
+        return ''
+    need(not visible(p, text='No photo', **q), label + ': No photo')
     f, = hits
     url = f['source']
     if gallery:

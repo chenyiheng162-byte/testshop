@@ -40,7 +40,7 @@ if(NEROSHOP_BUILD_GUI AND NEROSHOP_USE_QT)
     if(CMAKE_VERSION VERSION_LESS "3.7.0")
         set(CMAKE_INCLUDE_CURRENT_DIR ON)
     endif()
-    find_package(Qt5 COMPONENTS Qml Quick Gui Concurrent #[[QuickControls2]])# REQUIRED) # v5.15.x
+    find_package(Qt5 COMPONENTS Qml Quick Gui Network Concurrent #[[QuickControls2]])# REQUIRED) # v5.15.x
     # add the qml.qrc file
     qt5_add_resources(neroshop_res qml.qrc)#qt_add_resources# <= introduced in Qt 5.15 and higher
 endif()
@@ -466,6 +466,8 @@ set(neroshop_market_src
     ${NEROSHOP_CORE_SRC_DIR}/market/cart.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow_controller.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/direct_payment.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/order_shipping.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow_envelope.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow_session.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow_session_adapter.cpp
@@ -579,6 +581,7 @@ endif()
 if(NEROSHOP_BUILD_GUI)
     set(neroshop_gui "neroshop")
     add_executable(${neroshop_gui})
+    target_sources(${neroshop_gui} PRIVATE src/gui/openalias_resolver.cpp src/core/network/openalias.cpp)
     target_sources(${neroshop_gui} PRIVATE src/gui/catalog_page_model.hpp)
     install(TARGETS ${neroshop_gui} DESTINATION bin)
     target_sources(${neroshop_gui} PRIVATE ${neroshop_res} ${neroshop_proto_src} src/gui/main.cpp src/gui/settings_manager.cpp src/gui/wallet_manager.cpp src/gui/user_manager.cpp src/gui/escrow_dht.cpp src/gui/image_loader.cpp src/gui/image_provider.cpp src/gui/wallet_qr_provider.cpp src/gui/currency_rate_provider.cpp src/gui/daemon_manager.cpp src/gui/enum_wrapper.cpp src/gui/proxy_manager.cpp src/gui/notification_manager.cpp src/gui/wallet_node_provider.cpp src/gui/backend.cpp src/gui/listings_model.cpp src/gui/value_loader.cpp ${neroshop_client_src})
@@ -707,9 +710,9 @@ if(Qt5_FOUND)
             target_link_libraries(${neroshop_gui} Qt5::Widgets)
         endif()
     
-        message(STATUS "Using Qt5::Qml Qt5::Quick Qt5::Gui Qt5::Concurrent")
+        message(STATUS "Using Qt5::Qml Qt5::Quick Qt5::Gui Qt5::Network Qt5::Concurrent")
         target_compile_definitions(${neroshop_gui} PRIVATE NEROSHOP_USE_QT)
-        target_link_libraries(${neroshop_gui} Qt5::Qml Qt5::Quick Qt5::Gui Qt5::Concurrent #[[Qt5::QuickControls2]])
+        target_link_libraries(${neroshop_gui} Qt5::Qml Qt5::Quick Qt5::Gui Qt5::Network Qt5::Concurrent #[[Qt5::QuickControls2]])
     endif()
 endif()
 

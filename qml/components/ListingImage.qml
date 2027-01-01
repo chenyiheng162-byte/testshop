@@ -2,6 +2,7 @@ import QtQuick 2.12
 
 Image {
     id: view
+    property bool showPlaceholder: true
     property var listing
     property int imageIndex: 0
 
@@ -44,7 +45,7 @@ Image {
     mipmap: true
 
     Image {
-        visible: view.status !== Image.Ready
+        visible: view.showPlaceholder && view.status !== Image.Ready
         anchors.fill: parent
         fillMode: Image.PreserveAspectFit
         source: "qrc:/assets/images/image_gallery.png"

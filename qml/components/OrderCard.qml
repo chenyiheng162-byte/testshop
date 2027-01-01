@@ -190,7 +190,7 @@ Rectangle {
                     id: photo
                     objectName: "orderPhoto"
                     visible: root.showPhoto
-                    width: root.showPhoto ? Math.max(58, Math.ceil(placeholderFont.advanceWidth) + 10) : 0
+                    width: root.showPhoto ? Math.max(58, Math.ceil(placeholderFont.advanceWidth) + 16) : 0
                     height: width
                     compact: true
                     errorText: emptyText
@@ -281,7 +281,7 @@ Rectangle {
                             objectName: "orderAmount"
                             readonly property real available: body.width - monero.width - parent.spacing
                             width: Math.min(implicitWidth, available)
-                            wrapMode: implicitWidth > available ? Text.Wrap : Text.NoWrap
+                            wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                             text: root.amountText
                             color: NeroshopComponents.Style.textColor

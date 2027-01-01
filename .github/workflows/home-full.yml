@@ -43,7 +43,7 @@ jobs:
         run: |
           echo "id=$(git ls-tree HEAD -- qml qml.qrc src external CMakeLists.txt | sha256sum | cut -c1-24)" >> "$GITHUB_OUTPUT"
           test ! -e /usr/bin/tor
-          sudo unshare --net bash -ec 'ip link set lo up; ip -br link; test "$(ls /sys/class/net)" = lo'
+          sudo unshare --net bash -ec 'ip link set lo up; ip -br link; test "$(ip -o link show | cut -d: -f2)" = " lo"; test -z "$(ip route)"'
       - uses: actions/cache/restore@v4
         id: bins
         with:

@@ -1,0 +1,98 @@
+name: Seller message limit
+"on":
+  push:
+    branches: [ci/seller-message-limit]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    container: ubuntu:22.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      CMAKE_BUILD_PARALLEL_LEVEL: '3'
+      LANG: C.UTF-8
+    steps:
+      - name: Install Qt 5 and the Linux build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential cmake git ca-certificates curl pkg-config file patchelf desktop-file-utils \
+            python3 python3-protobuf libprotobuf-dev protobuf-compiler libcurl4-openssl-dev \
+            libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev liblzma-dev \
+            libreadline-dev libexpat1-dev libpgm-dev zlib1g-dev libhidapi-dev libusb-1.0-0-dev libudev-dev \
+            libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev \
+            libboost-program-options-dev libboost-regex-dev libboost-serialization-dev \
+            libboost-system-dev libboost-thread-dev qtbase5-dev qtdeclarative5-dev qttools5-dev-tools \
+            qt5-image-formats-plugins libqt5svg5 qtwayland5 qml-module-qt-labs-platform \
+            qml-module-qtgraphicaleffects qml-module-qtquick2 qml-module-qtquick-controls \
+            qml-module-qtquick-controls2 qml-module-qtquick-dialogs qml-module-qtquick-layouts \
+            qml-module-qtquick-shapes qml-module-qtquick-window2 fonts-dejavu-core procps tor
+          apt-get install -y --no-install-recommends python3-pyqt5 python3-pyqt5.qtquick qml-module-qtqml qml-module-qtqml-models2
+      - name: Check out the fix and its parent
+        run: |
+          git init -q .
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch -q --depth=3 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          mkdir results
+          git rev-parse HEAD HEAD^ HEAD^^ | tee results/revisions.txt
+          test "$(git rev-parse HEAD^^)" = 05b030948d209c1671aede4d9eb5fb223e42ecbb
+          git diff --exit-code HEAD^ HEAD -- . ':(exclude).github'
+      - name: Compare the same clicks on both versions
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software
+          QML_DISABLE_DISK_CACHE: "1"
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          python3 -c 'from PyQt5.QtCore import qVersion; print("Qt", qVersion()); assert qVersion().startswith("5.15.")' | tee results/qt.txt
+          base=$(mktemp -d)
+          git archive HEAD^^ qml/pages/ProfilePage.qml | tar -x -C "$base"
+          mkdir "$base/tests"
+          cp tests/message_size_test.py "$base/tests/"
+          rc=0
+          python3 -u "$base/tests/message_size_test.py" > results/before.log 2>&1 || rc=$?
+          cat results/before.log
+          test "$rc" = 1
+          grep -Fx 'Oversized draft not protected: ascii, cjk, emoji' results/before.log
+          test "$(grep -c 'disabled False kept False send calls 1' results/before.log)" = 3
+          python3 -u tests/message_size_test.py 2>&1 | tee results/after.log
+          test "$(grep -c '470 bytes sent once' results/after.log)" = 3
+          grep -Fx 'empty and cancel passed' results/after.log
+          (cd "$base" && python3 "$GITHUB_WORKSPACE/.github/capture_message.py" "$GITHUB_WORKSPACE/results/before.png")
+          python3 .github/capture_message.py results/after.png
+      - name: Save dialog evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dialog
+          path: results/
+          if-no-files-found: error
+      - name: Fetch the pinned GUI dependencies
+        run: git submodule update --init --recursive -- external/monero-cpp
+      - name: Compile and link the complete GUI
+        run: |
+          mkdir -p build/pb
+          cpu=default
+          monero=external/monero-cpp/external/monero-project
+          cmake -S "$monero" -B "$monero/build/release" -DCMAKE_BUILD_TYPE=Release \
+              -DARCH="$cpu" -DBUILD_SHARED_LIBS=OFF -DSTATIC=OFF -DBUILD_TESTS=OFF \
+              -DMANUAL_SUBMODULES=ON -DSTACK_TRACE=OFF
+          cmake --build "$monero/build/release" --target wallet cryptonote_protocol rpc_base \
+              net lmdb easylogging hardforks device_trezor multisig version randomx blocks checkpoints
+
+          # The external pb target declares its output in a different directory.
+          protoc --proto_path=proto --cpp_out=build/pb proto/message.proto
+          cmake -S external -B cmake-build-external -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17
+          cmake --build cmake-build-external --target monero-cpp qrcodegen sqlite3 lua fmt
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target neroshop
+          test -x build/neroshop
+          file build/neroshop
+          ldd build/neroshop | grep -E 'libQt5(Quick|Gui|Qml|Widgets|Core)'
+          sha256sum build/neroshop

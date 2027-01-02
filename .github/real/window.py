@@ -4,9 +4,11 @@ from pathlib import Path
 from lab import (A, B, APP, LOOP, OUT, Person, prepare, cleanup, need, until, photo,
                  wallet_tool, make_miner, people, say)
 
-mode=sys.argv[4]
+theme=sys.argv[4]
+assert theme in ('dark','light')
+mode='offline'
 output=Path(sys.argv[5])
-result=dict(mode=mode, trace=[], clicks=0)
+result=dict(theme=theme,mode=mode, trace=[], clicks=0)
 clock=time.monotonic
 begin=None
 def elapsed(): return round(clock()-begin,3)
@@ -14,7 +16,7 @@ def snapshot(label):
     assert buyer.ev('User.logged') and not buyer.find(id='seedInput') and not buyer.find(id='backupText')
     buyer.grab(output/(label+'.png'))
 def register(name, display):
-    p=Person(name,display,{'experimental_escrow':False})
+    p=Person(name,display,{'experimental_escrow':False, 'dark_theme':theme=='dark', 'theme':'DefaultDark' if theme=='dark' else 'DefaultLight'})
     if mode=='onion':
         hs=p.cfg/'tor/hidden_service'
         hs.mkdir(parents=True,mode=0o700)
@@ -192,7 +194,8 @@ def run():
         result['failed']=elapsed()
         time.sleep(.25)
         snapshot('failed')
-        assert any('Failed' in l for l in previous[1])
+        result['failure_labels']=previous[1]
+        assert previous[1].count('Retry')==3 and previous[1].count('Failed. Click to retry')==1
         result['restart']=elapsed()
         seller.start_daemon()
         result['joined']=elapsed()

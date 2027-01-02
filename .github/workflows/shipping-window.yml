@@ -1,0 +1,115 @@
+name: shipping-window-themes
+on:
+  push:
+    branches: [ci/p412real]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Fetch source
+        run: |
+          git init -q .
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          sudo mkdir -p /opt/job
+          sudo cp -r .github/real /opt/job/orw
+      - name: Build the pinned private window programs
+        run: |
+          cd /opt/job
+          sudo bash orw/go.sh deps fetch monero external build
+          cd orw/.work/src
+          sudo git -c safe.directory="$PWD" diff --exit-code HEAD -- qml qml.qrc src/gui/image_loader.cpp src/gui/image_provider.cpp src/core/protocol/rpc/image_rpc.hpp
+          cd "$GITHUB_WORKSPACE"
+          sudo cp -r /opt/job/orw/.work/app window-bin
+          sudo chown -R "$(id -u):$(id -g)" window-bin
+          (cd window-bin && sha256sum neroshop neroshopd monerod monero-wallet-rpc > sums && cat sums)
+      - uses: actions/cache/save@v4
+        with:
+          path: window-bin
+          key: p412-isolated-85dac77cc
+      - if: always()
+        run: sudo tar czf build.tgz -C /opt/job/orw out
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: build, path: build.tgz, retention-days: 3 }
+  window:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        scene: [dark, light]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 23
+    steps:
+      - name: Fetch source
+        run: |
+          git init -q .
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" 764a2d60c303c9ef134c67ee13b1f8e934be6bb8
+          git archive FETCH_HEAD orw | tar xf -
+          cp .github/real/* orw/
+          mkdir result
+          cd orw
+          python3 instrument.py
+      - uses: actions/cache/restore@v4
+        with:
+          path: window-bin
+          key: p412-isolated-85dac77cc
+          fail-on-cache-miss: true
+      - name: Prepare private regtest window
+        run: |
+          cd window-bin
+          sha256sum -c sums
+          test "$(cat revision)" = 85dac77ccb93e4a0a9dc3e1752e3226ecfeb63a6
+          cd ..
+          sudo bash orw/go.sh deps driver
+          cp orw/.work/app/{portmap.so,driver.so,tor} window-bin/
+      - name: Exercise buyer and seller
+        env:
+          SCENE: ${{ matrix.scene }}
+        run: |
+          sudo env -i SCENE="$SCENE" PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 unshare --net --mount --pid --fork --mount-proc bash -ec '
+            ip link set lo up
+            ip -br link
+            test "$(ip -o link show | cut -d: -f2)" = " lo"
+            test -z "$(ip route)"
+            test -z "$(ip -6 route show default)"
+            echo 50880-55999 > /proc/sys/net/ipv4/ip_local_reserved_ports
+            python3 -B -u orw/window.py A window-bin /tmp/isolated "$SCENE" "$PWD/result" >/tmp/runner-private.log 2>&1
+          '
+      - if: always()
+        run: cat result/metrics.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.scene }}
+          path: result/
+          retention-days: 4
+
+  photos:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - name: Fetch source
+        run: |
+          git init -q .
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: Install Qt
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qtbase5-dev qtdeclarative5-dev qml-module-qtqml qml-module-qtquick2 qml-module-qtquick-window2 qt5-image-formats-plugins libssl-dev
+          pkg-config --modversion Qt5Core
+      - name: Test Qt Quick and product photos
+        run: |
+          cmake -S tests/images/qt -B build/listing-image
+          cmake --build build/listing-image -j2
+          ctest --test-dir build/listing-image --output-on-failure -V
+      - name: Check publishing and gallery
+        run: |
+          node tests/images/publish.cjs
+          node tests/images/listing_image.cjs

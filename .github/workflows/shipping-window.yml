@@ -1,37 +1,34 @@
-name: shipping-window-build
+name: shipping-window-preflight
 on:
   push:
     branches: [ci/p412real]
 permissions:
   contents: read
 jobs:
-  window:
+  preflight:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 9
     steps:
       - name: Fetch source
         run: |
           git init -q .
           git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
-          sudo mkdir -p /opt/job
-          sudo cp -r .github/real /opt/job/orw
-      - name: Build the pinned private window programs
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" 764a2d60c303c9ef134c67ee13b1f8e934be6bb8
+          git archive FETCH_HEAD orw | tar xf -
+          cp .github/real/* orw/
+          cd orw
+          python3 instrument.py
+          python3 -m py_compile lab.py window.py faketor torlab.py
+      - name: Build Qt driver
         run: |
-          cd /opt/job
-          sudo bash orw/go.sh deps fetch monero external build
-          cd orw/.work/src
-          sudo git -c safe.directory="$PWD" diff --exit-code HEAD -- qml qml.qrc src/gui/image_loader.cpp src/gui/image_provider.cpp src/core/protocol/rpc/image_rpc.hpp
-          cd "$GITHUB_WORKSPACE"
-          sudo cp -r /opt/job/orw/.work/app window-bin
-          sudo chown -R "$(id -u):$(id -g)" window-bin
-          (cd window-bin && sha256sum neroshop neroshopd monerod monero-wallet-rpc > sums && cat sums)
-      - uses: actions/cache/save@v4
-        with:
-          path: window-bin
-          key: p412-isolated-b65cc7b-v1
-      - if: always()
-        run: sudo tar czf build.tgz -C /opt/job/orw out
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: build, path: build.tgz, retention-days: 3 }
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qtbase5-dev qtdeclarative5-dev
+          cd orw
+          sudo bash go.sh driver
+      - name: Private onion preflight
+        run: |
+          apt-get download tor
+          dpkg-deb -x tor_*.deb tor-tools
+          export PATH="$PWD/tor-tools/usr/bin:$PATH"
+          sudo env -i PATH="$PATH" unshare --net --mount --pid --fork --mount-proc bash -ec 'ip link set lo up; python3 -u orw/torlab.py'

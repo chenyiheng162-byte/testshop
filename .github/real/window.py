@@ -1,0 +1,193 @@
+"""Use the pinned shipping-window lab on an isolated network. Do not export account logs."""
+import json, os, re, sys, threading, time, traceback
+from pathlib import Path
+from lab import (A, B, APP, LOOP, OUT, Person, prepare, cleanup, need, until, photo,
+                 wallet_tool, make_miner, people, say)
+
+mode=sys.argv[4]
+output=Path(sys.argv[5])
+result=dict(mode=mode, trace=[], clicks=0)
+clock=time.monotonic
+begin=None
+def elapsed(): return round(clock()-begin,3)
+def snapshot(label):
+    assert buyer.ev('User.logged') and not buyer.find(id='seedInput') and not buyer.find(id='backupText')
+    buyer.grab(output/(label+'.png'))
+def register(name, display):
+    p=Person(name,display,{'experimental_escrow':False})
+    p.start_daemon()
+    p.open()
+    p.register()
+    say(name,'registered')
+    return p
+def setup():
+    global seller,buyer
+    prepare()
+    A.start()
+    B.start()
+    wallet_tool()
+    make_miner()
+    seed=Person('seed')
+    seed.start_daemon()
+    seller=register('seller',':111')
+    buyer=register('buyer',':112')
+    for p in (seller,buyer):
+        p.reopen()
+    seller.option='Finalize'
+    title='Harbor'
+    seller.sell(title,[photo(rgb,title+str(i)) for i,rgb in enumerate([(32,121,192),(190,60,50),(48,146,82)])])
+    seller.orders()
+    buyer.reopen()
+    buyer.type(title,id='searchField')
+    buyer.click(id='searchButton')
+    until(lambda: any('(Results: 1)' in t for t in buyer.texts()) and any(title in t for t in buyer.texts()),100,'search')
+    time.sleep(2)
+    buyer.ask('resize',w=1190,h=1000)
+    buyer.ask('park')
+    time.sleep(.5)
+    assert not any('/cover' in v.get('source','') for v in buyer.find(type='Image'))
+    snapshot('search')
+    if mode in ('late','offline'):
+        seller.shutdown()
+        assert seller.ports_closed()
+        result['closed']=True
+    if mode=='load':
+        (LOOP/'slow').touch()
+
+previous=None
+def see():
+    global previous
+    info=buyer.ask('photos')
+    now=elapsed()
+    current=(info['images'],info['labels'])
+    if current!=previous:
+        previous=current
+        entry=dict(t=now,**info)
+        result['trace'].append(entry)
+        say(mode,entry)
+    images,labels=current
+    if len(images)!=4:return (False,False,False)
+    result.setdefault('four_controls',now)
+    main=[i for i in images if i['main']]
+    assert len(main)==1
+    if main[0]['state']==1:result.setdefault('first',now)
+    if all(i['state']==1 and i['w']>0 for i in images):
+        assert len({i['slot'] for i in images})==3
+        result.setdefault('all',now)
+        return (True,True,False)
+    return (main[0]['state']==1, False, all(i['state']==3 and i['n']==3 for i in images))
+
+def completion():
+    until(lambda:see()[1],100,'gallery readiness',.05)
+    time.sleep(.45)
+    snapshot('ready')
+
+def concurrent():
+    until(lambda:(LOOP/'packets').exists(),10,'image data on wire',.05)
+    path=LOOP/'packets'
+    def active():
+        return any(i['state']==2 for i in buyer.ask('photos')['images'])
+    assert active()
+    result['start_bytes']=path.stat().st_size
+    result['start_work']=elapsed()
+    pub=next(seller.cfg.rglob(seller.address+'.pub')).read_text()
+    note='Please confirm the blue picture.'
+    cmd='User.sendMessage('+json.dumps([seller.address,note,pub])[1:-1]+')'
+    started=clock()
+    need(buyer.ask('eval',expr=cmd,id='walletButton').get('ok'),'message call')
+    result['message_ms']=round(1000*(clock()-started))
+    buyer.click(text='Add to cart')
+    buyer.wait(12,id='cartButtonText',text='1')
+    assert active()
+    address=dict(name='Local Test',address='Test Street',apt_number='',city='Boston',state='Massachusetts',zip_code='02115')
+    started=clock()
+    reason=buyer.ev('User.createOrder('+json.dumps(json.dumps(address))+',2)')
+    result['order_ms']=round(1000*(clock()-started))
+    need(reason=='','order did not complete')
+    result['end_work']=elapsed()
+    result['end_bytes']=path.stat().st_size
+    result['still_loading']=active()
+    assert result['end_bytes']>result['start_bytes'] and result['still_loading']
+    snapshot('in-progress')
+    (LOOP/'slow').unlink()
+    completion()
+    def has_message():
+        return seller.ev('User.getMessages().some(function(x){return x.verified && x.content==='+json.dumps(note)+' && x.sender_id==='+json.dumps(buyer.address)+'})')
+    def orders():
+        return [r for r in buyer.rows() if r['role']=='buyer' and r['seller_id']==seller.address and r['signed'] and not r.get('unconfirmed')]
+    until(orders,60,'signed order')
+    assert len(orders())==1
+    result['signed_order']=True
+    until(has_message,90,'message receipt')
+    result['verified_message']=True
+    buyer.orders()
+    time.sleep(1)
+    snapshot('orders')
+
+def run():
+    global begin
+    setup()
+    begin=clock()
+    need(buyer.ask('click',id='productImage',nth=0).get('ok'),'open result')
+    if mode=='late':
+        def restart():
+            time.sleep(max(0,begin+12-clock()))
+            result['restart']=elapsed()
+            seller.start_daemon()
+            result['joined']=elapsed()
+        thread=threading.Thread(target=restart,daemon=True)
+        thread.start()
+    until(lambda: (see(), 'four_controls' in result)[1],20,'photo controls',.025)
+    if mode=='load':
+        concurrent()
+    elif mode=='offline':
+        end=clock()+240
+        while clock()<end:
+            ready,_,failed=see()
+            assert not ready
+            labels=previous[1]
+            for label,word in [('loading','Loading'),('retry','Retrying')]:
+                if label not in result and any(t.startswith(word) for t in labels):
+                    result[label]=elapsed()
+                    snapshot(label)
+            if failed:break
+            time.sleep(.06)
+        assert failed and seller.ports_closed()
+        result['failed']=elapsed()
+        time.sleep(.25)
+        snapshot('failed')
+        assert any('Failed' in l for l in previous[1])
+        result['restart']=elapsed()
+        seller.start_daemon()
+        result['joined']=elapsed()
+        assert see()[2]
+        result['click_at']=elapsed()
+        need(buyer.ask('photoClick').get('ok'),'click once')
+        result['clicks']=1
+        until(lambda:see()[0],45,'main after single click',.05)
+        time.sleep(.45)
+        snapshot('one-click')
+        assert result['loading']<result['retry']<result['failed']
+    else:
+        if mode=='late':
+            time.sleep(.5)
+            snapshot('offline')
+        completion()
+        if mode=='late':
+            thread.join(55)
+            assert 10<=result['restart']<=20 and result['first']>result['restart'] and 'joined' in result
+try:
+    run()
+    result['ok']=True
+except BaseException as exc:
+    result['ok']=False
+    result['failure']=type(exc).__name__
+    result['lines']=[(Path(t.filename).name,t.lineno,t.name) for t in traceback.extract_tb(exc.__traceback__)]
+    result['detail']=re.sub(r'[A-Za-z0-9/+_-]{38,}', '[omitted]',str(exc)[:120]) if not any(x in str(exc).lower() for x in ('seed','password','walletname','typing','eval','words','private','login')) else 'setup error'
+    if 'buyer' in globals() and begin:
+        try: snapshot('last')
+        except Exception:pass
+    raise
+finally:
+    (output/'metrics.json').write_text(json.dumps(result,indent=2))
+    cleanup()

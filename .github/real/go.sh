@@ -6,7 +6,7 @@ W="$H/.work"
 S="$W/src"
 M="$S/external/monero-cpp/external/monero-project"
 APP="$W/app"
-REV=d0ca8b9f39d2e95bca59b25b2219764fea002e54
+REV=b65cc7b6e280e75c5b61866c029dd6406ffe091a
 CLI=143522112e46ff2a878e96986302da732fa51a34411e4a3a75e75c3775f82978
 export DEBIAN_FRONTEND=noninteractive CMAKE_BUILD_PARALLEL_LEVEL=2
 if [[ ${1:-} != --timed ]]; then
@@ -44,7 +44,7 @@ fetch() {
         git restore --source=HEAD -- "${patched[@]}"
     fi
     git checkout -q --detach "$REV"
-    [[ $(git rev-parse HEAD^) == bd67fa8aaf9c0d98c7eeb140281b47a56cdbae21 ]] || return 1
+    [[ $(git rev-parse HEAD^) == d0ca8b9f39d2e95bca59b25b2219764fea002e54 ]] || return 1
     git diff --quiet "$REV" -- qml qml.qrc
     [[ $(git rev-parse "$REV:external/monero-cpp") == 4cd4dbe929f9b16f0946df03e48e81bb986fb980 ]] || return 1
     [[ $(git rev-parse HEAD) == "$REV" ]] || return 1

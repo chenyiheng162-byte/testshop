@@ -3,7 +3,7 @@ name: Linux AppImage
 "on":
   workflow_dispatch:
   push:
-    tags: ['v*']
+    branches: [ci/alphalabel]
 
 permissions:
   contents: read
@@ -38,7 +38,16 @@ jobs:
             qml-module-qtgraphicaleffects qml-module-qtquick2 qml-module-qtquick-controls \
             qml-module-qtquick-controls2 qml-module-qtquick-dialogs qml-module-qtquick-layouts \
             qml-module-qtquick-shapes qml-module-qtquick-window2 fonts-dejavu-core procps tor
-      - uses: actions/checkout@v4
+      - name: Fetch source
+        shell: bash
+        run: |
+          git init -q .
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch -q --depth=2 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = a557178dffc141b60050b37b8058ec43b14f627e
+          git diff --exit-code HEAD^ HEAD -- . ':(exclude).github'
+          git rev-parse HEAD HEAD^ HEAD^{tree}
       - name: Fetch Monero sources
         run: git -c safe.directory="$GITHUB_WORKSPACE" submodule update --init --recursive -- external/monero-cpp
       - name: Build AppImage
@@ -48,3 +57,31 @@ jobs:
           name: neroshop-linux-${{ matrix.arch }}
           path: dist/neroshop-${{ matrix.arch }}.AppImage*
           if-no-files-found: error
+
+      - name: Keep Linux executables for isolated runtime checks
+        if: matrix.arch == 'x86_64'
+        run: |
+          mkdir bin-test
+          cp build/neroshop build/neroshopd bin-test/
+          ldd build/neroshop
+          ldd build/neroshopd
+          sed -i 's/Stagenet alpha\. Use test coins only\./Stagenet alpha  •  Use test coins only. Never enter a real wallet seed or personal details./' qml/main.qml
+          grep -F 'Never enter a real wallet seed' qml/main.qml
+          touch qml.qrc
+          cmake --build build --target neroshop
+          cp build/neroshop bin-test/long
+          ! cmp bin-test/long bin-test/neroshop
+          cd bin-test
+          sha256sum * | tee checksums
+          echo a557178dffc141b60050b37b8058ec43b14f627e > revision
+      - uses: actions/cache/save@v4
+        if: matrix.arch == 'x86_64'
+        with:
+          path: bin-test
+          key: runtime-a557178dffc141b60050b37b8058ec43b14f627e
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'x86_64'
+        with:
+          path: bin-test/
+          name: runtime
+          retention-days: 2

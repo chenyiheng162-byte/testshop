@@ -17,6 +17,8 @@ def snapshot(label):
     buyer.grab(output/(label+'.png'))
 def register(name, display):
     p=Person(name,display,{'experimental_escrow':False, 'dark_theme':theme=='dark', 'theme':'DefaultDark' if theme=='dark' else 'DefaultLight'})
+    with (p.cfg/'neroshop.conf').open('a') as cfg:
+        cfg.write('[General]\ndark_theme=false\ntheme=DefaultLight\n')
     if mode=='onion':
         hs=p.cfg/'tor/hidden_service'
         hs.mkdir(parents=True,mode=0o700)
@@ -55,6 +57,10 @@ def setup():
     seller.sell(title,[photo(rgb,title+str(i)) for i,rgb in enumerate([(32,121,192),(190,60,50),(48,146,82)])])
     seller.orders()
     buyer.reopen()
+    if not buyer.ev('checked',id='themeSwitcher'):
+        buyer.click(id='themeSwitcher')
+    result['light_checked']=buyer.ev('checked',id='themeSwitcher')
+    assert result['light_checked']
     buyer.type(title,id='searchField')
     buyer.click(id='searchButton')
     until(lambda: any('(Results: 1)' in t for t in buyer.texts()) and any(title in t for t in buyer.texts()),100,'search')
@@ -195,6 +201,9 @@ def run():
         time.sleep(.25)
         snapshot('failed')
         result['failure_labels']=previous[1]
+        result['ink']=buyer.ev('String(color)',id='message',nth=0)
+        result['bar']=buyer.ev('String(parent.color)',id='message',nth=0)
+        assert result['ink']=='#20202b' and result['bar']=='#efeff6'
         assert previous[1].count('Retry')==3 and previous[1].count('Failed. Click to retry')==1
         result['restart']=elapsed()
         seller.start_daemon()

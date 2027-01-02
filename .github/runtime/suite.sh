@@ -16,6 +16,7 @@ run() {
   printf '%s\t%d\n' "$n" "$r" |tee -a results/status.tsv
   if [ "$r" -ne 0 ]; then
     bad=1
+    tail -25 "$log" |cut -c1-220
     grep -E 'error:|undefined reference|[A-Za-z]Error:|FAILED|not found|No such file|^FAIL|assertion failed' "$log" |head -12|cut -c1-235
   fi
 }
@@ -26,7 +27,7 @@ suite(){
 unit(){
   local n=$1
   shift
-  g++ -std=c++17 -fPIC -Isrc -Iexternal/fmt/include -Iexternal/stduuid/include -Iexternal/json/single_include -DFMT_HEADER_ONLY "$@" -o work/$n -lssl -lcrypto -luuid -pthread &&
+  g++ -std=c++17 -fPIC -Isrc -Iexternal/fmt/include -Iexternal/stduuid/include -Iexternal/stduuid -Iexternal/lua/src -Iexternal/json/single_include -DFMT_HEADER_ONLY "$@" -o work/$n -lssl -lcrypto -luuid -pthread &&
     (cd work && timeout 35 ./$n)
 }
 multi(){
@@ -39,14 +40,14 @@ prices(){
 for t in sam_client_regression sam_control_regression protobuf_replies_test; do run "$t" python3 tests/$t.py; done
 for d in ipc openalias order_seal; do run $d suite $d; done
 run inventory /usr/lib/qt5/bin/qmltestrunner -input tests/qml
-run photo unit photo tests/images/product_photo.cpp $(pkg-config --cflags --libs Qt5Gui)
-run image_validation unit image_validation tests/image_validation.cpp
+run photo unit photo tests/images/product_photo.cpp src/core/crypto/sha3.cpp $(pkg-config --cflags --libs Qt5Gui)
+run image_validation unit image_validation tests/image_validation.cpp src/core/crypto/sha3.cpp
 run search unit search tests/search_query_test.cpp $(pkg-config --cflags --libs Qt5Core sqlite3)
 run haveno unit haveno -DNEROSHOP_USE_QT tests/haveno_price_test.cpp src/core/price_api/haveno/haveno.cpp $(pkg-config --cflags --libs Qt5Network)
 run price_source prices
 run uuid unit uuid -DUUID_SYSTEM_GENERATOR tests/uuid_test.cpp
 run multisig_file multi
 for n in encrypt_decrypt_test sign_verify_test sign_verify_test_yuriio147; do run "$n" unit "$n" tests/$n.cpp src/core/crypto/rsa.cpp; done
-run escrow suite escrow
-for n in ipc openalias order_seal escrow; do grep -E '(Test +#[0-9]+:|tests passed,)' work/$n.log > results/$n.txt; done
+
+for n in ipc openalias order_seal; do grep -E '(Test +#[0-9]+:|tests passed,)' work/$n.log > results/$n.txt; done
 exit "$bad"

@@ -24,15 +24,17 @@ jobs:
                 console.log(run.id,run.name,run.status,run.conclusion)
                 const jobs=await github.rest.actions.listJobsForWorkflowRun({...context.repo,run_id:run.id})
                 for(const j of jobs.data.jobs)console.log(j.name,j.status,j.conclusion,j.steps.filter(s=>s.status==='in_progress'||s.conclusion==='failure').map(s=>s.name))
+                const art=await github.rest.actions.listWorkflowRunArtifacts({...context.repo,run_id:run.id})
+                console.log('available',art.data.artifacts.map(a=>a.name))
               }
             }
-      - name: Check loopback Tor test network
+      - name: Check test driver on Ubuntu
         run: |
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" 764a2d60c303c9ef134c67ee13b1f8e934be6bb8
+          git archive FETCH_HEAD orw | tar xf -
+          python3 .github/runtime/driver.py
+          grep -n 'getPrimaryAddress\|def detach_window\|def ev\|def login\|bad wallet address' orw/lab.py
           sudo apt-get update -qq
-          sudo apt-get install -y libevent-2.1-7
-          apt-get download tor
-          sudo dpkg-deb -x tor_*.deb /opt/tor-tools
-          sudo env -i PATH=/opt/tor-tools/usr/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 unshare --net --mount --pid --fork --mount-proc bash -ec '
-            ip link set lo up
-            python3 -B -u .github/runtime/torlab.py
-          '
+          sudo apt-get install -y qtbase5-dev qtdeclarative5-dev
+          test ! -e /usr/bin/tor
+          g++ -std=c++17 -O1 -shared -fPIC orw/driver.cpp -o driver.so $(pkg-config --cflags --libs Qt5Widgets Qt5Quick Qt5Qml Qt5Network Qt5Test) -ldl

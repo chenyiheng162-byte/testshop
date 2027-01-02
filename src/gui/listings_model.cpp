@@ -30,7 +30,7 @@ namespace neroshop {
 
 //-----------------------------------------------------------------------------
 
-static bool parseListing(const QString& key, const QByteArray& json, QVariantMap& listing) {
+bool parseListing(const QString& key, const QByteArray& json, QVariantMap& listing) {
     QStringList product_categories;
     const std::string value = json.toStdString();
     try {

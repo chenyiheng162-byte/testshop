@@ -34,10 +34,11 @@ p=Path('faketor')
 s=p.read_text()
 mark='            b.sendall(d)'
 assert s.count(mark)==1
-p.write_text(s.replace(mark,'''            if len(d)>=3500 and off==3000 and (LOOP/'slow').exists():
+p.write_text(s.replace(mark,'''            if (len(d)>=3500 and off==3000 and (LOOP/'slow').exists()
+                and a.family==socket.AF_UNIX and (LOOP/'slow').read_text() in str(a.getpeername())):
                 with (LOOP/'packets').open('ab') as trace:
                     trace.write(b'.')
-                time.sleep(.095)
+                time.sleep(.075)
             b.sendall(d)'''))
 # For the separate Tor run, keep the application's fixed bootstrap alias but route
 # every connection through a real Tor client and its peer's test onion service.
@@ -60,7 +61,12 @@ s=s[:i]+'''        try:
                 with (LOOP/('tor-'+str(off))).open('a') as f:
                     print((LOOP/'private-peers').read_text().split().index(host)+1,port,file=f)
             else:
-                u.connect(str(LOOP / f'{host}-{port}'))
+                try:
+                    u.connect(str(LOOP / f'{host}-{port}'))
+                except OSError:
+                    if off==3000 and (LOOP/'defer-error').exists():
+                        time.sleep(1.1)
+                    raise
 '''+s[j:]
 s=s.replace('            b.sendall(d)', '''            if len(d)>2000 and (LOOP/'use-onion').exists():
                 with (LOOP/('rx-'+str(off))).open('a') as f: print(len(d),file=f)

@@ -66,8 +66,10 @@ def setup():
         seller.shutdown()
         assert seller.ports_closed()
         result['closed']=True
-    if mode=='load':
-        (LOOP/'slow').touch()
+    if mode=='offline':
+        (LOOP/'defer-error').touch()
+    if mode=='busy':
+        (LOOP/'slow').write_text((seller.cfg/'tor/hidden_service/hostname').read_text().strip())
 
 previous=None
 def see():
@@ -99,12 +101,16 @@ def completion():
     snapshot('ready')
 
 def concurrent():
-    until(lambda:(LOOP/'packets').exists(),10,'image data on wire',.05)
+    busy=mode=='busy'
+    if busy:
+        until(lambda:(LOOP/'packets').exists(),10,'image data on wire',.05)
+    else:
+        completion()
     path=LOOP/'packets'
     def active():
         return any(i['state']==2 for i in buyer.ask('photos')['images'])
-    assert active()
-    result['start_chunks']=path.stat().st_size
+    assert active()==busy
+    result['start_chunks']=path.stat().st_size if busy else 0
     result['start_work']=elapsed()
     pub=next(seller.cfg.rglob(seller.address+'.pub')).read_text()
     note='Please confirm the blue picture.'
@@ -112,21 +118,24 @@ def concurrent():
     started=clock()
     need(buyer.ask('eval',expr=cmd,id='walletButton').get('ok'),'message call')
     result['message_ms']=round(1000*(clock()-started))
+    started=clock()
     buyer.click(text='Add to cart')
     buyer.wait(12,id='cartButtonText',text='1')
-    assert active()
+    assert active()==busy
+    result['cart_ms']=round(1000*(clock()-started))
     address=dict(name='Local Test',address='Test Street',apt_number='',city='Boston',state='Massachusetts',zip_code='02115')
     started=clock()
     reason=buyer.ev('User.createOrder('+json.dumps(json.dumps(address))+',2)')
     result['order_ms']=round(1000*(clock()-started))
     need(reason=='','order did not complete')
     result['end_work']=elapsed()
-    result['end_chunks']=path.stat().st_size
+    result['end_chunks']=path.stat().st_size if busy else 0
     result['still_loading']=active()
-    assert result['end_chunks']>result['start_chunks'] and result['still_loading']
-    snapshot('in-progress')
-    (LOOP/'slow').unlink()
-    completion()
+    if busy:
+        assert result['end_chunks']>result['start_chunks']
+        snapshot('in-progress')
+        (LOOP/'slow').unlink()
+        completion()
     def has_message():
         return seller.ev('User.getMessages().some(function(x){return x.verified && x.content==='+json.dumps(note)+' && x.sender_id==='+json.dumps(buyer.address)+'})')
     def orders():
@@ -162,9 +171,11 @@ def run():
             result['listening']=elapsed()
         threading.Thread(target=watch,daemon=True).start()
     until(lambda: (see(), 'four_controls' in result)[1],20,'photo controls',.025)
-    if mode=='load':
+    if mode in ('control','busy'):
         concurrent()
     elif mode=='offline':
+        time.sleep(.6)
+        assert not see()[0] and previous[1].count('Loading…')==4
         end=clock()+240
         while clock()<end:
             ready,_,failed=see()
@@ -173,6 +184,7 @@ def run():
             for label,word in [('loading','Loading'),('retry','Retrying')]:
                 if label not in result and any(t.startswith(word) for t in labels):
                     result[label]=elapsed()
+                    time.sleep(.12)
                     snapshot(label)
             if failed:break
             time.sleep(.06)
@@ -188,6 +200,9 @@ def run():
         result['click_at']=elapsed()
         need(buyer.ask('photoClick').get('ok'),'click once')
         result['clicks']=1
+        time.sleep(.45)
+        see()
+        snapshot('clicked')
         until(lambda:see()[0],45,'main after single click',.05)
         time.sleep(.45)
         snapshot('one-click')

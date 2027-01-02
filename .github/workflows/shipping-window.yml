@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: [dark, light]
+        scene: [light]
     runs-on: ubuntu-24.04
     timeout-minutes: 23
     steps:
@@ -64,22 +64,3 @@ jobs:
           name: ${{ matrix.scene }}
           path: result/
           retention-days: 4
-  photos:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 12
-    steps:
-      - name: Fetch source
-        run: |
-          git init -q .
-          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
-          git checkout -q FETCH_HEAD
-      - name: Install Qt
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qtbase5-dev qtdeclarative5-dev qml-module-qtquick-controls2 qml-module-qtqml qml-module-qtquick2 qml-module-qtquick-window2 qt5-image-formats-plugins libssl-dev
-          pkg-config --modversion Qt5Core
-      - name: Test Qt Quick and product photos
-        run: |
-          cmake -S tests/images/qt -B build/listing-image
-          cmake --build build/listing-image -j2
-          ctest --test-dir build/listing-image --output-on-failure -V

@@ -7,7 +7,6 @@ from lab import (A, B, APP, LOOP, OUT, Person, prepare, cleanup, need, until, ph
 theme=sys.argv[4]
 assert theme in ('dark','light','busy')
 mode='busy'
-if mode=='busy':theme='dark'
 output=Path(sys.argv[5])
 result=dict(theme=theme,mode=mode, trace=[], clicks=0)
 clock=time.monotonic

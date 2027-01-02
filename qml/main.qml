@@ -193,6 +193,20 @@ ApplicationWindow {
         }
     }
 
+    // This status belongs to the active sync. Leave payment dialogs alone.
+    Label {
+        visible: Wallet.syncWaiting
+        text: qsTr("Still waiting for the node. Your balance may be out of date.")
+        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(implicitWidth, parent.width - 24)
+        wrapMode: Text.Wrap
+        padding: 10
+        color: "#332600"
+        background: Rectangle { color: "#fff2c2"; radius: 6 }
+        z: 1
+    }
+
     NeroshopComponents.Toast {
         id: toast
         objectName: "toast"
@@ -390,7 +404,7 @@ ApplicationWindow {
                         }
                         Connections {
                             target: Backend
-                            onNetworkStatusReady: {
+                            function onNetworkStatusReady(status) {
                                 networkMonitor.networkStatus = status
                                 peerCounterText.text = status.hasOwnProperty("connected_peers") ? status.connected_peers : 0
                             }

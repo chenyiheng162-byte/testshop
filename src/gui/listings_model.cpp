@@ -1,5 +1,4 @@
 #include "listings_model.hpp"
-#include "image_loader.hpp"
 
 #include "../core/database/database.hpp"
 #include "../core/market/category.hpp"
@@ -30,6 +29,7 @@ namespace neroshop {
 //-----------------------------------------------------------------------------
 
 static bool parseListing(const QString& key, const QByteArray& json, QVariantMap& listing) {
+    QVariantList product_images;
     QStringList product_categories;
     const std::string value = json.toStdString();
     try {
@@ -123,7 +123,18 @@ static bool parseListing(const QString& key, const QByteArray& json, QVariantMap
         }
         // product images
         if (product_obj.contains("images") && product_obj["images"].is_array()) {
-            listing.insert("product_images", ImageLoader::productImages(product_obj["images"]));
+            const auto& images_array = product_obj["images"];
+            for (const auto& image : images_array) {
+                if (image.contains("name") && image.contains("id")) {
+                    const auto& image_name = image["name"].get<std::string>();
+                    const auto& image_id = image["id"].get<int>();
+                    QVariantMap image_map;
+                    image_map.insert("name", QString::fromStdString(image_name));
+                    image_map.insert("id", image_id);
+                    product_images.append(image_map);
+                }
+            }
+            listing.insert("product_images", product_images);
         }
         // product thumbnail
         if (product_obj.contains("thumbnail") && product_obj["thumbnail"].is_string()) {

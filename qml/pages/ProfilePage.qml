@@ -554,7 +554,7 @@ Page {
                             property bool failed: false
                             readonly property string avatar: userModel.avatar ? "image://avatar?id=%1&image_id=%2".arg(userModel.key).arg(userModel.avatar.name) : ""
                             onAvatarChanged: failed = false
-                            source: !profilePage.sellerReady ? "" : (avatar && !failed ? avatar : "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(userModel.monero_address))
+                            source: !profilePage.sellerReady ? "" : (avatar && !failed ? avatar : "image://identicon/%1".arg(userModel.monero_address))
                             anchors.centerIn: parent
                             width: parent.width - (profilePictureRect.border.width * 2); height: width
                             fillMode: Image.PreserveAspectFit
@@ -1110,7 +1110,7 @@ Page {
                              
                             Image {
                                 id: productImage
-                                source: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images && modelData.product_images.length ? modelData.product_images[0].name : "thumbnail.jpg")
+                                source: modelData.product_images && modelData.product_images.length ? "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name) : ""
                                 anchors.fill: parent
                                 fillMode: Image.PreserveAspectFit
                                 mipmap: true
@@ -1190,7 +1190,7 @@ Page {
                                     width: parent.width - (avatarRect.border.width * 2); height: width
                                     fillMode: Image.PreserveAspectCrop
                                     mipmap: true
-                                    source: "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(modelData.rater_id)
+                                    source: "image://identicon/%1".arg(modelData.rater_id)
                                 }
                             }
                             Column {

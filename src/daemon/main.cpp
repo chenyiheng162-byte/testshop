@@ -127,13 +127,7 @@ void ipc_session(Node& node, Client& client) {
         #if defined(NEROSHOP_USE_MSGPACK)
         response = neroshop::rpc::msgpack_process(request, node, true);
         #elif defined(NEROSHOP_USE_PROTOBUF)
-        // There is one outstanding request per IPC connection. Peek for
-        // shutdown without consuming bytes from a possible next request.
-        response = neroshop::rpc::protobuf_process(request, node, true, [&client] {
-            char byte;
-            const auto n = sockets::recv_nowait(client.get_socket(), &byte, 1, MSG_PEEK);
-            return n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK);
-        });
+        response = neroshop::rpc::protobuf_process(request, node, true);
         #else
         #error "Serialization backend not defined"
         #endif

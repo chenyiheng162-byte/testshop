@@ -40,7 +40,8 @@ def record(stage,light,h):
             for prop in ['paintedWidth','paintedHeight','color.toString()','parent.color.toString()']:
                 rows[ident][prop]=buyer.ev(prop,id=ident)
             check(rows[ident]['paintedWidth']<=f['w'] and rows[ident]['paintedHeight']<=f['h']+1,key+' label fit')
-            check(rows[ident]['color.toString()']==('#633c00' if light else '#f5cb6e'),key+' color')
+            check(rows[ident]['color.toString()']==('#774300' if light else '#ffd078'),key+' color')
+            check(rows[ident]['parent.color.toString()']==('#fff0cf' if light else '#392e1d'),key+' bg')
     if stage=='entry':
         for ident in ['newUserButton','loginButton']:
             f=rows[ident]

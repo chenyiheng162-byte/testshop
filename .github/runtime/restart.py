@@ -52,16 +52,17 @@ def my_tor(d):
                 return pid
         except FileNotFoundError:pass
 home=P('/home/alphatest')
+bindir=home/'bin'
 cfg=home/'.config/neroshop'
 tor=cfg/'tor'
 boot=tor/'data/tor.log'
 def booted():
     return boot.exists() and 'Bootstrapped 100%' in boot.read_text(errors='ignore')
 def app():
-    return sp.Popen(['setpriv','--reuid','alphatest','--regid','alphatest','--clear-groups','./neroshop'],cwd=home,stdout=(home/'startup.log').open('ab'),stderr=sp.STDOUT,env=dict(HOME=str(home),USER='alphatest',XDG_RUNTIME_DIR=str(home/'run'),DISPLAY=':111',LIBGL_ALWAYS_SOFTWARE='1',PATH='/usr/bin:/bin',LANG='C.UTF-8'))
+    return sp.Popen(['setpriv','--reuid','alphatest','--regid','alphatest','--clear-groups','./neroshop'],cwd=bindir,stdout=(home/'startup.log').open('ab'),stderr=sp.STDOUT,env=dict(HOME=str(home),USER='alphatest',XDG_RUNTIME_DIR=str(home/'run'),DISPLAY=':111',LIBGL_ALWAYS_SOFTWARE='1',PATH='/usr/bin:/bin',LANG='C.UTF-8'))
 def stop_pair(gui,d):
     assert gui.poll() is None and process('neroshopd')==d
-    assert os.path.samefile('/proc/%d/exe'%d,home/'neroshopd')
+    assert os.path.samefile('/proc/%d/exe'%d,bindir/'neroshopd')
     gui.kill()
     os.kill(d,signal.SIGKILL)
     gui.wait(4)
@@ -74,6 +75,7 @@ def run():
     assert 'TestingTorNetwork 1' in base and 'DirAuthority' in base
     phase('desktop setup')
     sp.run(['useradd','-m','alphatest'],check=True)
+    bindir.mkdir()
     (home/'run').mkdir(mode=0o700)
     (tor/'data').mkdir(parents=True)
     (tor/'torrc').write_text(base+f"""DataDirectory {tor}/data
@@ -85,8 +87,8 @@ HiddenServiceDir {tor}/hidden_service_1
 HiddenServicePort 50882 127.0.0.1:50882
 """)
     for name in ['neroshop','neroshopd']:
-        shutil.copyfile(src/name,home/name)
-        (home/name).chmod(0o755)
+        shutil.copyfile(src/name,bindir/name)
+        (bindir/name).chmod(0o755)
     sp.run(['chown','-R','alphatest:alphatest',home],check=True)
     display=sp.Popen(['Xvfb',':111','-screen','0','1280x960x24','-ac','-nolisten','tcp'])
     time.sleep(1)

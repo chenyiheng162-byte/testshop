@@ -6,26 +6,7 @@ permissions:
   actions: read
   contents: read
 jobs:
-  packages:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 9
-    steps:
-      - uses: actions/github-script@v7
-        with:
-          script: |
-            const pending = new Set([53327260072,53327254641]);
-            for (let i=0; i<16 && pending.size; i++) {
-              for (let id of pending) {
-                const param={...context.repo,run_id:id}
-                let list=(await github.rest.actions.listWorkflowRunArtifacts(param)).data.artifacts
-                let job=(await github.rest.actions.listJobsForWorkflowRun(param)).data.jobs.find(j=>j.name.includes('x86_64'))
-                console.log(id, job?.status,job?.conclusion,list.map(a=>a.name))
-                if(list.some(a=>a.name==='runtime') || job?.status==='completed')pending.delete(id)
-              }
-              if(pending.size)await new Promise(r=>setTimeout(r,30000))
-            }
   desktop:
-    needs: packages
     runs-on: ubuntu-22.04
     timeout-minutes: 17
     strategy:

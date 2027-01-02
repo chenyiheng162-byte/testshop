@@ -78,6 +78,22 @@ try:
     assert buyer.ev('Wallet.getNetworkTypeString()',id='walletButton')=='stagenet'
     result['step']='home'
     both('home')
+    result['step']='scroll'
+    def first_tile():
+        return {k:v for k,v in buyer.wait(5,id='categoryTile')[0].items() if k in ('x','y','h','fullyVisible','window_h')}
+    result['tile_before']=first_tile()
+    for _ in range(6):
+        assert buyer.ask('wheel',id='themeSwitcher',x=202,y=488,delta=-120)['ok']
+        time.sleep(.55)
+        result['tile_after']=first_tile()
+        if result['tile_after']['fullyVisible']:break
+    assert result['tile_after']['fullyVisible']
+    assert buyer.ask('capture',file=str(LOOP/'scroll.png'))['ok']
+    shutil.copyfile(LOOP/'scroll.png',dest/'category.png')
+    result['step']='click'
+    buyer.click(id='categoryTile',nth=0)
+    result['empty_category_feedback']=bool(buyer.find(has='No listings in this category'))
+    assert result['empty_category_feedback']
     assert not result['issues']
     result['step']='done'
 except Exception as e:

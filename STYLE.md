@@ -60,6 +60,7 @@ Contrast check (computed across all three themes):
 ## 3. Components to use
 
 - Buttons (`qml/components/ActionButton.qml`): use `variant: "primary"` (`#6b5b95`, white 11pt bold, height 40), `"secondary"` (`surfaceColor`, `borderColor`, 10pt), or `"danger"` (transparent, `borderColor`, error tint on hover). Add `compact: true` for desktop toolbars and cards (height 28, radius 4, 9pt). Also supports `"icon"` (34x34 pill), `"link"`, and `"ghost"`.
+  - Exception: "Add item" on the Store page keeps its original green: `#506d13`, hover `#58751c`, pressed `#445f12`, white text.
 - Input fields (`OrderCheckoutPage.qml` field pattern): Qt `TextField` / `TextArea`, height 34 to 36 (30 to 32 compact), radius 4, recessed fill `Style.darkTheme ? Style.getColorsFromTheme()[0] : "#ffffff"`, 1px `borderColor`, 2px `linkHoverColor` on focus, 1px `errorColor` when invalid, `placeholderTextColor: Style.mutedTextColor`, `selectByMouse: true`.
 - Dropdowns (`CatalogPage` `sortBox` pattern; update `qml/components/ComboBox.qml` to match): height 34, radius 5, `surfaceColor` fill (`surfaceAltColor` hover), 1px `borderColor`, popup `surfaceColor` with `borderColor` and radius 5, selected item in `linkColor` bold.
 - Cards: `SectionCard.qml` for panels (radius 6, `surfaceColor`, `borderColor`, padding 16), `ListingCard.qml` for products, `OrderCard.qml` for orders. Nested panels inside a card use radius 5, `surfaceAltColor`, 1px `subtleBorderColor`.

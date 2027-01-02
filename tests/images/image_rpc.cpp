@@ -28,6 +28,7 @@ struct Endpoint {
     fs::path root;
     std::deque<Peer> known, discovered;
     int lookups = 0, attempts = 0;
+    int late = 0;
     Endpoint* seller = nullptr;
     Time now{};
     images::DownloadPool pool{[this] { return now; }};
@@ -37,7 +38,8 @@ struct Endpoint {
         CHECK(key == listing);
         return cached;
     }
-    const auto& get_providers(const std::string& key) const {
+    const auto& get_providers(const std::string& key) {
+        if (late && !--late) known.push_back({onion('c'), 50881});
         CHECK(key == listing);
         return known;
     }
@@ -114,6 +116,37 @@ int main(int argc, char** argv) try {
     CHECK(seller.run("get_image", false, {}).empty());
     CHECK(seller.lookups == 0 && seller.attempts == 0);
 
+    {
+        Endpoint startup;
+        startup.listing = listing;
+        startup.seller = &seller;
+        startup.late = 3; // no provider at first, then published to the local table
+        CHECK(startup.run("get", true, request) == encoded);
+        CHECK(startup.lookups == 1 && startup.attempts == 1);
+    }
+    {
+        // Six different gallery items queued together. One failed probe per window.
+        using Slot = images::DownloadPool::Slot;
+        Time clock{};
+        images::DownloadPool pool{[&] { return clock; }};
+        std::deque<Slot> photos;
+        for (int i = 0; i < 6; ++i) photos.emplace_back(pool, onion('c'), std::to_string(i));
+        for (int delay : {0, 2, 4, 8, 10, 10}) {
+            int polls = 0;
+            CHECK(photos.front().wait([&] {
+                if (polls++) clock += seconds(1);
+                return polls > 12;
+            }));
+            CHECK(polls == delay + 1);
+            photos.front().backoff();
+            photos.pop_front();
+        }
+        Slot cancelled(pool, onion('c'), "cancel");
+        int polls = 0;
+        CHECK(!cancelled.wait([&] { return ++polls > 1; }) && polls == 2);
+        Slot other(pool, onion('b'), "other");
+        CHECK(other.wait([] { return false; }));
+    }
     client.known = {{"localhost", 50881}, {onion('0'), 50881}, {onion('a'), 50881},
                     {onion('b'), 0}, {onion('b'), 50881}};
     client.discovered = {{onion('b'), 50881}, {onion('c'), 50881}};
@@ -129,11 +162,14 @@ int main(int argc, char** argv) try {
     CHECK(client.run("get", true, request).empty()); // seller offline
     CHECK(client.lookups == 1 && client.attempts == 2);
     client.seller = &seller;
-    client.now += seconds(9);
-    CHECK(client.run("get", true, request).empty());
-    CHECK(client.attempts == 2); // offline providers in backoff
-    client.now += seconds(1);
-    CHECK(client.run("get", true, request) == encoded);
+    // A click right after the miss must wait for the seller and fetch, not fail again.
+    int ticks = 0;
+    const auto clicked = images::dispatch(client, "get", request, true, root, [&] {
+        client.now += milliseconds(100);
+        return ++ticks > 60;
+    }, client.pool);
+    std::cout << "click: attempts=" << client.attempts << " ticks=" << ticks << std::endl;
+    CHECK(clicked == encoded && client.now >= Time{} + seconds(2));
     CHECK(client.attempts == 4);
     client.known.push_front({onion('c'), 50881});
     CHECK(client.run("get", true, request) == encoded);

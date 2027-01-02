@@ -27,6 +27,7 @@ program = r'''
 #include <optional>
 #include <poll.h>
 #include <sys/socket.h>
+#include <thread>
 #include <netinet/in.h>
 #include <unistd.h>
 #include <sqlite3.h>

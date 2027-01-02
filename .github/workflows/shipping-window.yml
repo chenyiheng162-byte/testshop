@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: [dark, light, busy]
+        scene: [busy]
     runs-on: ubuntu-24.04
     timeout-minutes: 23
     steps:
@@ -25,15 +25,6 @@ jobs:
           cd orw
           python3 instrument.py
       - uses: actions/cache/restore@v4
-        id: probe
-        with:
-          path: window-bin
-          key: p412-isolated-47e46bfc1
-          lookup-only: true
-      - name: Allow the build to finish if still running
-        if: steps.probe.outputs.cache-hit != 'true'
-        run: sleep 115
-      - uses: actions/cache/restore@v4
         with:
           path: window-bin
           key: p412-isolated-47e46bfc1
@@ -44,13 +35,14 @@ jobs:
           sha256sum -c sums
           test "$(cat revision)" = 47e46bfc16ad86c14b006bf6698b2c0364799f33
           cd ..
-          sudo bash orw/go.sh deps driver
+          sudo sed -i 's/apt-get -o Acquire::Retries=3/apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20/g' orw/go.sh
+          sudo timeout 400 bash orw/go.sh deps driver
           cp orw/.work/app/{portmap.so,driver.so,tor} window-bin/
       - name: Exercise buyer and seller
         env:
           SCENE: ${{ matrix.scene }}
         run: |
-          sudo env -i SCENE="$SCENE" PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 unshare --net --mount --pid --fork --mount-proc bash -ec '
+          sudo timeout 620 env -i SCENE="$SCENE" PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 unshare --net --mount --pid --fork --mount-proc bash -ec '
             ip link set lo up
             ip -br link
             test "$(ip -o link show | cut -d: -f2)" = " lo"

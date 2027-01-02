@@ -16,6 +16,7 @@ def elapsed(): return round(clock()-begin,3)
 def snapshot(label):
     assert buyer.ev('User.logged') and not buyer.find(id='seedInput') and not buyer.find(id='backupText')
     buyer.grab(output/(label+'.png'))
+    (output/'metrics.json').write_text(json.dumps(result,indent=2))
 def register(name, display):
     p=Person(name,display,{'experimental_escrow':False, 'dark_theme':theme=='dark', 'theme':'DefaultDark' if theme=='dark' else 'DefaultLight'})
     if theme=='light':
@@ -128,10 +129,17 @@ def concurrent():
         def at(): return buyer.find(id='productImage')[0]
         pos=at()
         result['scroll']=[pos['y']]
+        result['motion']=[]
         for delta in [-120,120]:
+            pos=at()
             need(buyer.ask('wheel',id='productImage',x=pos['x'],y=pos['y'],delta=delta).get('ok'),'wheel')
-            time.sleep(.6)
-            result['scroll'].append(at()['y'])
+            points=[]
+            for _ in range(16):
+                time.sleep(.10)
+                points.append(at()['y'])
+            result['motion'].append(points)
+            result['scroll'].append(points[-1])
+            assert any(i['spin'] and i['main'] for i in buyer.ask('photos')['images'])
         buyer.ask('resize',w=1190,h=1000)
         time.sleep(.5)
         result['running_after_scroll']=any(i['spin'] for i in buyer.ask('photos')['images'])

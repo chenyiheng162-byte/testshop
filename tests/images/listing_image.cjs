@@ -50,6 +50,17 @@ state.view = {imageSource: () => url}
 vm.runInNewContext(reload + '; reload(true)', state)
 assert.equal(state.retries, 0)
 assert.equal(state.source, url)
+
+// Even with identical jitter, a gallery should not wake six timers at once.
+const interval = qml.match(/interval: (.*)/)[1]
+for (const retries of [0, 1, 2]) {
+    const delays = Array.from({length: 6}, (_, imageIndex) =>
+        vm.runInNewContext(interval, {view: {imageIndex, retries}, Math: {min: Math.min, floor: Math.floor, random: () => 0}}))
+    console.log(delays)
+    assert.equal(new Set(delays).size, 6)
+    assert.ok(delays[0] >= [2000, 4000, 8000][retries] && delays[5] < [4000, 8000, 16000][retries])
+}
+
 assert.match(qml, /onClicked: view.reload\(true\)/)
 assert.match(qml, /interval: .*Math.random/)
 assert.match(product, /parent.reload\(true\)/)

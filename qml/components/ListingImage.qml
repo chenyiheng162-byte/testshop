@@ -49,6 +49,7 @@ Image {
 
     BusyIndicator {
         id: busyIndicator
+        palette.dark: NeroshopComponents.Style.textColor
         anchors.centerIn: parent
         width: Math.min(implicitWidth, view.width / 3, view.height / 3)
         height: width

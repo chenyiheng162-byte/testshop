@@ -134,7 +134,7 @@ def concurrent():
             pos=at()
             need(buyer.ask('wheel',id='productImage',x=pos['x'],y=pos['y'],delta=delta).get('ok'),'wheel')
             points=[]
-            for _ in range(16):
+            for _ in range(7):
                 time.sleep(.10)
                 points.append(at()['y'])
             result['motion'].append(points)

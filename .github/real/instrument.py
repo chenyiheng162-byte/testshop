@@ -75,3 +75,13 @@ s=s.replace('            b.sendall(d)', '''            if len(d)>2000 and (LOOP/
                 with (LOOP/('rx-'+str(off))).open('a') as f: print(len(d),file=f)
             b.sendall(d)''')
 p.write_text(s)
+
+# Qt uses event timestamps to distinguish a new wheel gesture.
+p = Path('driver.cpp')
+s = p.read_text()
+point = '        QCoreApplication::sendEvent(f.window, &wheel);'
+assert s.count(point) == 1
+p.write_text('#include <QElapsedTimer>\n' + s.replace(point, '''        static QElapsedTimer wheelTime;
+        if (!wheelTime.isValid()) wheelTime.start();
+        wheel.setTimestamp(1000 + wheelTime.elapsed());
+''' + point))

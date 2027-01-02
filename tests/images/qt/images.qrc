@@ -1,5 +1,7 @@
 <RCC>
     <qresource prefix="/">
+        <file alias="qmldir">../../../qml/components/qmldir</file>
+        <file alias="Style.qml">TestStyle.qml</file>
         <file alias="ListingImage.qml">../../../qml/components/ListingImage.qml</file>
         <file alias="assets/images/image_gallery.png">../../../assets/images/image_gallery.png</file>
     </qresource>

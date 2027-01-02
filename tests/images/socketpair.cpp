@@ -478,8 +478,12 @@ int main(int argc, char** argv) try {
             }
             CHECK(calls == (mode == "success" ? count : 1));
             if (mode == "disconnect") {
-                CHECK(fetch().empty() && calls == 1);
-                now += seconds(10);
+                now += seconds(1);
+                int polls = 0;
+                auto stop = [&] { return ++polls > 10; };
+                CHECK(images::dispatch(buyer, "get", query, true, {}, stop, pool).empty());
+                CHECK(calls == 1 && polls > 10); // cancelled in the cooldown
+                now += seconds(1);
             }
             cancelled = false;
             buyer.send_get_image = [&](const Peer&, const string&, size_t offset, Time, Cancelled) {

@@ -27,9 +27,6 @@ def record(stage,light,h):
     buyer.ask('park')
     time.sleep(.65)
     assert bool(buyer.ev('checked',id='themeSwitcher'))==light
-    # Wait for the built-in welcome slide instead of the red and purple placeholders.
-    if stage=='home':
-        until(lambda:any(o['fullyVisible'] for o in buyer.find(id='firstPage')),18,'welcome',.08)
     rows={}
     for ident in ['themeSwitcher','settingsButton','warning']+(['loginButton','newUserButton'] if stage=='entry' else ['walletButton','searchField']):
         f=buyer.wait(10,id=ident)[0]
@@ -52,6 +49,12 @@ def record(stage,light,h):
     result['screens'].append(dict(name=key,controls=rows))
     savefacts()
     shot=buyer.ask('capture',file=str(LOOP/'screen.png'))
+    # Wait for the built-in welcome lettering on the first slide.
+    for _ in range(40):
+        if stage=='entry' or shot['welcome']: break
+        time.sleep(.3)
+        shot=buyer.ask('capture',file=str(LOOP/'screen.png'))
+    assert stage=='entry' or shot['welcome']
     assert shot.get('ok') and shot['width']==1024 and shot['height']==h,shot
     shutil.copyfile(LOOP/'screen.png',dest/(key+'.png'))
     (LOOP/'screen.png').unlink()

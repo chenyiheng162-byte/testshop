@@ -7,7 +7,11 @@ s=s.replace(key,'''    if (op == "capture") {
         for (auto *w : QGuiApplication::topLevelWindows())
             if (auto *win=qobject_cast<QQuickWindow *>(w)) if (win->isVisible() && win->width()>600) {
                 auto img=win->grabWindow();
-                return {{"ok",img.save(q["file"].toString())},{"width",img.width()},{"height",img.height()}};
+                int white=0;
+                if (img.width()==1024 && img.height()>=600)
+                    for (int y=240;y<300;y+=2) for (int x=120;x<480;x+=2)
+                        if (img.pixelColor(x,y).lightness()>240) ++white;
+                return {{"welcome",white>150},{"ok",img.save(q["file"].toString())},{"width",img.width()},{"height",img.height()}};
             }
         return {{"ok",false}};
     }

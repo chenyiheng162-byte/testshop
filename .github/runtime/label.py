@@ -50,7 +50,7 @@ def record(stage,light,h):
     savefacts()
     shot=buyer.ask('capture',file=str(LOOP/'screen.png'))
     # Wait for the built-in welcome lettering on the first slide.
-    for _ in range(40):
+    for _ in range(70):
         if stage=='entry' or shot['welcome']: break
         time.sleep(.3)
         shot=buyer.ask('capture',file=str(LOOP/'screen.png'))

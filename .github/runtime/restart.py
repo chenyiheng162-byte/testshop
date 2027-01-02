@@ -105,6 +105,8 @@ HiddenServicePort 50882 127.0.0.1:50882
         gui=app()
         row['open_s']=round(now()-began,3)
         row['gui']=gui.pid
+        row['old_tor_pid']=old
+        row['ipc_time_wait']=sum(':50880 ' in x for x in sp.check_output(['ss','-Htan','state','time-wait'],text=True).splitlines())
         d=wait(lambda:process('neroshopd'),12)
         row['daemon']=d
         phase(f'watch child {i}')
@@ -114,10 +116,14 @@ HiddenServicePort 50882 127.0.0.1:50882
         wait(lambda:listen(9052,child),12)
         assert socks(child)
         row['socks_s']=round(now()-began,3)
-        if old:assert not alive(old)
+        if old:
+            assert not alive(old)
+            row['previous_child_exited']=True
         phase(f'bootstrap {i}')
         wait(booted,110)
         row['bootstrap_s']=round(now()-began,3)
+        row['progress']=[line.split('Bootstrapped ')[1].split('%')[0] for line in boot.read_text(errors='replace').splitlines() if 'Bootstrapped ' in line][-12:]
+        assert row['progress'][-1]=='100' and len(row['progress'])>1
         phase(f'IPC {i}')
         wait(lambda:gui_connected(gui,d) and listen(50881,d),30)
         row['ready_s']=round(now()-began,3)
@@ -133,12 +139,16 @@ HiddenServicePort 50882 127.0.0.1:50882
     external=sp.Popen(['setpriv','--reuid','alphatest','--regid','alphatest','--clear-groups','/usr/bin/tor','-f',tor/'external.conf'],stdout=sp.DEVNULL,stderr=sp.STDOUT)
     wait(lambda:(tor/'other.log').exists() and 'Bootstrapped 100%' in (tor/'other.log').read_text() and socks(external.pid),100)
     facts['external_pid']=external.pid
+    facts['external_socks_before']=True
     phase('reopen with independent Tor')
+    began=now()
     gui=app()
     d=wait(lambda:process('neroshopd'),12)
     wait(lambda:gui_connected(gui,d),76)
     assert not my_tor(d) and socks(external.pid)
     facts['external_in_use']=True
+    facts['external_ipc_s']=round(now()-began,3)
+    facts['external_daemon']=d
     phase('close with independent Tor')
     gui.terminate()
     gui.wait(5)
@@ -146,6 +156,7 @@ HiddenServicePort 50882 127.0.0.1:50882
     time.sleep(4)
     assert external.poll() is None and socks(external.pid)
     facts['external_alive_after_exit']=True
+    facts['external_pid_after']=external.pid
     phase('passed')
 try:run()
 except Exception as exc:

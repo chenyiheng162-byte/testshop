@@ -11,7 +11,11 @@ s=s.replace(key,'''    if (op == "capture") {
                 if (img.width()==1024 && img.height()>=600)
                     for (int y=240;y<300;y+=2) for (int x=120;x<480;x+=2)
                         if (img.pixelColor(x,y).lightness()>240) ++white;
-                return {{"welcome",white>150},{"ok",img.save(q["file"].toString())},{"width",img.width()},{"height",img.height()}};
+                static QImage previous;
+                auto banner=img.copy(25,130,970,287);
+                bool stable = banner == previous;
+                previous=banner;
+                return {{"welcome",white>150 && stable},{"ok",img.save(q["file"].toString())},{"width",img.width()},{"height",img.height()}};
             }
         return {{"ok",false}};
     }

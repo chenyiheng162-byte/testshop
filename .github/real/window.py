@@ -85,6 +85,7 @@ def see():
     result.setdefault('four_controls',now)
     main=[i for i in images if i['main']]
     assert len(main)==1
+    if any(i['state']==1 for i in images): result.setdefault('any_photo',now)
     if main[0]['state']==1:result.setdefault('first',now)
     if all(i['state']==1 and i['w']>0 for i in images):
         assert len({i['slot'] for i in images})==3
@@ -103,7 +104,7 @@ def concurrent():
     def active():
         return any(i['state']==2 for i in buyer.ask('photos')['images'])
     assert active()
-    result['start_bytes']=path.stat().st_size
+    result['start_chunks']=path.stat().st_size
     result['start_work']=elapsed()
     pub=next(seller.cfg.rglob(seller.address+'.pub')).read_text()
     note='Please confirm the blue picture.'
@@ -120,9 +121,9 @@ def concurrent():
     result['order_ms']=round(1000*(clock()-started))
     need(reason=='','order did not complete')
     result['end_work']=elapsed()
-    result['end_bytes']=path.stat().st_size
+    result['end_chunks']=path.stat().st_size
     result['still_loading']=active()
-    assert result['end_bytes']>result['start_bytes'] and result['still_loading']
+    assert result['end_chunks']>result['start_chunks'] and result['still_loading']
     snapshot('in-progress')
     (LOOP/'slow').unlink()
     completion()
@@ -131,7 +132,7 @@ def concurrent():
     def orders():
         return [r for r in buyer.rows() if r['role']=='buyer' and r['seller_id']==seller.address and r['signed'] and not r.get('unconfirmed')]
     until(orders,60,'signed order')
-    assert len(orders())==1
+    assert len(orders())==1 and orders()[0]['customer_id']==buyer.address and orders()[0]['payment_option']==seller.option
     result['signed_order']=True
     until(has_message,90,'message receipt')
     result['verified_message']=True
@@ -143,9 +144,11 @@ def run():
     global begin
     setup()
     if mode=='onion':
-        (LOOP/'rx-3000').write_text('') if (LOOP/'rx-3000').exists() else None
+        path=LOOP/'rx-3000'
+        result['prior_bulk']=sum(map(int,path.read_text().split())) if path.exists() else 0
     begin=clock()
-    need(buyer.ask('click',id='productImage',nth=0).get('ok'),'open result')
+    if not buyer.ask('click',id='productImage',nth=0).get('ok'):
+        need(buyer.ask('click',text='Harbor').get('ok'),'open result')
     if mode=='late':
         def restart():
             time.sleep(max(0,begin+12-clock()))
@@ -154,6 +157,10 @@ def run():
             result['joined']=elapsed()
         thread=threading.Thread(target=restart,daemon=True)
         thread.start()
+        def watch():
+            until(lambda:seller.listens(50881),45,'seller port',.10)
+            result['listening']=elapsed()
+        threading.Thread(target=watch,daemon=True).start()
     until(lambda: (see(), 'four_controls' in result)[1],20,'photo controls',.025)
     if mode=='load':
         concurrent()
@@ -192,12 +199,12 @@ def run():
         completion()
         if mode=='late':
             thread.join(55)
-            assert 10<=result['restart']<=20 and result['first']>result['restart'] and 'joined' in result
+            assert 10<=result['restart']<=result['listening']<=20 and result['first']>result['restart'] and 'joined' in result
 try:
     run()
     if mode=='onion':
         result['circuits']={i:(LOOP/('tor-'+str(i*1000))).read_text().splitlines() for i in (2,3)}
-        result['bulk']=sum(map(int,(LOOP/'rx-3000').read_text().split()))
+        result['bulk']=sum(map(int,(LOOP/'rx-3000').read_text().split()))-result['prior_bulk']
         assert result['bulk']>50000
         assert '2 50881' in result['circuits'][3] or '3 50881' in result['circuits'][2]
     result['ok']=True
@@ -211,5 +218,8 @@ except BaseException as exc:
         except Exception:pass
     raise
 finally:
+    for p in people:
+        text=(OUT/(p.name+'-gui.log')).read_text(errors='replace') if (OUT/(p.name+'-gui.log')).exists() else ''
+        result[p.name+'_events']={'lost_ipc':text.count('connection to server lost'),'missing_image':text.count('Image unavailable'),'binding_loop':text.count('Binding loop'),'reference_error':text.count('ReferenceError')}
     (output/'metrics.json').write_text(json.dumps(result,indent=2))
     cleanup()

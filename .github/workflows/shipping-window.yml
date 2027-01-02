@@ -1,13 +1,17 @@
-name: shipping-window-preflight
+name: shipping-window-photos
 on:
   push:
     branches: [ci/p412real]
 permissions:
   contents: read
 jobs:
-  preflight:
+  window:
+    strategy:
+      fail-fast: false
+      matrix:
+        scene: [online, late, offline, load, onion]
     runs-on: ubuntu-24.04
-    timeout-minutes: 9
+    timeout-minutes: 23
     steps:
       - name: Fetch source
         run: |
@@ -17,18 +21,46 @@ jobs:
           git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" 764a2d60c303c9ef134c67ee13b1f8e934be6bb8
           git archive FETCH_HEAD orw | tar xf -
           cp .github/real/* orw/
+          mkdir result
           cd orw
           python3 instrument.py
-          python3 -m py_compile lab.py window.py faketor torlab.py
-      - name: Build Qt driver
+      - uses: actions/cache/restore@v4
+        with:
+          path: window-bin
+          key: p412-isolated-b65cc7b-v1
+          fail-on-cache-miss: true
+      - name: Prepare private regtest window
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qtbase5-dev qtdeclarative5-dev libevent-2.1-7t64
-          cd orw
-          sudo bash go.sh driver
-      - name: Private onion preflight
+          cd window-bin
+          sha256sum -c sums
+          test "$(cat revision)" = b65cc7b6e280e75c5b61866c029dd6406ffe091a
+          cd ..
+          sudo bash orw/go.sh deps driver
+          cp orw/.work/app/{portmap.so,driver.so,tor} window-bin/
+      - name: Stage the onion simulation
+        if: matrix.scene == 'onion'
         run: |
+          sudo apt-get install -y libevent-2.1-7t64
           apt-get download tor
-          dpkg-deb -x tor_*.deb tor-tools
-          export PATH="$PWD/tor-tools/usr/bin:$PATH"
-          sudo env -i PATH="$PATH" unshare --net --mount --pid --fork --mount-proc bash -ec 'ip link set lo up; python3 -u orw/torlab.py'
+          sudo dpkg-deb -x tor_*.deb /opt/tor-tools
+      - name: Exercise buyer and seller
+        env:
+          SCENE: ${{ matrix.scene }}
+        run: |
+          sudo env -i SCENE="$SCENE" PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 unshare --net --mount --pid --fork --mount-proc bash -ec '
+            ip link set lo up
+            ip -br link
+            test "$(ip -o link show | cut -d: -f2)" = " lo"
+            test -z "$(ip route)"
+            test -z "$(ip -6 route show default)"
+            echo 50880-55999 > /proc/sys/net/ipv4/ip_local_reserved_ports
+            python3 -B -u orw/window.py A window-bin /tmp/isolated "$SCENE" "$PWD/result" >/tmp/runner-private.log 2>&1
+          '
+      - if: always()
+        run: cat result/metrics.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.scene }}
+          path: result/
+          retention-days: 4

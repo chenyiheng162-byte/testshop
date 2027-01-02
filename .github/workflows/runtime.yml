@@ -1,105 +1,38 @@
-name: Isolated alpha desktop checks
+name: Offline regression tests for the two release trees
 on:
   push:
     branches: [ci/alpharun]
 permissions:
-  actions: read
   contents: read
 jobs:
-  desktop:
+  regression:
     runs-on: ubuntu-22.04
-    timeout-minutes: 17
+    timeout-minutes: 23
     strategy:
       fail-fast: false
       matrix:
-        scene: [short, long]
+        product: [label, torrestart]
     steps:
       - name: Fetch source
         run: |
           git init -q .
           git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git show FETCH_HEAD:.github/runtime/suite.sh > suite.sh
+          rev=99120c7fd19e07aa2a9cc453c98a13de77a96b8f
+          if test "${{ matrix.product }}" = label; then rev=a557178dffc141b60050b37b8058ec43b14f627e; fi
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$rev"
           git checkout -q FETCH_HEAD
-      - name: Identify build by commit
-        id: source
-        uses: actions/github-script@v7
-        with:
-          script: |
-            let isTor = '${{ matrix.scene }}' === 'restart';
-            let sha = isTor ? '32780bb9f76de07f261b66babed6a175b6ece594' : '24512916df19640337de28bb638f8fec285d35e3';
-            let {data} = await github.rest.actions.listWorkflowRunsForRepo({...context.repo,head_sha:sha});
-            let build = data.workflow_runs.find(r=>r.name==='Linux AppImage');
-            if(!build)throw Error('No Linux build')
-            console.log(build.html_url,build.head_sha)
-            let artifacts = (await github.rest.actions.listWorkflowRunArtifacts({...context.repo,run_id:build.id})).data.artifacts;
-            console.log(artifacts.map(a=>a.name))
-            if(!artifacts.some(a=>a.name==='runtime'))throw Error('Missing runtime binaries')
-            core.setOutput('id',build.id)
-            core.setOutput('revision',isTor ? '9685a13e6152b8adfff50a7c7c24ea6d792fdaea' : 'a557178dffc141b60050b37b8058ec43b14f627e')
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ steps.source.outputs.id }}
-          name: runtime
-          path: bin-test
-      - name: Set up the desktop
+          test "$(git rev-parse HEAD)" = "$rev"
+      - name: Build tools
         run: |
-          cd bin-test
-          sha256sum -c checksums
-          test "$(cat revision)" = '${{ steps.source.outputs.revision }}'
-          chmod +x neroshop neroshopd
-          cd ..
-          sudo apt-get -o Acquire::Retries=3 update -qq
-          sudo apt-get -o Acquire::Retries=3 install -yq build-essential cmake git ccache curl libcurl4-openssl-dev pkg-config libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev libprotobuf-dev protobuf-compiler libudev-dev libboost-{chrono,date-time,filesystem,locale,program-options,regex,serialization,system,thread}-dev bison flex qtbase5-dev qtdeclarative5-dev qttools5-dev qttools5-dev-tools qtquickcontrols2-5-dev libqt5test5 nlohmann-json3-dev \
-          qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtquick-window2 qml-module-qtquick-templates2 qml-module-qtgraphicaleffects xvfb openbox imagemagick x11-utils libgl1-mesa-dri fonts-dejavu-core python3 libsqlite3-dev iproute2 util-linux procps passwd bzip2 ca-certificates zbar-tools
-          for f in bin-test/neroshop bin-test/neroshopd; do
-            ldd "$f" | tee deps
-            ! grep 'not found' deps || exit 1
-          done
-          mkdir result
-          cp bin-test/{checksums,revision} result/
-      - name: Window input and capture
-        if: matrix.scene != 'restart'
+          sudo apt-get update -qq
+          sudo apt-get install -yq build-essential cmake pkg-config libssl-dev libprotobuf-dev protobuf-compiler uuid-dev libsqlite3-dev qtbase5-dev qtdeclarative5-dev qtdeclarative5-dev-tools qtquickcontrols2-5-dev libqt5test5 libqt5svg5 nlohmann-json3-dev qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtquick-window2 qml-module-qtquick-templates2 qml-module-qtgraphicaleffects qml-module-qttest iproute2 util-linux
+      - name: Test with loopback only
         run: |
-          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" 764a2d60c303c9ef134c67ee13b1f8e934be6bb8
-          git archive FETCH_HEAD orw | tar xf -
-          cp .github/runtime/label.py orw/
-          python3 .github/runtime/driver.py
-          gcc -O2 -shared -fPIC orw/portmap.c -ldl -o bin-test/portmap.so
-          g++ -std=c++17 -O1 -shared -fPIC orw/driver.cpp -o bin-test/driver.so $(pkg-config --cflags --libs Qt5Widgets Qt5Quick Qt5Qml Qt5Network Qt5Test) -ldl
-          cp orw/faketor bin-test/tor
-          test ! -e /usr/bin/tor
-          sudo install orw/faketor /usr/bin/tor
-      - name: Stage the private testing authority
-        if: matrix.scene == 'restart'
-        run: |
-          sudo apt-get install -y libevent-2.1-7
-          apt-get download tor
-          sudo dpkg-deb -x tor_*.deb /opt/tor-tools
-          test ! -e /usr/bin/tor
-          sudo install /opt/tor-tools/usr/bin/tor /usr/bin/tor
-          /usr/bin/tor --version
-      - name: Run in a new network namespace
-        env:
-          SCENE: ${{ matrix.scene }}
-        run: |
-          sudo env -i SCENE="$SCENE" PATH=/opt/tor-tools/usr/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 unshare --net --mount --pid --fork --mount-proc bash -ec '
-            ip link set lo up
-            ip -br link
-            test "$(ip -o link show | cut -d: -f2)" = " lo"
-            test -z "$(ip route)"
-            test -z "$(ip -6 route show default)"
-            echo 50880-55999 > /proc/sys/net/ipv4/ip_local_reserved_ports
-            if test "$SCENE" = restart; then
-              python3 -B -u .github/runtime/restart.py bin-test result
-            else
-              python3 -B -u orw/label.py A bin-test /tmp/isolated "$PWD/result" "$SCENE" > /tmp/private.log 2>&1
-            fi
-          '
-      - if: always()
-        run: cat result/metrics.json
+          mkdir -p sandbox
+          sudo env -i PATH=/usr/lib/qt5/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME="$PWD/sandbox" LANG=C.UTF-8 unshare --net bash suite.sh
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.scene }}
-          path: result/
-          retention-days: 4
+          name: ${{ matrix.product }}
+          path: results/

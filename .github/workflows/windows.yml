@@ -4,7 +4,7 @@ name: windows
 on:
   workflow_dispatch:
   push:
-    tags: ['v*']
+    branches: [ci/alphator2]
 
 permissions:
   contents: read
@@ -25,7 +25,16 @@ jobs:
     steps:
       - run: git config --global core.autocrlf false
         shell: cmd
-      - uses: actions/checkout@v4
+      - name: Fetch source
+        shell: bash
+        run: |
+          git init -q .
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch -q --depth=2 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD^)" = 99120c7fd19e07aa2a9cc453c98a13de77a96b8f
+          git diff --exit-code HEAD^ HEAD -- . ':(exclude).github'
+          git rev-parse HEAD HEAD^ HEAD^{tree}
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64

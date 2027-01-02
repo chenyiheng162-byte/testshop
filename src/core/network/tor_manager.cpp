@@ -104,8 +104,18 @@ void TorManager::create_torrc(const std::string& torrc_path, const std::string& 
 //-----------------------------------------------------------------------------
 
 void TorManager::start_tor() {
-    // If external tor is running, don't start tor again
-    if(is_external_tor_running()) {
+    bool listening = is_port_listening(socks_port);
+    if (listening && is_socks_port_same_as_torrc(socks_port)) {
+        // After a forced exit our child can outlive the daemon briefly.
+        // A live primary needs its Tor immediately. Never stop an unowned process.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (listening && !is_port_listening(TOR_HIDDEN_SERVICE_PORT)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            listening = is_port_listening(socks_port);
+            if (std::chrono::steady_clock::now() >= deadline) break;
+        }
+    }
+    if (listening) {
         std::cout << "[TorManager]: External Tor detected on port " << socks_port << "\n";
         // Cannot set 'is_running' to true since we don't own this process
         external_tor = true;
@@ -189,7 +199,10 @@ void TorManager::start_tor() {
         throw std::system_error(restore_error, "Cannot restore working directory");
     }
     #else
-    const char* command[] = {tor_binary.c_str(), "-f", torrc_path.c_str(), nullptr};
+    // Ask the child to exit even if the daemon cannot run its destructor.
+    const auto owner = std::to_string(getpid());
+    const char* command[] = {tor_binary.c_str(), "-f", torrc_path.c_str(),
+                             "__OwningControllerProcess", owner.c_str(), nullptr};
     const int create_result = subprocess_create(command,
             subprocess_option_no_window | subprocess_option_enable_async |
             subprocess_option_combined_stdout_stderr, &tor_proc);
@@ -421,7 +434,7 @@ bool TorManager::is_socks_port_same_as_torrc(uint16_t socks_port) {
 
 //-----------------------------------------------------------------------------
 
-bool TorManager::is_external_tor_running() const {
+bool TorManager::is_port_listening(uint16_t port) const {
     sockets::Handle fd = sockets::socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return false;
 
@@ -437,7 +450,7 @@ bool TorManager::is_external_tor_running() const {
 
     sockaddr_in addr = {};
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(socks_port);
+    addr.sin_port = htons(port);
     addr.sin_addr.s_addr = inet_addr("127.0.0.1");
 
     sockets::connect(fd, (sockaddr*)&addr, sizeof(addr));

@@ -1,51 +1,34 @@
-name: Verify stagenet defaults and review baselines
+name: Restart a private Tor child after an abrupt owner exit
 on:
   push:
     branches: [ci/alphacheck]
 permissions:
   contents: read
 jobs:
-  verify:
+  test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 7
     steps:
-      - name: Read public review branches
+      - name: Fetch source
         run: |
-          mkdir results
           git init -q .
-          upstream=https://github.com/layters/testshop.git
-          git fetch -q --no-tags "$upstream" refs/heads/main:refs/heads/upstream
-          git rev-parse upstream > results/main
-          for n in 395 399 412 416 422 415 398 423; do
-            git fetch -q --no-tags "$upstream" "refs/pull/$n/head:refs/heads/review/$n" || continue
-            git log -1 --format="%H $n %cI" "review/$n" | tee -a results/heads
-          done
-          git show 79d25f8b704b1fb3e0ba3372ac6061fc49e2b05a:src/core/settings.cpp > defaults
-          git bundle create results/heads.bundle --branches ^79d25f8b704b1fb3e0ba3372ac6061fc49e2b05a
-      - name: Read get_info once for each stagenet default
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          git fetch -q --depth=1 https://github.com/layters/testshop 79d25f8b704b1fb3e0ba3372ac6061fc49e2b05a
+          git restore --source=FETCH_HEAD -- src/neroshop_config.hpp src/core/network/socket_compat.hpp src/core/tools/device.hpp
+          sudo apt-get -qq update
+          sudo apt-get install -y libevent-2.1-7t64
+          apt-get download tor
+          dpkg-deb -x tor_*.deb local-tor
+          sudo install local-tor/usr/bin/tor /usr/bin/tor
+          tor --version
+          g++ -std=c++17 -pthread -Iexternal/subprocess.h -Isrc/core/network src/core/network/tor_manager.cpp .github/alpha/tor.cpp -o probe
+      - name: Run with only loopback
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re,subprocess,json,datetime
-          section=Path('defaults').read_text().split('stagenet = {',1)[1].split('}',1)[0]
-          urls=re.findall('"([^"]+)"',section)
-          assert len(urls)==7
-          for url in urls:
-              assert re.fullmatch('http://[a-z0-9.-]+:380(81|89)',url)
-              before=datetime.datetime.now(datetime.timezone.utc).isoformat()
-              p=subprocess.run(['curl','-q','-sS','--max-time','14','--connect-timeout','7','--max-filesize','200000','-H','Content-Type: application/json','-d','{}','-w','\\n%{http_code}',url+'/get_info'],capture_output=True,text=True)
-              body,_,code=p.stdout.rpartition('\n')
-              data={'time':before,'url':url,'http':code,'exit':p.returncode,'error':p.stderr.strip()[:200]}
-              try:
-                  d=json.loads(body)
-                  data.update({k:d.get(k) for k in ('status','height','nettype','stagenet','synchronized','offline')})
-              except ValueError: pass
-              print(json.dumps(data),flush=True)
-              with open('results/get_info.jsonl','a') as out:print(json.dumps(data),file=out)
-          PY
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: checks
-          path: results/
-          retention-days: 2
+          sudo useradd -m labtor
+          sudo install probe .github/alpha/check.py /home/labtor/
+          sudo unshare --net --mount --pid --fork --mount-proc bash -ec '
+            ip link set lo up
+            cd /home/labtor
+            exec runuser -u labtor -- python3 -u check.py
+          '

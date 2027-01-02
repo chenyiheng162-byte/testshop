@@ -1,0 +1,31 @@
+name: Locate the existing window checks
+on:
+  push:
+    branches: [ci/p412real]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Read existing test sources
+        run: |
+          git init -q .
+          repo="https://github.com/$GITHUB_REPOSITORY"
+          mkdir result
+          git ls-remote --heads "$repo" 'test/shipping*' 'check/*' '*thumbnails*' | tee result/refs
+          for name in test/shipping-window-s412 $(awk '/refs\/heads\/check\//{sub("refs/heads/","",$2);print $2}' result/refs); do
+            git fetch -q --depth=1 "$repo" "refs/heads/$name" || continue
+            git ls-tree -r --name-only FETCH_HEAD | grep -E '(^\.github/|window|shipping.*(sh|py)$)' | tee "result/${name//\//-}.list"
+            mkdir -p "result/$name"
+            git archive FETCH_HEAD .github | tar -xf - -C "result/$name"
+            if [[ "$name" == test/* ]]; then
+              git ls-tree -r --name-only FETCH_HEAD | grep -E '^(tests/|scripts/).*(window|shipping|photo).*(py|sh|cpp|qml|c|h)$' | while read -r f; do mkdir -p "result/$name/$(dirname "$f")"; git show "FETCH_HEAD:$f" > "result/$name/$f"; done
+            fi
+          done
+          tar -czf sources.tgz -C result .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sources
+          path: sources.tgz
+          retention-days: 1

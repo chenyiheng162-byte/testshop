@@ -1,4 +1,4 @@
-name: macos-photo-intel
+name: macos-photo-default
 
 # Apple Silicon, signed ad hoc. The zip is a workflow artifact.
 on:
@@ -21,7 +21,7 @@ env:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     timeout-minutes: 240
     defaults:
       run:
@@ -35,24 +35,17 @@ jobs:
           git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
           git rev-parse HEAD
-      - name: Install prebuilt Qt for Intel
-        run: |
-          python3 -m venv "$RUNNER_TEMP/aqt"
-          "$RUNNER_TEMP/aqt/bin/python" -m pip install --quiet aqtinstall
-          "$RUNNER_TEMP/aqt/bin/aqt" install-qt mac desktop 5.15.2 clang_64 -O "$RUNNER_TEMP/Qt" --archives qtbase qtdeclarative qtquickcontrols2 qtgraphicaleffects qtsvg qtquickcontrols qtimageformats 2>&1
-          echo "QT=$RUNNER_TEMP/Qt/5.15.2/clang_64" >> "$GITHUB_ENV"
-          cmake --version
       - name: Dependencies
-        timeout-minutes: 18
         run: |
-          test "$(uname -m)" = x86_64
-          brew install -q boost openssl@3 expat zeromq libsodium hidapi libusb protobuf
+          test "$(uname -m)" = arm64
+          brew install -q cmake boost openssl@3 expat zeromq libsodium hidapi libusb protobuf qt@5
           prefix=$(brew --prefix)
           ssl=$(brew --prefix openssl@3)
           {
             echo "OPENSSL_ROOT_DIR=$ssl"
             echo "CPATH=$ssl/include:$prefix/include"
             echo "LIBRARY_PATH=$ssl/lib:$prefix/lib"
+            echo "QT=$(brew --prefix qt@5)"
           } >> "$GITHUB_ENV"
           git submodule update --init --recursive --depth 1 external/monero-cpp
           git submodule status --recursive external/monero-cpp > dependencies.txt
@@ -63,7 +56,7 @@ jobs:
           path: |
             external/monero-cpp/external/monero-project/build
             ~/unbound
-          key: macos-15-intel-${{ env.UNBOUND_SHA256 }}-${{ hashFiles('dependencies.txt') }}
+          key: macos-latest-arm64-${{ env.UNBOUND_SHA256 }}-${{ hashFiles('dependencies.txt') }}
       - name: Static libunbound with OpenSSL 3
         if: steps.monero.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}
@@ -83,7 +76,7 @@ jobs:
         if: steps.monero.outputs.cache-hit != 'true'
         working-directory: external/monero-cpp/external/monero-project
         run: |
-          cmake -S . -B build/release -DSTATIC=ON -DARCH=x86-64 -DBUILD_64=ON \
+          cmake -S . -B build/release -DSTATIC=ON -DARCH=armv8-a -DBUILD_64=ON \
             -DCMAKE_BUILD_TYPE=Release -DUSE_DEVICE_TREZOR=OFF -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
             -DUNBOUND_ROOT="$HOME/unbound" -DCMAKE_PREFIX_PATH="$HOME/unbound"
           cmake --build build/release --target wallet cryptonote_protocol
@@ -123,7 +116,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: macintel
+          name: mac-default
           path: |
             status.txt
             compile-*.log

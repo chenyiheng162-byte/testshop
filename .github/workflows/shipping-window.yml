@@ -23,7 +23,7 @@ jobs:
       - name: Build Qt driver
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qtbase5-dev qtdeclarative5-dev
+          sudo apt-get install -y --no-install-recommends qtbase5-dev qtdeclarative5-dev libevent-2.1-7t64
           cd orw
           sudo bash go.sh driver
       - name: Private onion preflight

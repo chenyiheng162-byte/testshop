@@ -15,6 +15,13 @@ def snapshot(label):
     buyer.grab(output/(label+'.png'))
 def register(name, display):
     p=Person(name,display,{'experimental_escrow':False})
+    if mode=='onion':
+        hs=p.cfg/'tor/hidden_service'
+        hs.mkdir(parents=True,mode=0o700)
+        (hs/'hostname').write_text((Path('/tmp/tor-window')/('hs'+str(p.off//1000))/'hostname').read_text())
+        import shutil
+        for path in (hs.parent,hs,hs/'hostname'):
+            shutil.chown(path,p.user,p.user)
     p.start_daemon()
     p.open()
     p.register()
@@ -23,6 +30,14 @@ def register(name, display):
 def setup():
     global seller,buyer
     prepare()
+    if mode=='onion':
+        import torlab
+        os.environ['PATH']='/opt/tor-tools/usr/bin:'+os.environ['PATH']
+        torlab.launch()
+        torlab.check()
+        hosts=[Path('/tmp/tor-window/hs%d/hostname'%i).read_text().strip() for i in (1,2,3)]
+        (LOOP/'private-peers').write_text(' '.join(hosts))
+        (LOOP/'use-onion').write_text(hosts[0])
     A.start()
     B.start()
     wallet_tool()
@@ -127,6 +142,8 @@ def concurrent():
 def run():
     global begin
     setup()
+    if mode=='onion':
+        (LOOP/'rx-3000').write_text('') if (LOOP/'rx-3000').exists() else None
     begin=clock()
     need(buyer.ask('click',id='productImage',nth=0).get('ok'),'open result')
     if mode=='late':
@@ -178,6 +195,11 @@ def run():
             assert 10<=result['restart']<=20 and result['first']>result['restart'] and 'joined' in result
 try:
     run()
+    if mode=='onion':
+        result['circuits']={i:(LOOP/('tor-'+str(i*1000))).read_text().splitlines() for i in (2,3)}
+        result['bulk']=sum(map(int,(LOOP/'rx-3000').read_text().split()))
+        assert result['bulk']>50000
+        assert '2 50881' in result['circuits'][3] or '3 50881' in result['circuits'][2]
     result['ok']=True
 except BaseException as exc:
     result['ok']=False

@@ -45,12 +45,11 @@ TestingV3AuthInitialVotingInterval 20
 TestingV3AuthInitialVoteDelay 4
 TestingV3AuthInitialDistDelay 4
 TestingV3AuthVotingStartOffset 0
-TestingMinExitFlagThreshold 0
 Log notice stdout
 """
     for j in [1,2,3]:
         (root/f'c{j}').mkdir(mode=0o700)
-        conf.append(base[:0]+f"""DataDirectory {root}/c{j}
+        conf.append(f"""DataDirectory {root}/c{j}
 SocksPort 127.0.0.1:{9400+j}
 HiddenServiceDir {root}/hs{j}
 HiddenServicePort 50881 127.0.0.1:{50881+1000*j}

@@ -39,3 +39,30 @@ p.write_text(s.replace(mark,'''            if len(d)>=3500 and off==3000 and (LO
                     trace.write(b'.')
                 time.sleep(.095)
             b.sendall(d)'''))
+# For the separate Tor run, keep the application's fixed bootstrap alias but route
+# every connection through a real Tor client and its peer's test onion service.
+s=p.read_text()
+i=s.index("        try:\n            if not re.fullmatch")
+j=s.index("        except OSError: c.sendall",i)
+s=s[:i]+'''        try:
+            if not re.fullmatch(r"[a-z2-7]{56}\\.onion", host) or port not in (50881, 50882): raise OSError('refused')
+            if (LOOP/'use-onion').exists():
+                u.close()
+                if host=='a'*56+'.onion':
+                    host=(LOOP/'use-onion').read_text().strip()
+                if host not in (LOOP/'private-peers').read_text().split(): raise OSError('unknown local peer')
+                u=socket.create_connection(('127.0.0.1',9400+off//1000),12)
+                u.sendall(bytes([5,1,0]))
+                if read(u,2)!=bytes([5,0]): raise OSError('bad greeting')
+                u.sendall(bytes([5,1,0,3,len(host)])+host.encode()+port.to_bytes(2,'big'))
+                if read(u,10)[1]: raise OSError('not connected')
+                u.settimeout(None)
+                with (LOOP/('tor-'+str(off))).open('a') as f:
+                    print((LOOP/'private-peers').read_text().split().index(host)+1,port,file=f)
+            else:
+                u.connect(str(LOOP / f'{host}-{port}'))
+'''+s[j:]
+s=s.replace('            b.sendall(d)', '''            if len(d)>2000 and (LOOP/'use-onion').exists():
+                with (LOOP/('rx-'+str(off))).open('a') as f: print(len(d),file=f)
+            b.sendall(d)''')
+p.write_text(s)

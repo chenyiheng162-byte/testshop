@@ -149,10 +149,22 @@ HiddenServicePort 50882 127.0.0.1:50882
     facts['external_in_use']=True
     facts['external_ipc_s']=round(now()-began,3)
     facts['external_daemon']=d
-    phase('close with independent Tor')
-    gui.terminate()
+    phase('forced quit with independent Tor')
+    stop_pair(gui,d)
+    assert socks(external.pid) and external.poll() is None
+    facts['external_socks_after_forced_quit']=True
+    phase('immediate reopening with independent Tor')
+    gui=app()
+    d=wait(lambda:process('neroshopd'),12)
+    wait(lambda:gui_connected(gui,d),76)
+    assert not my_tor(d) and socks(external.pid) and external.poll() is None
+    facts['external_second_daemon']=d
+    facts['external_socks_after_reopen']=True
+    phase('let daemon exit on client loss')
+    gui.kill()
     gui.wait(5)
-    wait(lambda:not alive(d),60)
+    wait(lambda:not alive(d),90)
+    facts['daemon_exited_after_gui_kill']=True
     time.sleep(4)
     assert external.poll() is None and socks(external.pid)
     facts['external_alive_after_exit']=True

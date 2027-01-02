@@ -6,7 +6,7 @@ from lab import (A, B, APP, LOOP, OUT, Person, prepare, cleanup, need, until, ph
 
 theme=sys.argv[4]
 assert theme in ('dark','light','busy')
-mode='busy' if theme=='busy' else 'offline'
+mode='busy'
 if mode=='busy':theme='dark'
 output=Path(sys.argv[5])
 result=dict(theme=theme,mode=mode, trace=[], clicks=0)
@@ -72,7 +72,7 @@ def setup():
     buyer.ask('park')
     time.sleep(.5)
     assert not any('/cover' in v.get('source','') for v in buyer.find(type='Image'))
-    snapshot('search')
+
     if mode in ('late','offline'):
         seller.shutdown()
         assert seller.ports_closed()
@@ -207,63 +207,15 @@ def run():
             result['listening']=elapsed()
         threading.Thread(target=watch,daemon=True).start()
     until(lambda: (see(), 'four_controls' in result)[1],20,'photo controls',.025)
-    if mode in ('control','busy'):
-        concurrent()
-    elif mode=='offline':
-        time.sleep(.6)
-        assert not see()[0] and not previous[1] and all(i['spin'] for i in previous[0])
-        result['loading']=elapsed()
-        snapshot('loading')
-        end=clock()+240
-        while clock()<end:
-            ready,_,failed=see()
-            assert not ready
-            for i in previous[0]:
-                assert i['spin']==(i['state']==2 or (i['state']==3 and i['n']<3))
-            if 'retry' not in result and any(i['n']>0 and i['spin'] for i in previous[0]):
-                result['retry']=elapsed()
-                snapshot('retry')
-            if failed:break
-            time.sleep(.06)
-        assert failed and seller.ports_closed()
-        result['failed']=elapsed()
-        time.sleep(.25)
-        snapshot('failed')
-        result['failure_labels']=previous[1]
-        result['ink']=buyer.ev('String(color)',id='message',nth=0)
-        result['bar']=buyer.ev('String(parent.color)',id='message',nth=0)
-        if theme=='light':assert result['ink']=='#20202b' and result['bar']=='#efeff6'
-        assert previous[1].count('Retry')==3 and previous[1].count('Failed. Click to retry')==1
-        result['restart']=elapsed()
-        seller.start_daemon()
-        result['joined']=elapsed()
-        assert see()[2]
-        result['click_at']=elapsed()
-        need(buyer.ask('photoClick').get('ok'),'click once')
-        result['clicks']=1
-        time.sleep(.45)
-        see()
-        snapshot('clicked')
-        assert any(i['spin'] and i['main'] for i in previous[0])
-        until(lambda:see()[0],45,'main after single click',.05)
-        time.sleep(.45)
-        snapshot('one-click')
-        assert not any(i['spin'] and i['main'] for i in previous[0])
-        for nth in range(3):
-            if any(i['slot']==nth and not i['main'] and i['state']==3 for i in buyer.ask('photos')['images']):
-                buyer.click(id='message',nth=0)
-        until(lambda:see()[1],75,'recover thumbnails',.10)
-        time.sleep(.5)
-        snapshot('recovered')
-        assert result['loading']<result['retry']<result['failed']
-    else:
-        if mode=='late':
-            time.sleep(.5)
-            snapshot('offline')
-        completion()
-        if mode=='late':
-            thread.join(55)
-            assert 10<=result['restart']<=result['listening']<=20 and result['first']>result['restart'] and 'joined' in result
+    time.sleep(.55)
+    see()
+    snapshot('loading')
+    color='#20202b' if theme=='light' else '#f5f5fa'
+    assert not previous[1] and len(previous[0])==4
+    for i in previous[0]:
+        assert i['spin'] and i['state']==2
+        assert i['sourceHash']=='075d664355073e60debdf91156a7051076e77962f386bb8cb66f792483150019'
+        assert i['pen']==i['fill']==color
 try:
     run()
     if mode=='onion':

@@ -1,4 +1,4 @@
-name: Photo indicator windows
+name: Check the theme palette on loading photos
 on:
   push:
     branches: [ci/p412busy]
@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: [busy]
+        scene: [dark, light]
     runs-on: ubuntu-24.04
     timeout-minutes: 23
     steps:
@@ -36,7 +36,12 @@ jobs:
           test "$(cat revision)" = 47e46bfc16ad86c14b006bf6698b2c0364799f33
           cd ..
           sudo sed -i 's/apt-get -o Acquire::Retries=3/apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20/g' orw/go.sh
-          sudo timeout 400 bash orw/go.sh deps driver
+          # Compile only the single changed resource into the Qt window driver.
+          printf '%s\n' '<RCC><qresource prefix="/"><file>qml/components/ListingImage.qml</file></qresource></RCC>' > photo.qrc
+          sha256sum qml/components/ListingImage.qml
+          sudo timeout 400 bash orw/go.sh deps
+          /usr/lib/qt5/bin/rcc -name photoPalette photo.qrc -o orw/photoPalette.cpp
+          sudo bash orw/go.sh driver
           cp orw/.work/app/{portmap.so,driver.so,tor} window-bin/
       - name: Exercise buyer and seller
         env:
@@ -59,3 +64,22 @@ jobs:
           name: ${{ matrix.scene }}
           path: result/
           retention-days: 4
+  photos:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - name: Fetch source
+        run: |
+          git init -q .
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: Install Qt
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qtbase5-dev qtdeclarative5-dev qml-module-qtquick-controls2 qml-module-qtqml qml-module-qtquick2 qml-module-qtquick-window2 qt5-image-formats-plugins libssl-dev
+          pkg-config --modversion Qt5Core
+      - name: Test Qt Quick and product photos
+        run: |
+          cmake -S tests/images/qt -B build/listing-image
+          cmake --build build/listing-image -j2
+          ctest --test-dir build/listing-image --output-on-failure -V

@@ -10,9 +10,20 @@ p.write_text(s.replace(mark,'''    if (op == "photos") {
             if (it->property("imageIndex").isValid() && it->property("retries").isValid()
                 && it->property("source").toUrl().host()=="listing") {
                 bool spinning=false;
+                QString pen,fill;
+                for (auto *v:it->childItems()) if(v->inherits("QQuickBusyIndicator")) {
+                    auto *content=v->property("contentItem").value<QQuickItem*>();
+                    if (content) {
+                        pen=content->property("pen").value<QColor>().name();
+                        fill=content->property("fill").value<QColor>().name();
+                    }
+                }
+                QFile qml(":/qml/components/ListingImage.qml");
+                qml.open(QIODevice::ReadOnly);
+                auto sha=QCryptographicHash::hash(qml.readAll(),QCryptographicHash::Sha256).toHex();
                 for (auto *v:it->childItems())
                     if(v->inherits("QQuickBusyIndicator")) spinning=v->isVisible() && v->property("running").toBool();
-                images.append(QJsonObject{{"spin",spinning},{"main",it->width()>110},
+                images.append(QJsonObject{{"pen",pen},{"fill",fill},{"sourceHash",QString::fromLatin1(sha)},{"spin",spinning},{"main",it->width()>110},
                     {"slot",it->property("imageIndex").toInt()},
                     {"state",it->property("status").toInt()},
                     {"w",it->property("sourceSize").toSize().width()},
@@ -81,7 +92,7 @@ p = Path('driver.cpp')
 s = p.read_text()
 point = '        QCoreApplication::sendEvent(f.window, &wheel);'
 assert s.count(point) == 1
-p.write_text('#include <QElapsedTimer>\n' + s.replace(point, '''        static QElapsedTimer wheelTime;
+p.write_text('#include <QFile>\n#include <QCryptographicHash>\n#include <QElapsedTimer>\n' + s.replace(point, '''        static QElapsedTimer wheelTime;
         if (!wheelTime.isValid()) wheelTime.start();
         wheel.setTimestamp(1000 + wheelTime.elapsed());
 ''' + point))

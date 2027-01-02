@@ -87,7 +87,7 @@ build() {
 }
 driver() {
     gcc -O2 -shared -fPIC portmap.c -ldl -o "$APP/portmap.so"
-    g++ -std=c++17 -O1 -shared -fPIC driver.cpp -o "$APP/driver.so" \
+    g++ -std=c++17 -O1 -shared -fPIC driver.cpp photoPalette.cpp -o "$APP/driver.so" \
         $(pkg-config --cflags --libs Qt5Widgets Qt5Quick Qt5Qml Qt5Network Qt5Test) -ldl
     install -m755 faketor "$APP/tor"
 }

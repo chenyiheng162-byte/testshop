@@ -311,18 +311,19 @@ void Server::init_socket(const std::string& address, uint16_t port) {
 		throw std::runtime_error("Failed to create socket.");
 	}
 	//----------------------------------
-	/*This code sets a socket option to reuse the local address and port, which means that the same combination of IP address and port can be used by multiple sockets simultaneously, even if they are still in a TIME_WAIT state after the connection has been closed. This is useful for scenarios where you want to restart an application that uses a specific port quickly without waiting for the operating system to release the resources of the previous connection.
-
-The setsockopt() function is used to set the socket option, and the SO_REUSEADDR and SO_REUSEPORT options are used to enable the reuse of local addresses and ports. The one variable is set to 1 to enable the options, and its address and size are passed to the setsockopt() function as arguments.*/
-	// set socket options : SO_REUSEADDR (TCP:restart a closed/killed process on the same address so you can reuse address over and over again)
-	// TO prevent the "Address already in use" error and allow reuse of local addresses and ports
-	#if defined(NEROSHOP_DEBUG) && !defined(_WIN32)
-	int opt = 1; // enable
-    if(setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR | SO_REUSEPORT, &opt, sizeof(opt)) < 0) {
-        throw std::runtime_error("Failed to set socket option SO_REUSEADDR.");
+    #ifdef __linux__
+    // Closed IPC connections may still be in TIME_WAIT after a forced exit.
+    // SO_REUSEADDR allows a restart but does not share a live listener.
+    if (socket_type == SocketType::Socket_TCP && port == NEROSHOP_IPC_DEFAULT_PORT &&
+        address == "127.0.0.1") {
+        const int reuse = 1;
+        if (::setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
+            close();
+            throw std::runtime_error("Could not configure the IPC socket.");
+        }
     }
     #endif
-    
+
 	if(!bind(address, port)) {
 	    throw std::runtime_error("Failed to bound to port");
 	}

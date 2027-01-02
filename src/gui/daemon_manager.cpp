@@ -251,13 +251,21 @@ bool neroshop::DaemonManager::isDaemonServerBound() {
 
     struct sockaddr_in serverAddress{};
     serverAddress.sin_family = AF_INET;
-    #ifdef Q_OS_WIN
+    #if defined(Q_OS_WIN) || defined(__linux__)
     serverAddress.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     #else
     serverAddress.sin_addr.s_addr = INADDR_ANY;
     #endif
     serverAddress.sin_port = htons(NEROSHOP_IPC_DEFAULT_PORT);
 
+    #ifdef __linux__
+    // Probe with the listener's options so TIME_WAIT does not look like a live daemon.
+    const int reuse = 1;
+    if (::setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
+        sockets::close(sockfd);
+        return false;
+    }
+    #endif
     int result = sockets::bind(sockfd, (struct sockaddr*) &serverAddress, sizeof(serverAddress));
     sockets::close(sockfd);
 

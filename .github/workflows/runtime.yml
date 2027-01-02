@@ -1,39 +1,51 @@
-name: Offline regression tests for the two release trees
+name: Compare the OpenAlias dialog with the unmodified 79d25f8b tree
 on:
   push:
     branches: [ci/alpharun]
 permissions:
   contents: read
 jobs:
-  regression:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 14
-    strategy:
-      fail-fast: false
-      matrix:
-        product: [label, torrestart]
+  dialog:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 9
     steps:
       - name: Fetch source
         run: |
           git init -q .
-          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
-          git show FETCH_HEAD:.github/runtime/suite.sh > suite.sh
-          rev=99120c7fd19e07aa2a9cc453c98a13de77a96b8f
-          if test "${{ matrix.product }}" = label; then rev=a557178dffc141b60050b37b8058ec43b14f627e; fi
-          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$rev"
-          git checkout -q FETCH_HEAD
-          test "$(git rev-parse HEAD)" = "$rev"
-      - name: Build tools
+          for c in 5e3b7ecaaf4c93ea9e2c0f90eae616e08991f94a a557178dffc141b60050b37b8058ec43b14f627e 99120c7fd19e07aa2a9cc453c98a13de77a96b8f; do
+            git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$c"
+            echo "$c $(git rev-parse "$c^{tree}")"
+            mkdir "$c"
+            git archive "$c" tests/openalias tests/openalias_test.cpp qml src/core/network src/gui assets | tar -xf - -C "$c"
+          done
+          test "$(git rev-parse 5e3b7ec^{tree})" = d2e95d7d89144fef77fd6324a63f01b0fcb5c976
+          for c in a557178 99120c7; do git diff --exit-code 5e3b7ec "$c" -- tests/openalias qml/components; done
+      - name: Qt 5
         run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=12 update -qq
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=12 install -yq build-essential cmake pkg-config libssl-dev libprotobuf-dev protobuf-compiler uuid-dev libsqlite3-dev qtbase5-dev qtdeclarative5-dev qtdeclarative5-dev-tools qtquickcontrols2-5-dev libqt5test5 libqt5svg5 qml-module-qt-labs-settings nlohmann-json3-dev qml-module-qt-labs-platform qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs qml-module-qtquick-layouts qml-module-qtquick-window2 qml-module-qtquick-templates2 qml-module-qtgraphicaleffects qml-module-qttest iproute2 util-linux
-      - name: Test with loopback only
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update -qq
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 install -yq --no-install-recommends cmake qtbase5-dev qtdeclarative5-dev qtdeclarative5-dev-tools qml-module-qtquick2 qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-layouts qml-module-qtgraphicaleffects qml-module-qttest xvfb xauth
+      - name: Compare the same Qt test
         run: |
-          mkdir -p sandbox
-          chmod 700 sandbox
-          sudo env -i PATH=/usr/lib/qt5/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME="$PWD/sandbox" XDG_RUNTIME_DIR="$PWD/sandbox" LANG=C.UTF-8 unshare --net bash suite.sh
+          sudo unshare --net bash -ec '
+            ip link set lo up
+            export QT_QUICK_BACKEND=software
+            mkdir results
+            for d in 5e3b7ec* a557178* 99120c7*; do
+              cmake -S "$d/tests/openalias" -B "$d/build" -DNEROSHOP_BUILD_GUI=ON
+              cmake --build "$d/build" --target openalias_dialog_test -j2
+              for mode in offscreen xcb; do
+                cmd=()
+                if [ "$mode" = xcb ]; then cmd=(xvfb-run -a); fi
+                rc=0
+                QT_QPA_PLATFORM=$mode timeout 50 "${cmd[@]}" "$d/build/openalias_dialog_test" -input "$d/tests/openalias" >results/$d-$mode.log 2>&1 || rc=$?
+                echo "$d $mode $rc" |tee -a results/status
+                tail -7 results/$d-$mode.log
+              done
+            done
+            awk "\$3 != 0 {exit 1}" results/status
+          '
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.product }}
+          name: dialog
           path: results/

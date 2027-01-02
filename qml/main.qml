@@ -19,13 +19,32 @@ ApplicationWindow {
     id: mainWindow
     visible: true
     //visibility: (Script.getInt("window_mode") == 1) ? "FullScreen" : "Windowed"
-    title: qsTr("neroshop" + " v" + neroshopVersion)
+    readonly property bool stagenetBuild: Wallet.getNetworkTypeString() === "stagenet"
+    title: "neroshop v" + neroshopVersion + (stagenetBuild ? qsTr(" — Stagenet alpha") : "")
     width: 1024//Script.getInt("window_width")
     height: 720//Script.getInt("window_height")
     minimumWidth: 1024
     minimumHeight: 600
     color: NeroshopComponents.Style.getColorsFromTheme()[0]
     flags: Qt.Window | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint
+
+    // Unlike the navigation header, keep this visible during setup and recovery.
+    menuBar: Rectangle {
+        visible: mainWindow.stagenetBuild
+        height: visible ? warning.implicitHeight + 10 : 0
+        color: NeroshopComponents.Style.warningBgColor
+
+        Text {
+            id: warning
+            anchors.centerIn: parent
+            width: parent.width - 24
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: qsTr("Stagenet alpha. Use test coins only.")
+            color: NeroshopComponents.Style.warningTextColor
+            font.bold: true
+        }
+    }
 
     header: Rectangle {
         color: NeroshopComponents.Style.getColorsFromTheme()[1]

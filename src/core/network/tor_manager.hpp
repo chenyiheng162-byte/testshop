@@ -57,7 +57,7 @@ private:
     void create_torrc(const std::string& torrc_path, const std::string& hidden_service_dir, uint16_t hidden_service_port);
     void read_hostname();
     bool is_socks_port_same_as_torrc(uint16_t socks_port);
-    bool is_external_tor_running() const; // Checks if external tor is running in background
+    bool is_port_listening(uint16_t port) const;
     std::atomic<int> bootstrap_progress{0};  // 0-100%
     std::string onion_address;
     std::string tor_binary;

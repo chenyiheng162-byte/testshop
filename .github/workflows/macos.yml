@@ -1,4 +1,4 @@
-name: macos-photo-default
+name: macos-prebuilt-intel
 
 # Apple Silicon, signed ad hoc. The zip is a workflow artifact.
 on:
@@ -21,8 +21,8 @@ env:
 
 jobs:
   build:
-    runs-on: macos-latest
-    timeout-minutes: 240
+    runs-on: macos-15-intel
+    timeout-minutes: 95
     defaults:
       run:
         shell: bash
@@ -35,28 +35,41 @@ jobs:
           git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
           git rev-parse HEAD
-      - name: Dependencies
+      - name: Install prebuilt Qt for Intel
         run: |
-          test "$(uname -m)" = arm64
-          brew install -q cmake boost openssl@3 expat zeromq libsodium hidapi libusb protobuf qt@5
-          prefix=$(brew --prefix)
-          ssl=$(brew --prefix openssl@3)
+          python3 -m venv "$RUNNER_TEMP/aqt"
+          "$RUNNER_TEMP/aqt/bin/python" -m pip install --quiet aqtinstall
+          "$RUNNER_TEMP/aqt/bin/aqt" install-qt mac desktop 5.15.2 clang_64 -O "$RUNNER_TEMP/Qt" --archives qtbase qtdeclarative qtquickcontrols2 qtgraphicaleffects qtsvg qtquickcontrols qtimageformats 2>&1
+          echo "QT=$RUNNER_TEMP/Qt/5.15.2/clang_64" >> "$GITHUB_ENV"
+          cmake --version
+      - name: Dependencies
+        timeout-minutes: 18
+        run: |
+          test "$(uname -m)" = x86_64
+          prefix="$HOME/deps"
+          curl --retry 3 -fsSL https://micro.mamba.pm/api/micromamba/osx-64/latest | tar -xj bin/micromamba
+          bin/micromamba create --no-rc -y -p "$prefix" -c conda-forge 'libboost-devel=1.86' 'libprotobuf=5.28' 'openssl=3' expat zeromq libsodium libusb hidapi
+          "$prefix/bin/protoc" --version
+          ls "$prefix/lib/" | grep -E 'boost_thread|protobuf|libzmq|crypto'
           {
-            echo "OPENSSL_ROOT_DIR=$ssl"
-            echo "CPATH=$ssl/include:$prefix/include"
-            echo "LIBRARY_PATH=$ssl/lib:$prefix/lib"
-            echo "QT=$(brew --prefix qt@5)"
+            echo "OPENSSL_ROOT_DIR=$prefix"
+            echo "CPATH=$prefix/include"
+            echo "LIBRARY_PATH=$prefix/lib"
+            echo "CMAKE_PREFIX_PATH=$prefix"
+            echo "PKG_CONFIG_PATH=$prefix/lib/pkgconfig"
+            echo "CMAKE_POLICY_VERSION_MINIMUM=3.5"
           } >> "$GITHUB_ENV"
+          echo "$prefix/bin" >> "$GITHUB_PATH"
           git submodule update --init --recursive --depth 1 external/monero-cpp
           git submodule status --recursive external/monero-cpp > dependencies.txt
-          brew list --versions boost openssl@3 expat >> dependencies.txt
+          bin/micromamba list --no-rc -p "$prefix" >> dependencies.txt
       - uses: actions/cache/restore@v4
         id: monero
         with:
           path: |
             external/monero-cpp/external/monero-project/build
             ~/unbound
-          key: macos-latest-arm64-${{ env.UNBOUND_SHA256 }}-${{ hashFiles('dependencies.txt') }}
+          key: macos-15-intel-${{ env.UNBOUND_SHA256 }}-${{ hashFiles('dependencies.txt') }}
       - name: Static libunbound with OpenSSL 3
         if: steps.monero.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}
@@ -67,7 +80,7 @@ jobs:
           tar xzf unbound.tar.gz
           cd "unbound-$UNBOUND_VERSION"
           ./configure --prefix="$HOME/unbound" --with-ssl="$OPENSSL_ROOT_DIR" \
-            --with-libexpat="$(brew --prefix expat)" --with-libunbound-only \
+            --with-libexpat="$HOME/deps" --with-libunbound-only \
             --with-libevent=no --enable-static --disable-shared --with-pic
           make -j3
           make install
@@ -76,8 +89,8 @@ jobs:
         if: steps.monero.outputs.cache-hit != 'true'
         working-directory: external/monero-cpp/external/monero-project
         run: |
-          cmake -S . -B build/release -DSTATIC=ON -DARCH=armv8-a -DBUILD_64=ON \
-            -DCMAKE_BUILD_TYPE=Release -DUSE_DEVICE_TREZOR=OFF -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
+          cmake -S . -B build/release -DSTATIC=ON -DBoost_USE_STATIC_LIBS=OFF -DARCH=x86-64 -DBUILD_64=ON \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG" -DCMAKE_BUILD_TYPE=Release -DUSE_DEVICE_TREZOR=OFF -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
             -DUNBOUND_ROOT="$HOME/unbound" -DCMAKE_PREFIX_PATH="$HOME/unbound"
           cmake --build build/release --target wallet cryptonote_protocol
       - uses: actions/cache/save@v4
@@ -91,13 +104,13 @@ jobs:
         run: |
           mkdir -p build/pb
           protoc -I proto --cpp_out=build/pb proto/message.proto
-          cmake -S external -B cmake-build-external -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17
+          cmake -S external -B cmake-build-external -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17
           cmake --build cmake-build-external --target monero-cpp qrcodegen sqlite3 lua fmt
       - name: Compile photo head with Qt Widgets
         id: exact
         continue-on-error: true
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" -DNEROSHOP_USE_QT_WIDGETS=ON -DCMAKE_PREFIX_PATH="$QT;$HOME/unbound" -DUNBOUND_ROOT="$HOME/unbound"
+          cmake -S . -B build -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG" -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" -DNEROSHOP_USE_QT_WIDGETS=ON -DCMAKE_PREFIX_PATH="$QT;$HOME/unbound" -DUNBOUND_ROOT="$HOME/unbound"
           cmake --build build --target neroshop neroshopd 2>&1 | tee "compile-${{ steps.exact.outcome || 'direct' }}.log"
           file build/neroshop build/neroshopd
       - name: If required, apply the macOS build support from the app bundle branch
@@ -108,7 +121,7 @@ jobs:
           git diff HEAD FETCH_HEAD -- src/gui/main.cpp | awk '/^@@/ && ++h>1 {exit} {print}' | git apply
           git diff HEAD --stat
           git diff --exit-code HEAD -- qml src/core/protocol/rpc/image_rpc.hpp src/gui/image_loader.cpp src/gui/image_provider.cpp
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" -DNEROSHOP_USE_QT_WIDGETS=ON -DCMAKE_PREFIX_PATH="$QT;$HOME/unbound" -DUNBOUND_ROOT="$HOME/unbound"
+          cmake -S . -B build -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG" -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" -DNEROSHOP_USE_QT_WIDGETS=ON -DCMAKE_PREFIX_PATH="$QT;$HOME/unbound" -DUNBOUND_ROOT="$HOME/unbound"
           cmake --build build --target neroshop neroshopd 2>&1 | tee "compile-${{ steps.exact.outcome || 'direct' }}.log"
           file build/neroshop.app/Contents/MacOS/neroshop build/neroshopd
       - if: always()
@@ -116,7 +129,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mac-default
+          name: macintel
           path: |
             status.txt
             compile-*.log

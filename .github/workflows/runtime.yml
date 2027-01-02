@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: [short]
+        scene: [short, long]
     steps:
       - name: Fetch source
         run: |

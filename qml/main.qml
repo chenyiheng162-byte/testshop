@@ -82,7 +82,7 @@ ApplicationWindow {
     StackView {
         id: pageStack
         anchors.fill: parent
-        initialItem: MainPage {}
+        initialItem: "qrc:/qml/pages/MainPage.qml"
         property bool canGoBack: (depth > 1)
         property var lastPushedSource: ""
         property var lastPushedProperties: {}
@@ -145,6 +145,17 @@ ApplicationWindow {
             }
         }
         
+        // Not in AccountPage, since that page is gone after replace()
+        function logout() {
+            navBar.uncheckAllButtons()
+            navBar.messageCounterText = 0
+            searchBar.searchField.text = ""
+            lastPushedSource = ""
+            lastPushedProperties = null
+            pageStack.replace(null, "qrc:/qml/pages/MainPage.qml", StackView.Immediate) // a new one, so nothing typed there is left
+            Backend.logout(Wallet, User)
+        }
+
         function goToMain() {
             pageStack.pop(null); // unwinding
         }
@@ -191,6 +202,20 @@ ApplicationWindow {
             moneroDaemonSyncBar.nodeAddress = connected ? "127.0.0.1:" + Wallet.getNetworkPort() : "monerod"
             if (!connected) mainWindow.showWalletMessage(qsTr("Could not connect to the local node. Check that monerod is running."))
         }
+    }
+
+    // This status belongs to the active sync. Leave payment dialogs alone.
+    Label {
+        visible: Wallet.syncWaiting
+        text: qsTr("Still waiting for the node. Your balance may be out of date.")
+        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(implicitWidth, parent.width - 24)
+        wrapMode: Text.Wrap
+        padding: 10
+        color: "#332600"
+        background: Rectangle { color: "#fff2c2"; radius: 6 }
+        z: 1
     }
 
     NeroshopComponents.Toast {
@@ -390,7 +415,7 @@ ApplicationWindow {
                         }
                         Connections {
                             target: Backend
-                            onNetworkStatusReady: {
+                            function onNetworkStatusReady(status) {
                                 networkMonitor.networkStatus = status
                                 peerCounterText.text = status.hasOwnProperty("connected_peers") ? status.connected_peers : 0
                             }

@@ -143,11 +143,22 @@ int main(int argc, char** argv)
         expect(offline, {});
         CHECK(offline->setProperty("width", 100));
         CHECK(offline->setProperty("height", 100));
+        QObject* spinner = nullptr;
+        for (auto* item : offline->findChildren<QObject*>())
+            if (item->inherits("QQuickBusyIndicator")) spinner = item;
+        CHECK(spinner && spinner->property("running").toBool());
+        CHECK(spinner->property("width").toReal() > 0 && spinner->property("width").toReal() <= 34);
+        CHECK(offline->setProperty("visible", false));
+        CHECK(!spinner->property("running").toBool());
+        CHECK(offline->setProperty("visible", true));
+        CHECK(spinner->property("running").toBool());
         CHECK(offline->setProperty("retries", 3));
+        CHECK(!spinner->property("running").toBool());
         QObject* label = nullptr;
         for (auto* item : offline->findChildren<QObject*>())
             if (item->property("text").toString() == "Retry") label = item;
-        CHECK(label && label->property("lineCount").toInt() == 1);
+        CHECK(label && label->property("visible").toBool());
+        CHECK(label->property("lineCount").toInt() == 1);
         CHECK(label->property("color").value<QColor>() == QColor("yellow"));
         CHECK(label->parent()->property("color").value<QColor>() == QColor("navy"));
         CHECK(offline->setProperty("width", 512));

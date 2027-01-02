@@ -9,7 +9,10 @@ p.write_text(s.replace(mark,'''    if (op == "photos") {
             auto *it=f.item;
             if (it->property("imageIndex").isValid() && it->property("retries").isValid()
                 && it->property("source").toUrl().host()=="listing") {
-                images.append(QJsonObject{{"main",it->width()>110},
+                bool spinning=false;
+                for (auto *v:it->childItems())
+                    if(v->inherits("QQuickBusyIndicator")) spinning=v->isVisible() && v->property("running").toBool();
+                images.append(QJsonObject{{"spin",spinning},{"main",it->width()>110},
                     {"slot",it->property("imageIndex").toInt()},
                     {"state",it->property("status").toInt()},
                     {"w",it->property("sourceSize").toSize().width()},

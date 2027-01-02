@@ -4,7 +4,7 @@ name: windows
 on:
   workflow_dispatch:
   push:
-    branches: [ci/p412busy]
+    tags: ['v*']
 
 permissions:
   contents: read
@@ -25,14 +25,7 @@ jobs:
     steps:
       - run: git config --global core.autocrlf false
         shell: cmd
-      - name: Fetch source
-        shell: bash
-        run: |
-          git init -q .
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
-          git checkout -q FETCH_HEAD
-          git rev-parse HEAD
+      - uses: actions/checkout@v4
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64

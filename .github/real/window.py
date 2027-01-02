@@ -5,8 +5,9 @@ from lab import (A, B, APP, LOOP, OUT, Person, prepare, cleanup, need, until, ph
                  wallet_tool, make_miner, people, say)
 
 theme=sys.argv[4]
-assert theme in ('dark','light')
-mode='offline'
+assert theme in ('dark','light','busy')
+mode='busy' if theme=='busy' else 'offline'
+if mode=='busy':theme='dark'
 output=Path(sys.argv[5])
 result=dict(theme=theme,mode=mode, trace=[], clicks=0)
 clock=time.monotonic
@@ -17,7 +18,8 @@ def snapshot(label):
     buyer.grab(output/(label+'.png'))
 def register(name, display):
     p=Person(name,display,{'experimental_escrow':False, 'dark_theme':theme=='dark', 'theme':'DefaultDark' if theme=='dark' else 'DefaultLight'})
-    with (p.cfg/'neroshop.conf').open('a') as cfg:
+    if theme=='light':
+      with (p.cfg/'neroshop.conf').open('a') as cfg:
         cfg.write('[General]\ndark_theme=false\ntheme=DefaultLight\n')
     if mode=='onion':
         hs=p.cfg/'tor/hidden_service'
@@ -57,10 +59,10 @@ def setup():
     seller.sell(title,[photo(rgb,title+str(i)) for i,rgb in enumerate([(32,121,192),(190,60,50),(48,146,82)])])
     seller.orders()
     buyer.reopen()
-    if not buyer.ev('checked',id='themeSwitcher'):
+    if buyer.ev('checked',id='themeSwitcher') != (theme=='light'):
         buyer.click(id='themeSwitcher')
     result['light_checked']=buyer.ev('checked',id='themeSwitcher')
-    assert result['light_checked']
+    assert result['light_checked']==(theme=='light')
     buyer.type(title,id='searchField')
     buyer.click(id='searchButton')
     until(lambda: any('(Results: 1)' in t for t in buyer.texts()) and any(title in t for t in buyer.texts()),100,'search')
@@ -119,6 +121,20 @@ def concurrent():
         return any(i['state']==2 for i in buyer.ask('photos')['images'])
     assert active()==busy
     result['start_chunks']=path.stat().st_size if busy else 0
+    if busy:
+        assert any(i['spin'] for i in buyer.ask('photos')['images'])
+        buyer.ask('resize',w=1100,h=720)
+        time.sleep(.5)
+        def at(): return buyer.find(id='productImage')[0]
+        pos=at()
+        result['scroll']=[pos['y']]
+        for delta in [-120,120]:
+            need(buyer.ask('wheel',id='productImage',x=pos['x'],y=pos['y'],delta=delta).get('ok'),'wheel')
+            time.sleep(.6)
+            result['scroll'].append(at()['y'])
+        buyer.ask('resize',w=1190,h=1000)
+        time.sleep(.5)
+        result['running_after_scroll']=any(i['spin'] for i in buyer.ask('photos')['images'])
     result['start_work']=elapsed()
     pub=next(seller.cfg.rglob(seller.address+'.pub')).read_text()
     note='Please confirm the blue picture.'
@@ -127,6 +143,7 @@ def concurrent():
     need(buyer.ask('eval',expr=cmd,id='walletButton').get('ok'),'message call')
     result['message_ms']=round(1000*(clock()-started))
     started=clock()
+    result['spinner_at_click']=any(i['spin'] for i in buyer.ask('photos')['images'])
     buyer.click(text='Add to cart')
     buyer.wait(12,id='cartButtonText',text='1')
     assert active()==busy
@@ -156,6 +173,9 @@ def concurrent():
     buyer.orders()
     time.sleep(1)
     snapshot('orders')
+    if busy:
+        a,b,c=result['scroll']
+        assert b<a-1 and c>b+1 and result['spinner_at_click'] and result['running_after_scroll']
 
 def run():
     global begin
@@ -183,17 +203,18 @@ def run():
         concurrent()
     elif mode=='offline':
         time.sleep(.6)
-        assert not see()[0] and previous[1].count('Loading…')==4
+        assert not see()[0] and not previous[1] and all(i['spin'] for i in previous[0])
+        result['loading']=elapsed()
+        snapshot('loading')
         end=clock()+240
         while clock()<end:
             ready,_,failed=see()
             assert not ready
-            labels=previous[1]
-            for label,word in [('loading','Loading'),('retry','Retrying')]:
-                if label not in result and any(t.startswith(word) for t in labels):
-                    result[label]=elapsed()
-                    time.sleep(.12)
-                    snapshot(label)
+            for i in previous[0]:
+                assert i['spin']==(i['state']==2 or (i['state']==3 and i['n']<3))
+            if 'retry' not in result and any(i['n']>0 and i['spin'] for i in previous[0]):
+                result['retry']=elapsed()
+                snapshot('retry')
             if failed:break
             time.sleep(.06)
         assert failed and seller.ports_closed()
@@ -203,7 +224,7 @@ def run():
         result['failure_labels']=previous[1]
         result['ink']=buyer.ev('String(color)',id='message',nth=0)
         result['bar']=buyer.ev('String(parent.color)',id='message',nth=0)
-        assert result['ink']=='#20202b' and result['bar']=='#efeff6'
+        if theme=='light':assert result['ink']=='#20202b' and result['bar']=='#efeff6'
         assert previous[1].count('Retry')==3 and previous[1].count('Failed. Click to retry')==1
         result['restart']=elapsed()
         seller.start_daemon()
@@ -215,9 +236,17 @@ def run():
         time.sleep(.45)
         see()
         snapshot('clicked')
+        assert any(i['spin'] and i['main'] for i in previous[0])
         until(lambda:see()[0],45,'main after single click',.05)
         time.sleep(.45)
         snapshot('one-click')
+        assert not any(i['spin'] and i['main'] for i in previous[0])
+        for nth in range(3):
+            if any(i['slot']==nth and not i['main'] and i['state']==3 for i in buyer.ask('photos')['images']):
+                buyer.click(id='message',nth=0)
+        until(lambda:see()[1],75,'recover thumbnails',.10)
+        time.sleep(.5)
+        snapshot('recovered')
         assert result['loading']<result['retry']<result['failed']
     else:
         if mode=='late':

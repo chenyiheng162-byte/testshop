@@ -1,12 +1,11 @@
 import QtQuick 2.12
+import QtQuick.Controls 2.12
 import "." as NeroshopComponents
 
 Image {
     id: view
     property var listing
     property int imageIndex: 0
-    property bool retrying: false
-    onSourceChanged: retrying = false
 
     function imageSource(item, index) {
         const images = item && item.product_images
@@ -30,7 +29,6 @@ Image {
         retries = manual ? 0 : retries + 1
         source = ""
         source = Qt.binding(function() { return view.imageSource(view.listing, view.imageIndex) })
-        retrying = true
     }
     Timer {
         id: retry
@@ -49,8 +47,18 @@ Image {
     fillMode: Image.PreserveAspectFit
     mipmap: true
 
+    BusyIndicator {
+        id: busyIndicator
+        anchors.centerIn: parent
+        width: Math.min(implicitWidth, view.width / 3, view.height / 3)
+        height: width
+        visible: view.status === Image.Loading
+                 || (view.status === Image.Error && view.retries < view.retryLimit)
+        running: visible
+    }
+
     Image {
-        visible: view.status !== Image.Ready
+        visible: view.status !== Image.Ready && !busyIndicator.visible
         anchors.fill: parent
         fillMode: Image.PreserveAspectFit
         source: "qrc:/assets/images/image_gallery.png"
@@ -58,7 +66,7 @@ Image {
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            visible: view.retryLimit > 0 && (view.status === Image.Loading || view.status === Image.Error)
+            visible: view.retryLimit > 0 && view.status === Image.Error
             width: Math.min(view.width, message.implicitWidth + 12)
             readonly property bool compact: view.width <= 100
             height: message.height + (compact ? 4 : 8)
@@ -71,13 +79,7 @@ Image {
                 wrapMode: Text.Wrap
                 horizontalAlignment: Text.AlignHCenter
                 color: NeroshopComponents.Style.textColor
-                text: {
-                    if (view.status === Image.Loading)
-                        return view.retrying ? qsTr("Retrying…") : qsTr("Loading…")
-                    if (view.retries < view.retryLimit)
-                        return parent.compact ? qsTr("Retrying…") : qsTr("Retrying soon…")
-                    return parent.compact ? qsTr("Retry") : qsTr("Failed. Click to retry")
-                }
+                text: parent.compact ? qsTr("Retry") : qsTr("Failed. Click to retry")
             }
         }
     }

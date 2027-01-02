@@ -1,0 +1,37 @@
+name: shipping-window-build
+on:
+  push:
+    branches: [ci/p412real]
+permissions:
+  contents: read
+jobs:
+  window:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Fetch source
+        run: |
+          git init -q .
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          sudo mkdir -p /opt/job
+          sudo cp -r .github/real /opt/job/orw
+      - name: Build the pinned private window programs
+        run: |
+          cd /opt/job
+          sudo bash orw/go.sh deps fetch monero external build
+          cd orw/.work/src
+          sudo git -c safe.directory="$PWD" diff --exit-code HEAD -- qml qml.qrc src/gui/image_loader.cpp src/gui/image_provider.cpp src/core/protocol/rpc/image_rpc.hpp
+          cd "$GITHUB_WORKSPACE"
+          sudo cp -r /opt/job/orw/.work/app window-bin
+          sudo chown -R "$(id -u):$(id -g)" window-bin
+          (cd window-bin && sha256sum neroshop neroshopd monerod monero-wallet-rpc > sums && cat sums)
+      - uses: actions/cache/save@v4
+        with:
+          path: window-bin
+          key: p412-isolated-b65cc7b-v1
+      - if: always()
+        run: sudo tar czf build.tgz -C /opt/job/orw out
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: build, path: build.tgz, retention-days: 3 }

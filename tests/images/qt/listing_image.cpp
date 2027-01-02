@@ -138,6 +138,15 @@ int main(int argc, char** argv)
     const auto png = encode({64, 48}, "PNG");
     const auto jpg = encode({16, 12}, "JPEG");
     expect(open(listing(png, {})), {}); // offline
+    {
+        const auto retryPhoto = encode({29, 19}, "PNG");
+        const int initial = requests;
+        auto delayed = open(listing(retryPhoto, {}));
+        expect(delayed, {});
+        listing(retryPhoto, retryPhoto);
+        expect(delayed, {29, 19}); // auto-recover without a click in under 3 s
+        CHECK(requests == initial + 2);
+    }
     auto changed = png;
     changed[0] = '\0'; // The advertised hash differs, but the reply itself is a valid PNG.
     expect(open(listing(changed, png)), {});

@@ -96,7 +96,7 @@ public:
 
         // Only earlier requests for this onion can hold us up. Enqueue in
         // the constructor so cancellation and exceptions also unlink us.
-        bool wait(const std::function<bool()>& stop) {
+        bool wait(const std::function<bool()>& stop, bool waitForRetry = true) {
             std::unique_lock lock(pool.mutex);
             while (!stop()) {
                 if (result) return true;
@@ -104,11 +104,10 @@ public:
                     [&](const Slot* s) { return s->address == address; });
                 if (*first == this) {
                     auto old = pool.retry.find(address);
-                    if (old != pool.retry.end()) {
-                        if (pool.now() < old->second) return false;
-                        pool.retry.erase(old);
-                    }
-                    return true;
+                    if (old == pool.retry.end() || pool.now() >= old->second.until) return true;
+                    // Keep a fresh request (including a click) in the cancellable FIFO.
+                    // Don't queue behind another cooldown when trying fallback sellers.
+                    if (!waitForRetry) return false;
                 }
                 pool.freed.wait_for(lock, std::chrono::milliseconds(50));
             }
@@ -119,6 +118,7 @@ public:
         // nobody else asked this provider for the same photo.
         void finish(const std::string& image) {
             std::lock_guard lock(pool.mutex);
+            pool.retry.erase(address);
             std::shared_ptr<const std::string> shared;
             for (auto* other : pool.queue) {
                 if (other == this || other->address != address || other->manifest != manifest) continue;
@@ -131,12 +131,17 @@ public:
 
         void backoff() {
             std::lock_guard lock(pool.mutex);
-            if (pool.retry.size() >= 128) {
+            if (pool.retry.size() >= 128 && !pool.retry.count(address)) {
                 auto oldest = std::min_element(pool.retry.begin(), pool.retry.end(),
-                    [](const auto& a, const auto& b) { return a.second < b.second; });
+                    [](const auto& a, const auto& b) { return a.second.until < b.second.until; });
                 pool.retry.erase(oldest);
             }
-            pool.retry[address] = pool.now() + std::chrono::seconds(10);
+            using namespace std::chrono;
+            auto& retry = pool.retry[address];
+            const auto now = pool.now();
+            retry.delay = now > retry.until + minutes(1) ? seconds(2)
+                : std::min(seconds(10), retry.delay * 2);
+            retry.until = now + retry.delay;
         }
     private:
         DownloadPool& pool;
@@ -156,7 +161,11 @@ private:
     int active = 0, uploads = 0;
     std::deque<Time> starts;
     std::list<Slot*> queue;
-    std::map<std::string, Time> retry;
+    struct Retry {
+        Time until{};
+        std::chrono::seconds delay{1};
+    };
+    std::map<std::string, Retry> retry;
 };
 
 inline DownloadPool& daemon_downloads() {
@@ -202,9 +211,16 @@ std::string dispatch(Node& node, const std::string& method, const Args& args, bo
     for (bool discover : {false, true}) {
         if (stopped() || pool.now() >= deadline || tried.size() >= 4) break;
         const auto lookup = std::min(deadline, pool.now() + discovery_timeout);
-        const auto peers = discover ? node.send_get_providers(request.listing, lookup, stopped)
-                                    : node.get_providers(request.listing);
-        bool attempted = false;
+        auto peers = discover ? node.send_get_providers(request.listing, lookup, stopped)
+                              : node.get_providers(request.listing);
+        // At startup the local table can fill just after an empty lookup.
+        // Allow up to 500 ms within the discovery budget, without another DHT query.
+        if (discover && tried.empty() && peers.empty()) {
+            for (int i = 0; i < 10 && peers.empty() && !stopped() && pool.now() < lookup; ++i) {
+                std::this_thread::sleep_for(milliseconds(50));
+                peers = node.get_providers(request.listing);
+            }
+        }
         for (const auto& peer : peers) {
             if (stopped() || pool.now() >= deadline || tried.size() >= 4) break;
             if (!provider_address(peer.address, peer.port) || peer.address == node.get_address() ||
@@ -212,7 +228,9 @@ std::string dispatch(Node& node, const std::string& method, const Args& args, bo
 
             const auto queued = pool.now();
             DownloadPool::Slot provider(pool, peer.address, manifest);
-            const bool available = provider.wait([&] { return stopped() || pool.now() - queued >= waiting; });
+            const bool available = provider.wait([&] {
+                return stopped() || pool.now() - queued >= waiting;
+            }, tried.size() == 1);
             const auto ready = pool.now();
             const auto delay = ready - queued;
             if (stopped() || delay >= waiting || ready >= limit) return {};
@@ -224,7 +242,6 @@ std::string dispatch(Node& node, const std::string& method, const Args& args, bo
             if (ready >= deadline) return {};
             if (!available) continue;
             if (provider.result) return *provider.result;
-            attempted = true;
             bool backoff = false, retried = false;
             image = receive(request, [&](std::size_t offset) {
                 for (int busy = 0; !stopped() && pool.now() < deadline;) {
@@ -257,8 +274,6 @@ std::string dispatch(Node& node, const std::string& method, const Args& args, bo
                 return image;
             }
         }
-        // Avoid another discovery timeout if all known providers are cooling down.
-        if (!attempted && !tried.empty()) break;
     }
     return {};
 }

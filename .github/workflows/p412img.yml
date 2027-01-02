@@ -1,0 +1,40 @@
+name: Check listing image retries
+"on":
+  push:
+    branches: [ci/p412img]
+permissions:
+  contents: read
+jobs:
+  photos:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - name: Fetch source
+        run: |
+          git init -q .
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: Install Qt
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qtbase5-dev qtdeclarative5-dev qml-module-qtqml qml-module-qtquick2 qml-module-qtquick-window2 qt5-image-formats-plugins libssl-dev
+          pkg-config --modversion Qt5Core
+      - name: Test Qt Quick and product photos
+        run: |
+          cmake -S tests/images/qt -B build/listing-image
+          cmake --build build/listing-image -j2
+          ctest --test-dir build/listing-image --output-on-failure -V
+      - name: Check the original retry timing with the same Qt test
+        run: |
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" d0ca8b9f39d2e95bca59b25b2219764fea002e54
+          git show FETCH_HEAD:qml/components/ListingImage.qml > qml/components/ListingImage.qml
+          cmake --build build/listing-image -j2
+          ulimit -c 0
+          if timeout 15 build/listing-image/listing_image_test > original.log 2>&1; then exit 1; fi
+          cat original.log
+          grep -F 'finished()' original.log
+          git restore qml/components/ListingImage.qml
+      - name: Check publishing and gallery
+        run: |
+          node tests/images/publish.cjs
+          node tests/images/listing_image.cjs
